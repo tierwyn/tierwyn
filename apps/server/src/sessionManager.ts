@@ -357,6 +357,8 @@ export interface SessionRecord {
  *  claude-code parked sessions with running helpers must keep being adopted. */
 function parkedEffortStale(parked: SessionRecord, agentType: string, effort: EffortLevel | undefined): boolean {
   if (agentType !== 'codex') return false;
+  // undefined = caller passed no effort (child notify, drain, mesh, schedule): inherit, don't reap
+  if (effort === undefined) return false;
   return (parked.effort ?? undefined) !== clampEffort(agentType, effort);
 }
 

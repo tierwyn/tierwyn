@@ -592,6 +592,31 @@ describe('SessionManager (phase 2)', () => {
     expect(parked[1]!.stopped).toBe(0);
   });
 
+  it('adopts a parked codex session when the prompt omits effort (child notify)', async () => {
+    const { db, projectId, conversationId } = boot();
+    insertProfile(db, 'codex:gpt-x', 'codex', 'gpt-x');
+    catalogue.load(db);
+    const parked: HelperHoldOpenFakeAdapter[] = [];
+    registry.register('codex', () => {
+      const a = new HelperHoldOpenFakeAdapter();
+      parked.push(a);
+      return a;
+    });
+    const mgr = new SessionManager({ broadcast: () => {} });
+
+    const s1 = await mgr.handlePrompt({
+      projectId, conversationId, agent: 'codex',
+      model: 'gpt-x', profileId: 'codex:gpt-x', text: 'hello', effort: 'max',
+    });
+    const s2 = await mgr.handlePrompt({
+      projectId, conversationId, agent: 'codex',
+      model: 'gpt-x', profileId: 'codex:gpt-x', text: 'notify', effort: undefined,
+    });
+    expect(s2).toBe(s1);
+    expect(parked).toHaveLength(1);
+    expect(parked[0]!.stopped).toBe(0);
+  });
+
   it('reaps a parked codex session when effort differs (slash command path)', async () => {
     // handleCommand carries its own copy of the parked-adoption guard; a slash
     // command sent after an effort flip must not adopt the stale-level process.
