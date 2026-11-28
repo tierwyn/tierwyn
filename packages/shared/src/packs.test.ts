@@ -128,6 +128,42 @@ describe('validateSchedulePack', () => {
     if (!r.ok) expect(r.error).toMatch(/steps/);
   });
 
+  it('round-trips interval cadence timeOfDay', () => {
+    const r = validateSchedulePack(validPack({
+      job: {
+        cadence: { kind: 'interval', everyMs: 86_400_000, timeOfDay: '09:00' },
+        promptTemplate: 'p',
+      },
+    }));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.pack.job.cadence).toEqual({ kind: 'interval', everyMs: 86_400_000, timeOfDay: '09:00' });
+  });
+
+  it('omits timeOfDay on interval cadence when absent', () => {
+    const r = validateSchedulePack(validPack({
+      job: {
+        cadence: { kind: 'interval', everyMs: 86_400_000 },
+        promptTemplate: 'p',
+      },
+    }));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.pack.job.cadence).toEqual({ kind: 'interval', everyMs: 86_400_000 });
+    expect(r.pack.job.cadence).not.toHaveProperty('timeOfDay');
+  });
+
+  it('rejects invalid cadence.timeOfDay', () => {
+    const r = validateSchedulePack(validPack({
+      job: {
+        cadence: { kind: 'interval', everyMs: 86_400_000, timeOfDay: '9:00' },
+        promptTemplate: 'p',
+      },
+    }));
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/timeOfDay/);
+  });
+
   it('rejects cadence.everyMs below the 5-minute floor', () => {
     const r = validateSchedulePack(validPack({
       job: {

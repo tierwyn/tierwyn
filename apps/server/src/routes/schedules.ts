@@ -882,7 +882,8 @@ export function registerScheduleAgentRoutes(app: Express, deps: AgentDeps): void
         const everyMs = typeof req.body.everyMs === 'number'
           ? req.body.everyMs
           : pack.job.cadence.everyMs;
-        merged.scheduleExpr = JSON.stringify({ everyMs });
+        const timeOfDay = pack.job.cadence.timeOfDay;
+        merged.scheduleExpr = JSON.stringify({ everyMs, ...(timeOfDay ? { timeOfDay } : {}) });
         merged.scheduleKind = 'interval';
         delete merged.fireInMs;
         delete merged.fireAtMs;
@@ -1772,7 +1773,11 @@ function packDefaults(pack: SchedulePack): Partial<CreateScheduleJobRequest> {
   if (job.steps) d.steps = job.steps.map((s) => ({ title: s.title, body: s.body }));
   if (job.cadence.kind === 'interval') {
     d.scheduleKind = 'interval';
-    d.scheduleExpr = JSON.stringify({ everyMs: job.cadence.everyMs });
+    const timeOfDay = job.cadence.timeOfDay;
+    d.scheduleExpr = JSON.stringify({
+      everyMs: job.cadence.everyMs,
+      ...(timeOfDay ? { timeOfDay } : {}),
+    });
     d.enabled = false;
   } else if (job.cadence.kind === 'cron') {
     d.scheduleKind = 'cron';

@@ -175,6 +175,28 @@ describe('POST /projects/:id/schedules pack apply', () => {
     expect(listSteps(getDb(), job.id)).toHaveLength(5);
   });
 
+  it('persists interval pack timeOfDay onto scheduleExpr', async () => {
+    const pack: SchedulePack = {
+      slug: 'clock-interval',
+      title: 'Clock',
+      description: 'Daily at 09:00',
+      version: 1,
+      origin: 'imported',
+      job: {
+        cadence: { kind: 'interval', everyMs: 86_400_000, timeOfDay: '09:00' },
+        promptTemplate: 'Tick.',
+      },
+    };
+    upsertImportedPack(getDb(), pack);
+    const { res, body } = await apply({
+      packSlug: 'clock-interval',
+      name: 'Clocked',
+    });
+    expect(res.status).toBe(201);
+    const job = getJob(getDb(), body.job!.id)!;
+    expect(JSON.parse(job.scheduleExpr)).toEqual({ everyMs: 86_400_000, timeOfDay: '09:00' });
+  });
+
   it('creates a once pack as a real once job', async () => {
     const before = Date.now();
     const { res, body } = await apply();

@@ -1,6 +1,7 @@
 import type { ExecutionMode, OverlapPolicy, Workdir } from './domain.js';
 import { PIPELINE_MAX_STAGES, STAGE_ID_RE } from './pipeline.js';
 import { parseScheduleVariables } from './scheduleVars.js';
+import { isTimeOfDay } from './timezone.js';
 
 /** Keep in sync with AGENT_PROMPT_MAX_BYTES in apps/server/src/routes/schedules.ts */
 export const PACK_PROMPT_MAX_BYTES = 8192;
@@ -22,7 +23,7 @@ export type SchedulePackOrigin = 'shipped' | 'imported';
 
 /** Cadence default. Absolute `once` times are computed at apply, never stored. */
 export type SchedulePackCadence =
-  | { kind: 'interval'; everyMs: number }
+  | { kind: 'interval'; everyMs: number; timeOfDay?: string }
   | { kind: 'cron'; expr: string }
   | { kind: 'once'; fireInMs: number };
 
@@ -120,7 +121,14 @@ function parseCadence(raw: unknown): { ok: true; cadence: SchedulePackCadence } 
     if (typeof raw.everyMs !== 'number' || !Number.isFinite(raw.everyMs) || raw.everyMs < PACK_INTERVAL_MIN_MS) {
       return { ok: false, error: 'cadence.everyMs must be ≥ 300000' };
     }
-    return { ok: true, cadence: { kind: 'interval', everyMs: raw.everyMs } };
+    const cadence: SchedulePackCadence = { kind: 'interval', everyMs: raw.everyMs };
+    if (raw.timeOfDay !== undefined && raw.timeOfDay !== null && raw.timeOfDay !== '') {
+      if (typeof raw.timeOfDay !== 'string' || !isTimeOfDay(raw.timeOfDay)) {
+        return { ok: false, error: 'cadence.timeOfDay must be HH:MM (24h)' };
+      }
+      cadence.timeOfDay = raw.timeOfDay;
+    }
+    return { ok: true, cadence };
   }
   if (raw.kind === 'cron') {
     if (typeof raw.expr !== 'string' || !raw.expr.trim()) {

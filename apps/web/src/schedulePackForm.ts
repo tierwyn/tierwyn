@@ -8,7 +8,7 @@ import type {
   Workdir,
 } from '@tierwyn/shared';
 import { jobNameToSlug, PACK_INTERVAL_MIN_MS, PACK_ONCE_MAX_MS, PACK_ONCE_MIN_MS } from '@tierwyn/shared';
-import { formatIntervalExpr, formatOnceExpr, parseIntervalEveryMs, parseOnceAtMs } from './duration.js';
+import { formatOnceExpr, parseIntervalEveryMs, parseOnceAtMs } from './duration.js';
 
 /** Standing stub the Blank-job modal has always sent when the prompt box is empty. */
 export const BLANK_JOB_PROMPT = 'Execute the current plan step.';
@@ -27,6 +27,7 @@ export interface CadenceFormState {
   everyMs: number;
   cronExpr: string;
   fireInMs: number;
+  timeOfDay: string;
 }
 
 export interface ScheduleCreateFormState {
@@ -36,6 +37,7 @@ export interface ScheduleCreateFormState {
   everyMs: number;
   cronExpr: string;
   fireInMs: number;
+  timeOfDay?: string;
   profileId: string;
   promptTemplate: string;
   steer: string;
@@ -61,6 +63,7 @@ export function cadenceToFormState(cadence: SchedulePackCadence): CadenceFormSta
       everyMs: cadence.everyMs,
       cronExpr: DEFAULT_CRON,
       fireInMs: DEFAULT_FIRE_IN_MS,
+      timeOfDay: cadence.timeOfDay ?? '',
     };
   }
   if (cadence.kind === 'cron') {
@@ -69,6 +72,7 @@ export function cadenceToFormState(cadence: SchedulePackCadence): CadenceFormSta
       everyMs: DEFAULT_INTERVAL_MS,
       cronExpr: cadence.expr,
       fireInMs: DEFAULT_FIRE_IN_MS,
+      timeOfDay: '',
     };
   }
   return {
@@ -76,11 +80,15 @@ export function cadenceToFormState(cadence: SchedulePackCadence): CadenceFormSta
     everyMs: DEFAULT_INTERVAL_MS,
     cronExpr: DEFAULT_CRON,
     fireInMs: cadence.fireInMs,
+    timeOfDay: '',
   };
 }
 
 function scheduleExprFor(state: ScheduleCreateFormState, nowMs: number): string {
-  if (state.kind === 'interval') return formatIntervalExpr(state.everyMs);
+  if (state.kind === 'interval') {
+    const timeOfDay = state.timeOfDay?.trim();
+    return JSON.stringify({ everyMs: state.everyMs, ...(timeOfDay ? { timeOfDay } : {}) });
+  }
   if (state.kind === 'cron') return state.cronExpr;
   return formatOnceExpr(nowMs + state.fireInMs);
 }
@@ -182,7 +190,20 @@ export function jobToPackDoc(
   let cadence: SchedulePackCadence;
   if (job.scheduleKind === 'interval') {
     const raw = parseIntervalEveryMs(job.scheduleExpr) ?? DEFAULT_INTERVAL_MS;
-    cadence = { kind: 'interval', everyMs: Math.max(PACK_INTERVAL_MIN_MS, raw) };
+    let timeOfDay: string | undefined;
+    try {
+      const parsed = JSON.parse(job.scheduleExpr) as { timeOfDay?: unknown };
+      if (typeof parsed.timeOfDay === 'string' && parsed.timeOfDay.trim()) {
+        timeOfDay = parsed.timeOfDay.trim();
+      }
+    } catch {
+      /* not JSON */
+    }
+    cadence = {
+      kind: 'interval',
+      everyMs: Math.max(PACK_INTERVAL_MIN_MS, raw),
+      ...(timeOfDay ? { timeOfDay } : {}),
+    };
   } else if (job.scheduleKind === 'cron') {
     cadence = { kind: 'cron', expr: job.scheduleExpr };
   } else {

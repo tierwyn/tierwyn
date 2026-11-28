@@ -284,6 +284,23 @@ describe('slugFromJobName', () => {
 });
 
 describe('jobToPackDoc', () => {
+  it('copies timeOfDay from interval scheduleExpr onto pack cadence', () => {
+    const pack = jobToPackDoc(sampleJob({
+      scheduleExpr: '{"everyMs":86400000,"timeOfDay":"09:00"}',
+      templateName: undefined,
+    }), { slug: 'clocked', title: 'Clocked', description: '' }, NOW);
+    expect(pack.job.cadence).toEqual({ kind: 'interval', everyMs: 86_400_000, timeOfDay: '09:00' });
+  });
+
+  it('omits timeOfDay on pack cadence when the job expr has none', () => {
+    const pack = jobToPackDoc(sampleJob({
+      scheduleExpr: '{"everyMs":86400000}',
+      templateName: undefined,
+    }), { slug: 'plain-interval', title: 'Plain', description: '' }, NOW);
+    expect(pack.job.cadence).toEqual({ kind: 'interval', everyMs: 86_400_000 });
+    expect(pack.job.cadence).not.toHaveProperty('timeOfDay');
+  });
+
   it('round-trips interval jobs: cadence, prompt, steer, steps without status, requiresTemplate', () => {
     const pack = jobToPackDoc(sampleJob(), {
       slug: 'evolve-wave',
@@ -397,6 +414,22 @@ describe('cadenceToFormState + formStateToCreateBody pack round-trip', () => {
     }));
     expect(body.scheduleKind).toBe('interval');
     expect(body.scheduleExpr).toBe('{"everyMs":86400000}');
+  });
+
+  it('an interval pack form with timeOfDay submits clock JSON', () => {
+    const cadence = cadenceToFormState({
+      kind: 'interval',
+      everyMs: 86_400_000,
+      timeOfDay: '09:00',
+    });
+    const body = formStateToCreateBody(blankState({
+      packSlug: 'phased-feature',
+      kind: cadence.kind,
+      everyMs: cadence.everyMs,
+      timeOfDay: cadence.timeOfDay,
+      promptTemplate: 'pointer',
+    }));
+    expect(body.scheduleExpr).toBe('{"everyMs":86400000,"timeOfDay":"09:00"}');
   });
 });
 
