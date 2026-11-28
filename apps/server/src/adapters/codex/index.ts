@@ -7,7 +7,9 @@
  *  - Each user prompt = one `turn/start` RPC.
  *  - Steering mid-turn: `turn/steer` with expectedTurnId.
  *  - Between turns: steer loop polls getNextSteer(); a new turn/start on non-null.
- *  - Approvals: server→client requests when interactionMode !== 'bypass'.
+ *  - Approvals: server→client requests when interactionMode !== 'bypass'. Cards and
+ *    per-method reply shapes live in approvals.ts; unknown methods get a JSON-RPC
+ *    error (fail closed), never an implicit accept.
  *
  * CRITICAL — `'end'` semantics (§5 of the plan):
  *   `turn/completed` is turn-done, NOT session-done.
@@ -33,6 +35,14 @@ import { scanSkillDirs } from '../skillScan.js';
 import { readCodexModelsCache } from './modelsCache.js';
 import { CodexRpc } from './protocol.js';
 import type { RequestId, Thread, ThreadListResult, TurnStartResult, ReviewStartResult } from './protocol.js';
+import {
+  buildApprovalCard,
+  approvalResponse,
+  isUnsupportedElicitation,
+  unsupportedElicitationMessage,
+  QUESTIONS_MODE_AUTO_ACCEPT,
+} from './approvals.js';
+import type { ApprovalMethod } from './approvals.js';
 import { parseCodexRateLimitsNotification } from './probeUsage.js';
 import type { ProbedRateLimits } from './probeUsage.js';
 import {
@@ -93,8 +103,10 @@ export class CodexAdapter implements AgentAdapter {
   private _lastRateLimits?: ProbedRateLimits;
 
   // ── Approvals (interaction_request round-trip) ─────────────────────────────
-  // Maps Tierwyn requestId → { rpcId: the server's JSON-RPC id, kind }
-  private _pendingApprovals = new Map<string, { rpcId: RequestId; kind: 'permission' }>();
+  // Maps Tierwyn requestId → the server's JSON-RPC id plus the method and
+  // params, so every reply (operator answer or stop() drain) is sent in that
+  // method's own wire shape.
+  private _pendingApprovals = new Map<string, ParkedApproval>();
 
   constructor(opts: {
     interactionMode?: 'bypass' | 'questions' | 'prompt';
@@ -253,6 +265,7 @@ export class CodexAdapter implements AgentAdapter {
     // On subprocess close/error → emit 'end' (the one true signal)
     proc.on('error', (err) => {
       this._rpc?.drainPending(err.message);
+      this._expirePendingApprovals();
       this._emitE({ type: 'error', payload: { message: `codex subprocess error: ${err.message}` } });
       this._emitE({ type: 'status', payload: { status: 'error' } });
       this._emitEnd();
@@ -264,6 +277,7 @@ export class CodexAdapter implements AgentAdapter {
         this._emitE({ type: 'status', payload: { status: 'error' } });
       }
       this._rpc?.drainPending('subprocess closed');
+      this._expirePendingApprovals();
       this._emitEnd();
     });
 
@@ -342,12 +356,18 @@ export class CodexAdapter implements AgentAdapter {
     if (!parked) return;
     this._pendingApprovals.delete(requestId);
 
-    const decision = response.selection[0] === 'allow' ? 'accept' : 'decline';
-    this._rpc?.respond(parked.rpcId, { decision });
+    const choiceId = response.selection[0];
+    this._replyParked(parked, choiceId);
+
+    // An unsupported elicitation was shown as a card (the operator sees the
+    // request) but cannot be answered: say so instead of failing silently.
+    if (parked.method === 'mcpServer/elicitation/request' && choiceId === 'allow' && isUnsupportedElicitation(parked.params)) {
+      this._emitE({ type: 'error', payload: { message: unsupportedElicitationMessage(parked.params) } });
+    }
 
     this._emitE({
       type: 'interaction_resolved',
-      payload: { requestId, selection: response.selection, resolution: 'answered' },
+      payload: { requestId, selection: response.selection, text: response.text, resolution: 'answered' },
     });
     this._emitE({ type: 'status', payload: { status: 'running' } });
   }
@@ -364,9 +384,11 @@ export class CodexAdapter implements AgentAdapter {
     }
     this._activeTurnId = null;
 
-    // Drain pending approvals with decline so codex doesn't hang
+    // Drain pending approvals so codex doesn't wait on them. Each method gets
+    // its own decline shape: a generic {decision:'decline'} fails deserialization
+    // for permissions / elicitation requests and leaves the thread hanging.
     for (const [requestId, parked] of this._pendingApprovals) {
-      this._rpc?.respond(parked.rpcId, { decision: 'decline' });
+      this._replyParked(parked, undefined);
       this._emitE({
         type: 'interaction_resolved',
         payload: { requestId, selection: [], resolution: 'auto' },
@@ -614,53 +636,69 @@ export class CodexAdapter implements AgentAdapter {
     }
   }
 
+  /**
+   * Server→client request. Fail closed: anything this adapter does not know
+   * how to answer gets a JSON-RPC error (-32601), never an implicit accept.
+   */
   private _handleApprovalRequest(method: string, rpcId: RequestId, params: unknown): void {
-    const p = params as Record<string, unknown>;
+    // Stopped / never started: there is no wire to answer on and nothing can
+    // ever resolve a card, so do not park one.
+    if (!this._rpc) return;
 
-    // In 'questions' mode auto-allow all non-AskUserQuestion gates (codex doesn't use AskUserQuestion)
-    if (this._interactionMode === 'questions') {
-      this._rpc?.respond(rpcId, { decision: 'accept' });
+    const p = typeof params === 'object' && params !== null && !Array.isArray(params)
+      ? (params as Record<string, unknown>)
+      : {};
+
+    // Task 4: item/tool/requestUserInput becomes question cards (in every mode —
+    // it is the AskUserQuestion analogue, not a gate).
+    if (method === 'item/tool/requestUserInput') {
+      // ponytail: auto-approve in v1 — shape is fiddly and not exercised in spike
+      this._rpc.respond(rpcId, { response: '' });
+      return;
+    }
+
+    // In 'questions' mode auto-allow the shell / file / permissions gates only,
+    // each with its own reply shape. Elicitation and unknown methods fall through.
+    if (this._interactionMode === 'questions' && QUESTIONS_MODE_AUTO_ACCEPT.has(method)) {
+      this._rpc.respond(rpcId, approvalResponse(method as ApprovalMethod, p, 'allow'));
+      return;
+    }
+
+    const card = buildApprovalCard(method, p);
+    if (!card) {
+      console.warn(`[codex] unsupported server request ${method}; replied with a JSON-RPC error (-32601)`);
+      this._rpc.respondError(rpcId, -32601, `tierwyn: unsupported server request ${method}`);
       return;
     }
 
     const requestId = randomUUID();
-    let prompt = '';
-
-    switch (method) {
-      case 'item/commandExecution/requestApproval':
-        prompt = `Allow command: ${(p.command as string) ?? '(unknown)'}`;
-        break;
-      case 'item/fileChange/requestApproval':
-        prompt = `Allow file change${p.reason ? `: ${p.reason}` : ''}`;
-        break;
-      case 'item/tool/requestUserInput':
-        // ponytail: auto-approve in v1 — shape is fiddly and not exercised in spike
-        this._rpc?.respond(rpcId, { response: '' });
-        return;
-      case 'item/permissions/requestApproval':
-        prompt = 'Allow permission request';
-        break;
-      default:
-        // Unknown approval type — auto-accept to avoid hanging
-        this._rpc?.respond(rpcId, { decision: 'accept' });
-        return;
-    }
-
-    this._pendingApprovals.set(requestId, { rpcId, kind: 'permission' });
+    this._pendingApprovals.set(requestId, { rpcId, method, params: p });
 
     this._emitE({
       type: 'interaction_request',
-      payload: {
-        requestId,
-        kind: 'permission',
-        prompt,
-        choices: [
-          { id: 'allow', label: 'Allow' },
-          { id: 'deny', label: 'Deny' },
-        ],
-      },
+      payload: { requestId, kind: 'permission', ...card },
     });
     this._emitE({ type: 'status', payload: { status: 'waiting' } });
+  }
+
+  /** Answer a parked server request in that method's own wire shape. A choice id
+   *  of undefined is the stop() drain (= decline). */
+  private _replyParked(parked: ParkedApproval, choiceId: string | undefined): void {
+    // Task 4: route item/tool/requestUserInput through userInputResponse(params, answers).
+    this._rpc?.respond(parked.rpcId, approvalResponse(parked.method as ApprovalMethod, parked.params, choiceId));
+  }
+
+  /** Subprocess gone: nothing parked can be answered any more. Close the cards
+   *  as 'expired' and forget them, so a late click is a no-op rather than a
+   *  reply into a dead pipe followed by a bogus 'running' status. */
+  private _expirePendingApprovals(): void {
+    for (const [requestId] of this._pendingApprovals) {
+      this._emitE({
+        type: 'interaction_resolved',
+        payload: { requestId, selection: [], resolution: 'expired' },
+      });
+    }
+    this._pendingApprovals.clear();
   }
 
   private _emitE(ev: Omit<NormalisedEvent, 'sessionId' | 'seq' | 'ts'> | EventPayload): void {
@@ -682,6 +720,9 @@ export class CodexAdapter implements AgentAdapter {
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────
+
+/** A parked server→client request awaiting the operator (or the stop() drain). */
+type ParkedApproval = { rpcId: RequestId; method: string; params: Record<string, unknown> };
 
 /** Walk dir tree (depth ≤ 5) looking for a rollout-*-<threadId>.jsonl file. */
 function walkForThread(dir: string, threadId: string): boolean {

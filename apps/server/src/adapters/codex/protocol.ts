@@ -106,6 +106,13 @@ export class CodexRpc {
     this._write({ jsonrpc: '2.0', id, result });
   }
 
+  /** Reply to a server→client request with a JSON-RPC error. Used for methods
+   *  Tierwyn does not handle: the request must never be silently approved, and
+   *  it must be answered or codex waits on it forever (-32601 = method not found). */
+  respondError(id: RequestId, code: number, message: string): void {
+    this._write({ jsonrpc: '2.0', id, error: { code, message } });
+  }
+
   /** Run the codex app-server initialize handshake (§2.2). */
   async initialize(): Promise<InitializeResult> {
     const result = await this.send('initialize', {
@@ -277,13 +284,24 @@ export interface ReviewStartResult {
   reviewThreadId: string;
 }
 
-// Approval server-request param shapes
+// Approval server-request param shapes (app-server v2, codex-cli 0.171.0)
 export interface CommandExecutionApprovalParams {
   threadId: string;
   turnId: string;
   itemId: string;
+  /** Kind of action under review. Absent on older servers. */
+  kind?: string;
+  /** Optional explanatory reason (e.g. request for network access). */
+  reason?: string | null;
+  /** Set when the command needs managed-network access; drives the card copy. */
+  networkApprovalContext?: NetworkApprovalContext | null;
   command?: string | null;
   cwd?: string | null;
+}
+
+export interface NetworkApprovalContext {
+  host: string;
+  protocol: string;
 }
 
 export interface FileChangeApprovalParams {
@@ -291,4 +309,38 @@ export interface FileChangeApprovalParams {
   turnId: string;
   itemId: string;
   reason?: string | null;
+  /** [UNSTABLE] Writes under this root are requested for the rest of the session. */
+  grantRoot?: string | null;
+}
+
+/** Requested extra network / file-system access (PermissionsRequestApprovalParams). */
+export interface RequestPermissionProfile {
+  network: { enabled: boolean | null } | null;
+  fileSystem: Record<string, unknown> | null;
+}
+
+export interface PermissionsRequestApprovalParams {
+  threadId: string;
+  turnId: string;
+  itemId: string;
+  environmentId: string | null;
+  startedAtMs: number;
+  cwd: string;
+  reason: string | null;
+  permissions: RequestPermissionProfile;
+}
+
+/** MCP elicitation. The mode variants are flattened here; `mode` tells them apart. */
+export interface McpServerElicitationRequestParams {
+  threadId: string;
+  turnId: string | null;
+  serverName: string;
+  environmentId: string | null;
+  mode: 'form' | 'openai/form' | 'openaiForm' | 'url';
+  _meta: unknown;
+  message: string;
+  /** Form schema for the form modes; absent on `url` (which carries `url` + `elicitationId`). */
+  requestedSchema?: { type?: string; properties?: Record<string, unknown>; required?: string[] } | unknown;
+  url?: string;
+  elicitationId?: string;
 }

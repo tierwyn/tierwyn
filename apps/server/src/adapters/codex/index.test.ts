@@ -8,11 +8,13 @@
  *   npx vitest run apps/server/src/adapters/codex/index.test.ts
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { EventEmitter } from 'events';
+import { PassThrough } from 'stream';
+import type { NormalisedEvent } from '@tierwyn/shared';
 import { CodexAdapter, resolveCodexSandbox } from './index.js';
 
 let tmpHome: string;
@@ -407,5 +409,267 @@ describe('CodexAdapter.listModels', () => {
     expect(models.length).toBeGreaterThan(0);
     expect(models.some((m) => m.name === 'gpt-5.5')).toBe(true);
     expect(models.every((m) => m.provider === 'openai')).toBe(true);
+  });
+});
+
+type Frame = { jsonrpc: string; id?: unknown; method?: string; params?: unknown; result?: unknown; error?: unknown };
+
+/** Collect every JSONL frame written to the fake subprocess stdin. */
+function collectFrames(stdin: PassThrough, out: Frame[]): void {
+  let buf = '';
+  stdin.on('data', (chunk: Buffer) => {
+    buf += chunk.toString('utf8');
+    let nl = buf.indexOf('\n');
+    while (nl >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (line) out.push(JSON.parse(line) as Frame);
+      nl = buf.indexOf('\n');
+    }
+  });
+}
+
+describe('CodexAdapter server→client requests (fail-closed)', () => {
+  const CMD = 'item/commandExecution/requestApproval';
+  const FILE = 'item/fileChange/requestApproval';
+  const PERM = 'item/permissions/requestApproval';
+  const ELIC = 'mcpServer/elicitation/request';
+  const PROFILE = { network: { enabled: true }, fileSystem: null };
+  const EMPTY_FORM = {
+    threadId: 'th',
+    turnId: 'tu',
+    serverName: 'fs',
+    environmentId: null,
+    mode: 'form',
+    _meta: null,
+    message: 'Proceed?',
+    requestedSchema: { type: 'object', properties: {} },
+  };
+
+  /**
+   * Boots the adapter against a fake app-server: a REAL CodexRpc over
+   * PassThrough stdio, so server→client requests go through the production
+   * onServerRequest wiring and every reply is observed as a raw JSONL frame.
+   * `initialize` is answered automatically; everything else stays pending.
+   */
+  async function liveHarness(mode: 'bypass' | 'questions' | 'prompt' = 'prompt') {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const proc = Object.assign(new EventEmitter(), { stdin, stdout, stderr: null, kill: () => true });
+    const written: Frame[] = [];
+    const answered = new Set<unknown>();
+    collectFrames(stdin, written);
+    stdin.on('data', () => {
+      for (const f of written) {
+        if (f.method === 'initialize' && !answered.has(f.id)) {
+          answered.add(f.id);
+          stdout.write(JSON.stringify({
+            id: f.id,
+            result: { userAgent: 'codex', codexHome: tmpHome, platformFamily: 'linux', platformOs: 'linux' },
+          }) + '\n');
+        }
+      }
+    });
+    const adapter = new CodexAdapter({ codexHome: tmpHome, interactionMode: mode, spawn: (() => proc) as never });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e) => events.push(e));
+    await adapter.start({ sessionId: 's1', model: 'm', cwd: tmpHome } as never);
+    written.length = 0; // drop the initialize handshake frames
+
+    /** Inject a server→client request as if codex had sent it. */
+    const request = async (id: number, method: string, params: unknown = {}) => {
+      stdout.write(JSON.stringify({ id, method, params }) + '\n');
+      await new Promise((r) => setImmediate(r));
+    };
+    const replies = () => written.filter((f) => f.id !== undefined && ('result' in f || 'error' in f));
+    const cards = () => events.filter((e) => e.type === 'interaction_request');
+    const resolved = () => events.filter((e) => e.type === 'interaction_resolved');
+    return { adapter, events, written, request, replies, cards, resolved, proc };
+  }
+
+  it('unknown server request gets a JSON-RPC error, not accept', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const h = await liveHarness('prompt');
+      await h.request(7, 'attestation/generate', { foo: 1 });
+      expect(h.replies()).toEqual([{
+        jsonrpc: '2.0',
+        id: 7,
+        error: { code: -32601, message: 'tierwyn: unsupported server request attestation/generate' },
+      }]);
+      expect(h.cards()).toHaveLength(0);
+      expect(h.events.some((e) => e.type === 'status' && e.payload.status === 'waiting')).toBe(false);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).toContain('attestation/generate');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('unknown server request fails closed in questions mode too', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const h = await liveHarness('questions');
+      await h.request(8, 'item/tool/call', {});
+      await h.request(9, 'applyPatchApproval', {});
+      expect(h.replies().map((f) => [f.id, (f.error as { code: number }).code])).toEqual([[8, -32601], [9, -32601]]);
+      expect(h.replies().every((f) => !('result' in f))).toBe(true);
+      expect(h.cards()).toHaveLength(0);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('questions mode auto-accepts command but still surfaces elicitation', async () => {
+    const h = await liveHarness('questions');
+    await h.request(11, CMD, { command: 'ls', cwd: '/tmp' });
+    expect(h.replies()).toEqual([{ jsonrpc: '2.0', id: 11, result: { decision: 'accept' } }]);
+    expect(h.cards()).toHaveLength(0);
+
+    await h.request(12, ELIC, EMPTY_FORM);
+    expect(h.cards()).toHaveLength(1);
+    expect(h.cards()[0].payload.kind).toBe('permission');
+    expect(h.cards()[0].payload.prompt).toBe('Proceed?');
+    expect(h.cards()[0].payload.choices.map((c) => c.id)).toEqual(['allow', 'deny']);
+    // Not auto-answered: the elicitation is still parked.
+    expect(h.replies()).toHaveLength(1);
+    expect(h.events.some((e) => e.type === 'status' && e.payload.status === 'waiting')).toBe(true);
+  });
+
+  it('questions mode auto-accepts file change and permissions with their own shapes', async () => {
+    const h = await liveHarness('questions');
+    await h.request(1, FILE, { reason: 'r' });
+    await h.request(2, PERM, { permissions: PROFILE, reason: 'net' });
+    expect(h.replies()).toEqual([
+      { jsonrpc: '2.0', id: 1, result: { decision: 'accept' } },
+      { jsonrpc: '2.0', id: 2, result: { permissions: PROFILE, scope: 'turn' } },
+    ]);
+    expect(h.cards()).toHaveLength(0);
+  });
+
+  it('prompt mode parks a command request as allow / allow for session / deny', async () => {
+    const h = await liveHarness('prompt');
+    await h.request(21, CMD, { command: 'make test', cwd: '/repo' });
+    expect(h.replies()).toHaveLength(0);
+    const card = h.cards()[0];
+    expect(card.payload.kind).toBe('permission');
+    expect(card.payload.prompt).toBe('Allow command: make test');
+    expect(card.payload.choices.map((c) => c.id)).toEqual(['allow', 'allow_session', 'deny']);
+    expect(card.payload.choices.map((c) => c.label)).toEqual(['Allow', 'Allow for session', 'Deny']);
+    expect(h.events.some((e) => e.type === 'status' && e.payload.status === 'waiting')).toBe(true);
+
+    h.adapter.respondToInteraction(card.payload.requestId, { selection: ['allow_session'] });
+    expect(h.replies()).toEqual([{ jsonrpc: '2.0', id: 21, result: { decision: 'acceptForSession' } }]);
+    expect(h.resolved()).toEqual([expect.objectContaining({
+      type: 'interaction_resolved',
+      payload: { requestId: card.payload.requestId, selection: ['allow_session'], resolution: 'answered' },
+    })]);
+    expect(h.events.some((e) => e.type === 'status' && e.payload.status === 'running')).toBe(true);
+    // Answered once → no longer parked; a second answer writes nothing.
+    h.adapter.respondToInteraction(card.payload.requestId, { selection: ['deny'] });
+    expect(h.replies()).toHaveLength(1);
+  });
+
+  it('respondToInteraction sends each method its own shape', async () => {
+    const h = await liveHarness('prompt');
+    await h.request(31, CMD, { command: 'a' });
+    await h.request(32, FILE, { reason: 'r' });
+    await h.request(33, PERM, { permissions: PROFILE });
+    await h.request(34, ELIC, EMPTY_FORM);
+    expect(h.cards()).toHaveLength(4);
+    const [cmd, file, perm, elic] = h.cards().map((c) => c.payload.requestId);
+
+    h.adapter.respondToInteraction(cmd, { selection: ['deny'], text: 'not today' });
+    h.adapter.respondToInteraction(file, { selection: ['allow'] });
+    h.adapter.respondToInteraction(perm, { selection: ['allow'] });
+    h.adapter.respondToInteraction(elic, { selection: ['allow'] });
+
+    expect(h.replies()).toEqual([
+      { jsonrpc: '2.0', id: 31, result: { decision: 'decline' } },
+      { jsonrpc: '2.0', id: 32, result: { decision: 'accept' } },
+      { jsonrpc: '2.0', id: 33, result: { permissions: PROFILE, scope: 'turn' } },
+      { jsonrpc: '2.0', id: 34, result: { action: 'accept', content: {}, _meta: null } },
+    ]);
+    // The operator's typed note is kept on the resolved event (codex's decline has no message field).
+    expect(h.resolved()[0].payload.text).toBe('not today');
+  });
+
+  it('permissions deny and elicitation deny use their decline shapes', async () => {
+    const h = await liveHarness('prompt');
+    await h.request(41, PERM, { permissions: PROFILE });
+    await h.request(42, ELIC, EMPTY_FORM);
+    const [perm, elic] = h.cards().map((c) => c.payload.requestId);
+    h.adapter.respondToInteraction(perm, { selection: ['deny'] });
+    h.adapter.respondToInteraction(elic, { selection: ['deny'] });
+    expect(h.replies()).toEqual([
+      { jsonrpc: '2.0', id: 41, result: { permissions: {}, scope: 'turn' } },
+      { jsonrpc: '2.0', id: 42, result: { action: 'decline', content: null, _meta: null } },
+    ]);
+  });
+
+  it('allow on an unsupported MCP form elicitation declines and emits one error', async () => {
+    const h = await liveHarness('prompt');
+    await h.request(51, ELIC, {
+      ...EMPTY_FORM,
+      requestedSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] },
+    });
+    const card = h.cards()[0];
+    expect(card).toBeDefined();
+
+    h.adapter.respondToInteraction(card.payload.requestId, { selection: ['allow'] });
+
+    expect(h.replies()).toEqual([{ jsonrpc: '2.0', id: 51, result: { action: 'decline', content: null, _meta: null } }]);
+    const errors = h.events.filter((e) => e.type === 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0].payload.message).toBe('MCP form elicitation is not supported yet; declined');
+    expect(h.resolved()[0].payload.resolution).toBe('answered');
+  });
+
+  it('stop drains each parked kind with its own decline shape', async () => {
+    const h = await liveHarness('prompt');
+    await h.request(61, CMD, { command: 'make' });
+    await h.request(62, PERM, { permissions: PROFILE, reason: 'x' });
+    await h.request(63, ELIC, EMPTY_FORM);
+    await h.request(64, FILE, { reason: 'y' });
+    expect(h.cards()).toHaveLength(4);
+
+    await h.adapter.stop();
+
+    expect(h.replies()).toEqual([
+      { jsonrpc: '2.0', id: 61, result: { decision: 'decline' } },
+      { jsonrpc: '2.0', id: 62, result: { permissions: {}, scope: 'turn' } },
+      { jsonrpc: '2.0', id: 63, result: { action: 'decline', content: null, _meta: null } },
+      { jsonrpc: '2.0', id: 64, result: { decision: 'decline' } },
+    ]);
+    expect(h.resolved().every((e) => e.payload.resolution === 'auto')).toBe(true);
+    expect(h.resolved()).toHaveLength(4);
+    // Drained → nothing is parked any more.
+    for (const c of h.cards()) h.adapter.respondToInteraction(c.payload.requestId, { selection: ['allow'] });
+    expect(h.replies()).toHaveLength(4);
+    expect(h.resolved()).toHaveLength(4);
+  });
+
+  it('subprocess close expires parked approvals without writing to the dead wire', async () => {
+    const h = await liveHarness('prompt');
+    await h.request(71, CMD, { command: 'make' });
+    await h.request(72, PERM, { permissions: PROFILE });
+    expect(h.cards()).toHaveLength(2);
+
+    h.proc.emit('close', 1);
+
+    expect(h.replies()).toHaveLength(0);
+    expect(h.resolved().map((e) => e.payload.resolution)).toEqual(['expired', 'expired']);
+    // A late click on the dead card is a no-op (no 'answered', no 'running').
+    h.adapter.respondToInteraction(h.cards()[0].payload.requestId, { selection: ['allow'] });
+    expect(h.replies()).toHaveLength(0);
+    expect(h.resolved()).toHaveLength(2);
+    expect(h.events.some((e) => e.type === 'status' && e.payload.status === 'running')).toBe(false);
+  });
+
+  it('bypass mode surfaces cards rather than auto-answering (policy is bound thread-side)', async () => {
+    const h = await liveHarness('bypass');
+    await h.request(81, CMD, { command: 'rm -rf build' });
+    expect(h.replies()).toHaveLength(0);
+    expect(h.cards()).toHaveLength(1);
   });
 });
