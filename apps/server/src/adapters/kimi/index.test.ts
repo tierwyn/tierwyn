@@ -448,12 +448,19 @@ describe('KimiAdapter commands', () => {
     await adapter.runCommand('compact', undefined, { permissionMode: 'yolo' });
     const methods = writes.map((w) => w.method);
     const promptIdx = methods.lastIndexOf('session/prompt');
-    const lastSetModeIdx = methods.lastIndexOf('session/set_mode');
-    expect(writes.filter((w) => w.method === 'session/set_mode').length).toBe(setModeAtStart + 1);
-    expect(lastSetModeIdx).toBeLessThan(promptIdx);
-    expect(writes[lastSetModeIdx]?.params).toMatchObject({
+    const setModeIndices = methods.map((m, i) => (m === 'session/set_mode' ? i : -1)).filter((i) => i >= 0);
+    expect(setModeIndices.length).toBe(setModeAtStart + 2);
+    const beforeIdx = setModeIndices.at(-2)!;
+    const afterIdx = setModeIndices.at(-1)!;
+    expect(beforeIdx).toBeLessThan(promptIdx);
+    expect(afterIdx).toBeGreaterThan(promptIdx);
+    expect(writes[beforeIdx]?.params).toMatchObject({
       sessionId: 'session_kimi-1',
       modeId: 'yolo',
+    });
+    expect(writes[afterIdx]?.params).toMatchObject({
+      sessionId: 'session_kimi-1',
+      modeId: 'auto',
     });
   });
 });
@@ -468,12 +475,19 @@ describe('KimiAdapter prompt options', () => {
 
     const methods = writes.map((w) => w.method);
     const promptIdx = methods.lastIndexOf('session/prompt');
-    const lastSetModeIdx = methods.lastIndexOf('session/set_mode');
-    expect(writes.filter((w) => w.method === 'session/set_mode').length).toBe(setModeAtStart + 1);
-    expect(lastSetModeIdx).toBeLessThan(promptIdx);
-    expect(writes[lastSetModeIdx]?.params).toMatchObject({
+    const setModeIndices = methods.map((m, i) => (m === 'session/set_mode' ? i : -1)).filter((i) => i >= 0);
+    expect(setModeIndices.length).toBe(setModeAtStart + 2);
+    const beforeIdx = setModeIndices.at(-2)!;
+    const afterIdx = setModeIndices.at(-1)!;
+    expect(beforeIdx).toBeLessThan(promptIdx);
+    expect(afterIdx).toBeGreaterThan(promptIdx);
+    expect(writes[beforeIdx]?.params).toMatchObject({
       sessionId: 'session_kimi-1',
       modeId: 'yolo',
+    });
+    expect(writes[afterIdx]?.params).toMatchObject({
+      sessionId: 'session_kimi-1',
+      modeId: 'auto',
     });
   });
 
@@ -496,12 +510,19 @@ describe('KimiAdapter prompt options', () => {
 
     const methods = writes.map((w) => w.method);
     const promptIdx = methods.lastIndexOf('session/prompt');
-    const lastSetModeIdx = methods.lastIndexOf('session/set_mode');
-    expect(writes.filter((w) => w.method === 'session/set_mode').length).toBe(setModeAtStart + 1);
-    expect(lastSetModeIdx).toBeLessThan(promptIdx);
-    expect(writes[lastSetModeIdx]?.params).toMatchObject({
+    const setModeIndices = methods.map((m, i) => (m === 'session/set_mode' ? i : -1)).filter((i) => i >= 0);
+    expect(setModeIndices.length).toBe(setModeAtStart + 2);
+    const beforeIdx = setModeIndices.at(-2)!;
+    const afterIdx = setModeIndices.at(-1)!;
+    expect(beforeIdx).toBeLessThan(promptIdx);
+    expect(afterIdx).toBeGreaterThan(promptIdx);
+    expect(writes[beforeIdx]?.params).toMatchObject({
       sessionId: 'session_kimi-1',
       modeId: 'default',
+    });
+    expect(writes[afterIdx]?.params).toMatchObject({
+      sessionId: 'session_kimi-1',
+      modeId: 'auto',
     });
   });
 
@@ -515,9 +536,16 @@ describe('KimiAdapter prompt options', () => {
 
     const methods = writes.map((w) => w.method);
     const promptIdx = methods.lastIndexOf('session/prompt');
-    const lastSetModeIdx = methods.lastIndexOf('session/set_mode');
-    expect(lastSetModeIdx).toBeLessThan(promptIdx);
-    expect(writes[lastSetModeIdx]?.params).toMatchObject({
+    const setModeIndices = methods.map((m, i) => (m === 'session/set_mode' ? i : -1)).filter((i) => i >= 0);
+    const beforeIdx = setModeIndices.at(-2)!;
+    const afterIdx = setModeIndices.at(-1)!;
+    expect(beforeIdx).toBeLessThan(promptIdx);
+    expect(afterIdx).toBeGreaterThan(promptIdx);
+    expect(writes[beforeIdx]?.params).toMatchObject({
+      sessionId: 'session_kimi-1',
+      modeId: 'auto',
+    });
+    expect(writes[afterIdx]?.params).toMatchObject({
       sessionId: 'session_kimi-1',
       modeId: 'auto',
     });
@@ -531,12 +559,19 @@ describe('KimiAdapter prompt options', () => {
 
     const methods = writes.map((w) => w.method);
     const promptIdx = methods.lastIndexOf('session/prompt');
-    const lastSetModeIdx = methods.lastIndexOf('session/set_mode');
-    expect(lastSetModeIdx).toBeGreaterThanOrEqual(0);
-    expect(lastSetModeIdx).toBeLessThan(promptIdx);
-    expect(writes[lastSetModeIdx]?.params).toMatchObject({
+    const setModeIndices = methods.map((m, i) => (m === 'session/set_mode' ? i : -1)).filter((i) => i >= 0);
+    expect(setModeIndices.length).toBeGreaterThanOrEqual(2);
+    const beforeIdx = setModeIndices.at(-2)!;
+    const afterIdx = setModeIndices.at(-1)!;
+    expect(beforeIdx).toBeLessThan(promptIdx);
+    expect(afterIdx).toBeGreaterThan(promptIdx);
+    expect(writes[beforeIdx]?.params).toMatchObject({
       sessionId: 'session_kimi-1',
       modeId: 'plan',
+    });
+    expect(writes[afterIdx]?.params).toMatchObject({
+      sessionId: 'session_kimi-1',
+      modeId: 'auto',
     });
 
     // When availableModes does not advertise plan, session/set_mode is skipped.
@@ -551,6 +586,29 @@ describe('KimiAdapter prompt options', () => {
     const before = writesNoPlan.filter((w) => w.method === 'session/set_mode').length;
     await adapterNoPlan.sendPrompt('plan this', undefined, undefined, undefined, { permissionMode: 'plan' });
     expect(writesNoPlan.filter((w) => w.method === 'session/set_mode').length).toBe(before);
+  });
+
+  it('restores conversation mode via session/set_mode in finally after a per-turn plan override (including on prompt error)', async () => {
+    // prompt interactionMode → restores default after plan turn
+    const { spawnFn: spawnPrompt, writes: writesPrompt } = fakeChild();
+    const adapterPrompt = new KimiAdapter({ spawnFn: spawnPrompt, interactionMode: 'prompt' });
+    await adapterPrompt.start(CFG);
+    await adapterPrompt.sendPrompt('plan this', undefined, undefined, undefined, { permissionMode: 'plan' });
+
+    const promptSetModes = writesPrompt.filter((w) => w.method === 'session/set_mode');
+    expect(promptSetModes.map((w) => (w.params as { modeId: string }).modeId)).toEqual(['plan', 'default']);
+
+    // bypass interactionMode on a failed prompt → still restores auto in finally
+    const { spawnFn: spawnFail, writes: writesFail, lastPromptId, resolvePrompt } = fakeChild({ holdPrompt: true });
+    const adapterFail = new KimiAdapter({ spawnFn: spawnFail, interactionMode: 'bypass' });
+    await adapterFail.start(CFG);
+    const p = adapterFail.sendPrompt('plan fail', undefined, undefined, undefined, { permissionMode: 'plan' });
+    await new Promise((r) => setTimeout(r, 20));
+    resolvePrompt(lastPromptId.value ?? 0, undefined, { message: 'boom' });
+    await p;
+
+    const failSetModes = writesFail.filter((w) => w.method === 'session/set_mode');
+    expect(failSetModes.map((w) => (w.params as { modeId: string }).modeId)).toEqual(['plan', 'auto']);
   });
 
   it('setPermissionMode(bypass/questions) selects auto when advertised or empty, falling back to yolo otherwise', async () => {

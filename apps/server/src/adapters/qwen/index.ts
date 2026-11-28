@@ -235,10 +235,14 @@ export class QwenAdapter implements AgentAdapter {
       try {
         await acp.request('session/set_mode', {
           sessionId: this._nativeSessionId,
-          modeId: this._interactionMode === 'prompt' ? 'default' : 'yolo',
+          modeId: this._conversationModeId(),
         });
       } catch { /* future qwen without set_mode degrades to its default */ }
     }
+  }
+
+  private _conversationModeId(mode: InteractionMode = this._interactionMode): 'default' | 'yolo' {
+    return mode === 'prompt' ? 'default' : 'yolo';
   }
 
   async setPermissionMode(mode: InteractionMode): Promise<void> {
@@ -247,7 +251,7 @@ export class QwenAdapter implements AgentAdapter {
       try {
         await this._acp.request('session/set_mode', {
           sessionId: this._nativeSessionId,
-          modeId: mode === 'prompt' ? 'default' : 'yolo',
+          modeId: this._conversationModeId(mode),
         });
       } catch { /* degrade to default */ }
     }
@@ -267,17 +271,20 @@ export class QwenAdapter implements AgentAdapter {
     this._emit({ type: 'status', payload: { status: 'running' } });
 
     const turnModeId = this._permissionModeId(options);
+    let modeOverridden = false;
     if (turnModeId && this._nativeSessionId) {
       try {
         await acp.request('session/set_mode', {
           sessionId: this._nativeSessionId,
           modeId: turnModeId,
         });
+        modeOverridden = true;
       } catch { /* future qwen without set_mode degrades to its default */ }
     }
 
     let errored = false;
     let interrupted = false;
+    let stalled = false;
     this._turnStartedAt = Date.now();
     const stall = this._stallGuard();
     try {
@@ -292,6 +299,7 @@ export class QwenAdapter implements AgentAdapter {
       if (this._turnInterrupted || reason === 'cancelled') interrupted = true;
     } catch (err) {
       if ((err as StalledError)?.stalled) {
+        stalled = true;
         // Watchdog fired: the agent never answered; ask it to unwind before the
         // session is torn down.
         acp.notify('session/cancel', { sessionId: this._nativeSessionId });
@@ -307,6 +315,14 @@ export class QwenAdapter implements AgentAdapter {
       stall.dispose();
       this._turnInterrupted = false;
       this._accepting = false;
+      if (modeOverridden && !stalled && this._acp && this._nativeSessionId) {
+        try {
+          await this._acp.request('session/set_mode', {
+            sessionId: this._nativeSessionId,
+            modeId: this._conversationModeId(),
+          });
+        } catch { /* best-effort restore */ }
+      }
     }
 
     if (!errored) {

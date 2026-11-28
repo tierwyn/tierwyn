@@ -354,11 +354,17 @@ describe('QwenAdapter turn', () => {
 
     const methods = writes.map((w) => w.method);
     const promptIdx = methods.lastIndexOf('session/prompt');
-    const lastSetModeIdx = methods.lastIndexOf('session/set_mode');
-    expect(writes.filter((w) => w.method === 'session/set_mode').length).toBe(setModeAtStart + 1);
-    expect(lastSetModeIdx).toBeGreaterThan(-1);
-    expect(lastSetModeIdx).toBeLessThan(promptIdx);
-    expect(writes[lastSetModeIdx]?.params).toMatchObject({
+    const setModeIndices = methods.map((m, i) => (m === 'session/set_mode' ? i : -1)).filter((i) => i >= 0);
+    expect(setModeIndices.length).toBe(setModeAtStart + 2);
+    const beforeIdx = setModeIndices.at(-2)!;
+    const afterIdx = setModeIndices.at(-1)!;
+    expect(beforeIdx).toBeLessThan(promptIdx);
+    expect(afterIdx).toBeGreaterThan(promptIdx);
+    expect(writes[beforeIdx]?.params).toMatchObject({
+      sessionId: 'qwen-sess-1',
+      modeId: 'yolo',
+    });
+    expect(writes[afterIdx]?.params).toMatchObject({
       sessionId: 'qwen-sess-1',
       modeId: 'yolo',
     });
@@ -383,12 +389,19 @@ describe('QwenAdapter turn', () => {
 
     const methods = writes.map((w) => w.method);
     const promptIdx = methods.lastIndexOf('session/prompt');
-    const lastSetModeIdx = methods.lastIndexOf('session/set_mode');
-    expect(writes.filter((w) => w.method === 'session/set_mode').length).toBe(setModeAtStart + 1);
-    expect(lastSetModeIdx).toBeLessThan(promptIdx);
-    expect(writes[lastSetModeIdx]?.params).toMatchObject({
+    const setModeIndices = methods.map((m, i) => (m === 'session/set_mode' ? i : -1)).filter((i) => i >= 0);
+    expect(setModeIndices.length).toBe(setModeAtStart + 2);
+    const beforeIdx = setModeIndices.at(-2)!;
+    const afterIdx = setModeIndices.at(-1)!;
+    expect(beforeIdx).toBeLessThan(promptIdx);
+    expect(afterIdx).toBeGreaterThan(promptIdx);
+    expect(writes[beforeIdx]?.params).toMatchObject({
       sessionId: 'qwen-sess-1',
       modeId: 'default',
+    });
+    expect(writes[afterIdx]?.params).toMatchObject({
+      sessionId: 'qwen-sess-1',
+      modeId: 'yolo',
     });
   });
 
@@ -402,15 +415,44 @@ describe('QwenAdapter turn', () => {
 
       const methods = writes.map((w) => w.method);
       const promptIdx = methods.lastIndexOf('session/prompt');
-      const lastSetModeIdx = methods.lastIndexOf('session/set_mode');
-      expect(writes.filter((w) => w.method === 'session/set_mode').length).toBe(setModeAtStart + 1);
-      expect(lastSetModeIdx).toBeGreaterThan(-1);
-      expect(lastSetModeIdx).toBeLessThan(promptIdx);
-      expect(writes[lastSetModeIdx]?.params).toMatchObject({
+      const setModeIndices = methods.map((m, i) => (m === 'session/set_mode' ? i : -1)).filter((i) => i >= 0);
+      expect(setModeIndices.length).toBe(setModeAtStart + 2);
+      const beforeIdx = setModeIndices.at(-2)!;
+      const afterIdx = setModeIndices.at(-1)!;
+      expect(beforeIdx).toBeLessThan(promptIdx);
+      expect(afterIdx).toBeGreaterThan(promptIdx);
+      expect(writes[beforeIdx]?.params).toMatchObject({
         sessionId: 'qwen-sess-1',
         modeId: mode,
       });
+      expect(writes[afterIdx]?.params).toMatchObject({
+        sessionId: 'qwen-sess-1',
+        modeId: 'yolo',
+      });
     }
+  });
+
+  it('restores conversation mode via session/set_mode in finally after a per-turn plan override (including on prompt error)', async () => {
+    // prompt interactionMode → restores default after plan turn
+    const { spawnFn: spawnPrompt, writes: writesPrompt } = fakeChild();
+    const adapterPrompt = new QwenAdapter({ spawnFn: spawnPrompt, interactionMode: 'prompt' });
+    await adapterPrompt.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'GLM-5.3-Flash' });
+    await adapterPrompt.sendPrompt('plan this', undefined, undefined, undefined, { permissionMode: 'plan' });
+
+    const promptSetModes = writesPrompt.filter((w) => w.method === 'session/set_mode');
+    expect(promptSetModes.map((w) => (w.params as { modeId: string }).modeId)).toEqual(['default', 'plan', 'default']);
+
+    // bypass interactionMode on a failed prompt → still restores yolo in finally
+    const { spawnFn: spawnFail, writes: writesFail, lastPromptId, resolvePrompt } = fakeChild({ holdPrompt: true });
+    const adapterFail = new QwenAdapter({ spawnFn: spawnFail, interactionMode: 'bypass' });
+    await adapterFail.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'GLM-5.3-Flash' });
+    const p = adapterFail.sendPrompt('plan fail', undefined, undefined, undefined, { permissionMode: 'plan' });
+    await new Promise((r) => setTimeout(r, 20));
+    resolvePrompt(lastPromptId.value ?? 0, undefined, { message: 'boom' });
+    await p;
+
+    const failSetModes = writesFail.filter((w) => w.method === 'session/set_mode');
+    expect(failSetModes.map((w) => (w.params as { modeId: string }).modeId)).toEqual(['yolo', 'plan', 'yolo']);
   });
 });
 

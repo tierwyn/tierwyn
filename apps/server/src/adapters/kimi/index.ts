@@ -300,17 +300,20 @@ export class KimiAdapter implements AgentAdapter {
     this._emit({ type: 'status', payload: { status: 'running' } });
 
     const turnModeId = this._permissionModeId(options);
+    let modeOverridden = false;
     if (turnModeId && this._nativeSessionId) {
       try {
         await acp.request('session/set_mode', {
           sessionId: this._nativeSessionId,
           modeId: turnModeId,
         });
+        modeOverridden = true;
       } catch { /* kimi without set_mode degrades to its default */ }
     }
 
     let errored = false;
     let interrupted = false;
+    let stalled = false;
     this._turnStartedAt = Date.now();
     const stall = this._stallGuard();
     try {
@@ -325,6 +328,7 @@ export class KimiAdapter implements AgentAdapter {
       if (this._turnInterrupted || reason === 'cancelled') interrupted = true;
     } catch (err) {
       if ((err as StalledError)?.stalled) {
+        stalled = true;
         // Watchdog fired: the agent never answered; ask it to unwind before the
         // session is torn down.
         acp.notify('session/cancel', { sessionId: this._nativeSessionId });
@@ -340,6 +344,17 @@ export class KimiAdapter implements AgentAdapter {
       stall.dispose();
       this._turnInterrupted = false;
       this._accepting = false;
+      if (modeOverridden && !stalled && this._acp && this._nativeSessionId) {
+        const restoreModeId = this._conversationModeId();
+        if (restoreModeId) {
+          try {
+            await this._acp.request('session/set_mode', {
+              sessionId: this._nativeSessionId,
+              modeId: restoreModeId,
+            });
+          } catch { /* best-effort restore */ }
+        }
+      }
     }
 
     if (!errored) {
@@ -535,14 +550,20 @@ export class KimiAdapter implements AgentAdapter {
     await this.sendPrompt(args?.trim() ? `${prefix} ${args}` : prefix, undefined, undefined, undefined, options);
   }
 
-  async setPermissionMode(mode: InteractionMode): Promise<void> {
-    this._interactionMode = mode;
+  private _conversationModeId(mode: InteractionMode = this._interactionMode): 'default' | 'auto' | 'yolo' | undefined {
     const modeId: 'default' | 'auto' | 'yolo' = mode === 'prompt'
       ? 'default'
       : (this._supportedModeIds.length === 0 || this._supportedModeIds.includes('auto') ? 'auto' : 'yolo');
     if (this._supportedModeIds.length > 0 && !this._supportedModeIds.includes(modeId)) {
-      return;
+      return undefined;
     }
+    return modeId;
+  }
+
+  async setPermissionMode(mode: InteractionMode): Promise<void> {
+    this._interactionMode = mode;
+    const modeId = this._conversationModeId(mode);
+    if (!modeId) return;
     if (this._acp && this._nativeSessionId) {
       try {
         await this._acp.request('session/set_mode', {
