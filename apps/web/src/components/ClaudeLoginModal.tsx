@@ -1,6 +1,6 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import type { RemoteHostLoginState } from '@tierwyn/shared';
-import type { LoginActions } from '../remoteHostAgents.js';
+import { loginAgentLabel, pasteLoginCopy, type LoginActions } from '../remoteHostAgents.js';
 import { Modal } from './Modal.js';
 
 interface Props {
@@ -11,6 +11,8 @@ interface Props {
 }
 
 export function ClaudeLoginModal({ targetName, login, actions, onClosed }: Props) {
+  const label = loginAgentLabel(login.agentType);
+  const copy = pasteLoginCopy(login.agentType);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState('');
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -93,13 +95,13 @@ export function ClaudeLoginModal({ targetName, login, actions, onClosed }: Props
     body = (
       <>
         <div className="claude-login-intro">
-          Sign in with your Anthropic account to authorize Claude Code on <span className="claude-login-host-name">{targetName}</span>.
+          {copy.intro} <span className="claude-login-host-name">{targetName}</span>.
         </div>
         <div className="claude-login-steps">
           <div className="claude-login-step">
             <div className="claude-login-step-header">
               <span className="claude-login-step-num">1</span>
-              <span className="claude-login-step-title">Open Anthropic sign-in</span>
+              <span className="claude-login-step-title">Open sign-in page</span>
             </div>
             <p className="claude-login-step-desc">
               Open the authorization page in your browser and sign in to grant access.
@@ -110,7 +112,7 @@ export function ClaudeLoginModal({ targetName, login, actions, onClosed }: Props
               rel="noopener noreferrer"
               className="claude-login-open-btn"
             >
-              <span>Open Claude sign-in</span>
+              <span>{copy.openLabel}</span>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
                 <polyline points="15 3 21 3 21 9" />
@@ -135,7 +137,7 @@ export function ClaudeLoginModal({ targetName, login, actions, onClosed }: Props
                   autoComplete="off"
                   spellCheck={false}
                   aria-label="Sign-in code"
-                  placeholder="Paste code (e.g. code#state)…"
+                  placeholder={copy.placeholder}
                   value={code}
                   disabled={busy}
                   onChange={(e) => setCode(e.target.value)}
@@ -149,7 +151,7 @@ export function ClaudeLoginModal({ targetName, login, actions, onClosed }: Props
                 </button>
               </div>
               <span className="claude-login-helper">
-                Sign in, copy the code Claude shows, and paste it here.
+                Sign in, copy the code {label} shows, and paste it here.
               </span>
             </form>
           </div>
@@ -172,7 +174,7 @@ export function ClaudeLoginModal({ targetName, login, actions, onClosed }: Props
 
   return (
     <Modal
-      title="Log in to Claude"
+      title={`Log in to ${label}`}
       className="claude-login-modal"
       onClose={cancel}
       footer={(

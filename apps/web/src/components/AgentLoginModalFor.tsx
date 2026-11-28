@@ -1,4 +1,4 @@
-import type { RemoteHostLoginState } from '@tierwyn/shared';
+import { isRemoteLoginAgent, REMOTE_LOGIN_AGENTS, type RemoteHostLoginState } from '@tierwyn/shared';
 import type { LoginActions } from '../remoteHostAgents.js';
 import { AgentLoginModal } from './AgentLoginModal.js';
 import { ClaudeLoginModal } from './ClaudeLoginModal.js';
@@ -12,7 +12,10 @@ interface Props {
 }
 
 export function AgentLoginModalFor(p: Props) {
-  if (p.login.agentType === 'claude-code') return <ClaudeLoginModal {...p} />;
-  if (p.login.agentType === 'codex') return <CodexLoginModal {...p} />;
+  const type = p.login.agentType;
+  if (isRemoteLoginAgent(type) && REMOTE_LOGIN_AGENTS[type].flow === 'authorize') {
+    return <ClaudeLoginModal {...p} />;
+  }
+  if (type === 'codex') return <CodexLoginModal {...p} />;
   return <AgentLoginModal {...p} />;
 }

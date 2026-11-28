@@ -65,6 +65,33 @@ export function loginAgentLabel(agentType: string): string {
   return isRemoteLoginAgent(agentType) ? REMOTE_LOGIN_AGENTS[agentType].label : agentType;
 }
 
+export function pasteLoginCopy(agentType: string): {
+  intro: string;
+  openLabel: string;
+  placeholder: string;
+} {
+  if (agentType === 'antigravity') {
+    return {
+      intro: 'Sign in with your Google account to authorize Antigravity on',
+      openLabel: 'Open Google sign-in',
+      placeholder: 'Paste the code or the page URL you land on…',
+    };
+  }
+  if (agentType === 'claude-code') {
+    return {
+      intro: 'Sign in with your Anthropic account to authorize Claude Code on',
+      openLabel: 'Open Claude sign-in',
+      placeholder: 'Paste code (e.g. code#state)…',
+    };
+  }
+  const label = loginAgentLabel(agentType);
+  return {
+    intro: `Sign in to authorize ${label} on`,
+    openLabel: `Open ${label} sign-in`,
+    placeholder: 'Paste sign-in code…',
+  };
+}
+
 export interface LoginActions {
   cancel(): Promise<unknown>;
   retry(): Promise<unknown>;

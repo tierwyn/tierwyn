@@ -9,6 +9,7 @@ import {
   loginResumeKey,
   loginResumeMessage,
   notLoggedInTitle,
+  pasteLoginCopy,
   remoteHostAgentRows,
   remoteUpdateAction,
   shouldShowLoginModal,
@@ -207,7 +208,25 @@ describe('loginAgentLabel', () => {
     expect(loginAgentLabel('copilot')).toBe('Copilot');
     expect(loginAgentLabel('grok-build')).toBe('Grok');
     expect(loginAgentLabel('cursor')).toBe('Cursor');
+    expect(loginAgentLabel('kiro')).toBe('Kiro');
+    expect(loginAgentLabel('kimi')).toBe('Kimi');
+    expect(loginAgentLabel('antigravity')).toBe('Antigravity');
     expect(loginAgentLabel('pi')).toBe('pi');
+  });
+});
+
+describe('pasteLoginCopy', () => {
+  it('returns Google copy for antigravity and the current Claude copy for claude-code', () => {
+    expect(pasteLoginCopy('claude-code')).toEqual({
+      intro: 'Sign in with your Anthropic account to authorize Claude Code on',
+      openLabel: 'Open Claude sign-in',
+      placeholder: 'Paste code (e.g. code#state)…',
+    });
+    expect(pasteLoginCopy('antigravity')).toEqual({
+      intro: 'Sign in with your Google account to authorize Antigravity on',
+      openLabel: 'Open Google sign-in',
+      placeholder: 'Paste the code or the page URL you land on…',
+    });
   });
 });
 
@@ -271,6 +290,14 @@ describe('agentLoginAvailable', () => {
   it('cursor needs agents.login.cursor', () => {
     expect(agentLoginAvailable(host({ features: ['agents.login'], agents: { cursor: agent({ installed: true }) } }), 'cursor')).toBe(false);
     expect(agentLoginAvailable(host({ features: ['agents.login.cursor'], agents: { cursor: agent({ installed: true }) } }), 'cursor')).toBe(true);
+  });
+  it('offers kiro, kimi, antigravity when the host advertises the matching feature and the agent is installed', () => {
+    expect(agentLoginAvailable(host({ features: ['agents.login'], agents: { kiro: agent({ installed: true }) } }), 'kiro')).toBe(false);
+    expect(agentLoginAvailable(host({ features: ['agents.login.kiro'], agents: { kiro: agent({ installed: true }) } }), 'kiro')).toBe(true);
+    expect(agentLoginAvailable(host({ features: ['agents.login'], agents: { kimi: agent({ installed: true }) } }), 'kimi')).toBe(false);
+    expect(agentLoginAvailable(host({ features: ['agents.login.kimi'], agents: { kimi: agent({ installed: true }) } }), 'kimi')).toBe(true);
+    expect(agentLoginAvailable(host({ features: ['agents.login'], agents: { antigravity: agent({ installed: true }) } }), 'antigravity')).toBe(false);
+    expect(agentLoginAvailable(host({ features: ['agents.login.antigravity'], agents: { antigravity: agent({ installed: true }) } }), 'antigravity')).toBe(true);
   });
   it('a delivered token renders ready, so the login chip path is never reached', () => {
     const [row] = remoteHostAgentRows(host({ features: ['agents.login.claude'], agents: { 'claude-code': agent({ installed: true, allowed: true, loggedIn: true }) } }));
@@ -389,8 +416,8 @@ describe('notLoggedInTitle', () => {
     expect(notLoggedInTitle('copilot')).toContain('COPILOT_GITHUB_TOKEN');
   });
 
-  it('uses kiro-cli login and KIRO_API_KEY', () => {
-    expect(notLoggedInTitle('kiro')).toContain('"kiro-cli login"');
+  it('uses kiro-cli login --use-device-flow and KIRO_API_KEY', () => {
+    expect(notLoggedInTitle('kiro')).toContain('"kiro-cli login --use-device-flow"');
     expect(notLoggedInTitle('kiro')).toContain('KIRO_API_KEY');
     expect(notLoggedInTitle('kiro')).toContain('Settings → Agents');
   });

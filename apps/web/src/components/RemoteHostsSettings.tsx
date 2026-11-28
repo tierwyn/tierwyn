@@ -761,7 +761,7 @@ export function RemoteHostsSettings({ hosts, onHostsChange }: Props) {
         const remoteActions = {
           cancel: () => api.cancelRemoteAgentLogin(h.id, login.agentType),
           retry: () => api.loginRemoteAgent(h.id, login.agentType),
-          submitCode: (c: string) => api.submitRemoteAgentLoginCode(h.id, 'claude-code', c),
+          submitCode: (c: string) => api.submitRemoteAgentLoginCode(h.id, login.agentType, c),
         };
         return (
           <AgentLoginModalFor
