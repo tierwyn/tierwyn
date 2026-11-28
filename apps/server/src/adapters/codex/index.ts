@@ -73,9 +73,11 @@ export class CodexAdapter implements AgentAdapter {
   private _threadStarted = false;  // true after the first thread/start or thread/resume
   private _threadSandbox = 'workspace-write'; // sandbox the live thread was started with
   private _model = '';
-  /** Session-scoped effort: codex app-server has no per-turn effort field in
-   *  0.142.5, so level binds at spawn via `-c model_reasoning_effort=`. The
-   *  sendPrompt 4th param is intentionally unused. */
+  /** Session-default effort. turn/start.effort (0.171) is per-turn and sticky;
+   *  sendPrompt re-binds it on every turn/start it issues and stores the
+   *  effective level here, so the steer loop's turn/start calls inherit it (they
+   *  must not re-send it). The spawn `-c model_reasoning_effort=` stays as the
+   *  default for review/start, which has no effort field. */
   private _effort: EffortLevel | undefined = undefined;
   private _cwd = '';
   private _seq = 0;
@@ -119,7 +121,8 @@ export class CodexAdapter implements AgentAdapter {
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
   /** Build `-c model_reasoning_effort=<level>` args when effort is set and
-   *  supported (low/medium/high only). Session-scoped — binds at app-server spawn. */
+   *  supported. turn/start.effort (0.171) is per-turn and sticky; this spawn
+   *  default is what review/start (no effort field) runs with. */
   private _effortCliArgs(): string[] {
     const clamped = clampEffort('codex', this._effort);
     return clamped ? ['-c', `model_reasoning_effort=${clamped}`] : [];
@@ -142,9 +145,8 @@ export class CodexAdapter implements AgentAdapter {
     this._lastRateLimits = undefined;
     this._getNextSteer = config.getNextSteer;
 
-    // Effort is session-scoped for codex: app-server 0.142.5 has no
-    // per-thread/start effort field, so `-c model_reasoning_effort=` must go
-    // on the spawn. Changing effort mid-conversation requires a new session.
+    // turn/start.effort (0.171) is per-turn and sticky (sendPrompt binds it on
+    // each turn it starts); the spawn `-c` below stays as the review/start default.
     const effortArgs = this._effortCliArgs();
     // Registry MCP via `-c mcp_servers.<id>.*` (V4). Secrets never on argv: stdio
     // secret env is forwarded by name (env_vars), secret headers via env_http_headers.
@@ -269,7 +271,7 @@ export class CodexAdapter implements AgentAdapter {
     await rpc.initialize();
   }
 
-  async sendPrompt(text: string, attachments: Attachment[] = [], model?: string, _effort?: EffortLevel, options?: PromptOptions): Promise<void> {
+  async sendPrompt(text: string, attachments: Attachment[] = [], model?: string, effort?: EffortLevel, options?: PromptOptions): Promise<void> {
     if (!this._rpc) {
       this._emitE({ type: 'error', payload: { message: 'CodexAdapter.sendPrompt called before start()' } });
       this._emitE({ type: 'status', payload: { status: 'error' } });
@@ -287,10 +289,18 @@ export class CodexAdapter implements AgentAdapter {
     // Build user input array (§2.8 — vision support)
     const input = buildUserInput(text, attachments);
 
+    // Per-turn effort (turn/start.effort, stable since 0.171): an explicit level
+    // wins, else the session default from start(). Clamped to codex's levels.
+    // Sticky on the codex side ("for this turn and subsequent turns"), so the
+    // steer loop's turn/start calls inherit it and must not re-send it.
+    const eff = clampEffort('codex', effort ?? this._effort);
+    this._effort = eff ?? this._effort;
+
     // Start the turn
     const turnResult = await this._rpc.send('turn/start', {
       threadId: this._threadId,
       input,
+      ...(eff ? { effort: eff } : {}),
     }) as TurnStartResult;
 
     this._activeTurnId = turnResult.turn.id;

@@ -240,10 +240,17 @@ describe('sanitizeRoleForProfile', () => {
     expect(sanitizeRoleForProfile(withEffort, profile({ agentType: 'claude-code' })).effort).toBe('high');
   });
 
-  it('drops max for codex (codex levels are low/medium/high)', () => {
+  it('keeps max for codex (0.171 levels run low…max; bound per turn via turn/start.effort)', () => {
     expect(sanitizeRoleForProfile(
       { ...withEffort, effort: 'max' },
       profile({ agentType: 'codex' }),
+    ).effort).toBe('max');
+  });
+
+  it('drops max for antigravity (agy levels are low/medium/high)', () => {
+    expect(sanitizeRoleForProfile(
+      { ...withEffort, effort: 'max' },
+      profile({ agentType: 'antigravity' }),
     ).effort).toBeUndefined();
   });
 });

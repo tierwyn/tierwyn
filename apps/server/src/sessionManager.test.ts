@@ -1562,25 +1562,44 @@ describe('SessionManager prompt-event effort persistence (D7/B4)', () => {
     expect((prompt!.payload as { effort?: string }).effort).toBe('xhigh');
   });
 
-  it('omits unsupported effort on codex when a raw max is requested (clampEffort)', async () => {
+  it('omits unsupported effort on antigravity when a raw max is requested (clampEffort)', async () => {
     // Client normally sends resolveEffort'd values (max→high before the wire).
     // Server clampEffort is defense-in-depth: unsupported levels are omitted so
     // the audit pill never claims a level the adapter did not receive.
     // Ceiling fallback (max→high) is tested on resolveEffort in packages/shared.
+    // codex accepts every EffortLevel since 0.171 (turn/start.effort), so the
+    // clamp is exercised on a 3-level adapter.
     const { db, projectId, conversationId } = boot();
-    insertProfile(db, 'codex:test', 'codex', 'gpt-5');
+    insertProfile(db, 'antigravity:clamp', 'antigravity', 'gemini-flash');
     catalogue.load(db);
-    registry.register('codex', () => new FakeAdapter());
+    registry.register('antigravity', () => new FakeAdapter());
     const mgr = new SessionManager({ broadcast: () => {} });
     await mgr.handlePrompt({
-      projectId, conversationId, agent: 'codex',
-      model: 'gpt-5', profileId: 'codex:test', text: 'hello',
+      projectId, conversationId, agent: 'antigravity',
+      model: 'gemini-flash', profileId: 'antigravity:clamp', text: 'hello',
       effort: 'max',
     });
     await new Promise((r) => setTimeout(r, 20));
     const prompt = listEventsForConversation(db, conversationId).find((e) => e.type === 'prompt');
     expect(prompt).toBeDefined();
     expect((prompt!.payload as { effort?: string }).effort).toBeUndefined();
+  });
+
+  it('persists codex max (0.171: xhigh/max supported, bound per turn via turn/start.effort)', async () => {
+    const { db, projectId, conversationId } = boot();
+    insertProfile(db, 'codex:max', 'codex', 'gpt-5');
+    catalogue.load(db);
+    registry.register('codex', () => new FakeAdapter());
+    const mgr = new SessionManager({ broadcast: () => {} });
+    await mgr.handlePrompt({
+      projectId, conversationId, agent: 'codex',
+      model: 'gpt-5', profileId: 'codex:max', text: 'hello',
+      effort: 'max',
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const prompt = listEventsForConversation(db, conversationId).find((e) => e.type === 'prompt');
+    expect(prompt).toBeDefined();
+    expect((prompt!.payload as { effort?: string }).effort).toBe('max');
   });
 
   it('persists codex high when the client-clamped effective level is high', async () => {

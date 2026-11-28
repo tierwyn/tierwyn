@@ -241,7 +241,7 @@ export const DEFAULT_EFFORT: EffortLevel = 'medium';
 
 const EFFORT_LEVELS_BY_ADAPTER: Record<string, readonly EffortLevel[]> = {
   'claude-code': ['low', 'medium', 'high', 'xhigh', 'max'],
-  'codex':       ['low', 'medium', 'high'],
+  'codex':       ['low', 'medium', 'high', 'xhigh', 'max'],
   'grok-build':  ['low', 'medium', 'high', 'xhigh'],
   'kiro':        ['low', 'medium', 'high', 'xhigh', 'max'],
   // agy 1.1.27+: native `--effort <low|medium|high>`. Baked model names

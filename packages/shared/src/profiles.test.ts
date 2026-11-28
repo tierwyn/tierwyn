@@ -169,8 +169,8 @@ describe('effortLevelsFor / clampEffort / resolveEffort', () => {
     expect(effortLevelsFor('copilot')).toEqual([]);
   });
 
-  it('returns 3 levels for codex', () => {
-    expect(effortLevelsFor('codex')).toEqual(['low', 'medium', 'high']);
+  it('returns 5 levels for codex', () => {
+    expect(effortLevelsFor('codex')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
   });
 
   it('returns 3 levels for antigravity (agy 1.1.27 --effort)', () => {

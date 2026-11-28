@@ -243,8 +243,8 @@ describe('CodexAdapter effort CLI args', () => {
     const a = adapter as any;
     a._effort = 'high';
     expect(a._effortCliArgs()).toEqual(['-c', 'model_reasoning_effort=high']);
-    a._effort = 'max'; // clamped out — codex is 3-level
-    expect(a._effortCliArgs()).toEqual([]);
+    a._effort = 'max'; // codex 0.171 accepts max via -c model_reasoning_effort
+    expect(a._effortCliArgs()).toEqual(['-c', 'model_reasoning_effort=max']);
     a._effort = undefined;
     expect(a._effortCliArgs()).toEqual([]);
     /* eslint-enable @typescript-eslint/no-explicit-any */
@@ -291,30 +291,55 @@ describe('resolveCodexSandbox', () => {
   });
 });
 
-describe('CodexAdapter prompt-option sandbox', () => {
-  function rpcHarness() {
-    const adapter = new CodexAdapter({ codexHome: tmpHome });
-    const sent: { method: string; params: Record<string, unknown> }[] = [];
-    const rpc = {
-      send: async (method: string, params: Record<string, unknown>) => {
-        sent.push({ method, params });
-        if (method === 'thread/start' || method === 'thread/resume') {
-          return { thread: { id: `thread-${sent.length}` } };
-        }
-        if (method === 'turn/start') return { turn: { id: `turn-${sent.length}` } };
-        return {};
-      },
-    };
-    /* eslint-disable @typescript-eslint/no-explicit-any */
-    const a = adapter as any;
-    a._rpc = rpc;
-    a._model = 'gpt-5';
-    a._cwd = '/tmp';
-    a._sessionId = 's1';
-    /* eslint-enable @typescript-eslint/no-explicit-any */
-    return { adapter, sent };
-  }
+/** Fake in-memory `rpc` (no subprocess): records every send so sendPrompt's
+ *  JSON-RPC traffic can be asserted without spawning app-server. */
+function rpcHarness() {
+  const adapter = new CodexAdapter({ codexHome: tmpHome });
+  const sent: { method: string; params: Record<string, unknown> }[] = [];
+  const rpc = {
+    send: async (method: string, params: Record<string, unknown>) => {
+      sent.push({ method, params });
+      if (method === 'thread/start' || method === 'thread/resume') {
+        return { thread: { id: `thread-${sent.length}` } };
+      }
+      if (method === 'turn/start') return { turn: { id: `turn-${sent.length}` } };
+      return {};
+    },
+  };
+  /* eslint-disable @typescript-eslint/no-explicit-any */
+  const a = adapter as any;
+  a._rpc = rpc;
+  a._model = 'gpt-5';
+  a._cwd = '/tmp';
+  a._sessionId = 's1';
+  /* eslint-enable @typescript-eslint/no-explicit-any */
+  return { adapter, sent };
+}
 
+describe('CodexAdapter per-turn effort', () => {
+  it('sendPrompt passes clamped effort on turn/start', async () => {
+    const { adapter, sent } = rpcHarness();
+    await adapter.sendPrompt('hi', [], undefined, 'max');
+    expect(sent.find((s) => s.method === 'turn/start')!.params.effort).toBe('max');
+  });
+
+  it('sendPrompt omits effort when none is set', async () => {
+    const { adapter, sent } = rpcHarness();
+    await adapter.sendPrompt('hi');
+    expect('effort' in sent.find((s) => s.method === 'turn/start')!.params).toBe(false);
+  });
+
+  it('sendPrompt falls back to session effort from start()', async () => {
+    const { adapter, sent } = rpcHarness();
+    /* eslint-disable @typescript-eslint/no-explicit-any */
+    (adapter as any)._effort = 'xhigh';
+    /* eslint-enable @typescript-eslint/no-explicit-any */
+    await adapter.sendPrompt('hi');
+    expect(sent.find((s) => s.method === 'turn/start')!.params.effort).toBe('xhigh');
+  });
+});
+
+describe('CodexAdapter prompt-option sandbox', () => {
   it('passes non-default sandbox to thread/start on sendPrompt', async () => {
     const { adapter, sent } = rpcHarness();
     await adapter.sendPrompt('hi', [], undefined, undefined, { sandbox: 'read-only' });
