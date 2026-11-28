@@ -176,6 +176,9 @@ export class AntigravityAdapter implements AgentAdapter {
   private _sessionId = '';
   private _model = '';
   private _effort: EffortLevel | undefined = undefined;
+  /** ACP configOptions id for effort ('' = agy did not advertise one) + last value pushed. */
+  private _acpEffortConfigId = '';
+  private _acpEffortApplied: string | undefined = undefined;
   private _options: PromptOptions = {};
   private _cwd = '';
   private _resumeId = '';          // value of --conversation <id> when resuming
@@ -976,7 +979,7 @@ export class AntigravityAdapter implements AgentAdapter {
 
     const cwd = this._cwd || process.cwd();
     const mcpServers: unknown[] = []; // ponytail: agy does not advertise mcpCapabilities (probe 1.5.19); inject when it does
-    type NewRes = { sessionId?: string; modes?: { currentModeId?: string; availableModes?: Array<{ id: string }> } };
+    type NewRes = { sessionId?: string; configOptions?: unknown; modes?: { currentModeId?: string; availableModes?: Array<{ id: string }> } };
     let res: NewRes;
     if (this._resumeId && init.agentCapabilities?.sessionCapabilities?.resume) {
       res = (await acp.request<NewRes>('session/resume', { sessionId: this._resumeId, cwd, mcpServers })) ?? {};
@@ -994,6 +997,13 @@ export class AntigravityAdapter implements AgentAdapter {
       this._emit({ type: 'status', payload: { status: 'running' } });
     }
     this._acpModes = (res.modes?.availableModes ?? []).map((m) => m.id);
+    // ponytail: effort is only sent when agy advertises an effort option; no guessed ids.
+    const opt = (Array.isArray(res.configOptions) ? res.configOptions : []).find(
+      (o): o is { id: string } => !!o && typeof (o as { id?: unknown }).id === 'string' &&
+        ((o as { category?: unknown }).category === 'thought_level' || (o as { category?: unknown }).category === 'effort' || (o as { id: string }).id === 'effort'),
+    );
+    this._acpEffortConfigId = opt?.id ?? '';
+    this._acpEffortApplied = undefined;
     const desired = this._desiredMode();
     this._conversationMode = res.modes?.currentModeId ?? '';
     await this._setAcpMode(desired);
@@ -1003,6 +1013,16 @@ export class AntigravityAdapter implements AgentAdapter {
         await acp.request('session/set_model', { sessionId: this._nativeSessionId, modelId: this._model });
       } catch { /* best-effort model pin */ }
     }
+  }
+
+  private async _applyAcpEffort(model: string): Promise<void> {
+    if (!this._acp || !this._nativeSessionId || !this._acpEffortConfigId) return;
+    const eff = clampEffort('antigravity', this._effort);
+    if (!eff || modelNameBakesEffort(model) || modelRejectsEffort('antigravity', model) || eff === this._acpEffortApplied) return;
+    try {
+      await this._acp.request('session/set_config_option', { sessionId: this._nativeSessionId, configId: this._acpEffortConfigId, value: eff });
+      this._acpEffortApplied = eff;
+    } catch { /* best-effort, like set_model */ }
   }
 
   private async _setAcpMode(modeId: string): Promise<void> {
@@ -1067,6 +1087,7 @@ export class AntigravityAdapter implements AgentAdapter {
       try { await this._acp.request('session/set_model', { sessionId: this._nativeSessionId, modelId: model }); } catch { /* best-effort */ }
     }
     this._model = model;
+    await this._applyAcpEffort(model);
     this._acpUsage = {};
     const mode = this._options['mode'];
     const ok = await this._acpTurn(text, attachments, mode === 'plan' || mode === 'accept-edits' ? mode : undefined);

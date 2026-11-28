@@ -1131,7 +1131,7 @@ describe('AntigravityAdapter', () => {
     expect(capturedArgs[capturedArgs.indexOf('--effort') + 1]).toBe('high');
   });
 
-  it('omits --effort when sendPrompt receives max (clamped out for agy)', async () => {
+  it('passes --effort max when sendPrompt receives max (agy supports max)', async () => {
     let capturedArgs: string[] = [];
     const child = fakeChild();
     let onSpawn: (() => void) | null = null;
@@ -1151,7 +1151,7 @@ describe('AntigravityAdapter', () => {
     child.stdout.end();
     child.emit('close', 0);
     await done;
-    expect(capturedArgs).not.toContain('--effort');
+    expect(capturedArgs[capturedArgs.indexOf('--effort') + 1]).toBe('max');
   });
 
   it('omits --effort when model name already bakes in the level (legacy display)', async () => {
@@ -1865,6 +1865,7 @@ describe('AntigravityAdapter permission block handling', () => {
 describe('AntigravityAdapter ACP transport (agy acp)', () => {
   const SID = '33333333-3333-3333-3333-333333333333';
   function acpHarness(opts: { promptDelayMs?: number } = {}) {
+    const configOptions = [{ id: 'effort', category: 'thought_level' }];
     const child = fakeChild();
     const received: Record<string, unknown>[] = [];
     const write = (o: unknown) => child.stdout.write(JSON.stringify(o) + '\n');
@@ -1880,8 +1881,8 @@ describe('AntigravityAdapter ACP transport (agy acp)', () => {
         const reply = (result: unknown) => write({ jsonrpc: '2.0', id: msg.id, result });
         if (msg.method === 'initialize') reply({ protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } });
         else if (msg.method === 'session/new' || msg.method === 'session/load') {
-          reply({ sessionId: SID, modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'accept-edits' }, { id: 'plan' }] } });
-        } else if (msg.method === 'session/set_mode') reply({});
+          reply({ sessionId: SID, configOptions, modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'accept-edits' }, { id: 'plan' }] } });
+        } else if (msg.method === 'session/set_mode' || msg.method === 'session/set_model' || msg.method === 'session/set_config_option') reply({});
         else if (msg.method === 'session/prompt') setTimeout(() => reply({ stopReason: 'end_turn' }), opts.promptDelayMs ?? 5);
       }
     });
@@ -1921,6 +1922,28 @@ describe('AntigravityAdapter ACP transport (agy acp)', () => {
     const modes = h.received.filter((m) => m.method === 'session/set_mode').map((m) => (m.params as { modeId: string }).modeId);
     expect(modes).toEqual(['accept-edits', 'plan', 'accept-edits']);
     await h.adapter.stop();
+  });
+
+  it('applies effort via session/set_config_option, honoring model guards', async () => {
+    const effortCalls = (h: ReturnType<typeof acpHarness>) =>
+      h.received.filter((m) => m.method === 'session/set_config_option').map((m) => m.params);
+    const h = acpHarness();
+    await h.adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: 'gemini-3.7-flash' });
+    await h.adapter.sendPrompt('hi', [], undefined, 'high');
+    expect(effortCalls(h)).toEqual([{ sessionId: SID, configId: 'effort', value: 'high' }]);
+    await h.adapter.stop();
+
+    const rejects = acpHarness();
+    await rejects.adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: 'claude-opus-4-6-thinking' });
+    await rejects.adapter.sendPrompt('hi', [], undefined, 'high');
+    expect(effortCalls(rejects)).toEqual([]);
+    await rejects.adapter.stop();
+
+    const bakes = acpHarness();
+    await bakes.adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: 'gemini-3.7-flash-low' });
+    await bakes.adapter.sendPrompt('hi', [], undefined, 'high');
+    expect(effortCalls(bakes)).toEqual([]);
+    await bakes.adapter.stop();
   });
 
   it('interruptTurn sends session/cancel', async () => {
