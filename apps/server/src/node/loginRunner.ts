@@ -199,7 +199,7 @@ export const LOGIN_SPECS: Record<LoginAgentType, LoginSpec> = {
     timeoutMessage: 'kiro login timed out',
   },
   kimi: {
-    argv: ['login'],
+    argv: ['login', '--region', 'global'],
     stdin: 'ignore',
     env: { BROWSER: 'true' },
     parseMs: CODEX_DEVICE_PARSE_MS,
