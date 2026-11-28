@@ -261,6 +261,8 @@ const EFFORT_LEVELS_BY_ADAPTER: Record<string, readonly EffortLevel[]> = {
   'kiro':        ['low', 'medium', 'high', 'xhigh', 'max'],
   // pi: `--thinking <level>` binds at RPC spawn (respawn on change).
   'pi':          ['low', 'medium', 'high', 'xhigh', 'max'],
+  // openclaw: `--thinking <level>` per turn (spawn-per-turn, no respawn cost).
+  'openclaw':    ['low', 'medium', 'high', 'xhigh', 'max'],
   // agy 1.5.19: native `--effort <low|medium|high|xhigh|max>`. Baked model names
   // (`gemini-3.5-flash-medium`, `Gemini 3.5 Flash (Medium)`) still omit the
   // flag at spawn time via modelNameBakesEffort — this list only drives the

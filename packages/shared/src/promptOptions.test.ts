@@ -43,7 +43,7 @@ describe('promptOptionsFor', () => {
     expect(thinking?.kind).toBe('select');
     if (thinking?.kind === 'select') {
       expect(thinking.choices.map((c) => c.value)).toEqual([
-        'default', 'off', 'minimal', 'low', 'medium', 'high', 'max',
+        'default', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'adaptive', 'max', 'ultra',
       ]);
     }
     const timeout = descs.find((d) => d.key === 'timeout');
@@ -385,7 +385,7 @@ describe('sanitisePromptOptions', () => {
     });
     expect(sanitisePromptOptions('openclaw', { thinking: 'off' })).toEqual({ thinking: 'off' });
     expect(sanitisePromptOptions('openclaw', { timeout: '1800' })).toEqual({ timeout: '1800' });
-    expect(sanitisePromptOptions('openclaw', { thinking: 'xhigh' })).toBeUndefined();
+    expect(sanitisePromptOptions('openclaw', { thinking: 'bogus' })).toBeUndefined();
   });
 
   it('drops openclaw neutral defaults', () => {

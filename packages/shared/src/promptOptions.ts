@@ -318,7 +318,10 @@ export const PROMPT_OPTIONS_BY_ADAPTER: Record<string, readonly PromptOptionDesc
         { value: 'low', label: 'Low' },
         { value: 'medium', label: 'Medium' },
         { value: 'high', label: 'High' },
+        { value: 'xhigh', label: 'Extra high' },
+        { value: 'adaptive', label: 'Adaptive' },
         { value: 'max', label: 'Max' },
+        { value: 'ultra', label: 'Ultra' },
       ],
     },
     {

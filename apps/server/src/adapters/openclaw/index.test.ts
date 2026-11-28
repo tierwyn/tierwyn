@@ -133,7 +133,7 @@ describe('appendOpenClawPromptOptionArgs', () => {
 
   it('omits unrecognized thinking and timeout values', () => {
     const args: string[] = [];
-    appendOpenClawPromptOptionArgs(args, { thinking: 'xhigh', timeout: '60' });
+    appendOpenClawPromptOptionArgs(args, { thinking: 'bogus', timeout: '60' });
     expect(args).toEqual([]);
   });
 });
@@ -379,6 +379,41 @@ describe('OpenClawAdapter — per-message prompt options', () => {
       '--thinking', 'high',
       '--model', 'model',
     ]);
+  });
+});
+
+describe('OpenClawAdapter — thinking literals and composer effort', () => {
+  it('passes xhigh, adaptive, and ultra via options.thinking', () => {
+    for (const t of ['xhigh', 'adaptive', 'ultra']) {
+      const args: string[] = [];
+      appendOpenClawPromptOptionArgs(args, { thinking: t });
+      expect(args).toEqual(['--thinking', t]);
+    }
+  });
+
+  it('forwards conversation effort as --thinking when options.thinking is unset', () => {
+    const args: string[] = [];
+    appendOpenClawPromptOptionArgs(args, undefined, 'xhigh');
+    expect(args).toEqual(['--thinking', 'xhigh']);
+    const d: string[] = [];
+    appendOpenClawPromptOptionArgs(d, { thinking: 'default' }, 'high');
+    expect(d).toEqual(['--thinking', 'high']);
+  });
+
+  it('options.thinking overrides conversation effort', () => {
+    const args: string[] = [];
+    appendOpenClawPromptOptionArgs(args, { thinking: 'ultra' }, 'low');
+    expect(args).toEqual(['--thinking', 'ultra']);
+  });
+
+  it('sendPrompt uses start() effort when none passed per-turn', async () => {
+    const { adapter, child, capturedArgs } = makeAdapter();
+    await adapter.start({ sessionId: 's1', conversationId: 'c1', cwd: '', model: 'm', effort: 'max' });
+    const done = adapter.sendPrompt('hi');
+    setImmediate(() => { child.stdout.write(JSON.stringify(HAPPY_RESULT)); child.emit('close', 0); });
+    await done;
+    expect(capturedArgs[0]).toContain('max');
+    expect(capturedArgs[0]![capturedArgs[0]!.indexOf('--thinking') + 1]).toBe('max');
   });
 });
 

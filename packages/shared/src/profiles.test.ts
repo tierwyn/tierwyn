@@ -184,6 +184,10 @@ describe('effortLevelsFor / clampEffort / resolveEffort', () => {
     expect(effortLevelsFor('codex')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
   });
 
+  it('returns 5 levels for openclaw (--thinking)', () => {
+    expect(effortLevelsFor('openclaw')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+  });
+
   it('returns 5 levels for antigravity (agy 1.5.19 --effort)', () => {
     expect(effortLevelsFor('antigravity')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
   });

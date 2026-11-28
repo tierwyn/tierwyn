@@ -10,7 +10,7 @@ import type {
   AgentAdapter, SessionConfig, Attachment, NormalisedEvent, ModelDescriptor,
   EffortLevel, PromptOptions,
 } from '@tierwyn/shared';
-import { contextWindowOccupancy, computeContextWindowPct } from '@tierwyn/shared';
+import { clampEffort, contextWindowOccupancy, computeContextWindowPct } from '@tierwyn/shared';
 import { withImagePathRefs } from '../../imageHelper.js';
 import { capForArgvSpawn } from '../../compaction/primingCap.js';
 import { safeNativeSessionId } from '../sessionId.js';
@@ -38,17 +38,18 @@ function agentIdForCwd(cwd: string): string {
   return `tierwyn-${createHash('sha1').update(cwd).digest('hex').slice(0, 12)}`;
 }
 
-const OPENCLAW_THINKING = new Set(['off', 'minimal', 'low', 'medium', 'high', 'max']);
+const OPENCLAW_THINKING = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'adaptive', 'max', 'ultra']);
 const OPENCLAW_TIMEOUT = new Set(['120', '300', '600', '1800']);
 
 /** Append per-turn OpenClaw prompt-option flags after `-m` and before `--agent`/`--model`. */
-export function appendOpenClawPromptOptionArgs(args: string[], options?: PromptOptions | null): void {
-  if (!options) return;
-  const thinking = options['thinking'];
+export function appendOpenClawPromptOptionArgs(args: string[], options?: PromptOptions | null, fallbackEffort?: string): void {
+  const thinking = options?.['thinking'];
   if (typeof thinking === 'string' && OPENCLAW_THINKING.has(thinking)) {
     args.push('--thinking', thinking);
+  } else if (fallbackEffort) {
+    args.push('--thinking', fallbackEffort);
   }
-  const timeout = options['timeout'];
+  const timeout = options?.['timeout'];
   if (typeof timeout === 'string' && OPENCLAW_TIMEOUT.has(timeout)) {
     args.push('--timeout', timeout);
   }
@@ -60,6 +61,7 @@ export class OpenClawAdapter implements AgentAdapter {
   private _sessionId = '';
   private _nativeSessionId = '';   // openclaw --session-id (stable across turns)
   private _model = '';
+  private _effort: EffortLevel | undefined;
   private _cwd = '';
   private _agentId = '';
   private _seq = 0;
@@ -90,6 +92,7 @@ export class OpenClawAdapter implements AgentAdapter {
   async start(config: SessionConfig): Promise<void> {
     this._sessionId = config.sessionId;
     this._model = config.model;
+    this._effort = config.effort;
     this._cwd = config.cwd ?? '';
     this._seq = 0;
     // Reuse a provided native session id (resume path), else mint a new stable one.
@@ -128,7 +131,7 @@ export class OpenClawAdapter implements AgentAdapter {
     text: string,
     attachments: Attachment[] = [],
     model?: string,
-    _effort?: EffortLevel,
+    effort?: EffortLevel,
     options?: PromptOptions,
   ): Promise<void> {
     // ponytail: no native image flag; @<tempPath> lets the model Read the file
@@ -140,7 +143,7 @@ export class OpenClawAdapter implements AgentAdapter {
     // (agentId is 'main' unless _agentId below scopes it to this project's cwd).
     // Prompt options sit after base flags (-m) and before --agent/--model.
     const args = ['agent', '--local', '--json', '--session-id', this._nativeSessionId, '-m', capForArgvSpawn(withImagePathRefs(text, attachments))];
-    appendOpenClawPromptOptionArgs(args, options);
+    appendOpenClawPromptOptionArgs(args, options, clampEffort('openclaw', effort ?? this._effort));
     if (this._agentId) args.push('--agent', this._agentId);
     if (activeModel) args.push('--model', activeModel);
 
