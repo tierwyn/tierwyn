@@ -816,3 +816,125 @@ describe('HermesAdapter ACP subagents & stopHelper', () => {
   });
 });
 
+describe('HermesAdapter live mid-turn steer', () => {
+  it('steer sends concurrent session/prompt while primary turn is in flight without cancelling', async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    const proc = new EventEmitter() as EventEmitter & {
+      stdin: PassThrough; stdout: PassThrough; stderr: PassThrough; kill: (s?: string) => void;
+    };
+    proc.stdin = stdin; proc.stdout = stdout; proc.stderr = stderr; proc.kill = () => {};
+    const writes: Array<Record<string, unknown>> = [];
+    let primaryPromptId: number | null = null;
+    let steerPromptId: number | null = null;
+
+    stdin.on('data', (d: Buffer) => {
+      for (const line of d.toString().split('\n').filter(Boolean)) {
+        const msg = JSON.parse(line) as Record<string, unknown>;
+        writes.push(msg);
+        if (msg.id === undefined) continue;
+        if (msg.method === 'initialize') {
+          stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: false } } }) + '\n');
+        } else if (msg.method === 'session/new') {
+          stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'hermes-sess-1' } }) + '\n');
+        } else if (msg.method === 'session/set_model') {
+          stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }) + '\n');
+        } else if (msg.method === 'session/prompt') {
+          if (primaryPromptId === null) {
+            primaryPromptId = msg.id as number;
+          } else {
+            steerPromptId = msg.id as number;
+            // Resolve steer immediately while primary turn is still in flight
+            stdout.write(JSON.stringify({
+              jsonrpc: '2.0',
+              method: 'session/update',
+              params: {
+                sessionId: 'hermes-sess-1',
+                update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '⏩ Steer queued for the active turn: focus on tests\n' } },
+              },
+            }) + '\n');
+            stdout.write(JSON.stringify({ jsonrpc: '2.0', id: steerPromptId, result: { stopReason: 'end_turn' } }) + '\n');
+          }
+        }
+      }
+    });
+
+    const adapter = new HermesAdapter({ spawnFn: () => proc as never });
+    const events = collect(adapter);
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'zai:glm-5.2' });
+
+    let primarySettled = false;
+    const primaryP = adapter.sendPrompt('write a long report').then(() => { primarySettled = true; });
+    await new Promise((r) => setImmediate(r));
+    expect(primaryPromptId).not.toBeNull();
+
+    // Send mid-turn steer while primary turn is in flight
+    await adapter.steer('focus on tests');
+    expect(steerPromptId).not.toBeNull();
+    expect(primarySettled).toBe(false);
+    // Must not cancel the active turn
+    expect(writes.some((w) => w.method === 'session/cancel')).toBe(false);
+
+    // Verify /steer prefix was used for mid-turn live inject (GatewayACPAgent requires /steer)
+    const steerReq = writes.find((w) => w.id === steerPromptId);
+    const steerText = (steerReq?.params as { prompt?: Array<{ text: string }> })?.prompt?.[0]?.text;
+    expect(steerText).toBe('/steer focus on tests');
+
+    // Finish primary turn cleanly
+    stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: { sessionId: 'hermes-sess-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done with tests' } } },
+    }) + '\n');
+    stdout.write(JSON.stringify({ jsonrpc: '2.0', id: primaryPromptId, result: { stopReason: 'end_turn' } }) + '\n');
+    await primaryP;
+    expect(primarySettled).toBe(true);
+    const lastStatus = [...events].reverse().find((e) => e.type === 'status');
+    expect(lastStatus?.type === 'status' && lastStatus.payload.status).toBe('done');
+  });
+
+  it('steer falls back to /steer command when concurrent prompt rejects with redirect-unavailable error', async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    const proc = new EventEmitter() as EventEmitter & {
+      stdin: PassThrough; stdout: PassThrough; stderr: PassThrough; kill: (s?: string) => void;
+    };
+    proc.stdin = stdin; proc.stdout = stdout; proc.stderr = stderr; proc.kill = () => {};
+    const promptTexts: string[] = [];
+
+    stdin.on('data', (d: Buffer) => {
+      for (const line of d.toString().split('\n').filter(Boolean)) {
+        const msg = JSON.parse(line) as Record<string, unknown>;
+        if (msg.id === undefined) continue;
+        if (msg.method === 'initialize') {
+          stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: false } } }) + '\n');
+        } else if (msg.method === 'session/new') {
+          stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'hermes-sess-1' } }) + '\n');
+        } else if (msg.method === 'session/set_model') {
+          stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }) + '\n');
+        } else if (msg.method === 'session/prompt') {
+          const txt = (msg.params as { prompt?: Array<{ text: string }> })?.prompt?.[0]?.text ?? '';
+          promptTexts.push(txt);
+          if (!txt.startsWith('/steer ')) {
+            stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'Session busy: redirect unavailable' } }) + '\n');
+          } else {
+            stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } }) + '\n');
+          }
+        }
+      }
+    });
+
+    const adapter = new HermesAdapter({ spawnFn: () => proc as never });
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'zai:glm-5.2' });
+
+    await adapter.steer('change direction');
+    expect(promptTexts).toEqual(['change direction', '/steer change direction']);
+
+    // Already starts with '/': do not retry with double-prefixed /steer
+    await expect(adapter.steer('/compact')).rejects.toThrow(/redirect unavailable/i);
+    expect(promptTexts).toEqual(['change direction', '/steer change direction', '/compact']);
+  });
+});
+

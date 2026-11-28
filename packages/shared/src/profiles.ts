@@ -173,8 +173,11 @@ export function agentTakesBarePrompt(agentType: string | undefined | null): bool
  *  inject) rather than delivering it as a post-turn follow-up. For these,
  *  "Steer" is real and Interrupt & Send is neither offered nor needed.
  *  pi: RPC prompt with streamingBehavior:'steer' — pi delivers it after the
- *  current assistant turn's tool calls, before the next LLM call (mid-run). */
-export const LIVE_INJECT_ADAPTERS = new Set(['claude-code', 'codex', 'grok-bot', 'pi']);
+ *  current assistant turn's tool calls, before the next LLM call (mid-run).
+ *  hermes: concurrent ACP `session/prompt` (with `/steer` on GatewayACPAgent)
+ *  injects into the active turn while keeping `SOFT_CANCEL_ADAPTERS` for
+ *  Force Steer / sourced-notify yield (matching claude-code). */
+export const LIVE_INJECT_ADAPTERS = new Set(['claude-code', 'codex', 'grok-bot', 'hermes', 'pi']);
 
 /** Adapters that expose a soft `interruptTurn()` — UI offers Queue vs Interrupt
  *  & Send, or a live-inject adapter that can also soft-cancel. */

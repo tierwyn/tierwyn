@@ -25,6 +25,7 @@ import { withImagePathRefs } from '../../imageHelper.js';
 type SpawnFn = (cmd: string, args: string[], opts: { cwd?: string }) => ChildProcess;
 
 const ACP_PROTOCOL_VERSION = 1;
+const REDIRECT_UNAVAILABLE_RE = /redirect|busy|active turn|in progress|already running|not supported|unsupported|method not found/i;
 
 /** Hermes ACP expects provider/model (pi-style). Catalogue rows may use
  *  provider:model; some models accept set_model with the colon form but then
@@ -67,6 +68,8 @@ export class HermesAdapter implements AgentAdapter {
   private _getNextSteer?: () => Promise<{ text: string; attachments?: Attachment[] } | null>;
   /** Soft-yield flag set by interruptTurn(); sendPrompt treats cancel as done + steer. */
   private _turnInterrupted = false;
+  /** True while a primary or follow-up `session/prompt` turn is in flight. */
+  private _turnInFlight = false;
   /** Whether the current ACP child was spawned with top-level --yolo. */
   private _appliedYolo = false;
   private _subagents: AcpSubagentTracker | null = null;
@@ -233,6 +236,7 @@ export class HermesAdapter implements AgentAdapter {
 
     let errored = false;
     let interrupted = false;
+    this._turnInFlight = true;
     try {
       await acp.request('session/prompt', {
         sessionId: this._nativeSessionId,
@@ -248,6 +252,7 @@ export class HermesAdapter implements AgentAdapter {
         this._emit({ type: 'status', payload: { status: 'error' } });
       }
     } finally {
+      this._turnInFlight = false;
       this._turnInterrupted = false;
     }
 
@@ -302,6 +307,7 @@ export class HermesAdapter implements AgentAdapter {
       if (!acp) break;
       try {
         this._sawMessageChunk = false;
+        this._turnInFlight = true;
         this._emit({ type: 'status', payload: { status: 'running' } });
         await acp.request('session/prompt', {
           sessionId: this._nativeSessionId,
@@ -318,6 +324,8 @@ export class HermesAdapter implements AgentAdapter {
         this._emit({ type: 'error', payload: { message: err instanceof Error ? err.message : String(err) } });
         this._emit({ type: 'status', payload: { status: 'error' } });
         break;
+      } finally {
+        this._turnInFlight = false;
       }
     }
     this._emitter.emit('end');
@@ -326,12 +334,29 @@ export class HermesAdapter implements AgentAdapter {
   async steer(text: string, attachments?: Attachment[]): Promise<void> {
     const acp = this._acp;
     if (!acp) throw new Error('HermesAdapter.steer called before start()');
-    // Hermes responds immediately with a synthetic end_turn ack and queues
-    // the text as a follow-up turn in the same native session.
-    await acp.request('session/prompt', {
-      sessionId: this._nativeSessionId,
-      prompt: [{ type: 'text', text: withImagePathRefs(text, attachments) }],
-    });
+    const payload = withImagePathRefs(text, attachments);
+    const alreadySlash = payload.trimStart().startsWith('/');
+    // Concurrent `session/prompt` over the active AcpClient while turn 1 is in
+    // flight. Hermes 0.23.3 `hermes acp` uses GatewayACPAgent by default, where
+    // plain `session/prompt` queues a separate turn behind turn 1 while
+    // `/steer <text>` calls `session.steer`, resolves immediately, and injects
+    // into the active turn (and also works on legacy in-process HermesACPAgent).
+    const useSlashSteer = this._turnInFlight && !alreadySlash;
+    const primaryText = useSlashSteer ? `/steer ${payload}` : payload;
+    try {
+      await acp.request('session/prompt', {
+        sessionId: this._nativeSessionId,
+        prompt: [{ type: 'text', text: primaryText }],
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (alreadySlash || !REDIRECT_UNAVAILABLE_RE.test(msg)) throw err;
+      const fallbackText = useSlashSteer ? payload : `/steer ${payload}`;
+      await acp.request('session/prompt', {
+        sessionId: this._nativeSessionId,
+        prompt: [{ type: 'text', text: fallbackText }],
+      });
+    }
   }
 
   /** Soft-end the live prompt (session/cancel) without killing the ACP process.
@@ -397,6 +422,7 @@ export class HermesAdapter implements AgentAdapter {
       this._acp?.notify('session/cancel', { sessionId: this._nativeSessionId });
       this._emit({ type: 'status', payload: { status: 'idle' } });
     } finally {
+      this._turnInFlight = false;
       this._acp?.kill();
       this._acp = null;
     }

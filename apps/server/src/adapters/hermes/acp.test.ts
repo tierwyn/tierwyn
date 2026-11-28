@@ -64,4 +64,35 @@ describe('AcpClient', () => {
     child.emit('close', 1);
     await expect(reqP).rejects.toThrow(/exited/);
   });
+
+  it('supports overlapping concurrent requests resolved out of order', async () => {
+    const child = fakeChild();
+    const client = new AcpClient({ spawnFn: () => child as never });
+    client.start({});
+    const written: Array<Record<string, unknown>> = [];
+    child.stdin.on('data', (d: Buffer) => {
+      for (const line of d.toString().split('\n').filter(Boolean)) {
+        written.push(JSON.parse(line) as Record<string, unknown>);
+      }
+    });
+
+    const req1P = client.request<{ stopReason: string }>('session/prompt', { sessionId: 's1', prompt: [{ type: 'text', text: 'turn 1' }] });
+    const req2P = client.request<{ stopReason: string }>('session/prompt', { sessionId: 's1', prompt: [{ type: 'text', text: '/steer redirect' }] });
+    await new Promise((r) => setImmediate(r));
+    expect(written.map((w) => w.id)).toEqual([1, 2]);
+
+    const order: string[] = [];
+    const tracked1 = req1P.then((r) => { order.push('req1'); return r; });
+    const tracked2 = req2P.then((r) => { order.push('req2'); return r; });
+
+    // Resolve request 2 first while request 1 is still pending
+    child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 2, result: { stopReason: 'end_turn' } }) + '\n');
+    await expect(tracked2).resolves.toEqual({ stopReason: 'end_turn' });
+    expect(order).toEqual(['req2']);
+
+    // Now resolve request 1
+    child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { stopReason: 'end_turn' } }) + '\n');
+    await expect(tracked1).resolves.toEqual({ stopReason: 'end_turn' });
+    expect(order).toEqual(['req2', 'req1']);
+  });
 });
