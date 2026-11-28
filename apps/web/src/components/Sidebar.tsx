@@ -1411,6 +1411,7 @@ export function Sidebar({
   const [newScheduleKind, setNewScheduleKind] = useState<ScheduleKind>('interval');
   const [newScheduleEveryAmount, setNewScheduleEveryAmount] = useState('24');
   const [newScheduleEveryUnit, setNewScheduleEveryUnit] = useState<DurationUnit>('hours');
+  const [newScheduleTimeOfDay, setNewScheduleTimeOfDay] = useState('');
   const [newScheduleFireInAmount, setNewScheduleFireInAmount] = useState('60');
   const [newScheduleFireInUnit, setNewScheduleFireInUnit] = useState<DurationUnit>('minutes');
   const [newScheduleCron, setNewScheduleCron] = useState('0 9 * * *');
@@ -2006,6 +2007,7 @@ export function Sidebar({
       setNewScheduleKind('interval');
       setNewScheduleEveryAmount('24');
       setNewScheduleEveryUnit('hours');
+      setNewScheduleTimeOfDay('');
       setNewScheduleFireInAmount('60');
       setNewScheduleFireInUnit('minutes');
       setNewScheduleCron('0 9 * * *');
@@ -2023,6 +2025,7 @@ export function Sidebar({
     const everyParts = msToDurationParts(cadence.everyMs, { amount: 24, unit: 'hours' });
     setNewScheduleEveryAmount(String(everyParts.amount));
     setNewScheduleEveryUnit(everyParts.unit);
+    setNewScheduleTimeOfDay(cadence.timeOfDay ?? '');
     const fireParts = msToDurationParts(cadence.fireInMs, { amount: 60, unit: 'minutes' });
     setNewScheduleFireInAmount(String(fireParts.amount));
     setNewScheduleFireInUnit(fireParts.unit);
@@ -2193,6 +2196,7 @@ export function Sidebar({
       timezone: newScheduleTimezone,
       kind: newScheduleKind,
       everyMs,
+      timeOfDay: newScheduleTimeOfDay,
       cronExpr: newScheduleCron.trim(),
       fireInMs,
       profileId: newScheduleProfileId,
@@ -6762,6 +6766,18 @@ export function Sidebar({
                         placement="bottom"
                       />
                     </div>
+                  </div>
+                </div>
+                <div className="modal-field">
+                  <label className="modal-label">At</label>
+                  <input
+                    type="time"
+                    className="modal-input"
+                    value={newScheduleTimeOfDay}
+                    onChange={(e) => setNewScheduleTimeOfDay(e.target.value.slice(0, 5))}
+                  />
+                  <div className="modal-help-text">
+                    Optional. Next matching local time in the job timezone, then repeat. Empty keeps the phase from creation time.
                   </div>
                 </div>
               ) : newScheduleKind === 'once' ? (

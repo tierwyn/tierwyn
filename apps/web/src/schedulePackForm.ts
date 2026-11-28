@@ -8,7 +8,7 @@ import type {
   Workdir,
 } from '@tierwyn/shared';
 import { jobNameToSlug, PACK_INTERVAL_MIN_MS, PACK_ONCE_MAX_MS, PACK_ONCE_MIN_MS } from '@tierwyn/shared';
-import { formatOnceExpr, parseIntervalEveryMs, parseOnceAtMs } from './duration.js';
+import { formatIntervalExpr, formatOnceExpr, parseIntervalEveryMs, parseIntervalTimeOfDay, parseOnceAtMs } from './duration.js';
 
 /** Standing stub the Blank-job modal has always sent when the prompt box is empty. */
 export const BLANK_JOB_PROMPT = 'Execute the current plan step.';
@@ -85,10 +85,7 @@ export function cadenceToFormState(cadence: SchedulePackCadence): CadenceFormSta
 }
 
 function scheduleExprFor(state: ScheduleCreateFormState, nowMs: number): string {
-  if (state.kind === 'interval') {
-    const timeOfDay = state.timeOfDay?.trim();
-    return JSON.stringify({ everyMs: state.everyMs, ...(timeOfDay ? { timeOfDay } : {}) });
-  }
+  if (state.kind === 'interval') return formatIntervalExpr(state.everyMs, state.timeOfDay);
   if (state.kind === 'cron') return state.cronExpr;
   return formatOnceExpr(nowMs + state.fireInMs);
 }
@@ -190,15 +187,7 @@ export function jobToPackDoc(
   let cadence: SchedulePackCadence;
   if (job.scheduleKind === 'interval') {
     const raw = parseIntervalEveryMs(job.scheduleExpr) ?? DEFAULT_INTERVAL_MS;
-    let timeOfDay: string | undefined;
-    try {
-      const parsed = JSON.parse(job.scheduleExpr) as { timeOfDay?: unknown };
-      if (typeof parsed.timeOfDay === 'string' && parsed.timeOfDay.trim()) {
-        timeOfDay = parsed.timeOfDay.trim();
-      }
-    } catch {
-      /* not JSON */
-    }
+    const timeOfDay = parseIntervalTimeOfDay(job.scheduleExpr) ?? undefined;
     cadence = {
       kind: 'interval',
       everyMs: Math.max(PACK_INTERVAL_MIN_MS, raw),

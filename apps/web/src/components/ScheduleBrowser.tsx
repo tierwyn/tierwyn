@@ -41,9 +41,11 @@ import {
   formatOnceExpr,
   msToDurationParts,
   parseIntervalEveryMs,
+  parseIntervalTimeOfDay,
   parseOnceAtMs,
   type DurationUnit,
 } from '../duration.js';
+import { formatDurationMs, formatScheduleLabel } from '../scheduleLabel.js';
 import {
   CALENDAR_VIEW_STORAGE_KEY,
   buildCalendarGrid,
@@ -171,63 +173,6 @@ function formatRelative(ms: number): string {
   if (hours < 48) return delta >= 0 ? `in ${hours}h` : `${hours}h ago`;
   const days = Math.round(hours / 24);
   return delta >= 0 ? `in ${days}d` : `${days}d ago`;
-}
-
-/** Human duration for interval everyMs (exact units when divisible; otherwise ~approx). */
-function formatDurationMs(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return `${ms}ms`;
-  const unit = (n: number, singular: string, plural: string) =>
-    n === 1 ? `1 ${singular}` : `${n} ${plural}`;
-
-  if (ms % 86_400_000 === 0) return unit(ms / 86_400_000, 'day', 'days');
-  if (ms % 3_600_000 === 0) return unit(ms / 3_600_000, 'hour', 'hours');
-  if (ms % 60_000 === 0) return unit(ms / 60_000, 'minute', 'minutes');
-  if (ms % 1000 === 0) return unit(ms / 1000, 'second', 'seconds');
-
-  // Not aligned to a whole unit — show nearest useful measure.
-  if (ms >= 86_400_000) {
-    const d = ms / 86_400_000;
-    return `~${d < 10 ? d.toFixed(1) : Math.round(d)} days`;
-  }
-  if (ms >= 3_600_000) {
-    const h = ms / 3_600_000;
-    return `~${h < 10 ? h.toFixed(1) : Math.round(h)} hours`;
-  }
-  if (ms >= 60_000) {
-    const m = ms / 60_000;
-    return `~${m < 10 ? m.toFixed(1) : Math.round(m)} minutes`;
-  }
-  return `~${Math.round(ms / 1000)} seconds`;
-}
-
-/**
- * Operator-facing schedule label.
- * interval `{"everyMs":10800000}` → "every 3 hours"
- * once `{"atMs":…}` → "once @ YYYY-MM-DD HH:mm UTC"
- * cron stays as the expression; raw JSON kept for title/tooltip.
- */
-function formatScheduleLabel(
-  kind: 'interval' | 'cron' | 'once' | string,
-  expr: string,
-  timezone = 'UTC',
-): string {
-  if (kind === 'cron') {
-    const trimmed = expr.trim();
-    if (!trimmed) return 'cron';
-    const { text, valid } = describeCron(trimmed);
-    return valid ? text : trimmed;
-  }
-  if (kind === 'interval') {
-    const everyMs = parseIntervalEveryMs(expr);
-    if (everyMs != null) return `every ${formatDurationMs(everyMs)}`;
-  }
-  if (kind === 'once') {
-    const atMs = parseOnceAtMs(expr);
-    if (atMs != null) {
-      return `once @ ${formatIsoLocalInTimezone(atMs, timezone).replace('T', ' ')}`;
-    }
-  }
-  return expr;
 }
 
 const STEP_STATUS_COLOR: Record<StepStatus, string> = {
@@ -466,6 +411,7 @@ export function ScheduleBrowser({
     /** UI-only for interval kind: amount + unit → scheduleExpr everyMs. */
     intervalAmount: 24,
     intervalUnit: 'hours' as DurationUnit,
+    intervalTimeOfDay: '',
     /** UI-only for once kind: datetime-local value (YYYY-MM-DDTHH:mm). */
     onceAtLocal: '',
     overlapPolicy: 'skip' as 'skip' | 'queue_one' | 'catch_up',
@@ -650,6 +596,7 @@ export function ScheduleBrowser({
         scheduleExpr: j.scheduleExpr,
         intervalAmount: intervalParts.amount,
         intervalUnit: intervalParts.unit,
+        intervalTimeOfDay: parseIntervalTimeOfDay(j.scheduleExpr) ?? '',
         onceAtLocal: onceAt != null
           ? atMsToDatetimeLocal(onceAt, j.timezone)
           : atMsToDatetimeLocal(Date.now() + 3_600_000, j.timezone),
@@ -937,7 +884,7 @@ export function ScheduleBrowser({
           setError('Interval must be at least 1 second');
           return;
         }
-        scheduleExpr = formatIntervalExpr(everyMs);
+        scheduleExpr = formatIntervalExpr(everyMs, editForm.intervalTimeOfDay);
       } else if (editForm.scheduleKind === 'once') {
         const atMs = parseIsoLocalInTimezone(editForm.onceAtLocal, editForm.timezone.trim() || 'UTC');
         if (!Number.isFinite(atMs)) {
@@ -1332,12 +1279,15 @@ export function ScheduleBrowser({
                       const everyMs = parseIntervalEveryMs(editForm.scheduleExpr)
                         ?? (durationPartsToMs(editForm.intervalAmount, editForm.intervalUnit) || 86_400_000);
                       const parts = msToDurationParts(everyMs, { amount: 24, unit: 'hours' });
+                      const intervalTimeOfDay = parseIntervalTimeOfDay(editForm.scheduleExpr)
+                        ?? editForm.intervalTimeOfDay;
                       setEditForm({
                         ...editForm,
                         scheduleKind,
                         intervalAmount: parts.amount,
                         intervalUnit: parts.unit,
-                        scheduleExpr: formatIntervalExpr(everyMs),
+                        intervalTimeOfDay,
+                        scheduleExpr: formatIntervalExpr(everyMs, intervalTimeOfDay),
                       });
                     } else if (scheduleKind === 'once') {
                       const fromExpr = parseOnceAtMs(editForm.scheduleExpr);
@@ -1364,6 +1314,7 @@ export function ScheduleBrowser({
                 />
               </label>
               {editForm.scheduleKind === 'interval' ? (
+                <>
                 <label className="schedule-edit-field">
                   Every
                   <div className="settings-input-group" style={{ marginTop: 0 }}>
@@ -1381,7 +1332,9 @@ export function ScheduleBrowser({
                         setEditForm({
                           ...editForm,
                           intervalAmount: Number.isFinite(amount) ? amount : 0,
-                          scheduleExpr: everyMs > 0 ? formatIntervalExpr(everyMs) : editForm.scheduleExpr,
+                          scheduleExpr: everyMs > 0
+                            ? formatIntervalExpr(everyMs, editForm.intervalTimeOfDay)
+                            : editForm.scheduleExpr,
                         });
                       }}
                     />
@@ -1397,7 +1350,9 @@ export function ScheduleBrowser({
                           setEditForm({
                             ...editForm,
                             intervalUnit,
-                            scheduleExpr: everyMs > 0 ? formatIntervalExpr(everyMs) : editForm.scheduleExpr,
+                            scheduleExpr: everyMs > 0
+                            ? formatIntervalExpr(everyMs, editForm.intervalTimeOfDay)
+                            : editForm.scheduleExpr,
                           });
                         }}
                         placement="bottom"
@@ -1408,6 +1363,29 @@ export function ScheduleBrowser({
                     {formatScheduleLabel('interval', editForm.scheduleExpr, editForm.timezone)}
                   </span>
                 </label>
+                <label className="schedule-edit-field">
+                  At
+                  <input
+                    className="modal-input"
+                    type="time"
+                    value={editForm.intervalTimeOfDay}
+                    onChange={(e) => {
+                      const intervalTimeOfDay = e.target.value.slice(0, 5);
+                      const everyMs = durationPartsToMs(editForm.intervalAmount, editForm.intervalUnit);
+                      setEditForm({
+                        ...editForm,
+                        intervalTimeOfDay,
+                        scheduleExpr: everyMs > 0
+                          ? formatIntervalExpr(everyMs, intervalTimeOfDay)
+                          : editForm.scheduleExpr,
+                      });
+                    }}
+                  />
+                  <span style={{ fontSize: 11, color: 'var(--text-3)', fontFamily: 'var(--ui)' }}>
+                    Optional. Next matching local time in the job timezone, then repeat. Empty keeps the phase from creation time.
+                  </span>
+                </label>
+                </>
               ) : editForm.scheduleKind === 'once' ? (
                 <label className="schedule-edit-field">
                   Fire at ({editForm.timezone || 'UTC'})

@@ -52,6 +52,20 @@ export function parseIntervalEveryMs(expr: string): number | null {
   return null;
 }
 
+/** Parse interval `timeOfDay` → `HH:MM`, or null if absent/empty/invalid. */
+export function parseIntervalTimeOfDay(expr: string): string | null {
+  try {
+    const parsed = JSON.parse(expr) as { timeOfDay?: unknown };
+    if (typeof parsed.timeOfDay === 'string' && parsed.timeOfDay.trim()) {
+      const tod = parsed.timeOfDay.trim();
+      return /^([01]\d|2[0-3]):[0-5]\d$/.test(tod) ? tod : null;
+    }
+  } catch {
+    /* not JSON */
+  }
+  return null;
+}
+
 /** Parse once scheduleExpr `{"atMs":N}` → epoch ms, or null if not parseable. */
 export function parseOnceAtMs(expr: string): number | null {
   try {
@@ -65,8 +79,9 @@ export function parseOnceAtMs(expr: string): number | null {
   return null;
 }
 
-export function formatIntervalExpr(everyMs: number): string {
-  return JSON.stringify({ everyMs });
+export function formatIntervalExpr(everyMs: number, timeOfDay?: string | null): string {
+  const tod = timeOfDay?.trim();
+  return JSON.stringify({ everyMs, ...(tod ? { timeOfDay: tod } : {}) });
 }
 
 export function formatOnceExpr(atMs: number): string {
