@@ -81,8 +81,10 @@ export class AcpClient extends EventEmitter {
       if (!p) return;
       this.pending.delete(msg.id as number);
       if (msg.error) {
-        const e = msg.error as { message?: string };
-        p.reject(new Error(e?.message ?? 'ACP error'));
+        const e = msg.error as { code?: number; message?: string };
+        const err = new Error(e?.message ?? 'ACP error') as Error & { code?: number };
+        if (typeof e?.code === 'number') err.code = e.code;
+        p.reject(err);
       } else {
         p.resolve(msg.result);
       }

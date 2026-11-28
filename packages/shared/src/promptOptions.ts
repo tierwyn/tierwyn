@@ -434,7 +434,7 @@ export const PROMPT_OPTIONS_BY_ADAPTER: Record<string, readonly PromptOptionDesc
       kind: 'select',
       key: 'effort',
       label: 'Reasoning effort',
-      description: 'Maps to kiro-cli acp --effort. Changing it respawns the ACP child.',
+      description: 'Applied in-place via ACP session/set_config_option (effortLevel) on Kiro V3.',
       choices: [
         { value: 'default', label: 'Profile default' },
         { value: 'low', label: 'Low' },
@@ -448,8 +448,8 @@ export const PROMPT_OPTIONS_BY_ADAPTER: Record<string, readonly PromptOptionDesc
       kind: 'toggle',
       key: 'trustAllTools',
       label: 'Trust all tools',
-      description: 'Auto-approve every tool permission request (kiro-cli acp --trust-all-tools).',
-      caveat: 'Changing it restarts the Kiro ACP process; the session resumes via native session id.',
+      description: 'Auto-approve every tool permission request for this turn.',
+      caveat: 'Overrides conversation interaction mode for one turn without restarting Kiro.',
     },
   ],
   hermes: [
@@ -525,7 +525,7 @@ export function promptOptionsFootnote(agentType: string | undefined | null): str
     return 'Options apply to the next prompt; ACP session persists.';
   }
   if (agentType === 'kiro') {
-    return 'Changing effort or trust-all-tools restarts the Kiro ACP process; session resumes via native session id.';
+    return 'Options apply in-place to the next prompt on Kiro V3; the ACP session persists.';
   }
   if (agentType === 'hermes') {
     return 'Changing yolo restarts the Hermes ACP process; session resumes via native session id.';

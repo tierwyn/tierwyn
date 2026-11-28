@@ -227,8 +227,8 @@ describe('promptOptionsFootnote', () => {
     expect(promptOptionsFootnote('pi')).toMatch(/native session/i);
     expect(promptOptionsFootnote('kimi')).toContain('next prompt');
     expect(promptOptionsFootnote('kimi')).toContain('ACP session persists');
-    expect(promptOptionsFootnote('kiro')).toMatch(/effort/i);
-    expect(promptOptionsFootnote('kiro')).toMatch(/restart/i);
+    expect(promptOptionsFootnote('kiro')).toMatch(/in-place|V3/i);
+    expect(promptOptionsFootnote('kiro')).toContain('ACP session persists');
     expect(promptOptionsFootnote('hermes')).toMatch(/yolo/i);
     expect(promptOptionsFootnote('hermes')).toMatch(/restart/i);
     expect(promptOptionsFootnote('claude-code')).toMatch(/query|resume/i);

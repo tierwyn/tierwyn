@@ -262,3 +262,80 @@ export function mapKiroVendor(
 
   return {};
 }
+
+export interface KiroConfigOption {
+  id: string;
+  category?: string;
+  currentValue?: string;
+  options?: Array<{ value: string; name?: string }>;
+}
+
+/**
+ * Determine whether the connected Kiro ACP server is running the V3 or V2 engine.
+ * Returns 'v3' when V3 indicators are present (agentCapabilities._meta.kiro.extensionMethods,
+ * session configOptions, or agentInfo.version >= 3) or when no v2-only markers exist.
+ * Returns 'v2' when explicit V2 markers are present (agentInfo.version 1.x/2.x,
+ * _meta.kiro.engine === 'v2', or v2-style session models without configOptions).
+ */
+export function detectKiroEngine(
+  init: Record<string, unknown>,
+  sessionResult?: Record<string, unknown>,
+): 'v2' | 'v3' {
+  const caps = (init.agentCapabilities ?? {}) as Record<string, unknown>;
+  const meta = (caps._meta ?? {}) as Record<string, unknown>;
+  const kiroMeta = (meta.kiro ?? {}) as Record<string, unknown>;
+
+  if (kiroMeta.engine === 'v2') return 'v2';
+  if (kiroMeta.engine === 'v3') return 'v3';
+  if (Array.isArray(kiroMeta.extensionMethods)) return 'v3';
+
+  if (sessionResult && Array.isArray(sessionResult.configOptions) && sessionResult.configOptions.length > 0) {
+    return 'v3';
+  }
+
+  const agentInfo = (init.agentInfo ?? {}) as Record<string, unknown>;
+  if (typeof agentInfo.version === 'string') {
+    const major = Number.parseInt(agentInfo.version.split('.')[0] ?? '', 10);
+    if (Number.isFinite(major)) {
+      return major >= 3 ? 'v3' : 'v2';
+    }
+  }
+
+  if (sessionResult && sessionResult.models !== undefined && sessionResult.configOptions === undefined) {
+    return 'v2';
+  }
+
+  return 'v3';
+}
+
+/**
+ * Find the configOption id for 'model' or 'effort' from session/new configOptions,
+ * falling back to Kiro V3 defaults ('model' / 'effortLevel').
+ */
+export function resolveKiroConfigId(configOptions: unknown, kind: 'model' | 'effort'): string {
+  const fallback = kind === 'model' ? 'model' : 'effortLevel';
+  if (!Array.isArray(configOptions)) return fallback;
+
+  const opts = configOptions.filter(
+    (o): o is KiroConfigOption => Boolean(o && typeof o === 'object' && typeof (o as { id?: unknown }).id === 'string'),
+  );
+
+  if (kind === 'model') {
+    const byCategory = opts.find((o) => o.category === 'model');
+    if (byCategory) return byCategory.id;
+    const byId = opts.find((o) => o.id === 'model' || o.id === 'modelId');
+    if (byId) return byId.id;
+    return fallback;
+  }
+
+  const byCategory = opts.find(
+    (o) => o.category === 'thought_level' || o.category === 'effort' || o.category === 'reasoning_effort',
+  );
+  if (byCategory) return byCategory.id;
+  const byId = opts.find((o) => {
+    const lower = o.id.toLowerCase();
+    return lower === 'effortlevel' || lower === 'effort' || lower === 'reasoning_effort' || lower === 'reasoningeffort';
+  });
+  if (byId) return byId.id;
+  return fallback;
+}

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mapKiroVendor } from './mapping.js';
+import { mapKiroVendor, detectKiroEngine, resolveKiroConfigId } from './mapping.js';
 
 describe('mapKiroVendor', () => {
   it('maps _kiro.dev/metadata contextUsagePercentage: 42 to contextPct 42', () => {
@@ -57,5 +57,50 @@ describe('mapKiroVendor', () => {
   it('returns {} for unknown _kiro.dev/* methods including subagent list_update', () => {
     expect(mapKiroVendor('_kiro.dev/subagent/list_update', { agents: [] })).toEqual({});
     expect(mapKiroVendor('_kiro.dev/mystery', { foo: 1 })).toEqual({});
+  });
+});
+
+describe('detectKiroEngine', () => {
+  it('returns v3 when agentCapabilities._meta.kiro.extensionMethods is present', () => {
+    expect(detectKiroEngine({
+      protocolVersion: 1,
+      agentCapabilities: { _meta: { kiro: { extensionMethods: ['_kiro/mcp/resetServer'] } } },
+    })).toBe('v3');
+  });
+
+  it('returns v3 when agentInfo.version is 3.x or when no v2 markers exist', () => {
+    expect(detectKiroEngine({ agentInfo: { name: 'Kiro CLI Agent', version: '3.5.0' } })).toBe('v3');
+    expect(detectKiroEngine({ protocolVersion: 1, agentCapabilities: {} })).toBe('v3');
+  });
+
+  it('returns v3 when session/new returns configOptions', () => {
+    expect(detectKiroEngine({}, { sessionId: 's1', configOptions: [{ id: 'model' }] })).toBe('v3');
+  });
+
+  it('returns v2 when agentInfo.version is 2.x or _meta.kiro.engine is v2', () => {
+    expect(detectKiroEngine({ agentInfo: { name: 'kiro-cli', version: '2.19.2' } })).toBe('v2');
+    expect(detectKiroEngine({ agentCapabilities: { _meta: { kiro: { engine: 'v2' } } } })).toBe('v2');
+  });
+
+  it('returns v2 when session/new returns models without configOptions', () => {
+    expect(detectKiroEngine({}, { sessionId: 's1', models: { availableModels: [] } })).toBe('v2');
+  });
+});
+
+describe('resolveKiroConfigId', () => {
+  it('resolves model and effort configIds from advertised configOptions', () => {
+    const opts = [
+      { id: 'custom-model-id', category: 'model', currentValue: 'auto' },
+      { id: 'custom-effort-id', category: 'thought_level', currentValue: 'medium' },
+    ];
+    expect(resolveKiroConfigId(opts, 'model')).toBe('custom-model-id');
+    expect(resolveKiroConfigId(opts, 'effort')).toBe('custom-effort-id');
+  });
+
+  it('resolves by id name when category is absent and falls back to V3 defaults', () => {
+    expect(resolveKiroConfigId([{ id: 'effortLevel' }, { id: 'model' }], 'effort')).toBe('effortLevel');
+    expect(resolveKiroConfigId([{ id: 'reasoning_effort' }], 'effort')).toBe('reasoning_effort');
+    expect(resolveKiroConfigId(undefined, 'model')).toBe('model');
+    expect(resolveKiroConfigId([], 'effort')).toBe('effortLevel');
   });
 });

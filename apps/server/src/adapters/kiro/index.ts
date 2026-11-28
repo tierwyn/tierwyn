@@ -16,7 +16,7 @@ import { acpMcpCaps, toAcpMcpServers } from '../../mcp/inject.js';
 import { recordAcpMcpCaps } from '../../mcp/resolve.js';
 import { clampEffort, sanitisePromptOptions } from '@tierwyn/shared';
 import { AcpClient, permissionCancelled, permissionSelected } from './acp.js';
-import { mapAcpUpdate, mapKiroVendor } from './mapping.js';
+import { mapAcpUpdate, mapKiroVendor, detectKiroEngine, resolveKiroConfigId } from './mapping.js';
 import { ACP_CLIENT_CAPABILITIES, AcpSubagentTracker } from '../acp/subagents.js';
 import { listKiroModels } from './models.js';
 import { readProfiles } from '../../profiles.js';
@@ -32,6 +32,13 @@ type ExecFileFn = (
 
 const execFileDefault = promisify(execFile) as ExecFileFn;
 const ACP_PROTOCOL_VERSION = 1;
+const BYPASS_MODE_CANDIDATES = ['bypass', 'trust', 'trust_all', 'yolo'] as const;
+
+function isMethodNotFound(err: unknown): boolean {
+  if (err && typeof err === 'object' && (err as { code?: unknown }).code === -32601) return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  return /method not found|-32601/i.test(msg);
+}
 
 function kiroModelsCachePath(): string {
   const dbPath = dbPathFromEnv();
@@ -60,10 +67,18 @@ export class KiroAdapter implements AgentAdapter {
   private _cwd = '';
   private _seq = 0;
   private _effort?: EffortLevel;
-  /** Effort argv the current ACP child was spawned with. */
+  /** Effort currently applied to the live ACP session. */
   private _appliedEffort?: EffortLevel;
-  /** Cached from SessionConfig.options so _ensureEffort reconnects keep --trust-all-tools. */
+  /** Session-level trustAllTools option (auto-approves in _onAcpPermissionRequest). */
   private _trustAllTools = false;
+  /** Per-turn trustAllTools override from sendPrompt options. */
+  private _turnTrustAllTools = false;
+  private _engine: 'v2' | 'v3' = 'v3';
+  private _modelConfigId = 'model';
+  private _effortConfigId = 'effortLevel';
+  private _availableModeIds = new Set<string>();
+  private _defaultModeId: string | undefined;
+  private _activeModeId: string | undefined;
   private _accepting = false;
   private _sawMessageChunk = false;
   private _commands: CommandDescriptor[] = [];
@@ -101,6 +116,53 @@ export class KiroAdapter implements AgentAdapter {
 
   async setPermissionMode(mode: InteractionMode): Promise<void> {
     this._interactionMode = mode;
+    await this._syncModeForPermissions();
+  }
+
+  private _recordModes(modes: unknown): void {
+    this._availableModeIds.clear();
+    this._defaultModeId = undefined;
+    this._activeModeId = undefined;
+    if (!modes || typeof modes !== 'object') return;
+    const m = modes as { currentModeId?: unknown; availableModes?: unknown };
+    if (typeof m.currentModeId === 'string' && m.currentModeId) {
+      this._defaultModeId = m.currentModeId;
+      this._activeModeId = m.currentModeId;
+    }
+    if (Array.isArray(m.availableModes)) {
+      for (const entry of m.availableModes) {
+        if (entry && typeof entry === 'object' && typeof (entry as { id?: unknown }).id === 'string') {
+          this._availableModeIds.add((entry as { id: string }).id);
+        }
+      }
+    }
+  }
+
+  private async _syncModeForPermissions(): Promise<void> {
+    if (this._engine !== 'v3' || !this._acp || !this._nativeSessionId || this._availableModeIds.size === 0) return;
+    const shouldTrust =
+      this._interactionMode === 'bypass' ||
+      this._interactionMode === 'questions' ||
+      this._trustAllTools ||
+      this._turnTrustAllTools;
+
+    let targetMode: string | undefined;
+    if (shouldTrust) {
+      targetMode = BYPASS_MODE_CANDIDATES.find((id) => this._availableModeIds.has(id));
+    } else if (this._defaultModeId && this._availableModeIds.has(this._defaultModeId)) {
+      targetMode = this._defaultModeId;
+    }
+
+    if (!targetMode || targetMode === this._activeModeId) return;
+    try {
+      await this._acp.request('session/set_mode', {
+        sessionId: this._nativeSessionId,
+        modeId: targetMode,
+      });
+      this._activeModeId = targetMode;
+    } catch {
+      // Non-fatal: _onAcpPermissionRequest still enforces trustAllTools / interactionMode.
+    }
   }
 
   streamEvents(): EventEmitter { return this._emitter; }
@@ -139,6 +201,13 @@ export class KiroAdapter implements AgentAdapter {
     this._getNextSteer = config.getNextSteer;
     this._effort = clampEffort('kiro', config.effort);
     this._trustAllTools = config.options?.['trustAllTools'] === true;
+    this._turnTrustAllTools = false;
+    this._engine = 'v3';
+    this._modelConfigId = 'model';
+    this._effortConfigId = 'effortLevel';
+    this._availableModeIds.clear();
+    this._defaultModeId = undefined;
+    this._activeModeId = undefined;
     await this._connectAcp(this._effort);
   }
 
@@ -161,7 +230,12 @@ export class KiroAdapter implements AgentAdapter {
     });
 
     acp.on('notification', ({ method, params }: { method: string; params: Record<string, unknown> }) => {
+      if (method === '_kiro/mcp/status') {
+        // Reserved for Task 7 (Kiro V3 live MCP status snapshots).
+        return;
+      }
       if (method.startsWith('_kiro.dev/')) {
+        if (this._engine !== 'v2') return;
         const vendor = mapKiroVendor(method, params);
         if (vendor.commands) this._commands = mergeCommands(this._commands, vendor.commands);
         if (vendor.contextPct !== undefined) this._contextPct = vendor.contextPct;
@@ -174,6 +248,13 @@ export class KiroAdapter implements AgentAdapter {
       const update = (params.update ?? {}) as Record<string, unknown>;
       const variant = update.sessionUpdate as string | undefined;
 
+      if (variant === 'config_option_update') {
+        if (Array.isArray(update.configOptions)) {
+          this._modelConfigId = resolveKiroConfigId(update.configOptions, 'model');
+          this._effortConfigId = resolveKiroConfigId(update.configOptions, 'effort');
+        }
+        return;
+      }
       if (variant === 'available_commands_update') {
         const cmds = (update.availableCommands ?? []) as Array<{ name?: string; description?: string }>;
         const mapped = cmds
@@ -200,12 +281,11 @@ export class KiroAdapter implements AgentAdapter {
       this._emitter.emit('end');
     });
 
+    // Do not pass --effort or --trust-all-tools on argv: those are V2-only flags
+    // that pin kiro-cli to the legacy V2 engine (and are rejected by V3).
     acp.start({
       cwd: this._cwd || undefined,
-      args: [
-        ...(effort ? ['--effort', effort] : []),
-        ...(this._trustAllTools ? ['--trust-all-tools'] : []),
-      ],
+      args: [],
     });
 
     const init = await acp.request<{ agentCapabilities?: { loadSession?: boolean } }>('initialize', {
@@ -221,25 +301,81 @@ export class KiroAdapter implements AgentAdapter {
     recordAcpMcpCaps('kiro', mcpCaps);
     const mcpServers = toAcpMcpServers(this._mcpServers, mcpCaps);
     const resume = resumeOverride ?? this._resumeSessionId;
+    let sessionResult: Record<string, unknown> = {};
     if (resume && canLoad) {
       // kiro-cli deserialises mcpServers as Vec<McpServer>, NOT a map. A map ({} or
       // {name:{...}}) kills the ACP connection with a parse error. Always [].
-      await acp.request('session/load', { sessionId: resume, cwd, mcpServers });
+      const loaded = await acp.request<Record<string, unknown>>('session/load', { sessionId: resume, cwd, mcpServers });
       this._nativeSessionId = resume;
+      sessionResult = loaded ?? {};
     } else {
       // kiro-cli deserialises mcpServers as Vec<McpServer>, NOT a map. A map ({} or
       // {name:{...}}) kills the ACP connection with a parse error. Always [].
-      const created = await acp.request<{ sessionId: string }>('session/new', { cwd, mcpServers });
-      this._nativeSessionId = safeNativeSessionId(created.sessionId) ?? '';
-    }
-    // session/load leaves the model unset; without set_model the next prompt
-    // can resolve with zero chunks. `auto` is a real kiro model id, not a sentinel.
-    if (this._model && this._nativeSessionId) {
-      await acp.request('session/set_model', {
-        sessionId: this._nativeSessionId,
-        modelId: this._model,
+      const kiroMeta: Record<string, unknown> = {
+        ...(this._model ? { modelId: this._model } : {}),
+        ...(effort ? { effortLevel: effort } : {}),
+      };
+      const created = await acp.request<{ sessionId: string } & Record<string, unknown>>('session/new', {
+        cwd,
+        mcpServers,
+        _meta: { kiro: kiroMeta },
       });
+      this._nativeSessionId = safeNativeSessionId(created.sessionId) ?? '';
+      sessionResult = created ?? {};
     }
+
+    this._engine = detectKiroEngine(init as Record<string, unknown>, sessionResult);
+    this._modelConfigId = resolveKiroConfigId(sessionResult.configOptions, 'model');
+    this._effortConfigId = resolveKiroConfigId(sessionResult.configOptions, 'effort');
+    this._recordModes(sessionResult.modes);
+
+    // session/load leaves the model unset; without setting model the next prompt
+    // can resolve with zero chunks. `auto` is a real kiro model id, not a sentinel.
+    if (this._nativeSessionId) {
+      if (this._engine === 'v3') {
+        if (this._model) {
+          try {
+            await acp.request('session/set_config_option', {
+              sessionId: this._nativeSessionId,
+              configId: this._modelConfigId,
+              value: this._model,
+            });
+          } catch (err) {
+            if (isMethodNotFound(err)) {
+              this._engine = 'v2';
+              await acp.request('session/set_model', {
+                sessionId: this._nativeSessionId,
+                modelId: this._model,
+              });
+            } else {
+              throw err;
+            }
+          }
+        }
+        if (effort && this._engine === 'v3') {
+          try {
+            await acp.request('session/set_config_option', {
+              sessionId: this._nativeSessionId,
+              configId: this._effortConfigId,
+              value: effort,
+            });
+          } catch (err) {
+            if (isMethodNotFound(err)) {
+              this._engine = 'v2';
+            } else {
+              throw err;
+            }
+          }
+        }
+      } else if (this._model) {
+        await acp.request('session/set_model', {
+          sessionId: this._nativeSessionId,
+          modelId: this._model,
+        });
+      }
+    }
+
+    await this._syncModeForPermissions();
   }
 
   private _turnEffort(options?: PromptOptions): EffortLevel | undefined {
@@ -251,15 +387,29 @@ export class KiroAdapter implements AgentAdapter {
   private async _ensureEffort(options?: PromptOptions): Promise<void> {
     const next = this._turnEffort(options);
     if (next === this._appliedEffort) return;
-    const old = this._acp;
-    old?.removeAllListeners();
-    old?.kill();
-    this._acp = null;
-    await this._connectAcp(next, this._nativeSessionId || this._resumeSessionId);
+    if (this._engine === 'v3' && this._acp && this._nativeSessionId && next) {
+      try {
+        await this._acp.request('session/set_config_option', {
+          sessionId: this._nativeSessionId,
+          configId: this._effortConfigId,
+          value: next,
+        });
+      } catch (err) {
+        if (isMethodNotFound(err)) {
+          this._engine = 'v2';
+        } else {
+          throw err;
+        }
+      }
+    }
+    this._appliedEffort = next;
   }
 
   async sendPrompt(text: string, attachments?: Attachment[], _model?: string, _effort?: EffortLevel, options?: PromptOptions): Promise<void> {
+    const turnOpts = sanitisePromptOptions('kiro', options);
+    this._turnTrustAllTools = turnOpts?.trustAllTools === true;
     await this._ensureEffort(options);
+    await this._syncModeForPermissions();
     const acp = this._acp;
     if (!acp) throw new Error('KiroAdapter.sendPrompt called before start()');
 
@@ -289,6 +439,7 @@ export class KiroAdapter implements AgentAdapter {
       }
     } finally {
       this._turnInterrupted = false;
+      this._turnTrustAllTools = false;
     }
 
     if (!errored) {
@@ -370,8 +521,14 @@ export class KiroAdapter implements AgentAdapter {
     // read and ignored for MVP — surfacing it needs a UI change, not an adapter change.
     void (params._meta as { trustOptions?: unknown } | undefined)?.trustOptions;
 
-    // questions has no AskUserQuestion here — every ACP permission is a tool gate, so auto-allow like bypass
-    if (this._interactionMode === 'bypass' || this._interactionMode === 'questions') {
+    // questions has no AskUserQuestion here — every ACP permission is a tool gate, so auto-allow like bypass.
+    // trustAllTools (session-level or per-turn) also auto-approves without respawning.
+    if (
+      this._interactionMode === 'bypass' ||
+      this._interactionMode === 'questions' ||
+      this._trustAllTools ||
+      this._turnTrustAllTools
+    ) {
       const options = (params.options ?? []) as Array<{ optionId: string; kind?: string }>;
       const allow = options.find((o) => (o.kind ?? '').includes('allow')) ?? options[0];
       reply(allow ? permissionSelected(allow.optionId) : permissionCancelled());

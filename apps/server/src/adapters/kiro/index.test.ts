@@ -22,6 +22,10 @@ function fakeChild(opts: {
   loadSession?: boolean;
   /** If true, session/prompt is left open until the test resolves it. */
   holdPrompt?: boolean;
+  engine?: 'v2' | 'v3';
+  configOptions?: Array<{ id: string; category?: string; currentValue?: string }>;
+  availableModes?: Array<{ id: string; name?: string }>;
+  setConfigOptionNotFound?: boolean;
 } = {}): {
   proc: FakeProc;
   writes: Record<string, unknown>[];
@@ -38,6 +42,7 @@ function fakeChild(opts: {
   proc.stdin = stdin; proc.stdout = stdout; proc.stderr = stderr;
   proc.kill = () => { killed.value = true; };
   const writes: Record<string, unknown>[] = [];
+  const engine = opts.engine ?? 'v3';
 
   const reply = (id: unknown, result: unknown) => {
     stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n');
@@ -54,10 +59,40 @@ function fakeChild(opts: {
       writes.push(msg);
       if (msg.id === undefined) continue;
       if (msg.method === 'initialize') {
-        reply(msg.id, { protocolVersion: 1, agentCapabilities: { loadSession: Boolean(opts.loadSession) } });
+        if (engine === 'v2') {
+          reply(msg.id, {
+            protocolVersion: 1,
+            agentCapabilities: { loadSession: Boolean(opts.loadSession) },
+            agentInfo: { name: 'kiro-cli', version: '2.19.2' },
+          });
+        } else {
+          reply(msg.id, {
+            protocolVersion: 1,
+            agentCapabilities: {
+              loadSession: Boolean(opts.loadSession),
+              _meta: { kiro: { extensionMethods: ['_kiro/mcp/resetServer'] } },
+            },
+            agentInfo: { name: 'Kiro CLI Agent', version: '3.5.0' },
+          });
+        }
       } else if (msg.method === 'session/new') {
-        reply(msg.id, { sessionId: 'kiro-sess-1' });
-      } else if (msg.method === 'session/load' || msg.method === 'session/set_model') {
+        reply(msg.id, {
+          sessionId: 'kiro-sess-1',
+          ...(opts.configOptions ? { configOptions: opts.configOptions } : {}),
+          ...(opts.availableModes ? { modes: { availableModes: opts.availableModes, currentModeId: opts.availableModes[0]?.id } } : {}),
+        });
+      } else if (msg.method === 'session/load') {
+        reply(msg.id, {
+          ...(opts.configOptions ? { configOptions: opts.configOptions } : {}),
+          ...(opts.availableModes ? { modes: { availableModes: opts.availableModes, currentModeId: opts.availableModes[0]?.id } } : {}),
+        });
+      } else if (msg.method === 'session/set_config_option') {
+        if (opts.setConfigOptionNotFound || engine === 'v2') {
+          fail(msg.id, { code: -32601, message: 'Method not found' });
+        } else {
+          reply(msg.id, {});
+        }
+      } else if (msg.method === 'session/set_model' || msg.method === 'session/set_mode') {
         reply(msg.id, {});
       } else if (msg.method === 'session/prompt') {
         lastPromptId.value = msg.id as number;
@@ -111,8 +146,8 @@ describe('KiroAdapter handshake', () => {
     expect(writes.some((w) => w.method === 'initialized')).toBe(false);
   });
 
-  it('merges commands from both delivery paths instead of last-writer-wins', async () => {
-    const { proc } = fakeChild();
+  it('merges commands from both delivery paths on V2 instead of last-writer-wins', async () => {
+    const { proc } = fakeChild({ engine: 'v2' });
     const adapter = new KiroAdapter({ spawnFn: () => proc as never });
     await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto' });
 
@@ -136,16 +171,82 @@ describe('KiroAdapter handshake', () => {
     expect(plan?.description).toBe('vendor overrides'); // later payload wins on conflict
   });
 
-  it('sends session/set_model with the config model on the fresh path', async () => {
-    const { proc, writes } = fakeChild();
+  it('ignores _kiro.dev/* notifications when engine is v3', async () => {
+    const { proc } = fakeChild({ engine: 'v3' });
+    const adapter = new KiroAdapter({ spawnFn: () => proc as never });
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto' });
+
+    const notify = (method: string, params: unknown) => {
+      proc.stdout.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n');
+    };
+    notify('_kiro.dev/commands/available', {
+      commands: [{ name: 'review', description: 'legacy v2 command' }],
+    });
+    notify('_kiro.dev/metadata', {
+      contextUsagePercentage: 55,
+      meteringUsage: { credits: 0.25 },
+    });
+    await new Promise((r) => setImmediate(r));
+
+    expect(await adapter.listCommands()).toEqual([]);
+    expect(adapter.getLiveContextWindowUsage()).toEqual({});
+  });
+
+  it('passes _meta.kiro.modelId on session/new', async () => {
+    const { proc, writes } = fakeChild({ engine: 'v3' });
+    const adapter = new KiroAdapter({ spawnFn: () => proc as never });
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'claude-sonnet-4.5' });
+
+    const sessionNew = writes.find((w) => w.method === 'session/new');
+    expect(sessionNew?.params).toMatchObject({
+      cwd: '/tmp',
+      mcpServers: [],
+      _meta: { kiro: { modelId: 'claude-sonnet-4.5' } },
+    });
+  });
+
+  it('uses session/set_config_option for model and effort on V3', async () => {
+    const { proc, writes } = fakeChild({
+      engine: 'v3',
+      configOptions: [
+        { id: 'model', category: 'model', currentValue: 'auto' },
+        { id: 'effortLevel', category: 'thought_level', currentValue: 'medium' },
+      ],
+    });
+    const adapter = new KiroAdapter({ spawnFn: () => proc as never });
+    await adapter.start({
+      sessionId: 'sx', conversationId: 'cx', cwd: '/tmp',
+      model: 'claude-sonnet-4.5', effort: 'high',
+    });
+
+    const configCalls = writes.filter((w) => w.method === 'session/set_config_option');
+    expect(configCalls.map((c) => c.params)).toEqual([
+      { sessionId: 'kiro-sess-1', configId: 'model', value: 'claude-sonnet-4.5' },
+      { sessionId: 'kiro-sess-1', configId: 'effortLevel', value: 'high' },
+    ]);
+    expect(writes.some((w) => w.method === 'session/set_model')).toBe(false);
+  });
+
+  it('falls back to session/set_model when set_config_option returns -32601', async () => {
+    const { proc, writes } = fakeChild({ engine: 'v3', setConfigOptionNotFound: true });
+    const adapter = new KiroAdapter({ spawnFn: () => proc as never });
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'claude-sonnet-4.5' });
+
+    expect(writes.some((w) => w.method === 'session/set_config_option')).toBe(true);
+    const setModel = writes.find((w) => w.method === 'session/set_model');
+    expect(setModel?.params).toMatchObject({ sessionId: 'kiro-sess-1', modelId: 'claude-sonnet-4.5' });
+  });
+
+  it('sends session/set_model with the config model on the V2 fresh path', async () => {
+    const { proc, writes } = fakeChild({ engine: 'v2' });
     const adapter = new KiroAdapter({ spawnFn: () => proc as never });
     await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'claude-sonnet-4.5' });
     const setModel = writes.find((w) => w.method === 'session/set_model');
     expect(setModel?.params).toMatchObject({ sessionId: 'kiro-sess-1', modelId: 'claude-sonnet-4.5' });
   });
 
-  it('resumes via session/load and still sends session/set_model', async () => {
-    const { proc, writes } = fakeChild({ loadSession: true });
+  it('resumes via session/load and still sets model', async () => {
+    const { proc, writes } = fakeChild({ loadSession: true, engine: 'v2' });
     const adapter = new KiroAdapter({ spawnFn: () => proc as never });
     await adapter.start({
       sessionId: 'sx', conversationId: 'cx', cwd: '/tmp',
@@ -218,8 +319,8 @@ describe('KiroAdapter turn', () => {
     expect(ended).toBe(true);
   });
 
-  it('folds _kiro.dev/metadata into the trailing status:done', async () => {
-    const { proc, lastPromptId } = fakeChild({ holdPrompt: true });
+  it('folds _kiro.dev/metadata into the trailing status:done on V2', async () => {
+    const { proc, lastPromptId } = fakeChild({ holdPrompt: true, engine: 'v2' });
     const adapter = new KiroAdapter({ spawnFn: () => proc as never });
     const events = collect(adapter);
     await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto' });
@@ -265,8 +366,8 @@ describe('KiroAdapter turn', () => {
     expect(err && err.type === 'error' && err.payload.message).toMatch(/Kiro returned no output/);
   });
 
-  it('getLiveContextWindowUsage returns contextWindowPct after metadata and {} before', async () => {
-    const { proc, lastPromptId } = fakeChild({ holdPrompt: true });
+  it('getLiveContextWindowUsage returns contextWindowPct after metadata on V2 and {} before', async () => {
+    const { proc, lastPromptId } = fakeChild({ holdPrompt: true, engine: 'v2' });
     const adapter = new KiroAdapter({ spawnFn: () => proc as never });
     await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto' });
     expect(adapter.getLiveContextWindowUsage()).toEqual({});
@@ -451,20 +552,7 @@ describe('KiroAdapter lifecycle', () => {
 });
 
 describe('KiroAdapter prompt options', () => {
-  it('passes --effort high on start when session config has effort', async () => {
-    const { proc } = fakeChild();
-    const spawnCalls: string[][] = [];
-    const adapter = new KiroAdapter({
-      spawnFn: (_cmd, args) => {
-        spawnCalls.push(args);
-        return proc as never;
-      },
-    });
-    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto', effort: 'high' });
-    expect(spawnCalls[0]).toEqual(['acp', '--effort', 'high']);
-  });
-
-  it('passes --effort and --trust-all-tools when both are set', async () => {
+  it('spawns kiro-cli acp without --effort or --trust-all-tools', async () => {
     const { proc } = fakeChild();
     const spawnCalls: string[][] = [];
     const adapter = new KiroAdapter({
@@ -477,41 +565,17 @@ describe('KiroAdapter prompt options', () => {
       sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto',
       effort: 'high', options: { trustAllTools: true },
     });
-    expect(spawnCalls[0]).toEqual(['acp', '--effort', 'high', '--trust-all-tools']);
-  });
-
-  it('preserves --trust-all-tools across effort respawn', async () => {
-    const { proc } = fakeChild({ loadSession: true });
-    const spawnCalls: string[][] = [];
-    const adapter = new KiroAdapter({
-      spawnFn: (_cmd, args) => {
-        spawnCalls.push(args);
-        return proc as never;
-      },
-    });
-    await adapter.start({
-      sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto',
-      effort: 'high', options: { trustAllTools: true },
-    });
-    await adapter.sendPrompt('question', undefined, undefined, undefined, { effort: 'max' });
-    expect(spawnCalls[1]).toEqual(['acp', '--effort', 'max', '--trust-all-tools']);
-  });
-
-  it('omits --effort on start when session effort is unset', async () => {
-    const { proc } = fakeChild();
-    const spawnCalls: string[][] = [];
-    const adapter = new KiroAdapter({
-      spawnFn: (_cmd, args) => {
-        spawnCalls.push(args);
-        return proc as never;
-      },
-    });
-    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto' });
     expect(spawnCalls[0]).toEqual(['acp']);
   });
 
-  it('respawns ACP with --effort max when sendPrompt options.effort differs from session', async () => {
-    const { proc } = fakeChild({ loadSession: true });
+  it('changes effort per-turn via session/set_config_option without respawning on V3', async () => {
+    const { proc, writes } = fakeChild({
+      engine: 'v3',
+      configOptions: [
+        { id: 'model', category: 'model' },
+        { id: 'effortLevel', category: 'thought_level' },
+      ],
+    });
     const spawnCalls: string[][] = [];
     const adapter = new KiroAdapter({
       spawnFn: (_cmd, args) => {
@@ -521,43 +585,21 @@ describe('KiroAdapter prompt options', () => {
     });
     await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto', effort: 'high' });
     expect(spawnCalls).toHaveLength(1);
+
     await adapter.sendPrompt('question', undefined, undefined, undefined, { effort: 'max' });
-    expect(spawnCalls).toHaveLength(2);
-    expect(spawnCalls[1]).toEqual(['acp', '--effort', 'max']);
-  });
-
-  it('does not respawn when sendPrompt has no options', async () => {
-    const { proc } = fakeChild();
-    const spawnCalls: string[][] = [];
-    const adapter = new KiroAdapter({
-      spawnFn: (_cmd, args) => {
-        spawnCalls.push(args);
-        return proc as never;
-      },
-    });
-    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto', effort: 'high' });
-    await adapter.sendPrompt('question');
     expect(spawnCalls).toHaveLength(1);
+
+    await adapter.sendPrompt('follow-up');
+    expect(spawnCalls).toHaveLength(1);
+
+    const effortCalls = writes
+      .filter((w) => w.method === 'session/set_config_option' && (w.params as { configId?: string }).configId === 'effortLevel')
+      .map((w) => (w.params as { value?: string }).value);
+    expect(effortCalls).toEqual(['high', 'max', 'high']);
   });
 
-  it('respawns back to session effort after a one-turn override', async () => {
-    const { proc } = fakeChild({ loadSession: true });
-    const spawnCalls: string[][] = [];
-    const adapter = new KiroAdapter({
-      spawnFn: (_cmd, args) => {
-        spawnCalls.push(args);
-        return proc as never;
-      },
-    });
-    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto', effort: 'high' });
-    await adapter.sendPrompt('one', undefined, undefined, undefined, { effort: 'max' });
-    await adapter.sendPrompt('two');
-    expect(spawnCalls).toHaveLength(3);
-    expect(spawnCalls[2]).toEqual(['acp', '--effort', 'high']);
-  });
-
-  it('runCommand forwards effort options into a respawn', async () => {
-    const { proc } = fakeChild({ loadSession: true });
+  it('runCommand forwards effort options via session/set_config_option without respawning', async () => {
+    const { proc, writes } = fakeChild({ engine: 'v3' });
     const spawnCalls: string[][] = [];
     const adapter = new KiroAdapter({
       spawnFn: (_cmd, args) => {
@@ -567,7 +609,55 @@ describe('KiroAdapter prompt options', () => {
     });
     await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto' });
     await adapter.runCommand('plan', undefined, { effort: 'low' });
-    expect(spawnCalls.at(-1)).toEqual(['acp', '--effort', 'low']);
+    expect(spawnCalls).toHaveLength(1);
+    const effortCall = writes.find(
+      (w) => w.method === 'session/set_config_option' && (w.params as { configId?: string }).configId === 'effortLevel',
+    );
+    expect(effortCall?.params).toEqual({ sessionId: 'kiro-sess-1', configId: 'effortLevel', value: 'low' });
+  });
+
+  it('trustAllTools prompt option auto-approves permission requests without respawning', async () => {
+    const { proc, writes, lastPromptId, resolvePrompt } = fakeChild({ holdPrompt: true });
+    const spawnCalls: string[][] = [];
+    const adapter = new KiroAdapter({
+      spawnFn: (_cmd, args) => {
+        spawnCalls.push(args);
+        return proc as never;
+      },
+      interactionMode: 'prompt',
+    });
+    const events = collect(adapter);
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto' });
+
+    const promptP = adapter.sendPrompt('run tool', undefined, undefined, undefined, { trustAllTools: true });
+    await new Promise((r) => setImmediate(r));
+
+    proc.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: 88,
+      method: 'session/request_permission',
+      params: {
+        description: 'Run shell command?',
+        options: [
+          { optionId: 'reject', kind: 'reject_once' },
+          { optionId: 'accept', kind: 'allow_once' },
+        ],
+      },
+    }) + '\n');
+    await new Promise((r) => setImmediate(r));
+
+    expect(spawnCalls).toHaveLength(1);
+    expect(events.some((e) => e.type === 'interaction_request')).toBe(false);
+    const reply = writes.find((w) => w.id === 88);
+    expect(reply).toMatchObject({ result: { outcome: { outcome: 'selected', optionId: 'accept' } } });
+
+    proc.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: { sessionId: 'kiro-sess-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } } },
+    }) + '\n');
+    resolvePrompt(lastPromptId.value as number);
+    await promptP;
   });
 });
 
