@@ -256,9 +256,11 @@ Constants: `AGENT_JOB_CAP_CONVERSATION` / `AGENT_JOB_CAP_PROJECT` in `apps/serve
 
 | Kind | `scheduleExpr` | Next fire | Exhaustion |
 |---|---|---|---|
-| `interval` | `{"everyMs":N,"anchor"?:ms}` | arithmetic steps from anchor/createdAt | never |
+| `interval` | `{"everyMs":N,"anchor"?:ms,"timeOfDay"?: "HH:MM"}` | no `timeOfDay`: ms steps from anchor/createdAt. with `timeOfDay`: next matching local clock (job timezone) strictly after createdAt; whole-day `everyMs` steps by civil days (DST-stable 09:00); otherwise ms steps from that origin | never |
 | `cron` | `expr` (5-part) | next matching minute in job timezone | never |
 | `once` | `{"atMs":ms}` | exact timestamp | disabled after fire |
+
+`timeOfDay` is optional 24h `HH:MM`. Omitted preserves historical arithmetic (existing jobs unchanged). Agent-created jobs are timezone UTC, so `09:00` is 09:00 UTC until the operator PATCHes timezone. Operators set it on the Interval form (create + edit). Sub-day intervals may drift across DST after the first fire.
 
 **Once semantics (never double-fires):** on claim, `processDueJob` advances `next_fire_at` to the sentinel and sets `enabled=0` **before** dispatch. A crash mid-tick may skip the single fire (safe failure direction) but cannot produce a second fire. Operator **run-now** bypasses this path and does not auto-disable.
 
@@ -273,7 +275,7 @@ Constants: `AGENT_JOB_CAP_CONVERSATION` / `AGENT_JOB_CAP_PROJECT` in `apps/serve
 | Approval / enable | **Scoped enable rule (D3):** Agent-created `once` (one-shot) jobs self-start (`enabled: true`), bounded by 7-day horizon, conversation template roster lock, and 50/50 quota caps. `interval` (recurring) jobs land disabled (`enabled: false`, `status: "pending_operator_enable"`) unless the operator explicitly enabled `allowAgentRecurringSchedules` via the consent modal in **Settings → Schedules**. Safe mode (`spawnApprovalRequired: true`) always forces `enabled: false`. |
 | Authorship columns | `created_by` (`operator` \| `agent`), `created_by_conversation_id`. |
 | One-shot (`once`) | `fireInMs: N` → `scheduleKind:'once'`, `{"atMs": now+N}`; `fireAtMs: N` → `once` with that absolute `atMs`. **365d interval hack removed.** `agentMayComplete` forced true. |
-| Interval | Genuine recurrence only: `everyMs ≥ 5 min` (`AGENT_MIN_INTERVAL_MS`). Land disabled unless operator enabled recurring schedules. |
+| Interval | Genuine recurrence only: `everyMs ≥ 5 min` (`AGENT_MIN_INTERVAL_MS`). Optional `timeOfDay` `"HH:MM"` (24h UTC on this path). Land disabled unless operator enabled recurring schedules. |
 | Discoverability | Short preamble pointer (depth-0) + loopback-only `GET /agent/schedule-help` (markdown). **`/agent` is not in Vite `HTTP_ROUTES`**, that omission is the real remote-browser guarantee; raw-socket loopback check is defense-in-depth. |
 | Tick footer | Agent-created jobs with `agentMayComplete` get a creator note + `complete-job` URL in the step-API footer. |
 

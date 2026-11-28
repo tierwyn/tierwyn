@@ -442,7 +442,8 @@ Paste a pack document; the server validates it strictly (`validateSchedulePack`,
   "requiresTemplate": true,             // recipe spawns ⇒ apply needs a template + spawn-capable profile
   "profileAgentHint": "claude-code",    // preselects a matching profile; operator may override
   "job": {
-    "cadence": { "kind": "interval", "everyMs": 86400000 },  // or { "kind": "once", "fireInMs": 3600000 }
+    "cadence": { "kind": "interval", "everyMs": 86400000, "timeOfDay": "09:00" },  // optional timeOfDay; omit to keep createdAt phase
+                                                             // or { "kind": "once", "fireInMs": 3600000 }
                                                              // or { "kind": "cron", "expr": "0 9 * * 1" }
     "promptTemplate": "…{{step.title}} {{step.body}}… [[goal]]…",   // ≤ 8 KiB, required
     "steer": "…",                       // optional durable operator focus, ≤ 8 KiB
@@ -478,7 +479,8 @@ imported pack; a slug belonging to a shipped pack is refused (409).
 The job form is the pack editor: tune a job (blank or applied from any pack) until it behaves,
 then **Save job as pack** in the Schedule browser snapshots it; prompt template, steer, workdir,
 overlap policy, execution mode, timeout, `agentMayComplete`, steps, and cadence (clamped to the
-pack floors: sub-5-minute intervals clamp up, out-of-window `once` clamps into range).
+pack floors: sub-5-minute intervals clamp up, out-of-window `once` clamps into range). Interval
+`timeOfDay` is copied when present; omitted `timeOfDay` keeps createdAt phase.
 `requiresTemplate` is inferred from whether the job carries a `templateName`.
 
 Known caveat: save-as-pack captures the **prompt template only, not materialised files**. If the
