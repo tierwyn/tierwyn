@@ -17,6 +17,8 @@ import type {
   McpNativeWriteScope,
 } from '@tierwyn/shared';
 import { MCP_NATIVE_WRITABLE_AGENTS, nativeWriteSupports } from '@tierwyn/shared';
+import { codexConfigBatchWrite } from '../adapters/codex/configWrite.js';
+import type { CodexUsageSpawnFn } from '../adapters/codex/probeUsage.js';
 import { buildChildEnv } from '../childEnv.js';
 import type { McpServerRow } from './registry.js';
 
@@ -364,6 +366,76 @@ export function buildNativeEntryCfg(
     };
   }
 
+  if (agentType === 'codex') {
+    if (hasSecrets && opts.copySecrets) {
+      const missing: string[] = [];
+      for (const v of row.env.filter((e) => e.secret)) {
+        if (secretValues.env[v.key] === undefined) missing.push(`env/${v.key}`);
+      }
+      for (const h of row.headers.filter((e) => e.secret)) {
+        if (secretValues.headers[h.key] === undefined) missing.push(`header/${h.key}`);
+      }
+      if (missing.length > 0) {
+        throw new NativeWriteError(400, `missing secret value(s): ${missing.join(', ')}`);
+      }
+    }
+
+    const placeholderVars: string[] = [];
+    let cfg: unknown;
+    if (row.transport === 'stdio') {
+      const env: Record<string, string> = {};
+      const envVars: string[] = [];
+      for (const v of row.env) {
+        if (v.secret) {
+          if (opts.copySecrets) {
+            env[v.key] = secretValues.env[v.key] ?? '';
+          } else {
+            envVars.push(v.key);
+            if (!placeholderVars.includes(v.key)) placeholderVars.push(v.key);
+          }
+        } else {
+          env[v.key] = v.value ?? '';
+        }
+      }
+      const entry: Record<string, unknown> = {
+        command: row.command ?? '',
+        args: row.args ?? [],
+      };
+      if (row.cwd) entry.cwd = row.cwd;
+      if (Object.keys(env).length > 0) entry.env = env;
+      if (envVars.length > 0) entry.env_vars = envVars;
+      cfg = entry;
+    } else {
+      const httpHeaders: Record<string, string> = {};
+      const envHttpHeaders: Record<string, string> = {};
+      for (const h of row.headers) {
+        if (h.secret) {
+          if (opts.copySecrets) {
+            httpHeaders[h.key] = secretValues.headers[h.key] ?? '';
+          } else {
+            const pName = placeholderName(h.key);
+            envHttpHeaders[h.key] = pName;
+            if (!placeholderVars.includes(pName)) placeholderVars.push(pName);
+          }
+        } else {
+          httpHeaders[h.key] = h.value ?? '';
+        }
+      }
+      const entry: Record<string, unknown> = {
+        url: row.url ?? '',
+      };
+      if (Object.keys(httpHeaders).length > 0) entry.http_headers = httpHeaders;
+      if (Object.keys(envHttpHeaders).length > 0) entry.env_http_headers = envHttpHeaders;
+      cfg = entry;
+    }
+
+    return {
+      cfg,
+      placeholderVars,
+      secrets: !hasSecrets ? 'none' : opts.copySecrets ? 'copied' : 'placeholders',
+    };
+  }
+
   // All other writable agents:
   if (hasSecrets) {
     if (!opts.copySecrets) {
@@ -668,11 +740,44 @@ export async function mergeNativeFile(
   });
 }
 
+async function resolveCodexTarget(
+  scope: McpNativeWriteScope,
+  home: string,
+  root: string | undefined,
+  ensureParentDir: boolean,
+): Promise<{ file: string; filePath?: string }> {
+  if (scope === 'user') {
+    return { file: join(home, '.codex', 'config.toml') };
+  }
+  const realRoot = await realpath(root!);
+  const target = join(root!, '.codex', 'config.toml');
+  const parent = dirname(target);
+  assertInsideRoot(await realpathExisting(parent), realRoot);
+  if (ensureParentDir) {
+    await mkdir(parent, { recursive: true });
+    const realParent = await realpath(parent);
+    assertInsideRoot(realParent, realRoot);
+    const safeTarget = join(realParent, basename(target));
+    try {
+      const st = await lstat(safeTarget);
+      if (st.isSymbolicLink() || !st.isFile()) {
+        throw new NativeWriteError(400, `${basename(target)} is a symlink or not a regular file — refusing`);
+      }
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+    }
+    return { file: safeTarget, filePath: safeTarget };
+  }
+  const realParent = await realpathExisting(parent);
+  assertInsideRoot(realParent, realRoot);
+  return { file: target, filePath: target };
+}
+
 export async function installNativeMcp(
   agentType: string,
   row: McpServerRow,
   secretValues: { env: Record<string, string | undefined>; headers: Record<string, string | undefined> },
-  opts: { scope: McpNativeWriteScope; root?: string; home?: string; copySecrets?: boolean },
+  opts: { scope: McpNativeWriteScope; root?: string; home?: string; copySecrets?: boolean; spawnFn?: CodexUsageSpawnFn },
 ): Promise<McpNativeInstallResult> {
   if (!MCP_NATIVE_WRITABLE_AGENTS.has(agentType)) {
     throw new NativeWriteError(400, `agent ${agentType} not writable`);
@@ -686,6 +791,32 @@ export async function installNativeMcp(
   });
 
   const home = opts.home ?? homedir();
+
+  if (agentType === 'codex') {
+    const { file, filePath } = await resolveCodexTarget(opts.scope, home, opts.root, true);
+    let overwrote = false;
+    try {
+      const existing = await readFile(file, 'utf8');
+      overwrote = existing.includes(`[mcp_servers.${row.id}]`);
+    } catch { /* missing file -> new entry */ }
+
+    await codexConfigBatchWrite(
+      [{ keyPath: `mcp_servers.${row.id}`, value: cfg, mergeStrategy: 'replace' }],
+      { filePath, spawnFn: opts.spawnFn },
+    );
+
+    const entry = toEntry(row.id, cfg, opts.scope, file);
+    return {
+      ok: true,
+      agentType,
+      file,
+      overwrote,
+      entry,
+      secrets,
+      ...(placeholderVars.length > 0 ? { placeholderVars } : {}),
+    };
+  }
+
   const writerDef = opts.scope === 'user' ? WRITES[agentType].user(home) : WRITES[agentType].project(opts.root!);
   const scopeRoot = opts.scope === 'project' ? opts.root! : home;
 
@@ -719,7 +850,7 @@ export async function installNativeMcp(
 export async function removeNativeMcp(
   agentType: string,
   name: string,
-  opts: { scope: McpNativeWriteScope; root?: string; home?: string },
+  opts: { scope: McpNativeWriteScope; root?: string; home?: string; spawnFn?: CodexUsageSpawnFn },
 ): Promise<McpNativeRemoveResult> {
   if (!name || typeof name !== 'string' || name.length > 128 || name.includes('/') || name.includes('\0')) {
     throw new NativeWriteError(400, 'invalid entry name');
@@ -732,6 +863,21 @@ export async function removeNativeMcp(
   }
 
   const home = opts.home ?? homedir();
+
+  if (agentType === 'codex') {
+    if (name.includes('.')) {
+      throw new NativeWriteError(400, 'invalid entry name');
+    }
+    const { file, filePath } = await resolveCodexTarget(opts.scope, home, opts.root, false);
+    // ponytail: probed codex-cli 0.171.0 — config/batchWrite with value: null
+    // and mergeStrategy: 'replace' deletes the [mcp_servers.<name>] table cleanly.
+    await codexConfigBatchWrite(
+      [{ keyPath: `mcp_servers.${name}`, value: null, mergeStrategy: 'replace' }],
+      { filePath, spawnFn: opts.spawnFn },
+    );
+    return { ok: true, file };
+  }
+
   const writerDef = opts.scope === 'user' ? WRITES[agentType].user(home) : WRITES[agentType].project(opts.root!);
   const scopeRoot = opts.scope === 'project' ? opts.root! : home;
 

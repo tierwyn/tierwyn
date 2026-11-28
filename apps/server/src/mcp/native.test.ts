@@ -1,4 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { EventEmitter } from 'events';
+import { PassThrough } from 'stream';
+import type { ChildProcess } from 'child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -440,6 +443,262 @@ describe('native MCP viewer', () => {
       await expect(
         installNativeMcp('cursor', row, { env: {}, headers: {} }, { scope: 'project', root, home: h }),
       ).rejects.toBeInstanceOf(NativeWriteError);
+    });
+
+    describe('codex native write via config/batchWrite', () => {
+      function makeCodexSpawn() {
+        const spawnArgs: string[][] = [];
+        const batchWrites: Array<Record<string, unknown>> = [];
+        const spawnFn = (_cmd: string, args: string[]) => {
+          spawnArgs.push([...args]);
+          const stdin = new PassThrough();
+          const stdout = new PassThrough();
+          const stderr = new PassThrough();
+          const child = Object.assign(new EventEmitter(), {
+            stdin,
+            stdout,
+            stderr,
+            kill: vi.fn(() => true),
+          }) as unknown as ChildProcess;
+          let buf = '';
+          stdin.on('data', (chunk) => {
+            buf += chunk.toString('utf8');
+            let nl: number;
+            while ((nl = buf.indexOf('\n')) !== -1) {
+              const line = buf.slice(0, nl).trim();
+              buf = buf.slice(nl + 1);
+              if (!line) continue;
+              const msg = JSON.parse(line) as { id?: number; method?: string; params?: Record<string, unknown> };
+              if (msg.method === 'initialize' && msg.id !== undefined) {
+                stdout.write(JSON.stringify({ id: msg.id, result: { userAgent: 'test/0.171.0' } }) + '\n');
+              } else if (msg.method === 'config/batchWrite' && msg.id !== undefined) {
+                batchWrites.push(msg.params ?? {});
+                stdout.write(JSON.stringify({ id: msg.id, result: { status: 'ok' } }) + '\n');
+              }
+            }
+          });
+          return child;
+        };
+        return { spawnFn, spawnArgs, batchWrites };
+      }
+
+      it('native install for codex stdio writes env names when copySecrets false', async () => {
+        const { h } = home();
+        const { spawnFn, batchWrites } = makeCodexSpawn();
+        const row = {
+          id: 'my-stdio',
+          transport: 'stdio' as const,
+          command: 'npx',
+          args: ['-y', 'srv'],
+          env: [
+            { key: 'SECRET_TOKEN', secret: true },
+            { key: 'PLAIN_VAR', secret: false, value: 'hello' },
+          ],
+          headers: [],
+          enabled: true,
+          allowInDelegating: false,
+          agentTypes: null,
+          createdAt: 1000,
+          updatedAt: 1000,
+        };
+
+        const res = await installNativeMcp(
+          'codex',
+          row,
+          { env: { SECRET_TOKEN: 'super-secret-value-99' }, headers: {} },
+          { scope: 'user', home: h, copySecrets: false, spawnFn },
+        );
+
+        expect(res.ok).toBe(true);
+        expect(res.secrets).toBe('placeholders');
+        expect(res.placeholderVars).toEqual(['SECRET_TOKEN']);
+        expect(res.file).toBe(join(h, '.codex', 'config.toml'));
+        expect(JSON.stringify(res)).not.toContain('super-secret-value-99');
+
+        expect(batchWrites).toHaveLength(1);
+        expect(batchWrites[0]).toEqual({
+          edits: [
+            {
+              keyPath: 'mcp_servers.my-stdio',
+              mergeStrategy: 'replace',
+              value: {
+                command: 'npx',
+                args: ['-y', 'srv'],
+                env: { PLAIN_VAR: 'hello' },
+                env_vars: ['SECRET_TOKEN'],
+              },
+            },
+          ],
+        });
+        expect('filePath' in batchWrites[0]).toBe(false);
+        expect(JSON.stringify(batchWrites[0])).not.toContain('super-secret-value-99');
+      });
+
+      it('no secret value appears in spawn argv (stdio & http with copySecrets true)', async () => {
+        const { h } = home();
+        const { spawnFn, spawnArgs, batchWrites } = makeCodexSpawn();
+        const stdioRow = {
+          id: 'sec-stdio',
+          transport: 'stdio' as const,
+          command: 'node',
+          args: ['srv.js'],
+          env: [{ key: 'API_KEY', secret: true }],
+          headers: [],
+          enabled: true,
+          allowInDelegating: false,
+          agentTypes: null,
+          createdAt: 1000,
+          updatedAt: 1000,
+        };
+
+        const res1 = await installNativeMcp(
+          'codex',
+          stdioRow,
+          { env: { API_KEY: 'top-secret-stdio-42' }, headers: {} },
+          { scope: 'user', home: h, copySecrets: true, spawnFn },
+        );
+        expect(res1.secrets).toBe('copied');
+        expect(JSON.stringify(res1)).not.toContain('top-secret-stdio-42');
+        expect(res1.entry.env?.API_KEY).toBe('••••');
+
+        const httpRow = {
+          id: 'sec-http',
+          transport: 'http' as const,
+          url: 'https://example.com/mcp',
+          args: [],
+          env: [],
+          headers: [
+            { key: 'X-Api-Key', secret: true },
+            { key: 'X-Plain', secret: false, value: 'v1' },
+          ],
+          enabled: true,
+          allowInDelegating: false,
+          agentTypes: null,
+          createdAt: 1000,
+          updatedAt: 1000,
+        };
+
+        const res2 = await installNativeMcp(
+          'codex',
+          httpRow,
+          { env: {}, headers: { 'X-Api-Key': 'top-secret-http-77' } },
+          { scope: 'user', home: h, copySecrets: true, spawnFn },
+        );
+        expect(res2.secrets).toBe('copied');
+        expect(JSON.stringify(res2)).not.toContain('top-secret-http-77');
+        expect(res2.entry.headers?.['X-Api-Key']).toBe('••••');
+
+        const allArgv = spawnArgs.flat().join(' ');
+        expect(allArgv).not.toContain('top-secret-stdio-42');
+        expect(allArgv).not.toContain('top-secret-http-77');
+        expect(spawnArgs).toEqual([['app-server'], ['app-server']]);
+
+        expect(batchWrites[0].edits).toEqual([
+          {
+            keyPath: 'mcp_servers.sec-stdio',
+            mergeStrategy: 'replace',
+            value: { command: 'node', args: ['srv.js'], env: { API_KEY: 'top-secret-stdio-42' } },
+          },
+        ]);
+        expect(batchWrites[1].edits).toEqual([
+          {
+            keyPath: 'mcp_servers.sec-http',
+            mergeStrategy: 'replace',
+            value: {
+              url: 'https://example.com/mcp',
+              http_headers: { 'X-Api-Key': 'top-secret-http-77', 'X-Plain': 'v1' },
+            },
+          },
+        ]);
+      });
+
+      it('native install for codex http writes env_http_headers when copySecrets false', async () => {
+        const { h, root } = home();
+        const { spawnFn, batchWrites } = makeCodexSpawn();
+        const httpRow = {
+          id: 'remote-http',
+          transport: 'http' as const,
+          url: 'https://api.example.com/mcp',
+          args: [],
+          env: [],
+          headers: [
+            { key: 'X-Api-Key', secret: true },
+            { key: 'X-Org', secret: false, value: 'acme' },
+          ],
+          enabled: true,
+          allowInDelegating: false,
+          agentTypes: null,
+          createdAt: 1000,
+          updatedAt: 1000,
+        };
+
+        const res = await installNativeMcp(
+          'codex',
+          httpRow,
+          { env: {}, headers: { 'X-Api-Key': 'never-written' } },
+          { scope: 'project', root, home: h, copySecrets: false, spawnFn },
+        );
+
+        expect(res.ok).toBe(true);
+        expect(res.secrets).toBe('placeholders');
+        expect(res.placeholderVars).toEqual(['X_API_KEY']);
+        expect(res.file).toBe(join(root, '.codex', 'config.toml'));
+        expect(batchWrites[0]).toEqual({
+          filePath: join(root, '.codex', 'config.toml'),
+          edits: [
+            {
+              keyPath: 'mcp_servers.remote-http',
+              mergeStrategy: 'replace',
+              value: {
+                url: 'https://api.example.com/mcp',
+                http_headers: { 'X-Org': 'acme' },
+                env_http_headers: { 'X-Api-Key': 'X_API_KEY' },
+              },
+            },
+          ],
+        });
+      });
+
+      it('sse install for codex is refused', async () => {
+        const { h } = home();
+        const { spawnFn, batchWrites } = makeCodexSpawn();
+        const sseRow = {
+          id: 'sse-srv',
+          transport: 'sse' as const,
+          url: 'https://example.com/sse',
+          args: [],
+          env: [],
+          headers: [],
+          enabled: true,
+          allowInDelegating: false,
+          agentTypes: null,
+          createdAt: 1000,
+          updatedAt: 1000,
+        };
+
+        await expect(
+          installNativeMcp('codex', sseRow, { env: {}, headers: {} }, { scope: 'user', home: h, spawnFn }),
+        ).rejects.toThrowError(/transport sse not supported for codex/);
+        expect(batchWrites).toHaveLength(0);
+      });
+
+      it('removeNativeMcp for codex sends value: null with mergeStrategy replace', async () => {
+        const { h, root } = home();
+        const { spawnFn, batchWrites } = makeCodexSpawn();
+
+        const resUser = await removeNativeMcp('codex', 'my-stdio', { scope: 'user', home: h, spawnFn });
+        expect(resUser).toEqual({ ok: true, file: join(h, '.codex', 'config.toml') });
+        expect(batchWrites[0]).toEqual({
+          edits: [{ keyPath: 'mcp_servers.my-stdio', value: null, mergeStrategy: 'replace' }],
+        });
+
+        const resProj = await removeNativeMcp('codex', 'remote-http', { scope: 'project', root, home: h, spawnFn });
+        expect(resProj).toEqual({ ok: true, file: join(root, '.codex', 'config.toml') });
+        expect(batchWrites[1]).toEqual({
+          filePath: join(root, '.codex', 'config.toml'),
+          edits: [{ keyPath: 'mcp_servers.remote-http', value: null, mergeStrategy: 'replace' }],
+        });
+      });
     });
   });
 });
