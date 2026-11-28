@@ -2185,4 +2185,44 @@ describe('POST /remote-hosts/:id/agents/:type/login', () => {
       error: 'user denied',
     });
   });
+
+  const KIRO_OK = {
+    hostname: 'node-a', os: 'linux', arch: 'x64',
+    features: ['agents.login.kiro'],
+    agents: { kiro: { installed: true, allowed: true, loggedIn: false, methods: [] } },
+  };
+  const KIRO_DEVICE = {
+    agentType: 'kiro' as const,
+    phase: 'device' as const,
+    url: 'https://view.awsapps.com/start/#/device?user_code=BBNN-LWPJ',
+    userCode: 'BBNN-LWPJ',
+  };
+
+  it('kiro device event with matching code is shown', async () => {
+    const h = loginHub();
+    const { app, applyLoginEvent } = boot({ hub: h.hub as never });
+    const id = await enrollHello(app, KIRO_OK, 'kiro-device-ok');
+    const r = await call(app, 'POST', `/remote-hosts/${id}/agents/kiro/login`);
+    expect(r.status).toBe(202);
+    applyLoginEvent!(id, KIRO_DEVICE);
+    expect(await hostLogin(app, id)).toMatchObject({
+      agentType: 'kiro',
+      running: true,
+      url: KIRO_DEVICE.url,
+      userCode: KIRO_DEVICE.userCode,
+    });
+  });
+
+  it('kiro device event with mismatched code → error + cancel RPC', async () => {
+    const h = loginHub();
+    const { app, applyLoginEvent } = boot({ hub: h.hub as never });
+    const id = await enrollHello(app, KIRO_OK, 'kiro-device-mismatch');
+    await call(app, 'POST', `/remote-hosts/${id}/agents/kiro/login`);
+    applyLoginEvent!(id, { ...KIRO_DEVICE, userCode: 'YYYY-YYYY' });
+    expect(await hostLogin(app, id)).toMatchObject({
+      running: false,
+      error: 'host returned an unexpected sign-in URL',
+    });
+    expect(h.request).toHaveBeenCalledWith('agents.login', { agentType: 'kiro', op: 'cancel' }, 10_000);
+  });
 });

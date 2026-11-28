@@ -15,13 +15,15 @@ import {
   parseCopilotDevice,
   parseCursorLogin,
   parseGrokDevice,
+  parseKimiDevice,
+  parseKiroDevice,
 } from './agentLogin.js';
 import {
   CLAUDE_LOGIN_ARGV, CLAUDE_LOGIN_WAIT_MS, CLAUDE_URL_PARSE_MS,
   claudeLoginError, isClaudePasteCode, parseClaudeAuthUrl,
 } from './claudeAuth.js';
 
-export type LoginAgentType = 'codex' | 'claude-code' | 'copilot' | 'grok-build' | 'cursor';
+export type LoginAgentType = 'codex' | 'claude-code' | 'copilot' | 'grok-build' | 'cursor' | 'kiro' | 'kimi';
 
 let noOpenDir: string | undefined;
 
@@ -174,6 +176,42 @@ export const LOGIN_SPECS: Record<LoginAgentType, LoginSpec> = {
     },
     parseTimeoutMessage: 'cursor-agent did not print a sign-in URL — update Cursor on the host',
     timeoutMessage: 'cursor login timed out',
+  },
+  kiro: {
+    argv: ['login', '--use-device-flow', '--license', 'free'],
+    stdin: 'ignore',
+    env: { BROWSER: 'true' },
+    parseMs: CODEX_DEVICE_PARSE_MS,
+    waitMs: CODEX_LOGIN_WAIT_MS,
+    parse(buf) {
+      const parsed = parseKiroDevice(buf);
+      if (!parsed) return null;
+      return { agentType: 'kiro', phase: 'device', url: parsed.url, userCode: parsed.userCode };
+    },
+    error(buf) {
+      const msg = deviceLoginError(buf);
+      return msg === 'login failed' ? 'kiro login failed' : msg;
+    },
+    parseTimeoutMessage: 'kiro-cli did not print a device code — update Kiro on the host',
+    timeoutMessage: 'kiro login timed out',
+  },
+  kimi: {
+    argv: ['login'],
+    stdin: 'ignore',
+    env: { BROWSER: 'true' },
+    parseMs: CODEX_DEVICE_PARSE_MS,
+    waitMs: CODEX_LOGIN_WAIT_MS,
+    parse(buf) {
+      const parsed = parseKimiDevice(buf);
+      if (!parsed) return null;
+      return { agentType: 'kimi', phase: 'device', url: parsed.url, userCode: parsed.userCode };
+    },
+    error(buf) {
+      const msg = deviceLoginError(buf);
+      return msg === 'login failed' ? 'kimi login failed' : msg;
+    },
+    parseTimeoutMessage: 'kimi did not print a device code — update Kimi on the host',
+    timeoutMessage: 'kimi login timed out',
   },
 };
 

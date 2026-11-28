@@ -145,12 +145,12 @@ describe('P2c contract additions', () => {
     expect(NODE_FEATURES).toContain('agents.loginStatus');
   });
 
-  it('does not advertise interactive login features for agents past wave 2b cursor', () => {
+  it('advertises agents.login.kiro and agents.login.kimi', () => {
     expect(NODE_FEATURES).toContain('agents.login.copilot');
     expect(NODE_FEATURES).toContain('agents.login.grok');
     expect(NODE_FEATURES).toContain('agents.login.cursor');
-    expect(NODE_FEATURES).not.toContain('agents.login.kimi');
-    expect(NODE_FEATURES).not.toContain('agents.login.kiro');
+    expect(NODE_FEATURES).toContain('agents.login.kiro');
+    expect(NODE_FEATURES).toContain('agents.login.kimi');
     expect(NODE_FEATURES).not.toContain('agents.login.kilo');
   });
 
@@ -195,8 +195,24 @@ describe('REMOTE_LOGIN_AGENTS', () => {
     expect(isRemoteLoginAgent('copilot')).toBe(true);
     expect(isRemoteLoginAgent('grok-build')).toBe(true);
     expect(isRemoteLoginAgent('cursor')).toBe(true);
+    expect(isRemoteLoginAgent('kiro')).toBe(true);
+    expect(isRemoteLoginAgent('kimi')).toBe(true);
     expect(isRemoteLoginAgent('pi')).toBe(false);
-    expect(isRemoteLoginAgent('kimi')).toBe(false);
+  });
+
+  it('Kiro and Kimi are device-flow with per-agent feature ids in NODE_FEATURES', () => {
+    expect(REMOTE_LOGIN_AGENTS.kiro).toEqual({
+      feature: 'agents.login.kiro',
+      label: 'Kiro',
+      flow: 'device',
+    });
+    expect(REMOTE_LOGIN_AGENTS.kimi).toEqual({
+      feature: 'agents.login.kimi',
+      label: 'Kimi',
+      flow: 'device',
+    });
+    expect(NODE_FEATURES).toContain('agents.login.kiro');
+    expect(NODE_FEATURES).toContain('agents.login.kimi');
   });
 
   it('Copilot and Grok have per-agent feature ids in NODE_FEATURES', () => {
@@ -222,7 +238,7 @@ describe('AGENT_LOGIN_HINTS', () => {
     expect(AGENT_LOGIN_HINTS.cursor?.cmd).toBe('cursor-agent login');
     expect(AGENT_LOGIN_HINTS.kimi?.cmd).toBe('kimi login');
     expect(AGENT_LOGIN_HINTS.copilot?.cmd).toBe('copilot login');
-    expect(AGENT_LOGIN_HINTS.kiro?.cmd).toBe('kiro-cli login');
+    expect(AGENT_LOGIN_HINTS.kiro?.cmd).toBe('kiro-cli login --use-device-flow');
   });
 
   it('points at the vault env where one exists', () => {

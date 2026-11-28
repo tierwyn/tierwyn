@@ -10,6 +10,8 @@ export const DEVICE_USER_CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
 const COPILOT_URL = 'https://github.com/login/device';
 const COPILOT_URL_RE = /https:\/\/github\.com\/login\/device(?=[\s]|$)/;
 const GROK_URL_RE = /https:\/\/accounts\.x\.ai\/oauth2\/device\?user_code=([A-Z0-9]{4}-[A-Z0-9]{4})/;
+const KIRO_URL_RE = /https:\/\/view\.awsapps\.com\/start\/#\/device\?user_code=([A-Z0-9]{4}-[A-Z0-9]{4})(?=\s|$)/;
+const KIMI_URL_RE = /https:\/\/www\.kimi\.(?:ai|com)\/code\/authorize_device\?user_code=([A-Z0-9]{4}-[A-Z0-9]{4})(?=\s|$)/;
 
 export interface LoginUrlRule {
   hosts: readonly string[];
@@ -52,6 +54,17 @@ export const LOGIN_URL_RULES: Record<string, LoginUrlRule> = {
       supportsSelectedTeamLogin: only('true'),
     },
   },
+  kimi: {
+    hosts: ['www.kimi.ai', 'www.kimi.com'],
+    pathname: '/code/authorize_device',
+    query: {
+      user_code: (values) => values.length === 1 && DEVICE_USER_CODE_RE.test(values[0]!),
+    },
+  },
+};
+
+const EXACT_DEVICE_URLS: Record<string, RegExp> = {
+  kiro: /^https:\/\/view\.awsapps\.com\/start\/#\/device\?user_code=([A-Z0-9]{4}-[A-Z0-9]{4})$/,
 };
 
 export function isHttpsLoginUrl(url: string, rule: LoginUrlRule): boolean {
@@ -167,6 +180,23 @@ export function parseCursorLogin(buf: string): { url: string } | null {
   return { url };
 }
 
+export function parseKiroDevice(buf: string): { url: string; userCode: string } | null {
+  const clean = stripVTControlCharacters(buf);
+  const m = KIRO_URL_RE.exec(clean);
+  if (!m) return null;
+  return { url: m[0], userCode: m[1]! };
+}
+
+export function parseKimiDevice(buf: string): { url: string; userCode: string } | null {
+  const clean = stripVTControlCharacters(buf);
+  const m = KIMI_URL_RE.exec(clean);
+  if (!m) return null;
+  const url = m[0];
+  const userCode = m[1]!;
+  if (!isAgentLoginUrl('kimi', url)) return null;
+  return { url, userCode };
+}
+
 /** Hub-side check for a URL-only login event (Cursor). A userCode is always rejected. */
 export function isAcceptedUrlLoginEvent(agentType: string, url: unknown, userCode: unknown): boolean {
   if (userCode !== undefined) return false;
@@ -177,6 +207,12 @@ export function isAcceptedUrlLoginEvent(agentType: string, url: unknown, userCod
 /** Hub-side check for a generic device event (not Codex, which stays exact-URL). */
 export function isAcceptedDeviceEvent(agentType: string, url: unknown, userCode: unknown): boolean {
   if (typeof url !== 'string' || typeof userCode !== 'string') return false;
+  const exact = Object.hasOwn(EXACT_DEVICE_URLS, agentType) ? EXACT_DEVICE_URLS[agentType] : undefined;
+  if (exact) {
+    if (url.length > URL_CAP) return false;
+    const m = exact.exec(url);
+    return m !== null && m[1] === userCode;
+  }
   if (!isDeviceUserCode(userCode) || !isAgentLoginUrl(agentType, url)) return false;
   const rule = LOGIN_URL_RULES[agentType];
   if (rule?.query?.user_code) {

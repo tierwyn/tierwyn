@@ -133,7 +133,7 @@ function kimiLoggedIn(home: string, env: NodeJS.ProcessEnv): boolean {
   try { names = readdirSync(credDir); } catch { /* missing dir */ }
   for (const name of names) {
     const data = readJson(join(credDir, name));
-    if (data && nonEmpty(data.refreshToken)) return true;
+    if (data && (nonEmpty(data.refreshToken) || nonEmpty(data.refresh_token))) return true;
   }
   const tomlPath = join(root, 'config.toml');
   if (!existsSync(tomlPath)) return false;

@@ -334,6 +334,22 @@ describe('probeLogin kimi', () => {
     expect(probeLogin('kimi', home, {}, 'linux')).toBe(true);
   });
 
+  it('true when credentials/*.json holds snake_case refresh_token', () => {
+    const home = tmpHome();
+    const dir = join(kimiRoot(home), 'credentials');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'kimi-code-1.json'), JSON.stringify({ access_token: 'a', refresh_token: 'r', expires_at: 1 }));
+    expect(probeLogin('kimi', home, {}, 'linux')).toBe(true);
+  });
+
+  it('false when refresh_token is empty', () => {
+    const home = tmpHome();
+    const dir = join(kimiRoot(home), 'credentials');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'kimi-code-1.json'), JSON.stringify({ access_token: 'a', refresh_token: '', expires_at: 1 }));
+    expect(probeLogin('kimi', home, {}, 'linux')).toBe(false);
+  });
+
   it('true when config.toml has api_key under [providers.*]', () => {
     const home = tmpHome();
     mkdirSync(kimiRoot(home), { recursive: true });

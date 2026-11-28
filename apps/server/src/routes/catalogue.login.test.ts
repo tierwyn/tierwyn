@@ -168,6 +168,35 @@ describe('POST /agents/:type/login', () => {
     });
   });
 
+  it('start kimi → 202, stderr device code lands on GET /agents', { timeout: 15_000 }, async () => {
+    const fake = fakeLoginChild();
+    const { app } = setup({ spawnLogin: () => fake.child });
+    const started = await call(app, 'POST', '/agents/kimi/login');
+    expect(started.status).toBe(202);
+    expect(started.json).toEqual({ ok: true, started: true });
+
+    fake.writeStderr(
+      'Opening browser for Kimi device login: https://www.kimi.ai/code/authorize_device?user_code=GREL-3CDA\n'
+      + 'If the browser did not open, paste the URL above and enter code: GREL-3CDA\n',
+    );
+    await until(async () => {
+      const g = await call(app, 'GET', '/agents');
+      const a = agentOf(g.json, 'kimi');
+      return Boolean(a?.login?.running && a.login.userCode);
+    });
+    const during = await call(app, 'GET', '/agents');
+    const row = agentOf(during.json, 'kimi');
+    expect(row?.login?.running).toBe(true);
+    expect(row?.login?.url).toBe('https://www.kimi.ai/code/authorize_device?user_code=GREL-3CDA');
+    expect(row?.login?.userCode).toBe('GREL-3CDA');
+
+    fake.exit(0);
+    await until(async () => {
+      const g = await call(app, 'GET', '/agents');
+      return agentOf(g.json, 'kimi')?.login === undefined;
+    });
+  });
+
   it('second agent while one runs → 409', async () => {
     const fake = fakeLoginChild();
     const { app } = setup({ spawnLogin: () => fake.child });

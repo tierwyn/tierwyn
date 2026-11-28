@@ -10,6 +10,8 @@ import {
   parseCopilotDevice,
   parseCursorLogin,
   parseGrokDevice,
+  parseKimiDevice,
+  parseKiroDevice,
   type LoginUrlRule,
 } from './agentLogin.js';
 
@@ -362,5 +364,69 @@ describe('isAcceptedUrlLoginEvent', () => {
 
   it('rejects an unexpected Cursor URL', () => {
     expect(isAcceptedUrlLoginEvent('cursor', 'https://evil.example/loginDeepControl?challenge=aaa&uuid=' + CURSOR_UUID, undefined)).toBe(false);
+  });
+});
+
+const KIRO_CODE = 'BBNN-LWPJ';
+const KIRO_URL = `https://view.awsapps.com/start/#/device?user_code=${KIRO_CODE}`;
+const KIMI_CODE = 'GREL-3CDA';
+const KIMI_AI_URL = `https://www.kimi.ai/code/authorize_device?user_code=${KIMI_CODE}`;
+const KIMI_COM_URL = `https://www.kimi.com/code/authorize_device?user_code=${KIMI_CODE}`;
+
+describe('Kiro device parser', () => {
+  it('parseKiroDevice extracts url + code from the probe output', () => {
+    const buf = [
+      'Confirm the following code in the browser',
+      `Code: ${KIRO_CODE}`,
+      `Open this URL: ${KIRO_URL}`,
+      '\x1b[?25l\r▰▱▱▱▱▱▱ Logging in...',
+    ].join('\n');
+    expect(parseKiroDevice(buf)).toEqual({ url: KIRO_URL, userCode: KIRO_CODE });
+  });
+
+  it('parseKiroDevice returns null before the URL line', () => {
+    const buf = [
+      'Confirm the following code in the browser',
+      `Code: ${KIRO_CODE}`,
+    ].join('\n');
+    expect(parseKiroDevice(buf)).toBeNull();
+  });
+});
+
+describe('Kimi device parser', () => {
+  it('parseKimiDevice extracts from stderr banner (kimi.ai and kimi.com)', () => {
+    const aiBuf = [
+      `Opening browser for Kimi device login: ${KIMI_AI_URL}`,
+      `If the browser did not open, paste the URL above and enter code: ${KIMI_CODE}`,
+      'Code expires in 1800s.',
+    ].join('\n');
+    expect(parseKimiDevice(aiBuf)).toEqual({ url: KIMI_AI_URL, userCode: KIMI_CODE });
+
+    const comBuf = `Opening browser for Kimi device login: ${KIMI_COM_URL}\n`;
+    expect(parseKimiDevice(comBuf)).toEqual({ url: KIMI_COM_URL, userCode: KIMI_CODE });
+  });
+
+  it('parseKimiDevice rejects www.kimi.ai.evil.com and an http URL', () => {
+    expect(parseKimiDevice(`https://www.kimi.ai.evil.com/code/authorize_device?user_code=${KIMI_CODE}\n`)).toBeNull();
+    expect(parseKimiDevice(`http://www.kimi.ai/code/authorize_device?user_code=${KIMI_CODE}\n`)).toBeNull();
+  });
+});
+
+describe('isAcceptedDeviceEvent kiro & kimi', () => {
+  it('isAcceptedDeviceEvent kiro accepts exact URL + matching code and rejects tampering', () => {
+    expect(isAcceptedDeviceEvent('kiro', KIRO_URL, KIRO_CODE)).toBe(true);
+    expect(isAcceptedDeviceEvent('kiro', KIRO_URL, 'YYYY-YYYY')).toBe(false);
+    expect(isAcceptedDeviceEvent('kiro', `https://view.awsapps.com.evil/start/#/device?user_code=${KIRO_CODE}`, KIRO_CODE)).toBe(false);
+    expect(isAcceptedDeviceEvent('kiro', `${KIRO_URL}&x=1`, KIRO_CODE)).toBe(false);
+    expect(isAcceptedDeviceEvent('kiro', `http://view.awsapps.com/start/#/device?user_code=${KIRO_CODE}`, KIRO_CODE)).toBe(false);
+    expect(isAcceptedDeviceEvent('kiro', KIRO_URL, undefined)).toBe(false);
+    expect(isAcceptedDeviceEvent('kiro', KIRO_URL, 123)).toBe(false);
+  });
+
+  it('isAcceptedDeviceEvent kimi accepts matching code and rejects mismatch and extra query key', () => {
+    expect(isAcceptedDeviceEvent('kimi', KIMI_AI_URL, KIMI_CODE)).toBe(true);
+    expect(isAcceptedDeviceEvent('kimi', KIMI_COM_URL, KIMI_CODE)).toBe(true);
+    expect(isAcceptedDeviceEvent('kimi', KIMI_AI_URL, 'YYYY-YYYY')).toBe(false);
+    expect(isAcceptedDeviceEvent('kimi', `${KIMI_AI_URL}&x=1`, KIMI_CODE)).toBe(false);
   });
 });
