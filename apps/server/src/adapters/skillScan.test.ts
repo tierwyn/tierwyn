@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { parseSkillFrontmatter, scanSkillDir, scanSkillDirs, scanGeminiPluginSkills } from './skillScan.js';
+import { parseSkillFrontmatter, scanSkillDir, scanSkillDirs, scanGeminiPluginSkills, scanProjectSkillDirs } from './skillScan.js';
 
 describe('skillScan', () => {
   it('parseSkillFrontmatter extracts name and description', () => {
@@ -74,5 +74,60 @@ description: Skill from plugin A
       description: 'Skill from plugin A',
       sourceDetail: 'skill',
     }]);
+  });
+
+  it('scanProjectSkillDirs walks ancestors, nearest wins, stops at .git', () => {
+    const outer = mkdtempSync(join(tmpdir(), 'tierwyn-proj-outer-'));
+    mkdirSync(join(outer, '.claude', 'skills', 'outer'), { recursive: true });
+    writeFileSync(join(outer, '.claude', 'skills', 'outer', 'SKILL.md'), `---
+name: outer
+description: above-git
+---
+`);
+    const root = join(outer, 'root');
+    mkdirSync(join(root, '.git'), { recursive: true });
+    mkdirSync(join(root, '.claude', 'skills', 'a'), { recursive: true });
+    writeFileSync(join(root, '.claude', 'skills', 'a', 'SKILL.md'), `---
+name: a
+description: from-root
+---
+`);
+    const pkg = join(root, 'pkg');
+    mkdirSync(join(pkg, '.claude', 'skills', 'b'), { recursive: true });
+    mkdirSync(join(pkg, '.claude', 'skills', 'a'), { recursive: true });
+    writeFileSync(join(pkg, '.claude', 'skills', 'b', 'SKILL.md'), `---
+name: b
+description: pkg-b
+---
+`);
+    writeFileSync(join(pkg, '.claude', 'skills', 'a', 'SKILL.md'), `---
+name: a
+description: nearest
+---
+`);
+    const cmds = scanProjectSkillDirs(pkg);
+    expect(new Set(cmds.map((c) => c.name))).toEqual(new Set(['b', 'a']));
+    expect(cmds.find((c) => c.name === 'a')?.description).toBe('nearest');
+    expect(cmds.find((c) => c.name === 'outer')).toBeUndefined();
+    expect(cmds.every((c) => c.sourceDetail === 'skill')).toBe(true);
+  });
+
+  it('scanProjectSkillDirs with no .git stops at stopAt exclusive', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'tierwyn-proj-stop-'));
+    mkdirSync(join(tmp, '.claude', 'skills', 'stop-skill'), { recursive: true });
+    writeFileSync(join(tmp, '.claude', 'skills', 'stop-skill', 'SKILL.md'), `---
+name: stop-skill
+description: at-stop
+---
+`);
+    const pkg = join(tmp, 'pkg');
+    mkdirSync(join(pkg, '.claude', 'skills', 'pkg-skill'), { recursive: true });
+    writeFileSync(join(pkg, '.claude', 'skills', 'pkg-skill', 'SKILL.md'), `---
+name: pkg-skill
+description: in-pkg
+---
+`);
+    const cmds = scanProjectSkillDirs(pkg, tmp);
+    expect(cmds.map((c) => c.name)).toEqual(['pkg-skill']);
   });
 });

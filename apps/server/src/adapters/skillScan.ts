@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync, existsSync } from 'fs';
-import { join } from 'path';
+import { homedir } from 'os';
+import { dirname, join } from 'path';
 import type { CommandDescriptor } from '@tierwyn/shared';
 
 export function parseSkillFrontmatter(content: string): { name?: string; description?: string } {
@@ -45,6 +46,29 @@ export function scanSkillDirs(dirs: string[]): CommandDescriptor[] {
       seen.add(cmd.name);
       out.push(cmd);
     }
+  }
+  return out;
+}
+
+/**
+ * Walk `<dir>/.claude/skills` from `startDir` up through ancestors.
+ * Stops after the first dir that contains `.git` (inclusive), at `stopAt`
+ * (default `os.homedir()`, exclusive), or at `/`. Nearest dir wins on duplicate names.
+ */
+export function scanProjectSkillDirs(startDir: string, stopAt: string = homedir()): CommandDescriptor[] {
+  const seen = new Set<string>();
+  const out: CommandDescriptor[] = [];
+  let dir = startDir;
+  while (dir && dir !== stopAt) {
+    for (const cmd of scanSkillDir(join(dir, '.claude', 'skills'))) {
+      if (seen.has(cmd.name)) continue;
+      seen.add(cmd.name);
+      out.push(cmd);
+    }
+    if (existsSync(join(dir, '.git')) || dir === '/') break;
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
   }
   return out;
 }

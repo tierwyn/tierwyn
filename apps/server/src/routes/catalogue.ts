@@ -23,8 +23,10 @@ import {
 import { AGENT_BINARIES, binaryOnPath, discoverInstalledAgents, DYNAMIC_MODEL_DISCOVERY } from '../discovery.js';
 import { registry } from '../registry.js';
 import { remoteHostIdFor } from '../repositories/remoteHosts.js';
+import { getProject } from '../repositories/projects.js';
 import { createAdapterFor } from '../node/proxyAdapter.js';
 import { mergeRemoteCommands } from '../node/remoteCommands.js';
+import { scanProjectSkillDirs } from '../adapters/skillScan.js';
 import { seedCatalogue } from '../db/seed.js';
 import { buildChildEnv } from '../childEnv.js';
 import { buildPrereqPrefix, withWritableNpmPrefix } from '../node/install.js';
@@ -440,6 +442,26 @@ export function registerCatalogueRoutes(
         return;
       }
       const commands = all ? listAllCommandsForAgent(db, agent.id) : listCommandsForAgent(db, agent.id);
+      if (!all && agent.type === 'claude-code' && projectId) {
+        const project = getProject(db, projectId);
+        if (project?.rootPath && project.trustRepoConfig === true) {
+          const known = new Set(listAllCommandsForAgent(db, agent.id).map((c) => c.name));
+          for (const skill of scanProjectSkillDirs(project.rootPath)) {
+            if (known.has(skill.name)) continue;
+            known.add(skill.name);
+            commands.push({
+              id: `project:${skill.name}`,
+              agentId: agent.id,
+              name: skill.name,
+              label: skill.label,
+              description: skill.description ?? '',
+              source: 'discovered',
+              sourceDetail: skill.sourceDetail ?? 'skill',
+              enabled: true,
+            });
+          }
+        }
+      }
       const body: CommandsResponse = { commands };
       res.json(body);
     } catch (err) {

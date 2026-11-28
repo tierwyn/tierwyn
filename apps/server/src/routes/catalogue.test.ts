@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import Database from 'better-sqlite3';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'fs';
+import { join } from 'path';
+import { tmpdir } from 'os';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
 import { registry } from '../registry.js';
@@ -10,6 +13,7 @@ import { buildPrereqPrefix } from '../node/install.js';
 import { ensureAgent } from '../repositories/models.js';
 import { seedCommands } from '../db/seed.js';
 import * as versions from '../versions.js';
+import * as skillScan from '../adapters/skillScan.js';
 import type { AgentAdapter, ModelDescriptor } from '@tierwyn/shared';
 
 // A stub adapter whose listModels returns a fixed descriptor set (no real binary).
@@ -773,5 +777,93 @@ describe('GET /agents/:id/commands for remote-host projects', () => {
     const res = await call(app, 'GET', url);
     expect(res.status).toBe(200);
     expect(res.json.hostOffline).toBe(true);
+  });
+
+  it('remote project skips project skill scan', async () => {
+    const { app, db } = remoteSetup();
+    ensureAgent(db, { id: 'claude-code', label: 'Claude Code' });
+    const spy = vi.spyOn(skillScan, 'scanProjectSkillDirs');
+    registry.setRemoteFactory(() => ({
+      listCommands: async () => [{ name: 'host-skill', label: 'host-skill', sourceDetail: 'skill' as const }],
+    } as unknown as AgentAdapter));
+    try {
+      const res = await call(app, 'GET', '/agents/claude-code/commands?projectId=rp');
+      expect(res.status).toBe(200);
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('GET /agents/:id/commands project .claude/skills', () => {
+  function writeProjSkill(root: string, name = 'proj-skill', description = 'from project') {
+    mkdirSync(join(root, '.claude', 'skills', name), { recursive: true });
+    writeFileSync(join(root, '.claude', 'skills', name, 'SKILL.md'), `---
+name: ${name}
+description: ${description}
+---
+`);
+  }
+
+  function insertLocalProject(db: InstanceType<typeof Database>, id: string, rootPath: string, trust: boolean) {
+    db.prepare(
+      'INSERT INTO projects (id, name, root_path, created_at, trust_repo_config) VALUES (?, ?, ?, 1, ?)',
+    ).run(id, id, rootPath, trust ? 1 : 0);
+  }
+
+  it('trustRepoConfig true includes proj-skill; false excludes it', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'tierwyn-cmd-proj-'));
+    writeProjSkill(root);
+    const { app, db } = setup();
+    ensureAgent(db, { id: 'claude-code', label: 'Claude Code' });
+    insertLocalProject(db, 'p-trust', root, true);
+    insertLocalProject(db, 'p-untrust', root, false);
+
+    const trusted = await call(app, 'GET', '/agents/claude-code/commands?projectId=p-trust');
+    expect(trusted.status).toBe(200);
+    const trustedCmd = trusted.json.commands.find((c: { name: string }) => c.name === 'proj-skill');
+    expect(trustedCmd).toMatchObject({
+      id: 'project:proj-skill',
+      name: 'proj-skill',
+      source: 'discovered',
+      enabled: true,
+    });
+
+    const untrusted = await call(app, 'GET', '/agents/claude-code/commands?projectId=p-untrust');
+    expect(untrusted.json.commands.find((c: { name: string }) => c.name === 'proj-skill')).toBeUndefined();
+  });
+
+  it('disabled DB row for the same name keeps the project skill hidden', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'tierwyn-cmd-hidden-'));
+    writeProjSkill(root);
+    const { app, db } = setup();
+    ensureAgent(db, { id: 'claude-code', label: 'Claude Code' });
+    insertLocalProject(db, 'p-hidden', root, true);
+    db.prepare(
+      `INSERT INTO agent_commands (id, agent_id, name, label, description, source, source_detail, enabled_flag, created_at)
+       VALUES ('cc:proj-skill', 'claude-code', 'proj-skill', 'proj-skill', '', 'discovered', 'skill', 0, 1)`,
+    ).run();
+
+    const res = await call(app, 'GET', '/agents/claude-code/commands?projectId=p-hidden');
+    expect(res.status).toBe(200);
+    expect(res.json.commands.find((c: { name: string }) => c.name === 'proj-skill')).toBeUndefined();
+  });
+
+  it('non-claude-code agent does not scan project skills', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'tierwyn-cmd-stub-'));
+    writeProjSkill(root);
+    const { app, db } = setup();
+    ensureAgent(db, { id: 'stub', label: 'Stub' });
+    insertLocalProject(db, 'p-stub', root, true);
+    const spy = vi.spyOn(skillScan, 'scanProjectSkillDirs');
+    try {
+      const res = await call(app, 'GET', '/agents/stub/commands?projectId=p-stub');
+      expect(res.status).toBe(200);
+      expect(res.json.commands.find((c: { name: string }) => c.name === 'proj-skill')).toBeUndefined();
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
