@@ -58,6 +58,7 @@ import {
   mapItemCompleted,
   mapTokenUsageUpdated,
   mapTurnCompleted,
+  contextOccupancy,
   mapError,
 } from './mapping.js';
 import type { MappingState, EventPayload } from './mapping.js';
@@ -549,6 +550,17 @@ export class CodexAdapter implements AgentAdapter {
    *  of the AgentAdapter interface. */
   getLiveRateLimits(): ProbedRateLimits | undefined {
     return this._lastRateLimits;
+  }
+
+  /** Mid-turn context % from the latest `thread/tokenUsage/updated` snapshot —
+   *  the same occupancy mapTurnCompleted reports at turn end (contextOccupancy),
+   *  readable while the turn is still running. `{}` before the first snapshot
+   *  of a turn (the steer-loop reset drops per-turn state), so the last
+   *  persisted turn-end snapshot stays on screen. Forwarded on remote hosts
+   *  (OPTIONAL_ADAPTER_METHODS). */
+  getLiveContextWindowUsage(): { contextWindowPct?: number; contextWindowSize?: number } {
+    const occ = contextOccupancy(this._mappingState);
+    return occ ? { contextWindowPct: occ.pct, contextWindowSize: occ.size } : {};
   }
 
   // ── Private helpers ───────────────────────────────────────────────────────

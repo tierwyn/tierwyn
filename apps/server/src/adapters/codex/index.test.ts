@@ -882,3 +882,49 @@ describe('CodexAdapter path-A helpers (subAgentActivity) across turns', () => {
     }
   });
 });
+
+describe('CodexAdapter.getLiveContextWindowUsage (live context % mid-turn)', () => {
+  /** The brief's stash: 68000 input over a 272000 window is exactly 25 %. */
+  function tokenUsage(modelContextWindow: number | null) {
+    return {
+      threadId: 'th',
+      turnId: 'tu',
+      tokenUsage: { last: { inputTokens: 68000, cachedInputTokens: 0, outputTokens: 10 }, modelContextWindow },
+    };
+  }
+  const notify = (h: Awaited<ReturnType<typeof liveHarness>>, method: string, params: unknown) =>
+    h.proc.stdout.write(JSON.stringify({ method, params }) + '\n');
+  const settle = () => new Promise((r) => setImmediate(r));
+  const doneEvents = (h: Awaited<ReturnType<typeof liveHarness>>) =>
+    h.events.filter((e) => e.type === 'status' && e.payload.status === 'done');
+
+  it('returns {} before any tokenUsage', async () => {
+    const h = await liveHarness('bypass');
+    expect(h.adapter.getLiveContextWindowUsage()).toEqual({});
+  });
+
+  it('returns pct and size after thread/tokenUsage/updated', async () => {
+    const h = await liveHarness('bypass');
+
+    // Mid-turn: the snapshot has arrived and the turn is still running.
+    notify(h, 'thread/tokenUsage/updated', tokenUsage(272000));
+    await settle();
+    expect(doneEvents(h)).toHaveLength(0);
+    const live = h.adapter.getLiveContextWindowUsage();
+    expect(live.contextWindowPct).toBe(25);
+    expect(live.contextWindowSize).toBe(272000);
+
+    // …and it is the same occupancy mapTurnCompleted reports once the turn ends.
+    notify(h, 'turn/completed', { threadId: 'th', turn: { id: 'tu', status: 'completed' } });
+    await settle();
+    expect(doneEvents(h)).toHaveLength(1);
+    expect(doneEvents(h)[0].payload.contextWindowPct).toBe(live.contextWindowPct);
+  });
+
+  it('returns {} when modelContextWindow is null', async () => {
+    const h = await liveHarness('bypass');
+    notify(h, 'thread/tokenUsage/updated', tokenUsage(null));
+    await settle();
+    expect(h.adapter.getLiveContextWindowUsage()).toEqual({});
+  });
+});

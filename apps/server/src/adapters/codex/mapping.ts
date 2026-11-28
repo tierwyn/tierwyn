@@ -240,18 +240,31 @@ export function mapTokenUsageUpdated(
   return null;
 }
 
+/** Context-window occupancy from the latest `thread/tokenUsage/updated`
+ *  snapshot: `(inputTokens + cacheReadTokens) / modelContextWindow`. Undefined
+ *  when nothing is stashed or the window size is unknown (null), so callers
+ *  show no % rather than a fabricated one. Shared by mapTurnCompleted (turn
+ *  end) and the adapter's live mid-turn reading, which must never diverge. */
+export function contextOccupancy(
+  state: MappingState,
+): { pct: number | undefined; size: number } | undefined {
+  const u = state.lastTokenUsage;
+  if (!u?.modelContextWindow) return undefined;
+  return {
+    pct: computeContextWindowPct(
+      (u.inputTokens ?? 0) + (u.cacheReadTokens ?? 0),
+      u.modelContextWindow,
+    ),
+    size: u.modelContextWindow,
+  };
+}
+
 /** `turn/completed` → status:done with stashed token usage */
 export function mapTurnCompleted(
   _params: TurnCompletedParams,
   state: MappingState,
 ): EventPayload {
   const u = state.lastTokenUsage;
-  const contextWindowPct = u?.modelContextWindow
-    ? computeContextWindowPct(
-        (u.inputTokens ?? 0) + (u.cacheReadTokens ?? 0),
-        u.modelContextWindow,
-      )
-    : undefined;
   return {
     type: 'status',
     payload: {
@@ -259,7 +272,7 @@ export function mapTurnCompleted(
       inputTokens: u?.inputTokens,
       outputTokens: u?.outputTokens,
       cacheReadTokens: u?.cacheReadTokens,
-      contextWindowPct,
+      contextWindowPct: contextOccupancy(state)?.pct,
     },
   };
 }

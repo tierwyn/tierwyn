@@ -16,6 +16,7 @@ import {
   mapSubAgentActivity,
   mapTokenUsageUpdated,
   mapTurnCompleted,
+  contextOccupancy,
   mapError,
 } from './mapping.js';
 import type { MappingState } from './mapping.js';
@@ -291,6 +292,27 @@ describe('mapTurnCompleted', () => {
     const ev = mapTurnCompleted(FIXTURE_TURN_COMPLETED as Parameters<typeof mapTurnCompleted>[0], state);
     expect(ev.type).toBe('status');
     expect(p(ev).status).toBe('done');
+  });
+});
+
+describe('contextOccupancy', () => {
+  const stash = (lastTokenUsage: NonNullable<MappingState['lastTokenUsage']>): MappingState => ({ lastTokenUsage });
+
+  it('returns undefined with nothing stashed', () => {
+    expect(contextOccupancy({})).toBeUndefined();
+  });
+
+  it('returns undefined when modelContextWindow is null', () => {
+    expect(contextOccupancy(stash({ inputTokens: 68000, outputTokens: 10, cacheReadTokens: 0, modelContextWindow: null }))).toBeUndefined();
+  });
+
+  it('returns input + cacheRead as a pct of the window, plus the size', () => {
+    // The brief's stash: 68000 / 272000 is exactly 25 %.
+    expect(contextOccupancy(stash({ inputTokens: 68000, outputTokens: 10, cacheReadTokens: 0, modelContextWindow: 272000 })))
+      .toEqual({ pct: 25, size: 272000 });
+    // Cached input counts toward occupancy too: (1000 + 500) / 10000.
+    expect(contextOccupancy(stash({ inputTokens: 1000, outputTokens: 10, cacheReadTokens: 500, modelContextWindow: 10000 })))
+      .toEqual({ pct: 15, size: 10000 });
   });
 });
 
