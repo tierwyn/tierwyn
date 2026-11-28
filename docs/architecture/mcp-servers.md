@@ -95,7 +95,8 @@ Tierwyn delivers secrets to child processes using two secure patterns:
 
 1. **Placeholder Expansion via Child Environment (`claude-code`, `codex`):**
    - Tierwyn creates ephemeral environment variable names: `TIERWYN_MCPV_0`, `TIERWYN_MCPV_1`, etc.
-   - For `claude-code`, config files or `--mcp-config` parameters receive
+   - For `claude-code`, servers delivered over SDK `initialize` (older PATH `claude`: argv
+     `--mcp-config` fallback) receive
      literal placeholder strings: `${TIERWYN_MCPV_n}`. The CLI/SDK expands these from its
      process environment.
    - For `codex`, command-line arguments use indirect name mappings (`env_vars=["KEY"]`
