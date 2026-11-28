@@ -2225,4 +2225,64 @@ describe('POST /remote-hosts/:id/agents/:type/login', () => {
     });
     expect(h.request).toHaveBeenCalledWith('agents.login', { agentType: 'kiro', op: 'cancel' }, 10_000);
   });
+
+  const AGY_URL = 'https://accounts.google.com/o/oauth2/auth?access_type=offline'
+    + '&client_id=1071006060591-test.apps.googleusercontent.com'
+    + '&code_challenge=abc123&code_challenge_method=S256&prompt=consent'
+    + '&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback'
+    + '&response_type=code&scope=openid&state=st123';
+  const AGY_OK = {
+    hostname: 'node-a', os: 'linux', arch: 'x64',
+    features: ['agents.login.antigravity'],
+    agents: { antigravity: { installed: true, allowed: true, loggedIn: false, methods: [] } },
+  };
+
+  it('antigravity authorize event with a valid agy URL is shown', async () => {
+    const h = loginHub();
+    const { app, applyLoginEvent } = boot({ hub: h.hub as never });
+    const id = await enrollHello(app, AGY_OK, 'agy-auth-ok');
+    expect((await call(app, 'POST', `/remote-hosts/${id}/agents/antigravity/login`)).status).toBe(202);
+    applyLoginEvent!(id, { agentType: 'antigravity', phase: 'authorize', url: AGY_URL });
+    expect(await hostLogin(app, id)).toMatchObject({
+      agentType: 'antigravity',
+      running: true,
+      url: AGY_URL,
+    });
+  });
+
+  it('antigravity authorize event with redirect_uri=https://evil/… → error + cancel RPC', async () => {
+    const h = loginHub();
+    const { app, applyLoginEvent } = boot({ hub: h.hub as never });
+    const id = await enrollHello(app, AGY_OK, 'agy-auth-bad');
+    await call(app, 'POST', `/remote-hosts/${id}/agents/antigravity/login`);
+    const badUrl = AGY_URL.replace(
+      'https%3A%2F%2Fantigravity.google%2Foauth-callback',
+      'https%3A%2F%2Fevil.example%2Foauth-callback',
+    );
+    applyLoginEvent!(id, { agentType: 'antigravity', phase: 'authorize', url: badUrl });
+    expect(await hostLogin(app, id)).toMatchObject({
+      running: false,
+      error: 'host returned an unexpected sign-in URL',
+    });
+    expect(h.request).toHaveBeenCalledWith('agents.login', { agentType: 'antigravity', op: 'cancel' }, 10_000);
+  });
+
+  it('antigravity /login/code forwards the normalised code in agents.login submit', async () => {
+    const h = loginHub();
+    const { app, applyLoginEvent } = boot({ hub: h.hub as never });
+    const id = await enrollHello(app, AGY_OK, 'agy-code-ok');
+    await call(app, 'POST', `/remote-hosts/${id}/agents/antigravity/login`);
+    applyLoginEvent!(id, { agentType: 'antigravity', phase: 'authorize', url: AGY_URL });
+    const r = await call(app, 'POST', `/remote-hosts/${id}/agents/antigravity/login/code`, {
+      code: 'https://antigravity.google/oauth-callback?state=st123&code=4/0AVGzR1A_example-code',
+    });
+    expect(r.status).toBe(200);
+    expect(r.json).toEqual({ ok: true });
+    expect(h.request).toHaveBeenCalledWith(
+      'agents.login',
+      { agentType: 'antigravity', op: 'submit', code: '4/0AVGzR1A_example-code' },
+      10_000,
+    );
+    expect(await hostLogin(app, id)).toMatchObject({ codeSubmitted: true });
+  });
 });

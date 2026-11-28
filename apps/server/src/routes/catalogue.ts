@@ -34,8 +34,7 @@ import { loadVersionCache, refreshAgentVersions, isBehind } from '../versions.js
 import type { AgentProfile, CommandDescriptor } from '@tierwyn/shared';
 import { SANDBOX_PROFILES } from '../sandbox/profiles.js';
 import { bwrapAvailable } from '../sandbox/bwrap.js';
-import { isClaudePasteCode } from '../node/claudeAuth.js';
-import { LoginRunner } from '../node/loginRunner.js';
+import { LoginRunner, normalizeLoginPasteCode } from '../node/loginRunner.js';
 import { probeLogin } from '../node/loginProbe.js';
 import { listAgentEnvVars } from '../secrets/agentEnv.js';
 
@@ -581,6 +580,11 @@ export function registerCatalogueRoutes(
   });
 
   const loginAgentList = (): string => Object.keys(REMOTE_LOGIN_AGENTS).join(', ');
+  const authorizeLoginAgentList = (): string =>
+    Object.entries(REMOTE_LOGIN_AGENTS)
+      .filter(([, meta]) => meta.flow === 'authorize')
+      .map(([type]) => type)
+      .join(', ');
 
   app.post('/agents/:type/login', (req, res) => {
     const agentType = req.params.type;
@@ -634,17 +638,17 @@ export function registerCatalogueRoutes(
 
   app.post('/agents/:type/login/code', (req, res) => {
     const agentType = req.params.type;
-    if (agentType !== 'claude-code') {
-      res.status(400).json({ error: 'sign-in code is only implemented for claude-code' });
+    if (!isRemoteLoginAgent(agentType) || REMOTE_LOGIN_AGENTS[agentType].flow !== 'authorize') {
+      res.status(400).json({ error: `sign-in code is only implemented for ${authorizeLoginAgentList()}` });
       return;
     }
     const raw = (req.body as { code?: unknown } | undefined)?.code;
-    if (typeof raw !== 'string' || !isClaudePasteCode(raw.trim())) {
+    const code = normalizeLoginPasteCode(agentType, typeof raw === 'string' ? raw.trim() : raw);
+    if (!code) {
       res.status(400).json({ error: 'invalid sign-in code' });
       return;
     }
-    const code = raw.trim();
-    const cur = localLogins.get('claude-code');
+    const cur = localLogins.get(agentType);
     if (!cur || !cur.running) {
       res.status(409).json({ error: 'no login in progress' });
       return;
@@ -657,14 +661,14 @@ export function registerCatalogueRoutes(
       res.status(409).json({ error: 'code already submitted' });
       return;
     }
-    localLogins.set('claude-code', { ...cur, codeSubmitted: true });
+    localLogins.set(agentType, { ...cur, codeSubmitted: true });
     reloadCatalogue();
     try {
-      loginRunner!.submit('claude-code', code);
+      loginRunner!.submit(agentType, code);
       res.json({ ok: true });
     } catch {
-      const still = localLogins.get('claude-code');
-      if (still) localLogins.set('claude-code', { ...still, codeSubmitted: false });
+      const still = localLogins.get(agentType);
+      if (still) localLogins.set(agentType, { ...still, codeSubmitted: false });
       reloadCatalogue();
       res.status(502).json({ error: 'could not submit the code' });
     }

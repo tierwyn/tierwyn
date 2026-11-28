@@ -30,6 +30,12 @@ const CLAUDE_URL = 'https://claude.com/cai/oauth/authorize?code=true&client_id=c
   + '&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=x'
   + '&code_challenge=abc&code_challenge_method=S256&state=st';
 
+const AGY_URL = 'https://accounts.google.com/o/oauth2/auth?access_type=offline'
+  + '&client_id=1071006060591-test.apps.googleusercontent.com'
+  + '&code_challenge=abc123&code_challenge_method=S256&prompt=consent'
+  + '&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback'
+  + '&response_type=code&scope=openid&state=st123';
+
 function fakeLoginChild(): {
   child: ChildProcess;
   writeStdout(s: string): void;
@@ -223,6 +229,46 @@ describe('POST /agents/:type/login', () => {
     const ok = await call(app, 'POST', '/agents/claude-code/login/code', { code: 'abc#st' });
     expect(ok.status).toBe(200);
     expect(fake.stdinChunks).toEqual(['abc#st\n']);
+  });
+
+  it('antigravity /login/code validates, normalizes callback URL, and rejects duplicate submit', { timeout: 15_000 }, async () => {
+    const fake = fakeLoginChild();
+    const { app } = setup({ spawnLogin: () => fake.child });
+    expect((await call(app, 'POST', '/agents/antigravity/login')).status).toBe(202);
+    fake.writeStdout(
+      'Open this link in a browser to log in with Google:\n'
+      + `  ${AGY_URL}\n`
+      + 'Then paste the authorization code, or the full URL of the page you land on, and press Enter:\n',
+    );
+    await until(async () => {
+      const g = await call(app, 'GET', '/agents');
+      return Boolean(agentOf(g.json, 'antigravity')?.login?.url);
+    });
+
+    const bad = await call(app, 'POST', '/agents/antigravity/login/code', { code: 'bad code' });
+    expect(bad.status).toBe(400);
+    expect(bad.json.error).toBe('invalid sign-in code');
+    expect(fake.stdinChunks).toEqual([]);
+
+    const ok = await call(app, 'POST', '/agents/antigravity/login/code', {
+      code: 'https://antigravity.google/oauth-callback?state=st123&code=4/0AVGzR1A_example-code',
+    });
+    expect(ok.status).toBe(200);
+    expect(fake.stdinChunks).toEqual(['4/0AVGzR1A_example-code\n']);
+
+    const dup = await call(app, 'POST', '/agents/antigravity/login/code', {
+      code: '4/0AVGzR1A_example-code',
+    });
+    expect(dup.status).toBe(409);
+    expect(dup.json.error).toBe('code already submitted');
+  });
+
+  it('cursor /login/code → 400', async () => {
+    const fake = fakeLoginChild();
+    const { app } = setup({ spawnLogin: () => fake.child });
+    const res = await call(app, 'POST', '/agents/cursor/login/code', { code: 'abc#st' });
+    expect(res.status).toBe(400);
+    expect(res.json.error).toBe('sign-in code is only implemented for claude-code, antigravity');
   });
 
   it('cancel drops login and SIGTERMs the child', async () => {

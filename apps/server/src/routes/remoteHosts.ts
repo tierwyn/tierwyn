@@ -34,7 +34,8 @@ import { pruneSandboxHost } from '../repositories/sandboxSettings.js';
 import { sidecarHostAdvisories } from '../sidecar.js';
 import { RpcError } from '../node/rpc.js';
 import { CODEX_DEVICE_URL, isCodexUserCode } from '../node/codexDeviceAuth.js';
-import { isClaudeAuthUrl, isClaudePasteCode } from '../node/claudeAuth.js';
+import { isPasteAuthUrl } from '../node/pasteLogin.js';
+import { normalizeLoginPasteCode } from '../node/loginRunner.js';
 import { isAcceptedDeviceEvent, isAcceptedUrlLoginEvent } from '../node/agentLogin.js';
 import { withDeliveredLogin } from '../node/loginProbe.js';
 import { vaultAvailable } from '../plugins/vault.js';
@@ -51,6 +52,13 @@ function remoteLoginAgentList(): string {
   const names = Object.keys(REMOTE_LOGIN_AGENTS);
   if (names.length === 2) return `${names[0]} and ${names[1]}`;
   return names.join(', ');
+}
+
+function authorizeLoginAgentList(): string {
+  return Object.entries(REMOTE_LOGIN_AGENTS)
+    .filter(([, meta]) => meta.flow === 'authorize')
+    .map(([type]) => type)
+    .join(', ');
 }
 
 /** Hub surface Task 9 will own; Task 8 only needs these three methods. */
@@ -536,8 +544,8 @@ export function registerRemoteHostRoutes(
     if (!current) return;
     if (!current.running && (ev.phase === 'authorize' || ev.phase === 'device')) return;
     if (ev.phase === 'authorize') {
-      if (ev.agentType === 'claude-code') {
-        if (typeof ev.url !== 'string' || !isClaudeAuthUrl(ev.url)) {
+      if (REMOTE_LOGIN_AGENTS[ev.agentType].flow === 'authorize') {
+        if (!isPasteAuthUrl(ev.agentType, ev.url)) {
           putLogin(hostId, {
             agentType: ev.agentType,
             running: false,
@@ -550,7 +558,7 @@ export function registerRemoteHostRoutes(
           }
           return;
         }
-        putLogin(hostId, { agentType: 'claude-code', running: true, url: ev.url });
+        putLogin(hostId, { agentType: ev.agentType, running: true, url: ev.url as string });
         pushHost(hostId);
         return;
       }
@@ -706,17 +714,17 @@ export function registerRemoteHostRoutes(
         return;
       }
       const agentType = req.params.type;
-      if (agentType !== 'claude-code') {
-        res.status(400).json({ error: 'sign-in code is only implemented for claude-code' });
+      if (!isRemoteLoginAgent(agentType) || REMOTE_LOGIN_AGENTS[agentType].flow !== 'authorize') {
+        res.status(400).json({ error: `sign-in code is only implemented for ${authorizeLoginAgentList()}` });
         return;
       }
       const raw = req.body?.code;
-      if (typeof raw !== 'string' || !isClaudePasteCode(raw.trim())) {
+      const code = normalizeLoginPasteCode(agentType, typeof raw === 'string' ? raw.trim() : raw);
+      if (!code) {
         res.status(400).json({ error: 'invalid sign-in code' });
         return;
       }
-      const code = raw.trim();
-      const cur = getLogin(host.id, 'claude-code');
+      const cur = getLogin(host.id, agentType);
       if (!cur || !cur.running) {
         res.status(409).json({ error: 'no login in progress' });
         return;
@@ -732,10 +740,10 @@ export function registerRemoteHostRoutes(
       putLogin(host.id, { ...cur, codeSubmitted: true });
       pushHost(host.id);
       try {
-        await hub.link(host.id).request('agents.login', { agentType: 'claude-code', op: 'submit', code }, 10_000);
+        await hub.link(host.id).request('agents.login', { agentType, op: 'submit', code }, 10_000);
         res.json({ ok: true });
       } catch {
-        const still = getLogin(host.id, 'claude-code');
+        const still = getLogin(host.id, agentType);
         if (still?.running) {
           putLogin(host.id, { ...still, codeSubmitted: false });
           pushHost(host.id);
