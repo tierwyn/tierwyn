@@ -2142,6 +2142,10 @@ describe('SessionManager live command list', () => {
     expect(mgr.liveCommandsFor(conversationId)).toEqual([
       { name: 'github:triage', label: 'github:triage', description: 'triage', sourceDetail: 'skill' },
     ]);
+    expect(mgr.liveCommandsFor(conversationId, 'claude-code')).toEqual([
+      { name: 'github:triage', label: 'github:triage', description: 'triage', sourceDetail: 'skill' },
+    ]);
+    expect(mgr.liveCommandsFor(conversationId, 'codex')).toBeUndefined();
     expect(broadcasts.filter((b) => b.type === 'commands_updated')).toEqual([
       { type: 'commands_updated', conversationId },
     ]);

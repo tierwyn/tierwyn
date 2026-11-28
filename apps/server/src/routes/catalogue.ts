@@ -241,7 +241,7 @@ export function registerCatalogueRoutes(
     /** Test seam for hub-local agent login (avoids a real CLI). */
     spawnLogin?: (argv: string[], agentType: string) => ChildProcess;
     /** Hub-local live CLI slash-command list for a conversation, if any. */
-    liveCommandsFor?: (conversationId: string) => CommandDescriptor[] | undefined;
+    liveCommandsFor?: (conversationId: string, agentType?: string) => CommandDescriptor[] | undefined;
   },
 ): void {
   loginRunner?.dispose();
@@ -446,7 +446,7 @@ export function registerCatalogueRoutes(
       }
       // ponytail: live list is hub-local only
       if (!all && conversationId) {
-        const live = opts?.liveCommandsFor?.(conversationId);
+        const live = opts?.liveCommandsFor?.(conversationId, agent.type);
         if (live) {
           const body: CommandsResponse = {
             commands: mergeRemoteCommands(listAllCommandsForAgent(db, agent.id), live, agent.id),

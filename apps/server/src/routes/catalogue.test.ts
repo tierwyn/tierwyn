@@ -909,6 +909,36 @@ describe('GET /agents/:id/commands live list', () => {
     expect(res.json.commands.find((c: { name: string }) => c.name === 'a')).toBeUndefined();
   });
 
+  it('live list is ignored when picker agent type differs from the session', async () => {
+    const live = [
+      { name: 'compact', label: 'compact', sourceDetail: 'skill' as const },
+      { name: 'github:triage', label: 'github:triage', sourceDetail: 'skill' as const },
+    ];
+    // Production SessionManager gates on agentType once the route passes it.
+    // Omitting the second arg must still return live so this fails until the route
+    // actually forwards agent.type (otherwise the mock would hide the bug).
+    const { app, db } = setup({
+      liveCommandsFor: (id, agentType?) => {
+        if (id !== 'live-c') return undefined;
+        if (agentType !== undefined && agentType !== 'claude-code') return undefined;
+        return live;
+      },
+    });
+    ensureAgent(db, { id: 'claude-code', label: 'Claude Code' });
+    ensureAgent(db, { id: 'codex', label: 'Codex' });
+    db.prepare(
+      `INSERT INTO agent_commands (id, agent_id, name, label, description, source, source_detail, enabled_flag, created_at)
+       VALUES ('codex:codex-skill', 'codex', 'codex-skill', 'codex-skill', '', 'discovered', 'skill', 1, 1)`,
+    ).run();
+
+    const res = await call(app, 'GET', '/agents/codex/commands?conversationId=live-c');
+    expect(res.status).toBe(200);
+    const names = res.json.commands.map((c: { name: string }) => c.name);
+    expect(names).toContain('codex-skill');
+    expect(names).not.toContain('compact');
+    expect(names).not.toContain('github:triage');
+  });
+
   it('conversationId with no live list falls back to Task 5 project skills', async () => {
     const root = mkdtempSync(join(tmpdir(), 'tierwyn-cmd-live-fb-'));
     mkdirSync(join(root, '.claude', 'skills', 'proj-skill'), { recursive: true });

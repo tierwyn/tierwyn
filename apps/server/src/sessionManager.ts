@@ -872,8 +872,11 @@ export class SessionManager {
   }
 
   /** Live CLI slash-command list for a hub session, if the adapter has emitted one. */
-  liveCommandsFor(conversationId: string): CommandDescriptor[] | undefined {
-    return this.activeSessionForConversation(conversationId)?.liveCommands;
+  liveCommandsFor(conversationId: string, agentType?: string): CommandDescriptor[] | undefined {
+    const rec = this.activeSessionForConversation(conversationId);
+    if (!rec) return undefined;
+    if (agentType !== undefined && rec.agentType !== agentType) return undefined;
+    return rec.liveCommands;
   }
 
   /** Attach the usage-limit watcher after construction (avoids a boot-order cycle). */
