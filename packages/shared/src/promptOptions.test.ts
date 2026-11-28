@@ -185,8 +185,9 @@ describe('promptOptionsFor', () => {
     expect(permissionMode?.kind).toBe('select');
     if (permissionMode?.kind === 'select') {
       expect(permissionMode.choices.map((c) => c.value)).toEqual([
-        'default', 'manual', 'acceptEdits', 'plan', 'dontAsk',
+        'default', 'auto', 'manual', 'acceptEdits', 'plan', 'dontAsk',
       ]);
+      expect(permissionMode.choices[1]).toEqual({ value: 'auto', label: 'Auto (classifier)' });
     }
   });
 
@@ -484,6 +485,12 @@ describe('sanitisePromptOptions', () => {
     expect(sanitisePromptOptions('claude-code', { permissionMode: 'bypassPermissions' })).toBeUndefined();
     expect(sanitisePromptOptions('claude-code', { permissionMode: 'fullAccess' })).toBeUndefined();
     expect(sanitisePromptOptions('claude-code', { permissionMode: 'manual' })).toEqual({ permissionMode: 'manual' });
+  });
+
+  it('keeps claude-code permissionMode auto', () => {
+    expect(sanitisePromptOptions('claude-code', { permissionMode: 'auto' })).toEqual({
+      permissionMode: 'auto',
+    });
   });
 
   it('sanitises hermes yolo toggle', () => {

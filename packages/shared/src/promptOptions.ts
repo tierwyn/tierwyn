@@ -119,6 +119,7 @@ const CLAUDE_CODE_PERMISSION_MODE: PromptOptionDescriptor = {
   caveat: PERMISSION_MODE_CAVEAT,
   choices: [
     { value: 'default', label: 'Use conversation setting' },
+    { value: 'auto', label: 'Auto (classifier)' },
     { value: 'manual', label: 'Manual (prompt for tools)' },
     { value: 'acceptEdits', label: 'Accept edits' },
     { value: 'plan', label: 'Plan first' },

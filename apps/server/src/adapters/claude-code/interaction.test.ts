@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { ClaudeCodeAdapter } from './index.js';
 import type { NormalisedEvent } from '@tierwyn/shared';
 
@@ -86,5 +86,89 @@ describe('ClaudeCodeAdapter question interaction', () => {
     const result = await promise;
     expect(result.behavior).toBe('allow');
     expect(result.updatedInput.answers).toMatchObject({ Pick: 'B' });
+  });
+});
+
+const AUTO_FALLBACK_NOTICE =
+  '\n[permissions] Auto mode is not available for this model; running in default (permission cards).\n';
+
+function resultIterable() {
+  return {
+    async *[Symbol.asyncIterator]() {
+      yield { type: 'result', is_error: false, result: 'ok', usage: { output_tokens: 4 } };
+    },
+  };
+}
+
+function permissionNotices(events: NormalisedEvent[]): string[] {
+  return events
+    .filter((e): e is Extract<NormalisedEvent, { type: 'message' }> => e.type === 'message')
+    .map((e) => e.payload.chunk)
+    .filter((chunk) => chunk.includes('[permissions]'));
+}
+
+async function startedWithQuery(interactionMode: 'bypass' | 'questions' | 'prompt' = 'bypass'): Promise<ClaudeCodeAdapter> {
+  const adapter = new ClaudeCodeAdapter({
+    interactionMode,
+    queryFn: vi.fn(() => resultIterable()) as never,
+  });
+  await adapter.start({ sessionId: 's', conversationId: 'c-auto', cwd: '/tmp', model: 'm' });
+  return adapter;
+}
+
+describe('ClaudeCodeAdapter live setPermissionMode keeps the turn override', () => {
+  it('calls query.setPermissionMode with the last turn override, not the conversation baseline', async () => {
+    const adapter = await startedWithQuery('bypass');
+    await adapter.sendPrompt('hi', [], undefined, undefined, { permissionMode: 'plan' });
+    const mockSet = vi.fn().mockResolvedValue(undefined);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (adapter as any)._query = { setPermissionMode: mockSet };
+
+    await adapter.setPermissionMode('prompt');
+    expect(mockSet).toHaveBeenCalledWith('plan');
+  });
+
+  it('with no override, prompt maps to default and bypass maps to bypassPermissions', async () => {
+    const adapter = await startedWithQuery('bypass');
+    await adapter.sendPrompt('hi');
+    const mockSet = vi.fn().mockResolvedValue(undefined);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (adapter as any)._query = { setPermissionMode: mockSet };
+
+    await adapter.setPermissionMode('prompt');
+    expect(mockSet).toHaveBeenCalledWith('default');
+
+    mockSet.mockClear();
+    await adapter.setPermissionMode('bypass');
+    expect(mockSet).toHaveBeenCalledWith('bypassPermissions');
+  });
+});
+
+describe('ClaudeCodeAdapter auto permissionMode fallback notice', () => {
+  it('status permissionMode fallback emits one notice', async () => {
+    const adapter = await startedWithQuery('prompt');
+    await adapter.sendPrompt('hi', [], undefined, undefined, { permissionMode: 'auto' });
+    const events = capture(adapter);
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (adapter as any)._handleSdkMessage({ type: 'system', subtype: 'status', permissionMode: 'default' });
+    expect(permissionNotices(events)).toEqual([AUTO_FALLBACK_NOTICE]);
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (adapter as any)._handleSdkMessage({ type: 'system', subtype: 'status', permissionMode: 'default' });
+    expect(permissionNotices(events)).toEqual([AUTO_FALLBACK_NOTICE]);
+  });
+
+  it('live setPermissionMode resolving default after requesting auto emits the same notice', async () => {
+    const adapter = await startedWithQuery('prompt');
+    await adapter.sendPrompt('hi', [], undefined, undefined, { permissionMode: 'auto' });
+    const mockSet = vi.fn().mockResolvedValue({ mode: 'default' });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (adapter as any)._query = { setPermissionMode: mockSet };
+    const events = capture(adapter);
+
+    await adapter.setPermissionMode('prompt');
+    expect(mockSet).toHaveBeenCalledWith('auto');
+    expect(permissionNotices(events)).toEqual([AUTO_FALLBACK_NOTICE]);
   });
 });

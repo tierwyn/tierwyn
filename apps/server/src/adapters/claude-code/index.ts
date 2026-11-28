@@ -28,7 +28,15 @@ import { safeNativeSessionId } from '../sessionId.js';
 const FILE_TOOLS = new Set(['str_replace_editor', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
 const CLAUDE_MAX_TURNS = new Set(['1', '3', '5', '10']);
-const CLAUDE_CODE_PERMISSION_MODES = new Set(['manual', 'acceptEdits', 'plan', 'dontAsk']);
+const CLAUDE_CODE_PERMISSION_MODES = new Set(['manual', 'acceptEdits', 'plan', 'dontAsk', 'auto']);
+
+/** Per-turn permission-mode override (CLI `manual` / SDK modes including `auto`). */
+export type ClaudePermissionOverride = 'manual' | 'acceptEdits' | 'plan' | 'dontAsk' | 'auto';
+
+type SdkPermissionMode = 'default' | 'acceptEdits' | 'plan' | 'dontAsk' | 'bypassPermissions' | 'auto';
+
+const AUTO_MODE_FALLBACK_NOTICE =
+  '\n[permissions] Auto mode is not available for this model; running in default (permission cards).\n';
 
 /** Append per-session prompt-option flags after --effort and before --resume. */
 function appendClaudePromptOptionArgs(args: string[], options?: PromptOptions | null): void {
@@ -69,21 +77,21 @@ const INTERRUPT_SHAPE = /interrupt|abort|cancel|SIGTERM|exited with code (130|14
 const isBenignInterruptMessage = (msg: string): boolean =>
   INTERRUPT_SHAPE.test(msg) && !QUOTA_SHAPE.test(msg);
 
-const CLAUDE_SDK_PERMISSION_MODES = new Set(['manual', 'acceptEdits', 'plan', 'dontAsk']);
+const CLAUDE_SDK_PERMISSION_MODES = new Set(['manual', 'acceptEdits', 'plan', 'dontAsk', 'auto']);
 
 /** Map per-message prompt options onto Claude Agent SDK query() fields. */
 export function buildClaudeCodeSdkOptionOverrides(options?: PromptOptions | null): {
   maxTurns?: number;
   outputFormat?: { type: 'json_schema'; schema: Record<string, unknown> };
   skills?: [];
-  permissionMode?: 'default' | 'acceptEdits' | 'plan' | 'dontAsk';
+  permissionMode?: 'default' | 'acceptEdits' | 'plan' | 'dontAsk' | 'auto';
 } {
   if (!options) return {};
   const out: {
     maxTurns?: number;
     outputFormat?: { type: 'json_schema'; schema: Record<string, unknown> };
     skills?: [];
-    permissionMode?: 'default' | 'acceptEdits' | 'plan' | 'dontAsk';
+    permissionMode?: 'default' | 'acceptEdits' | 'plan' | 'dontAsk' | 'auto';
   } = {};
   const maxTurns = options['maxTurns'];
   if (typeof maxTurns === 'string' && CLAUDE_CODE_MAX_TURNS.has(maxTurns)) {
@@ -104,18 +112,18 @@ export function buildClaudeCodeSdkOptionOverrides(options?: PromptOptions | null
   const pm = options['permissionMode'];
   if (typeof pm === 'string' && CLAUDE_SDK_PERMISSION_MODES.has(pm)) {
     // CLI `manual` maps to the SDK's strict/default mode (prompt for tools).
-    out.permissionMode = pm === 'manual' ? 'default' : (pm as 'acceptEdits' | 'plan' | 'dontAsk');
+    out.permissionMode = pm === 'manual' ? 'default' : (pm as 'acceptEdits' | 'plan' | 'dontAsk' | 'auto');
   }
   return out;
 }
 
 type InteractionMode = 'bypass' | 'questions' | 'prompt';
 
-/** The per-turn permission-mode override (CLI `manual` / `acceptEdits` / `plan` / `dontAsk`), if valid. */
-export function claudeCodePermissionOverride(options?: PromptOptions | null): 'manual' | 'acceptEdits' | 'plan' | 'dontAsk' | undefined {
+/** The per-turn permission-mode override (CLI `manual` / `acceptEdits` / `plan` / `dontAsk` / `auto`), if valid. */
+export function claudeCodePermissionOverride(options?: PromptOptions | null): ClaudePermissionOverride | undefined {
   const pm = options?.['permissionMode'];
   return typeof pm === 'string' && CLAUDE_SDK_PERMISSION_MODES.has(pm)
-    ? (pm as 'manual' | 'acceptEdits' | 'plan' | 'dontAsk')
+    ? (pm as ClaudePermissionOverride)
     : undefined;
 }
 
@@ -127,16 +135,17 @@ export function claudeCodePermissionOverride(options?: PromptOptions | null): 'm
  *    chose a mode it falls back to `acceptEdits` (command tools are removed, edits stay in the
  *    working dirs).
  *  - `canUseTool` is attached whenever the conversation is not bypass, or when a manual/plan/
- *    acceptEdits override or restricted is active while bypass — otherwise those modes would
+ *    acceptEdits/auto override or restricted is active while bypass — otherwise those modes would
  *    silently deny every gated tool because nobody answers the prompt.
- *    `dontAsk` never prompts, so it does not need a handler.
+ *    `dontAsk` never prompts, so it does not need a handler. `auto` still asks for what the
+ *    classifier escalates and for AskUserQuestion.
  *  - `restricted` / `safeMode` map to the CLI flags through the SDK's `extraArgs`.
  */
 export function buildClaudeCodeSdkPermissionOptions(
   interactionMode: InteractionMode,
   options?: PromptOptions | null,
 ): {
-  permissionMode: 'default' | 'acceptEdits' | 'plan' | 'dontAsk' | 'bypassPermissions';
+  permissionMode: SdkPermissionMode;
   attachCanUseTool: boolean;
   /** Treat gated-tool prompts as operator permission cards even though the conversation is bypass. */
   promptForPermissions: boolean;
@@ -145,7 +154,7 @@ export function buildClaudeCodeSdkPermissionOptions(
   const override = claudeCodePermissionOverride(options);
   const restricted = options?.['restricted'] === true;
   const safeMode = options?.['safeMode'] === true;
-  let permissionMode: 'default' | 'acceptEdits' | 'plan' | 'dontAsk' | 'bypassPermissions';
+  let permissionMode: SdkPermissionMode;
   if (override) {
     permissionMode = override === 'manual' ? 'default' : override;
   } else if (interactionMode === 'bypass') {
@@ -306,6 +315,10 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   private _getNextSteer?: () => Promise<{ text: string; attachments?: Attachment[] } | null>;
   private _textOnly = false;
   private _trustRepoConfig = false;
+  /** Last options passed to sendPrompt; live setPermissionMode keeps the turn override. */
+  private _turnOptions: PromptOptions | undefined;
+  /** Once-per-turn flag for the auto→default permission fallback notice. */
+  private _autoFallbackNoticed = false;
   /** Registry MCP servers for the main session (never textOnly). Built once per start. */
   private _mcp: ReturnType<typeof toClaudeSdkMcp> | undefined;
   /** Spawn-time MCP server configs. Spawn-time servers are unremovable via SDK setMcpServers. */
@@ -361,6 +374,8 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     this._lastTurnOccupancy = 0;
     this._turnProducedContent = false;
     this._silentSuccessAck = silentSuccessAckFor(text);
+    this._turnOptions = options;
+    this._autoFallbackNoticed = false;
     await this._resolveContextWindowSize(this._model);
     // restricted / safeMode are passed to the SDK through `extraArgs` (--restricted / --safe-mode),
     // so they no longer force the CLI fallback.
@@ -689,6 +704,11 @@ export class ClaudeCodeAdapter implements AgentAdapter {
             payload: { path: f.filename, kind: 'modified' },
           });
         }
+        return;
+      }
+      if (subtype === 'status') {
+        const pm = msg.permissionMode;
+        if (typeof pm === 'string') this._maybeEmitAutoFallback(pm);
         return;
       }
       if (this._handleTaskMessage(subtype, msg)) return;
@@ -1298,12 +1318,23 @@ export class ClaudeCodeAdapter implements AgentAdapter {
 
   async setPermissionMode(mode: InteractionMode): Promise<void> {
     this._interactionMode = mode;
-    // Live query switch (SDK 0.3.280 Query.setPermissionMode). Baseline mapping
-    // mirrors buildClaudeCodeSdkPermissionOptions: bypass → bypassPermissions,
-    // non-bypass → 'default' (canUseTool stays attached from the start options).
+    // Live query switch (SDK 0.3.332 Query.setPermissionMode). Honours the last
+    // turn's permissionMode override via buildClaudeCodeSdkPermissionOptions;
+    // record the resolved `{ mode }`, not the request (auto may fall back).
     if (this._query && !this._textOnly) {
-      await this._query.setPermissionMode(mode === 'bypass' ? 'bypassPermissions' : 'default');
+      const sdkMode = buildClaudeCodeSdkPermissionOptions(mode, this._turnOptions).permissionMode;
+      const result = await this._query.setPermissionMode(sdkMode);
+      this._maybeEmitAutoFallback(result?.mode);
     }
+  }
+
+  /** Emit the auto-mode fallback notice once per turn when the CLI dropped to a non-auto mode. */
+  private _maybeEmitAutoFallback(resolved: string | undefined): void {
+    if (this._autoFallbackNoticed) return;
+    if (claudeCodePermissionOverride(this._turnOptions) !== 'auto') return;
+    if (!resolved || resolved === 'auto') return;
+    this._autoFallbackNoticed = true;
+    this._emit({ type: 'message', payload: { chunk: AUTO_MODE_FALLBACK_NOTICE } });
   }
 
   /** WP-2.4: live model switch (SDK Query.setModel) — avoids stop+respawn. */

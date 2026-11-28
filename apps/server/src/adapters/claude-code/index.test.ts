@@ -366,6 +366,10 @@ describe('buildClaudeCodeSdkOptionOverrides', () => {
     expect(buildClaudeCodeSdkOptionOverrides({ permissionMode: 'acceptEdits' })).toEqual({ permissionMode: 'acceptEdits' });
     expect(buildClaudeCodeSdkOptionOverrides({ permissionMode: 'dontAsk' })).toEqual({ permissionMode: 'dontAsk' });
   });
+
+  it('maps permissionMode auto through', () => {
+    expect(buildClaudeCodeSdkOptionOverrides({ permissionMode: 'auto' })).toEqual({ permissionMode: 'auto' });
+  });
 });
 
 describe('ClaudeCodeAdapter prompt options', () => {
@@ -684,6 +688,13 @@ describe('buildClaudeCliArgs', () => {
     expect(args[args.indexOf('--permission-mode') + 1]).toBe('plan');
   });
 
+  it('emits --permission-mode auto for the CLI fallback', () => {
+    const args = buildClaudeCliArgs({ ...base, options: { permissionMode: 'auto' } });
+    expect(args.filter((a) => a === '--permission-mode')).toHaveLength(1);
+    expect(args[args.indexOf('--permission-mode') + 1]).toBe('auto');
+    expect(args).not.toContain('--dangerously-skip-permissions');
+  });
+
   it('non-bypass conversations never get the bypass flag', () => {
     for (const mode of ['prompt', 'questions'] as const) {
       const args = buildClaudeCliArgs({ interactionMode: mode });
@@ -721,6 +732,24 @@ describe('buildClaudeCodeSdkPermissionOptions', () => {
   it('safeMode maps to extraArgs only', () => {
     expect(buildClaudeCodeSdkPermissionOptions('bypass', { safeMode: true })).toEqual({
       permissionMode: 'bypassPermissions', attachCanUseTool: false, promptForPermissions: false, extraArgs: { 'safe-mode': null },
+    });
+  });
+
+  it('prompt + auto keeps auto, attaches canUseTool, does not prompt for permissions', () => {
+    expect(buildClaudeCodeSdkPermissionOptions('prompt', { permissionMode: 'auto' })).toEqual({
+      permissionMode: 'auto', attachCanUseTool: true, promptForPermissions: false,
+    });
+  });
+
+  it('bypass + auto keeps auto and still attaches canUseTool for classifier escalations', () => {
+    expect(buildClaudeCodeSdkPermissionOptions('bypass', { permissionMode: 'auto' })).toEqual({
+      permissionMode: 'auto', attachCanUseTool: true, promptForPermissions: true,
+    });
+  });
+
+  it('restricted + auto: override wins, extraArgs.restricted present', () => {
+    expect(buildClaudeCodeSdkPermissionOptions('bypass', { restricted: true, permissionMode: 'auto' })).toEqual({
+      permissionMode: 'auto', attachCanUseTool: true, promptForPermissions: true, extraArgs: { restricted: null },
     });
   });
 });
