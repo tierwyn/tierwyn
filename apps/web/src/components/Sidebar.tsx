@@ -6745,6 +6745,7 @@ export function Sidebar({
                 )}
               </div>
               {newScheduleKind === 'interval' ? (
+                <>
                 <div className="modal-field">
                   <label className="modal-label">Every</label>
                   <div className="settings-input-group">
@@ -6780,6 +6781,7 @@ export function Sidebar({
                     Optional. Next matching local time in the job timezone, then repeat. Empty keeps the phase from creation time.
                   </div>
                 </div>
+                </>
               ) : newScheduleKind === 'once' ? (
                 <div className="modal-field">
                   <label className="modal-label">Fire in</label>
