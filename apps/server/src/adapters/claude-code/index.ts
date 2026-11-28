@@ -741,6 +741,34 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       if (subtype === 'status') {
         const pm = msg.permissionMode;
         if (typeof pm === 'string') this._maybeEmitAutoFallback(pm);
+        if (msg.status === 'compacting') {
+          this._emit({ type: 'status', payload: { status: 'running' } });
+        }
+        if (msg.compact_result === 'failed') {
+          // Turn continues after a failed compaction, so error event only (no status:error).
+          const reason = typeof msg.compact_error === 'string' ? msg.compact_error : 'unknown error';
+          this._emit({ type: 'error', payload: { message: `Compaction failed: ${reason}` } });
+        }
+        return;
+      }
+      if (subtype === 'compact_boundary') {
+        const meta = (msg.compact_metadata ?? {}) as { trigger?: string; pre_tokens?: number; post_tokens?: number };
+        const toolUseId = `compact:${String(msg.uuid ?? Date.now())}`;
+        const post = meta.post_tokens;
+        this._turnProducedContent = true;
+        if (typeof post === 'number') this._lastTurnOccupancy = post;
+        this._emit({
+          type: 'tool_call',
+          payload: {
+            toolUseId,
+            name: 'Compact',
+            input: { trigger: meta.trigger, preTokens: meta.pre_tokens, postTokens: post },
+          },
+        });
+        const content = typeof post === 'number' && typeof meta.pre_tokens === 'number'
+          ? `Context compacted (${meta.trigger}): ${meta.pre_tokens.toLocaleString('en-US')} → ${post.toLocaleString('en-US')} tokens`
+          : `Context compacted (${meta.trigger})`;
+        this._emit({ type: 'tool_result', payload: { toolUseId, content } });
         return;
       }
       if (this._handleTaskMessage(subtype, msg)) return;

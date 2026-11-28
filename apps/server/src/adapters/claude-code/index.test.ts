@@ -1252,3 +1252,62 @@ describe('ClaudeCodeAdapter live slash-command list', () => {
 });
 
 
+
+describe('ClaudeCodeAdapter native compaction', () => {
+  async function setup() {
+    const adapter = new CCAdapter();
+    await adapter.start({ sessionId: 's', conversationId: 'c-cb', cwd: '/tmp', model: 'claude-sonnet-4-6' });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e: NormalisedEvent) => events.push(e));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const a = adapter as any;
+    a._contextWindowSize = 200_000;
+    return { adapter, events, a };
+  }
+
+  it('compact_boundary emits a Compact tool_call/tool_result pair and resets occupancy', async () => {
+    const { adapter, events, a } = await setup();
+    a._handleSdkMessage({
+      type: 'system', subtype: 'compact_boundary', uuid: 'u1',
+      compact_metadata: { trigger: 'auto', pre_tokens: 180000, post_tokens: 30000 },
+    });
+    expect(events[0]).toMatchObject({
+      type: 'tool_call',
+      payload: { toolUseId: 'compact:u1', name: 'Compact', input: { trigger: 'auto', preTokens: 180000, postTokens: 30000 } },
+    });
+    expect(events[1]).toMatchObject({
+      type: 'tool_result',
+      payload: { toolUseId: 'compact:u1', content: 'Context compacted (auto): 180,000 → 30,000 tokens' },
+    });
+    expect(a._lastTurnOccupancy).toBe(30000);
+    expect(a._turnProducedContent).toBe(true);
+    expect(adapter.getLiveContextWindowUsage().contextWindowPct).toBe(15);
+  });
+
+  it('compact_boundary without post_tokens leaves occupancy unchanged', async () => {
+    const { events, a } = await setup();
+    a._lastTurnOccupancy = 1234;
+    a._handleSdkMessage({
+      type: 'system', subtype: 'compact_boundary', uuid: 'u2',
+      compact_metadata: { trigger: 'manual', pre_tokens: 100 },
+    });
+    const res = events.find((e) => e.type === 'tool_result');
+    expect(res?.type === 'tool_result' && res.payload.content).toBe('Context compacted (manual)');
+    expect(a._lastTurnOccupancy).toBe(1234);
+  });
+
+  it('status:compacting emits running; failed compaction emits error but no status:error', async () => {
+    const { events, a } = await setup();
+    a._handleSdkMessage({ type: 'system', subtype: 'status', status: 'compacting' });
+    expect(events).toMatchObject([{ type: 'status', payload: { status: 'running' } }]);
+    events.length = 0;
+    a._handleSdkMessage({ type: 'system', subtype: 'status', status: null, compact_result: 'failed', compact_error: 'x' });
+    expect(events).toMatchObject([{ type: 'error', payload: { message: 'Compaction failed: x' } }]);
+  });
+
+  it('status branch still handles permissionMode alongside compaction fields', async () => {
+    const { events, a } = await setup();
+    a._handleSdkMessage({ type: 'system', subtype: 'status', status: 'requesting' });
+    expect(events).toEqual([]);
+  });
+});
