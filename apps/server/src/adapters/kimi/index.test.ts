@@ -59,6 +59,7 @@ function fakeChild(opts: {
   configOptions?: unknown;
   omitConfigOptions?: boolean;
   sessions?: unknown[];
+  availableModes?: unknown;
 } = {}): {
   proc: FakeProc;
   writes: Record<string, unknown>[];
@@ -109,14 +110,14 @@ function fakeChild(opts: {
       } else if (msg.method === 'session/new') {
         const result: Record<string, unknown> = {
           sessionId: 'session_kimi-1',
-          // Live Kimi 0.39.1: modes.availableModes includes default, plan, auto, yolo.
+          // Live Kimi 2.7.2: modes.availableModes includes default, plan, auto, yolo.
           modes: {
             currentModeId: 'default',
-            availableModes: [
+            availableModes: opts.availableModes !== undefined ? opts.availableModes : [
               { id: 'default', name: 'Default' },
               { id: 'plan', name: 'Plan' },
               { id: 'auto', name: 'Auto' },
-              { id: 'yolo', name: 'Yolo' },
+              { id: 'yolo', name: 'YOLO' },
             ],
           },
         };
@@ -519,6 +520,86 @@ describe('KimiAdapter prompt options', () => {
     expect(writes[lastSetModeIdx]?.params).toMatchObject({
       sessionId: 'session_kimi-1',
       modeId: 'auto',
+    });
+  });
+
+  it('plan permissionMode emits session/set_mode plan when advertised, and skips when not advertised', async () => {
+    const { spawnFn, writes } = fakeChild();
+    const adapter = new KimiAdapter({ spawnFn });
+    await adapter.start(CFG);
+    await adapter.sendPrompt('plan this', undefined, undefined, undefined, { permissionMode: 'plan' });
+
+    const methods = writes.map((w) => w.method);
+    const promptIdx = methods.lastIndexOf('session/prompt');
+    const lastSetModeIdx = methods.lastIndexOf('session/set_mode');
+    expect(lastSetModeIdx).toBeGreaterThanOrEqual(0);
+    expect(lastSetModeIdx).toBeLessThan(promptIdx);
+    expect(writes[lastSetModeIdx]?.params).toMatchObject({
+      sessionId: 'session_kimi-1',
+      modeId: 'plan',
+    });
+
+    // When availableModes does not advertise plan, session/set_mode is skipped.
+    const { spawnFn: spawnNoPlan, writes: writesNoPlan } = fakeChild({
+      availableModes: [
+        { id: 'default', name: 'Default' },
+        { id: 'yolo', name: 'YOLO' },
+      ],
+    });
+    const adapterNoPlan = new KimiAdapter({ spawnFn: spawnNoPlan });
+    await adapterNoPlan.start(CFG);
+    const before = writesNoPlan.filter((w) => w.method === 'session/set_mode').length;
+    await adapterNoPlan.sendPrompt('plan this', undefined, undefined, undefined, { permissionMode: 'plan' });
+    expect(writesNoPlan.filter((w) => w.method === 'session/set_mode').length).toBe(before);
+  });
+
+  it('setPermissionMode(bypass/questions) selects auto when advertised or empty, falling back to yolo otherwise', async () => {
+    // Advertises auto → bypass/questions select auto, prompt selects default.
+    const { spawnFn, writes } = fakeChild();
+    const adapter = new KimiAdapter({ spawnFn });
+    await adapter.start(CFG);
+
+    await adapter.setPermissionMode('bypass');
+    expect(writes.filter((w) => w.method === 'session/set_mode').at(-1)?.params).toEqual({
+      sessionId: 'session_kimi-1',
+      modeId: 'auto',
+    });
+
+    await adapter.setPermissionMode('questions');
+    expect(writes.filter((w) => w.method === 'session/set_mode').at(-1)?.params).toEqual({
+      sessionId: 'session_kimi-1',
+      modeId: 'auto',
+    });
+
+    await adapter.setPermissionMode('prompt');
+    expect(writes.filter((w) => w.method === 'session/set_mode').at(-1)?.params).toEqual({
+      sessionId: 'session_kimi-1',
+      modeId: 'default',
+    });
+
+    // Empty availableModes (2.x resume / no modes advertised) → defaults to auto for bypass.
+    const { spawnFn: spawnEmpty, writes: writesEmpty } = fakeChild({ availableModes: [] });
+    const adapterEmpty = new KimiAdapter({ spawnFn: spawnEmpty });
+    await adapterEmpty.start(CFG);
+    await adapterEmpty.setPermissionMode('bypass');
+    expect(writesEmpty.filter((w) => w.method === 'session/set_mode').at(-1)?.params).toEqual({
+      sessionId: 'session_kimi-1',
+      modeId: 'auto',
+    });
+
+    // Legacy 0.39 without auto advertised → falls back to yolo.
+    const { spawnFn: spawnLegacy, writes: writesLegacy } = fakeChild({
+      availableModes: [
+        { id: 'default', name: 'Default' },
+        { id: 'yolo', name: 'Yolo' },
+      ],
+    });
+    const adapterLegacy = new KimiAdapter({ spawnFn: spawnLegacy });
+    await adapterLegacy.start(CFG);
+    await adapterLegacy.setPermissionMode('bypass');
+    expect(writesLegacy.filter((w) => w.method === 'session/set_mode').at(-1)?.params).toEqual({
+      sessionId: 'session_kimi-1',
+      modeId: 'yolo',
     });
   });
 });

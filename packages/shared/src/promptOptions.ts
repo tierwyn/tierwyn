@@ -423,9 +423,10 @@ export const PROMPT_OPTIONS_BY_ADAPTER: Record<string, readonly PromptOptionDesc
       caveat: 'Overrides conversation interaction mode for one message only.',
       choices: [
         { value: 'default', label: 'Use conversation setting' },
-        { value: 'default-strict', label: 'Default (may ask)' },
-        { value: 'yolo', label: 'Yolo' },
-        { value: 'auto', label: 'Auto (fully autonomous)' },
+        { value: 'default-strict', label: 'Default (ask on edits & tools)' },
+        { value: 'plan', label: 'Plan first' },
+        { value: 'yolo', label: 'Ask when needed (auto routine edits)' },
+        { value: 'auto', label: 'Never ask (fully autonomous)' },
       ],
     },
   ],

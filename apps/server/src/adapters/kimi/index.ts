@@ -536,7 +536,9 @@ export class KimiAdapter implements AgentAdapter {
 
   async setPermissionMode(mode: InteractionMode): Promise<void> {
     this._interactionMode = mode;
-    const modeId: 'default' | 'yolo' = mode === 'prompt' ? 'default' : 'yolo';
+    const modeId: 'default' | 'auto' | 'yolo' = mode === 'prompt'
+      ? 'default'
+      : (this._supportedModeIds.length === 0 || this._supportedModeIds.includes('auto') ? 'auto' : 'yolo');
     if (this._supportedModeIds.length > 0 && !this._supportedModeIds.includes(modeId)) {
       return;
     }
@@ -551,10 +553,10 @@ export class KimiAdapter implements AgentAdapter {
   }
 
   /** Map staged permissionMode to an ACP modeId. Neutral `default` skips set_mode. */
-  private _permissionModeId(options?: PromptOptions): 'default' | 'yolo' | 'auto' | undefined {
+  private _permissionModeId(options?: PromptOptions): 'default' | 'plan' | 'yolo' | 'auto' | undefined {
     const mode = sanitisePromptOptions('kimi', options)?.permissionMode;
-    let modeId: 'default' | 'yolo' | 'auto' | undefined;
-    if (mode === 'yolo' || mode === 'auto') modeId = mode;
+    let modeId: 'default' | 'plan' | 'yolo' | 'auto' | undefined;
+    if (mode === 'plan' || mode === 'yolo' || mode === 'auto') modeId = mode;
     else if (mode === 'default-strict') modeId = 'default';
     if (!modeId) return undefined;
     if (this._supportedModeIds.length > 0 && !this._supportedModeIds.includes(modeId)) return undefined;

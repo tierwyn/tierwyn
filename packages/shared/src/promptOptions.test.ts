@@ -122,14 +122,18 @@ describe('promptOptionsFor', () => {
     }
   });
 
-  it('returns descriptors for kimi permissionMode including auto', () => {
+  it('returns descriptors for kimi permissionMode including plan, yolo, and auto', () => {
     const descs = promptOptionsFor('kimi');
     expect(descs.map((d) => d.key)).toEqual(['permissionMode']);
     const permissionMode = descs.find((d) => d.key === 'permissionMode');
     expect(permissionMode?.kind).toBe('select');
     if (permissionMode?.kind === 'select') {
-      expect(permissionMode.choices.map((c) => c.value)).toEqual([
-        'default', 'default-strict', 'yolo', 'auto',
+      expect(permissionMode.choices).toEqual([
+        { value: 'default', label: 'Use conversation setting' },
+        { value: 'default-strict', label: 'Default (ask on edits & tools)' },
+        { value: 'plan', label: 'Plan first' },
+        { value: 'yolo', label: 'Ask when needed (auto routine edits)' },
+        { value: 'auto', label: 'Never ask (fully autonomous)' },
       ]);
     }
     expect(descs.some((d) => d.key === 'plan')).toBe(false);
@@ -450,17 +454,20 @@ describe('sanitisePromptOptions', () => {
     expect(sanitisePromptOptions('pi', { thinking: 'default', toolsProfile: 'default' })).toBeUndefined();
   });
 
-  it('sanitises kimi permissionMode selects including auto', () => {
+  it('sanitises kimi permissionMode selects including plan and auto', () => {
     expect(sanitisePromptOptions('kimi', { permissionMode: 'yolo' })).toEqual({
       permissionMode: 'yolo',
     });
     expect(sanitisePromptOptions('kimi', { permissionMode: 'default-strict' })).toEqual({
       permissionMode: 'default-strict',
     });
+    expect(sanitisePromptOptions('kimi', { permissionMode: 'plan' })).toEqual({
+      permissionMode: 'plan',
+    });
     expect(sanitisePromptOptions('kimi', { permissionMode: 'auto' })).toEqual({
       permissionMode: 'auto',
     });
-    expect(sanitisePromptOptions('kimi', { permissionMode: 'plan' })).toBeUndefined();
+    expect(sanitisePromptOptions('kimi', { permissionMode: 'bogus' })).toBeUndefined();
   });
 
   it('drops kimi conversation-default permissionMode and unexposed knobs', () => {
