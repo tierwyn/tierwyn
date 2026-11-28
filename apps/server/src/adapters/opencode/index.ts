@@ -1,23 +1,38 @@
 import { EventEmitter } from 'events';
 import { createInterface } from 'readline';
+import { randomUUID } from 'crypto';
 import { homedir } from 'os';
 import { join } from 'path';
 import { exec, spawn as nodeSpawn } from 'child_process';
 import { buildChildEnv } from '../../childEnv.js';
 import { termChildProcess } from '../../sandbox/bwrap.js';
 import { promisify } from 'util';
-import type { ChildProcess } from 'child_process';
+import type { ChildProcess, SpawnOptions } from 'child_process';
 import type {
   AgentAdapter, SessionConfig, Attachment, NormalisedEvent, ModelDescriptor, CommandDescriptor,
-  EffortLevel, PromptOptions,
+  EffortLevel, PromptOptions, InteractionMode, ResolvedMcpServer,
 } from '@tierwyn/shared';
+import { computeContextWindowPct } from '@tierwyn/shared';
 import { mapOpenCodeEvent, usageFromOpenCodeFrame } from './mapping.js';
+import { mapOpenCodeAcpUpdate, type OpenCodeAcpUsage } from './acpMapping.js';
+import { AcpStdioClient, type AcpSpawnFn } from '../acp/client.js';
+import { ACP_CLIENT_CAPABILITIES, AcpSubagentTracker } from '../acp/subagents.js';
+import {
+  formatAcpPermissionChoices,
+  pickAcpAutoAllow,
+  type AcpPermissionOption,
+} from '../acp/permissions.js';
+import { acpMcpCaps, toAcpMcpServers } from '../../mcp/inject.js';
+import { recordAcpMcpCaps } from '../../mcp/resolve.js';
+import { withImagePathRefs } from '../../imageHelper.js';
 import { scanSkillDirs, scanCommandTemplateDir } from '../skillScan.js';
 import { capForArgvSpawn } from '../../compaction/primingCap.js';
 import { openAgentSqliteReadonly } from '../agentSqlite.js';
 import { safeNativeSessionId } from '../sessionId.js';
 
 const execAsync = promisify(exec);
+
+const ACP_PROTOCOL_VERSION = 1;
 
 type SpawnFn = (cmd: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv }) => ChildProcess;
 
@@ -64,7 +79,7 @@ export function appendOpenCodePromptOptionArgs(args: string[], options?: PromptO
   if (typeof agent === 'string' && agent.trim()) args.push('--agent', agent);
 }
 
-type InnerSpawn = (cmd: string, args: string[], opts: import('child_process').SpawnOptions) => ChildProcess;
+type InnerSpawn = (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
 
 function defaultSpawn(
   cmd: string,
@@ -88,6 +103,14 @@ function defaultSpawn(
   });
 }
 
+function permissionSelected(optionId: string): { outcome: { outcome: 'selected'; optionId: string } } {
+  return { outcome: { outcome: 'selected', optionId } };
+}
+
+function permissionCancelled(): { outcome: { outcome: 'cancelled' } } {
+  return { outcome: { outcome: 'cancelled' } };
+}
+
 export class OpenCodeAdapter implements AgentAdapter {
   private _emitter = new EventEmitter();
   private _sessionId = '';
@@ -100,8 +123,23 @@ export class OpenCodeAdapter implements AgentAdapter {
   private _explicitFinish = false;
   private _trustRepoConfig = false;
   private _usage: Partial<Extract<NormalisedEvent, { type: 'status' }>['payload']> = {};
+  private _lastUsage: OpenCodeAcpUsage = {};
+
+  // ACP state
+  private _acp: AcpStdioClient | null = null;
+  private _accepting = false;
+  private _turnInterrupted = false;
+  private _subagents: AcpSubagentTracker | null = null;
+  private _pendingInteractions = new Map<string, (decision: unknown) => void>();
+  private _mcpServers: ResolvedMcpServer[] = [];
+  private _mcpCaps: { http?: boolean; sse?: boolean } | undefined;
+  private _getNextSteer?: () => Promise<{ text: string; attachments?: Attachment[] } | null>;
+  private _interactionMode: InteractionMode;
 
   private readonly _bin: string;
+  private readonly _agentType: string;
+  private readonly _transport: 'acp' | 'json';
+  private readonly _innerSpawn: InnerSpawn;
   readonly _spawn: SpawnFn;
   private readonly _spawnFn: SpawnFn;
   private readonly _label: string;
@@ -109,10 +147,24 @@ export class OpenCodeAdapter implements AgentAdapter {
   private readonly _dbPath: string;
   private readonly _skillDirs: string[];
 
-  constructor(opts: { spawn?: SpawnFn; spawnFn?: SpawnFn; bin?: string; label?: string; configDir?: string; dbPath?: string; skillDirs?: string[]; agentType?: string } = {}) {
+  constructor(opts: {
+    spawn?: SpawnFn | AcpSpawnFn;
+    spawnFn?: SpawnFn | AcpSpawnFn;
+    bin?: string;
+    label?: string;
+    configDir?: string;
+    dbPath?: string;
+    skillDirs?: string[];
+    agentType?: string;
+    interactionMode?: InteractionMode;
+    transport?: 'acp' | 'json';
+  } = {}) {
     this._bin = opts.bin ?? 'opencode';
-    const inner = (opts.spawn ?? opts.spawnFn ?? nodeSpawn) as InnerSpawn;
-    this._spawnFn = (c, a, o) => defaultSpawn(c, a, o, inner, opts.agentType);
+    this._agentType = opts.agentType ?? 'opencode';
+    this._transport = opts.transport ?? 'acp';
+    this._interactionMode = opts.interactionMode ?? 'bypass';
+    this._innerSpawn = (opts.spawn ?? opts.spawnFn ?? nodeSpawn) as InnerSpawn;
+    this._spawnFn = (c, a, o) => defaultSpawn(c, a, o, this._innerSpawn, this._agentType);
     this._spawn = this._spawnFn;
     this._label = opts.label ?? 'OpenCode';
     this._configDir = opts.configDir ?? join(homedir(), '.config', 'opencode');
@@ -137,6 +189,10 @@ export class OpenCodeAdapter implements AgentAdapter {
     this._emitter.emit('event', full);
   }
 
+  async setPermissionMode(mode: InteractionMode): Promise<void> {
+    this._interactionMode = mode;
+  }
+
   async start(config: SessionConfig): Promise<void> {
     this._sessionId = config.sessionId;
     this._model = config.model;
@@ -148,6 +204,136 @@ export class OpenCodeAdapter implements AgentAdapter {
     this._explicitFinish = false;
     this._trustRepoConfig = config.trustRepoConfig === true;
     this._usage = {};
+    this._lastUsage = {};
+    this._mcpServers = config.textOnly ? [] : (config.mcpServers ?? []);
+    this._mcpCaps = undefined;
+    this._getNextSteer = config.getNextSteer;
+    this._pendingInteractions.clear();
+    this._accepting = false;
+    this._turnInterrupted = false;
+
+    if (this._transport === 'acp') {
+      await this._connectAcp();
+    }
+  }
+
+  private async _connectAcp(): Promise<void> {
+    const extraEnv: NodeJS.ProcessEnv = {};
+    if (!this._trustRepoConfig) {
+      extraEnv.OPENCODE_DISABLE_PROJECT_CONFIG = '1';
+      extraEnv.KILO_DISABLE_PROJECT_CONFIG = '1';
+    }
+
+    const acp = new AcpStdioClient({
+      bin: this._bin,
+      subcommandArgs: ['acp'],
+      agentType: this._agentType,
+      detached: true,
+      spawn: this._innerSpawn,
+      onRequest: (method, params, reply) => {
+        if (method === 'session/request_permission') {
+          this._onAcpPermissionRequest(params, reply);
+        } else {
+          reply({});
+        }
+      },
+    });
+    this._acp = acp;
+
+    this._subagents?.close();
+    this._subagents = new AcpSubagentTracker({
+      emit: (ev) => this._emit(ev),
+    });
+
+    acp.on('notification', ({ method, params }: { method: string; params: Record<string, unknown> }) => {
+      if (method !== 'session/update') return;
+      const update = (params.update ?? {}) as Record<string, unknown>;
+
+      // Always track live context-window usage even outside active turn gate.
+      const mapped = mapOpenCodeAcpUpdate(params);
+      if (mapped.usage) {
+        this._lastUsage = { ...this._lastUsage, ...mapped.usage };
+      }
+
+      if (!this._accepting) return;
+      if (this._subagents?.observe(update)) return;
+      for (const partial of mapped.events) {
+        this._emit(partial);
+      }
+    });
+
+    acp.on('error', (err: Error) => {
+      this._accepting = false;
+      this._emit({ type: 'error', payload: { message: err.message } });
+      this._emit({ type: 'status', payload: { status: 'error' } });
+      this._emitter.emit('end');
+    });
+
+    acp.start({
+      cwd: this._cwd || undefined,
+      extraEnv,
+    });
+
+    const init = await acp.request<{
+      agentCapabilities?: {
+        loadSession?: boolean;
+        mcpCapabilities?: { http?: boolean; sse?: boolean };
+      };
+    }>('initialize', {
+      protocolVersion: ACP_PROTOCOL_VERSION,
+      clientCapabilities: ACP_CLIENT_CAPABILITIES,
+    });
+
+    this._mcpCaps = acpMcpCaps(init);
+    recordAcpMcpCaps(this._agentType, this._mcpCaps);
+    const mcpServers = toAcpMcpServers(this._mcpServers, this._mcpCaps);
+
+    const cwd = this._cwd || process.cwd();
+    const canLoad = Boolean(init.agentCapabilities?.loadSession);
+    if (this._resumeSessionId && canLoad) {
+      await acp.request('session/load', { sessionId: this._resumeSessionId, cwd, mcpServers });
+      this._nativeSessionId = this._resumeSessionId;
+    } else {
+      const created = await acp.request<{ sessionId?: string }>('session/new', { cwd, mcpServers });
+      this._nativeSessionId = safeNativeSessionId(created.sessionId) ?? '';
+    }
+
+    if (this._model && this._nativeSessionId) {
+      try {
+        await acp.request('session/set_model', {
+          sessionId: this._nativeSessionId,
+          modelId: this._model,
+        });
+      } catch { /* best-effort model pin */ }
+    }
+  }
+
+  private _donePayload(): Extract<NormalisedEvent, { type: 'status' }>['payload'] {
+    const contextWindowPct = this._lastUsage.used !== undefined
+      ? computeContextWindowPct(this._lastUsage.used, this._lastUsage.size)
+      : undefined;
+    return {
+      status: 'done',
+      ...this._usage,
+      ...(this._lastUsage.costUsd !== undefined && this._usage.costUsd === undefined
+        ? { costUsd: this._lastUsage.costUsd }
+        : {}),
+      ...(contextWindowPct !== undefined ? { contextWindowPct } : {}),
+    };
+  }
+
+  private _mergePromptResultUsage(rawUsage: unknown): void {
+    if (!rawUsage || typeof rawUsage !== 'object') return;
+    const u = rawUsage as Record<string, unknown>;
+    if (typeof u.inputTokens === 'number' && Number.isFinite(u.inputTokens)) {
+      this._usage.inputTokens = u.inputTokens;
+    }
+    if (typeof u.outputTokens === 'number' && Number.isFinite(u.outputTokens)) {
+      this._usage.outputTokens = u.outputTokens;
+    }
+    if (typeof u.cachedReadTokens === 'number' && Number.isFinite(u.cachedReadTokens)) {
+      this._usage.cacheReadTokens = u.cachedReadTokens;
+    }
   }
 
   async sendPrompt(
@@ -155,6 +341,102 @@ export class OpenCodeAdapter implements AgentAdapter {
     attachments?: Attachment[],
     model?: string,
     _effort?: EffortLevel,
+    options?: PromptOptions,
+  ): Promise<void> {
+    if (this._transport === 'json') {
+      return this._sendPromptJson(text, attachments, model, options);
+    }
+
+    const acp = this._acp;
+    if (!acp) throw new Error('OpenCodeAdapter.sendPrompt called before start()');
+
+    if (model && model !== this._model && this._nativeSessionId) {
+      this._model = model;
+      try {
+        await acp.request('session/set_model', {
+          sessionId: this._nativeSessionId,
+          modelId: model,
+        });
+      } catch { /* best-effort */ }
+    }
+
+    this._accepting = true;
+    this._turnInterrupted = false;
+    this._usage = {};
+    this._emit({ type: 'status', payload: { status: 'running' } });
+
+    let errored = false;
+    try {
+      const result = await acp.request<{ stopReason?: string; usage?: unknown }>('session/prompt', {
+        sessionId: this._nativeSessionId,
+        prompt: [{ type: 'text', text: withImagePathRefs(text, attachments) }],
+      });
+      this._mergePromptResultUsage(result?.usage);
+    } catch (err) {
+      if (!this._turnInterrupted) {
+        errored = true;
+        this._emit({ type: 'error', payload: { message: err instanceof Error ? err.message : String(err) } });
+        this._emit({ type: 'status', payload: { status: 'error' } });
+      }
+    } finally {
+      this._turnInterrupted = false;
+      this._accepting = false;
+    }
+
+    if (!errored) {
+      this._emit({ type: 'message', payload: { chunk: '', final: true } });
+      this._emit({ type: 'status', payload: this._donePayload() });
+    }
+
+    if (this._getNextSteer && !errored) {
+      void this._runSteerLoop().catch(() => { /* swallow — loop exit is benign */ });
+    } else {
+      this._emitter.emit('end');
+    }
+  }
+
+  private async _runSteerLoop(): Promise<void> {
+    while (this._acp && this._getNextSteer) {
+      let next: { text: string; attachments?: Attachment[] } | null;
+      try {
+        next = await this._getNextSteer();
+      } catch {
+        break;
+      }
+      if (!next) break;
+      const acp = this._acp;
+      if (!acp) break;
+      try {
+        this._accepting = true;
+        this._usage = {};
+        this._emit({ type: 'status', payload: { status: 'running' } });
+        const result = await acp.request<{ stopReason?: string; usage?: unknown }>('session/prompt', {
+          sessionId: this._nativeSessionId,
+          prompt: [{ type: 'text', text: withImagePathRefs(next.text, next.attachments) }],
+        });
+        this._mergePromptResultUsage(result?.usage);
+        this._emit({ type: 'message', payload: { chunk: '', final: true } });
+        this._emit({ type: 'status', payload: this._donePayload() });
+      } catch (err) {
+        if (!this._turnInterrupted) {
+          this._emit({ type: 'error', payload: { message: err instanceof Error ? err.message : String(err) } });
+          this._emit({ type: 'status', payload: { status: 'error' } });
+          break;
+        }
+        this._emit({ type: 'message', payload: { chunk: '', final: true } });
+        this._emit({ type: 'status', payload: this._donePayload() });
+      } finally {
+        this._turnInterrupted = false;
+        this._accepting = false;
+      }
+    }
+    this._emitter.emit('end');
+  }
+
+  private _sendPromptJson(
+    text: string,
+    attachments?: Attachment[],
+    model?: string,
     options?: PromptOptions,
   ): Promise<void> {
     const effectiveModel = model ?? this._model;
@@ -178,6 +460,13 @@ export class OpenCodeAdapter implements AgentAdapter {
   }
 
   async runCommand(name: string, args?: string, options?: PromptOptions): Promise<void> {
+    if (this._transport === 'acp') {
+      const prefix = `/${name}`;
+      const trailing = args?.trim();
+      await this.sendPrompt(trailing ? `${prefix} ${trailing}` : prefix, undefined, undefined, undefined, options);
+      return;
+    }
+
     const effectiveModel = this._model;
     const runArgs: string[] = ['run', '--format', 'json'];
     appendOpenCodePromptOptionArgs(runArgs, options);
@@ -188,6 +477,64 @@ export class OpenCodeAdapter implements AgentAdapter {
     if (trailing) runArgs.push(trailing);
 
     return this._spawnAndDrainJson(runArgs);
+  }
+
+  /** Soft-end the live ACP prompt (`session/cancel`) without killing the process. */
+  interruptTurn(): void {
+    if (!this._acp || !this._nativeSessionId) return;
+    this._turnInterrupted = true;
+    this._acp.notify('session/cancel', { sessionId: this._nativeSessionId });
+  }
+
+  async stopHelper(taskId: string): Promise<void> {
+    const acp = this._acp;
+    if (!acp || !this._subagents) throw new Error('no_live_query');
+    this._subagents.cancel(taskId, (childId) => {
+      acp.notify('session/cancel', { sessionId: childId });
+    });
+  }
+
+  private _onAcpPermissionRequest(params: Record<string, unknown>, reply: (decision: unknown) => void): void {
+    const options = (params.options ?? []) as AcpPermissionOption[];
+    if (this._interactionMode === 'bypass' || this._interactionMode === 'questions') {
+      const allow = pickAcpAutoAllow(options);
+      reply(allow ? permissionSelected(allow.optionId) : permissionCancelled());
+      return;
+    }
+    const requestId = randomUUID();
+    const toolCall = params.toolCall as { title?: string } | undefined;
+    this._pendingInteractions.set(requestId, reply);
+    this._emit({
+      type: 'interaction_request',
+      payload: {
+        requestId,
+        kind: 'permission',
+        prompt: String(params.description ?? toolCall?.title ?? 'The agent is requesting permission'),
+        choices: formatAcpPermissionChoices(options),
+        allowFreeText: false,
+      },
+    });
+    this._emit({ type: 'status', payload: { status: 'waiting' } });
+  }
+
+  respondToInteraction(requestId: string, response: { selection: string[]; text?: string }): void {
+    const reply = this._pendingInteractions.get(requestId);
+    if (!reply) return;
+    this._pendingInteractions.delete(requestId);
+    this._emit({
+      type: 'interaction_resolved',
+      payload: { requestId, selection: response.selection, text: response.text, resolution: 'answered' },
+    });
+    this._emit({ type: 'status', payload: { status: 'running' } });
+    const chosen = response.selection[0];
+    reply(chosen ? permissionSelected(chosen) : permissionCancelled());
+  }
+
+  getLiveContextWindowUsage(): { contextWindowPct?: number } {
+    const pct = this._lastUsage.used !== undefined
+      ? computeContextWindowPct(this._lastUsage.used, this._lastUsage.size)
+      : undefined;
+    return pct !== undefined ? { contextWindowPct: pct } : {};
   }
 
   private _spawnAndDrainJson(args: string[]): Promise<void> {
@@ -317,6 +664,28 @@ export class OpenCodeAdapter implements AgentAdapter {
   }
 
   async stop(): Promise<void> {
+    if (this._transport === 'acp') {
+      this._accepting = false;
+      try {
+        for (const [requestId, reply] of this._pendingInteractions) {
+          this._emit({ type: 'interaction_resolved', payload: { requestId, selection: [], resolution: 'auto' } });
+          reply(permissionCancelled());
+        }
+        this._pendingInteractions.clear();
+        this._subagents?.close();
+        this._subagents = null;
+        if (this._acp && this._nativeSessionId) {
+          this._acp.notify('session/cancel', { sessionId: this._nativeSessionId });
+        }
+        this._emit({ type: 'status', payload: { status: 'idle' } });
+      } finally {
+        this._acp?.kill();
+        this._acp = null;
+      }
+      this._emitter.emit('end');
+      return;
+    }
+
     try {
       // Sandboxed: signal the inner CLI before bwrap so session state can flush.
       // Unsandboxed: process-group SIGTERM (detached leader).
@@ -354,7 +723,7 @@ export class OpenCodeAdapter implements AgentAdapter {
           label: `${this._label} · ${line}`,
           provider,
           vision,
-          steer: false,
+          steer: true,
         } satisfies ModelDescriptor;
       });
   }

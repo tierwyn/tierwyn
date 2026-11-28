@@ -1,5 +1,54 @@
 import { describe, it, expect } from 'vitest';
-import { detectPermissionBlock } from './index.js';
+import { EventEmitter } from 'events';
+import { PassThrough } from 'stream';
+import type { NormalisedEvent } from '@tierwyn/shared';
+import { detectPermissionBlock, OpenCodeAdapter } from './index.js';
+
+function fakeAcpChild() {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+  const written: Record<string, unknown>[] = [];
+  let buf = '';
+  stdin.on('data', (chunk: Buffer) => {
+    buf += chunk.toString();
+    const lines = buf.split('\n');
+    buf = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const msg = JSON.parse(line) as Record<string, unknown>;
+      written.push(msg);
+      if (msg.method === 'initialize') {
+        stdout.write(JSON.stringify({
+          jsonrpc: '2.0',
+          id: msg.id,
+          result: { protocolVersion: 1, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true, sse: true } } },
+        }) + '\n');
+      } else if (msg.method === 'session/new') {
+        stdout.write(JSON.stringify({
+          jsonrpc: '2.0',
+          id: msg.id,
+          result: { sessionId: 'ses_perm_1' },
+        }) + '\n');
+      } else if (msg.method === 'session/set_model') {
+        stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }) + '\n');
+      }
+    }
+  });
+  const proc = new EventEmitter() as EventEmitter & {
+    stdin: PassThrough;
+    stdout: PassThrough;
+    stderr: PassThrough;
+    kill: () => void;
+    written: Record<string, unknown>[];
+  };
+  proc.stdin = stdin;
+  proc.stdout = stdout;
+  proc.stderr = stderr;
+  proc.kill = () => {};
+  proc.written = written;
+  return proc;
+}
 
 describe('opencode permission-block detection', () => {
   it('flags a permission-denied result line', () => {
@@ -24,5 +73,97 @@ describe('opencode permission-block detection', () => {
       part: { type: 'tool', output: 'permission denied' },
     });
     expect(detectPermissionBlock(jsonToolResult)).toBeNull();
+  });
+});
+
+describe('OpenCodeAdapter ACP permission interactions', () => {
+  it('auto-allows permission request via pickAcpAutoAllow in bypass mode', async () => {
+    const child = fakeAcpChild();
+    const adapter = new OpenCodeAdapter({
+      interactionMode: 'bypass',
+      spawn: () => child as never,
+    });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e: NormalisedEvent) => events.push(e));
+
+    await adapter.start({ sessionId: 's1', conversationId: 'c1', cwd: '/tmp', model: 'opencode/big-pickle' });
+
+    child.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: 99,
+      method: 'session/request_permission',
+      params: {
+        sessionId: 'ses_perm_1',
+        toolCall: { title: 'Run bash' },
+        options: [
+          { optionId: 'always', kind: 'allow_always', name: 'Allow always' },
+          { optionId: 'once', kind: 'allow_once', name: 'Allow once' },
+          { optionId: 'deny', kind: 'reject_once', name: 'Deny' },
+        ],
+      },
+    }) + '\n');
+
+    await new Promise((r) => setImmediate(r));
+
+    const reply = child.written.find((m) => m.id === 99);
+    expect(reply).toEqual({
+      jsonrpc: '2.0',
+      id: 99,
+      result: { outcome: { outcome: 'selected', optionId: 'once' } },
+    });
+    expect(events.some((e) => e.type === 'interaction_request')).toBe(false);
+    await adapter.stop();
+  });
+
+  it('emits interaction_request and resolves via respondToInteraction in prompt mode', async () => {
+    const child = fakeAcpChild();
+    const adapter = new OpenCodeAdapter({
+      interactionMode: 'prompt',
+      spawn: () => child as never,
+    });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e: NormalisedEvent) => events.push(e));
+
+    await adapter.start({ sessionId: 's1', conversationId: 'c1', cwd: '/tmp', model: 'opencode/big-pickle' });
+
+    child.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: 100,
+      method: 'session/request_permission',
+      params: {
+        sessionId: 'ses_perm_1',
+        toolCall: { title: 'Edit file.ts' },
+        options: [
+          { optionId: 'once', kind: 'allow_once', name: 'Allow once' },
+          { optionId: 'session', kind: 'allow_session' },
+          { optionId: 'deny', kind: 'reject_once' },
+        ],
+      },
+    }) + '\n');
+
+    await new Promise((r) => setImmediate(r));
+
+    const reqEv = events.find(
+      (e): e is Extract<NormalisedEvent, { type: 'interaction_request' }> => e.type === 'interaction_request',
+    );
+    expect(reqEv).toBeDefined();
+    expect(reqEv!.payload.kind).toBe('permission');
+    expect(reqEv!.payload.prompt).toContain('Edit file.ts');
+    expect(reqEv!.payload.choices).toEqual([
+      { id: 'once', label: 'Allow once' },
+      { id: 'session', label: 'Allow for session' },
+      { id: 'deny', label: 'Deny' },
+    ]);
+
+    adapter.respondToInteraction(reqEv!.payload.requestId, { selection: ['session'] });
+
+    const reply = child.written.find((m) => m.id === 100);
+    expect(reply).toEqual({
+      jsonrpc: '2.0',
+      id: 100,
+      result: { outcome: { outcome: 'selected', optionId: 'session' } },
+    });
+    expect(events.some((e) => e.type === 'interaction_resolved' && e.payload.requestId === reqEv!.payload.requestId)).toBe(true);
+    await adapter.stop();
   });
 });

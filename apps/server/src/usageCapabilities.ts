@@ -12,11 +12,12 @@ export interface UsageCapabilities {
 const CAPABILITIES: Record<string, UsageCapabilities> = {
   'claude-code': { supportsContextWindow: true, supportsRateLimits: true },
   pi: { supportsContextWindow: true, supportsRateLimits: false },
-  // cursor / opencode flip to true in their respective phases.
   // grok-build: ACP occupancy % plus account weekly credits via `_x.ai/billing`.
   'grok-build': { supportsContextWindow: true, supportsRateLimits: true },
   cursor: { supportsContextWindow: false, supportsRateLimits: false },
-  opencode: { supportsContextWindow: false, supportsRateLimits: false },
+  // opencode / kilocode: context % from ACP usage_update { used, size }.
+  opencode: { supportsContextWindow: true, supportsRateLimits: false },
+  kilocode: { supportsContextWindow: true, supportsRateLimits: false },
   hermes: { supportsContextWindow: false, supportsRateLimits: false },
   // antigravity: rate limits via `agy --print /usage` quota groups; context
   // window % from the last `agent_response` step's `input + cache_read` snapshot.

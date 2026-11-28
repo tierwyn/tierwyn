@@ -72,6 +72,17 @@ describe('usageCapabilitiesFor', () => {
     });
   });
 
+  it('opencode and kilocode support context window only', () => {
+    expect(usageCapabilitiesFor('opencode')).toEqual({
+      supportsContextWindow: true,
+      supportsRateLimits: false,
+    });
+    expect(usageCapabilitiesFor('kilocode')).toEqual({
+      supportsContextWindow: true,
+      supportsRateLimits: false,
+    });
+  });
+
   it('an unknown agent defaults to neither', () => {
     expect(usageCapabilitiesFor(undefined)).toEqual({
       supportsContextWindow: false,

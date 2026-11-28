@@ -7,6 +7,7 @@ import { HermesAdapter } from './hermes/index.js';
 import { GrokBuildAdapter } from './grok-build/index.js';
 import { CodexAdapter } from './codex/index.js';
 import { AntigravityAdapter } from './antigravity/index.js';
+import { OpenCodeAdapter } from './opencode/index.js';
 
 describe('adapters setPermissionMode', () => {
   it('claude-code setPermissionMode updates mode and forwards to live query', async () => {
@@ -87,6 +88,12 @@ describe('adapters setPermissionMode', () => {
 
   it('antigravity setPermissionMode updates mode', async () => {
     const adapter = new AntigravityAdapter({} as any, { interactionMode: 'bypass' });
+    await adapter.setPermissionMode('prompt');
+    expect((adapter as any)._interactionMode).toBe('prompt');
+  });
+
+  it('opencode setPermissionMode updates mode', async () => {
+    const adapter = new OpenCodeAdapter({ interactionMode: 'bypass' });
     await adapter.setPermissionMode('prompt');
     expect((adapter as any)._interactionMode).toBe('prompt');
   });

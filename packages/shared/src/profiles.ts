@@ -123,9 +123,11 @@ export function slashCommandUnsupportedMessage(agentType: string, text?: string)
  *  - kiro: ACP `session/request_permission`
  *  - qwen: ACP `session/request_permission`
  *  - kimi: ACP `session/request_permission`
+ *  - opencode: ACP `session/request_permission`
+ *  - kilocode: ACP `session/request_permission`
  *  - grok-bot: desktop Allow once / Deny / Always allow cards via CDP
  *
- *  All other adapters (pi, opencode, kilocode, cursor, antigravity, openclaw, copilot, deepseek)
+ *  All other adapters (pi, cursor, antigravity, openclaw, copilot, deepseek)
  *  ignore `interactionMode` and run bypass-equivalent regardless of the global
  *  setting — so they MUST be hidden/disabled when the parent conversation is
  *  in full 'prompt' permission mode (not 'questions', which bypasses tool gates). */
@@ -137,6 +139,8 @@ export const PERMISSION_CAPABLE_ADAPTERS = new Set([
   'kiro',
   'qwen',
   'kimi',
+  'opencode',
+  'kilocode',
   'grok-bot',
 ]);
 
@@ -181,7 +185,9 @@ export const LIVE_INJECT_ADAPTERS = new Set(['claude-code', 'codex', 'grok-bot',
 
 /** Adapters that expose a soft `interruptTurn()` — UI offers Queue vs Interrupt
  *  & Send, or a live-inject adapter that can also soft-cancel. */
-export const SOFT_CANCEL_ADAPTERS = new Set(['hermes', 'grok-build', 'kiro', 'qwen', 'kimi', 'claude-code']);
+export const SOFT_CANCEL_ADAPTERS = new Set([
+  'hermes', 'grok-build', 'kiro', 'qwen', 'kimi', 'opencode', 'kilocode', 'claude-code',
+]);
 
 /**
  * Adapters whose subprocess stays alive after status:done, so the next

@@ -12,11 +12,13 @@ export const MCP_PLACEMENTS: readonly McpPlacement[] = ['auto', 'agent', 'hub'];
 
 /** Adapters that receive registry servers per session. Hermes from 0.22 (earlier versions ignore the field — that was why it was held back). */
 export const MCP_INJECTABLE_ADAPTERS: ReadonlySet<string> = new Set([
-  'claude-code', 'codex', 'qwen', 'kimi', 'kiro', 'grok-build', 'hermes', 'deepseek',
+  'claude-code', 'codex', 'qwen', 'kimi', 'kiro', 'grok-build', 'hermes', 'deepseek', 'opencode', 'kilocode',
 ]);
 
 /** Injectable adapters that take MCP over ACP `session/new` (transports gated by runtime caps). */
-export const ACP_MCP_ADAPTERS: ReadonlySet<string> = new Set(['qwen', 'kimi', 'kiro', 'grok-build', 'hermes']);
+export const ACP_MCP_ADAPTERS: ReadonlySet<string> = new Set([
+  'qwen', 'kimi', 'kiro', 'grok-build', 'hermes', 'opencode', 'kilocode',
+]);
 
 /** Adapters that enforce the conversation's `disableNativeMcp` / `disabledNativeMcp` overrides
  *  (claude-code: `--strict-mcp-config` + per-server filter). */
@@ -46,8 +48,8 @@ const MCP_CAPABILITY_NOTES: Record<string, string> = {
   hermes: 'ACP (hermes ≥ 0.22): http/sse injection depends on the agent’s advertised capabilities.',
   antigravity: 'Loads ~/.gemini/config/mcp_config.json itself; Tierwyn cannot filter it.',
   cursor: 'Loads ~/.cursor/mcp.json itself; Tierwyn cannot filter it.',
-  opencode: 'Loads opencode.json `mcp` itself; Tierwyn cannot filter it.',
-  kilocode: 'Loads kilo.json `mcp` itself; Tierwyn cannot filter it.',
+  opencode: 'ACP: http/sse injection depends on the agent’s advertised capabilities.',
+  kilocode: 'ACP: http/sse injection depends on the agent’s advertised capabilities.',
 };
 
 export function mcpAgentCapability(agentType: string): McpAgentCapability {

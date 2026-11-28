@@ -50,13 +50,17 @@ export function registerStdioAdapters(
     interactionMode: opts?.interactionMode ?? defaultMode(),
     ...sb('antigravity', opts),
   }), 'Antigravity');
-  reg.register('opencode', (opts) => new OpenCodeAdapter({ ...sb('opencode', opts) }), 'OpenCode');
+  reg.register('opencode', (opts) => new OpenCodeAdapter({
+    interactionMode: opts?.interactionMode ?? defaultMode(),
+    ...sb('opencode', opts),
+  }), 'OpenCode');
   reg.register(
     'kilocode',
     (opts) => new OpenCodeAdapter({
       bin: 'kilo',
       label: 'Kilo',
       agentType: 'kilocode',
+      interactionMode: opts?.interactionMode ?? defaultMode(),
       configDir: join(homedir(), '.config', 'kilo'),
       dbPath: join(homedir(), '.local', 'share', 'kilo', 'kilo.db'),
       // Kilo personal skills live here (not in the XDG config dir);

@@ -122,6 +122,7 @@ describe('OpenCodeAdapter.sendPrompt', () => {
     const spawnCalls: { args: string[] }[] = [];
     const firstChild = fakeChild();
     const adapter = new OpenCodeAdapter({
+      transport: 'json',
       spawnFn: (_cmd, args) => {
         spawnCalls.push({ args: [...args] });
         if (spawnCalls.length === 1) return firstChild as never;
@@ -148,7 +149,7 @@ describe('OpenCodeAdapter.sendPrompt', () => {
 
   it('emits status:running, a message chunk, message:final, status:done, and end', async () => {
     const child = fakeChild();
-    const adapter = new OpenCodeAdapter({ spawnFn: () => child as never });
+    const adapter = new OpenCodeAdapter({ transport: 'json', spawnFn: () => child as never });
     const events = collectEvents(adapter);
 
     await adapter.start({
@@ -219,7 +220,7 @@ describe('OpenCodeAdapter.sendPrompt', () => {
 
   it('emits status:error and end on subprocess error', async () => {
     const child = fakeChild();
-    const adapter = new OpenCodeAdapter({ spawnFn: () => child as never });
+    const adapter = new OpenCodeAdapter({ transport: 'json', spawnFn: () => child as never });
     const events = collectEvents(adapter);
     let ended = false;
     adapter.streamEvents().once('end', () => { ended = true; });
@@ -236,7 +237,7 @@ describe('OpenCodeAdapter.sendPrompt', () => {
 
   it('keeps status as running through multi-step tool calls and accumulates usage across step_finish frames', async () => {
     const child = fakeChild();
-    const adapter = new OpenCodeAdapter({ spawnFn: () => child as never });
+    const adapter = new OpenCodeAdapter({ transport: 'json', spawnFn: () => child as never });
     const events = collectEvents(adapter);
 
     await adapter.start({
@@ -335,7 +336,7 @@ describe('OpenCodeAdapter.sendPrompt', () => {
 
   it('does not emit an error when assistant stream frames contain approval or permission phrases', async () => {
     const child = fakeChild();
-    const adapter = new OpenCodeAdapter({ spawnFn: () => child as never });
+    const adapter = new OpenCodeAdapter({ transport: 'json', spawnFn: () => child as never });
     const events = collectEvents(adapter);
     await adapter.start({ sessionId: 'sx-approval', conversationId: 'cx-approval', cwd: '/tmp', model: 'opencode/any' });
     const done = adapter.sendPrompt('how many FW are proposed?');
@@ -359,7 +360,7 @@ describe('OpenCodeAdapter.sendPrompt', () => {
 
   it('surfaces a non-interactive permission block from non-JSON stdout as an error', async () => {
     const child = fakeChild();
-    const adapter = new OpenCodeAdapter({ spawnFn: () => child as never });
+    const adapter = new OpenCodeAdapter({ transport: 'json', spawnFn: () => child as never });
     const events = collectEvents(adapter);
     await adapter.start({ sessionId: 'sx-perm', conversationId: 'cx-perm', cwd: '/tmp', model: 'opencode/any' });
     const done = adapter.sendPrompt('run action');
@@ -379,6 +380,7 @@ describe('OpenCodeAdapter.sendPrompt', () => {
     const child = fakeChild();
     let capturedArgs: string[] = [];
     const adapter = new OpenCodeAdapter({
+      transport: 'json',
       spawnFn: (_cmd, args) => { capturedArgs = args; return child as never; },
     });
     await adapter.start({
@@ -418,7 +420,7 @@ describe('OpenCodeAdapter close-code failure surfacing', () => {
 
   it('emits an error with the stderr tail and status:error on nonzero exit with zero frames', async () => {
     const child = fakeChild();
-    const adapter = new OpenCodeAdapter({ spawnFn: () => child as never });
+    const adapter = new OpenCodeAdapter({ transport: 'json', spawnFn: () => child as never });
     const events = collectEvents(adapter);
 
     await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'opencode/any' });
@@ -446,7 +448,7 @@ describe('OpenCodeAdapter close-code failure surfacing', () => {
 
   it('reports when no stderr was captured', async () => {
     const child = fakeChild();
-    const adapter = new OpenCodeAdapter({ spawnFn: () => child as never });
+    const adapter = new OpenCodeAdapter({ transport: 'json', spawnFn: () => child as never });
     const events = collectEvents(adapter);
 
     await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'opencode/any' });
@@ -465,7 +467,7 @@ describe('OpenCodeAdapter close-code failure surfacing', () => {
 
   it('keeps the legacy empty-done fallback on exit code 0 with zero frames', async () => {
     const child = fakeChild();
-    const adapter = new OpenCodeAdapter({ spawnFn: () => child as never });
+    const adapter = new OpenCodeAdapter({ transport: 'json', spawnFn: () => child as never });
     const events = collectEvents(adapter);
 
     await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'opencode/any' });
@@ -483,7 +485,7 @@ describe('OpenCodeAdapter close-code failure surfacing', () => {
 
   it('keeps the legacy empty-done fallback on nonzero exit after frames were emitted', async () => {
     const child = fakeChild();
-    const adapter = new OpenCodeAdapter({ spawnFn: () => child as never });
+    const adapter = new OpenCodeAdapter({ transport: 'json', spawnFn: () => child as never });
     const events = collectEvents(adapter);
 
     await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'opencode/any' });
@@ -502,7 +504,7 @@ describe('OpenCodeAdapter close-code failure surfacing', () => {
 
   it('keeps the legacy empty-done fallback when the process is killed (null exit code)', async () => {
     const child = fakeChild();
-    const adapter = new OpenCodeAdapter({ spawnFn: () => child as never });
+    const adapter = new OpenCodeAdapter({ transport: 'json', spawnFn: () => child as never });
     const events = collectEvents(adapter);
 
     await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'opencode/any' });
@@ -528,6 +530,7 @@ describe('OpenCodeAdapter.runCommand', () => {
     let capturedArgs: string[] | undefined;
 
     const adapter = new OpenCodeAdapter({
+      transport: 'json',
       spawnFn: (cmd, args) => {
         capturedCmd = cmd;
         capturedArgs = args;
@@ -569,6 +572,7 @@ describe('OpenCodeAdapter.runCommand', () => {
     let capturedArgs: string[] | undefined;
 
     const adapter = new OpenCodeAdapter({
+      transport: 'json',
       spawnFn: (_cmd, args) => {
         capturedArgs = args;
         return child as never;
@@ -603,6 +607,7 @@ describe('OpenCodeAdapter.runCommand', () => {
     const child = fakeChild();
     let capturedOpts: { cwd?: string; env?: NodeJS.ProcessEnv } = {};
     const adapter = new OpenCodeAdapter({
+      transport: 'json',
       spawnFn: (_cmd, _args, opts) => { capturedOpts = opts; return child as never; },
     });
     await adapter.start({
@@ -624,6 +629,7 @@ describe('OpenCodeAdapter.runCommand', () => {
     const child = fakeChild();
     let capturedOpts: { cwd?: string; env?: NodeJS.ProcessEnv } = {};
     const adapter = new OpenCodeAdapter({
+      transport: 'json',
       spawnFn: (_cmd, _args, opts) => { capturedOpts = opts; return child as never; },
     });
     await adapter.start({
@@ -645,6 +651,7 @@ describe('OpenCodeAdapter.runCommand', () => {
     const child = fakeChild();
     let capturedArgs: string[] = [];
     const adapter = new OpenCodeAdapter({
+      transport: 'json',
       spawnFn: (_cmd, args) => { capturedArgs = args; return child as never; },
     });
     await adapter.start({
@@ -677,7 +684,7 @@ describe('OpenCodeAdapter.stop', () => {
     const child = fakeChild();
     child.kill = (signal?: string) => { killed = signal ?? 'SIGTERM'; };
 
-    const adapter = new OpenCodeAdapter({ spawnFn: () => child as never });
+    const adapter = new OpenCodeAdapter({ transport: 'json', spawnFn: () => child as never });
     const statuses: string[] = [];
     adapter.streamEvents().on('event', (e: NormalisedEvent) => {
       if (e.type === 'status') statuses.push(e.payload.status);
@@ -695,7 +702,7 @@ describe('OpenCodeAdapter.stop', () => {
 
   it("stop() emits 'end' so hard Interrupt & Send can drain", async () => {
     const child = fakeChild();
-    const adapter = new OpenCodeAdapter({ spawnFn: () => child as never });
+    const adapter = new OpenCodeAdapter({ transport: 'json', spawnFn: () => child as never });
     await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'opencode/any' });
     adapter.sendPrompt('in flight').catch(() => {});
     const ended = new Promise<void>((resolve) => adapter.streamEvents().once('end', () => resolve()));
@@ -859,5 +866,333 @@ describe('OpenCodeAdapter vault env', () => {
     adapter._spawn('x', [], {});
     expect(captured?.OC_KEY).toBe('oc-secret');
     expect(captured?.KILO_KEY).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ACP transport (default)
+// ---------------------------------------------------------------------------
+
+function fakeAcpHarness(opts: {
+  loadSession?: boolean;
+  mcpCapabilities?: { http?: boolean; sse?: boolean };
+  onPrompt?: (
+    msg: Record<string, unknown>,
+    send: (frame: Record<string, unknown>) => void,
+  ) => void;
+} = {}) {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+  const written: Record<string, unknown>[] = [];
+  let killed = false;
+  const send = (frame: Record<string, unknown>) => {
+    stdout.write(JSON.stringify(frame) + '\n');
+  };
+  let buf = '';
+  stdin.on('data', (chunk: Buffer) => {
+    buf += chunk.toString();
+    const lines = buf.split('\n');
+    buf = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const msg = JSON.parse(line) as Record<string, unknown>;
+      written.push(msg);
+      if (msg.method === 'initialize') {
+        send({
+          jsonrpc: '2.0',
+          id: msg.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: {
+              loadSession: opts.loadSession ?? true,
+              mcpCapabilities: opts.mcpCapabilities ?? { http: true, sse: true },
+            },
+          },
+        });
+      } else if (msg.method === 'session/new') {
+        send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'ses_acp_001' } });
+      } else if (msg.method === 'session/load') {
+        send({ jsonrpc: '2.0', id: msg.id, result: {} });
+      } else if (msg.method === 'session/set_model') {
+        send({ jsonrpc: '2.0', id: msg.id, result: {} });
+      } else if (msg.method === 'session/prompt') {
+        if (opts.onPrompt) {
+          opts.onPrompt(msg, send);
+        } else {
+          send({
+            jsonrpc: '2.0',
+            method: 'session/update',
+            params: {
+              sessionId: 'ses_acp_001',
+              update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'pong' } },
+            },
+          });
+          send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+        }
+      }
+    }
+  });
+  const proc = new EventEmitter() as EventEmitter & {
+    stdin: PassThrough;
+    stdout: PassThrough;
+    stderr: PassThrough;
+    kill: () => void;
+    written: Record<string, unknown>[];
+    send: typeof send;
+    wasKilled: () => boolean;
+  };
+  proc.stdin = stdin;
+  proc.stdout = stdout;
+  proc.stderr = stderr;
+  proc.kill = () => { killed = true; };
+  proc.written = written;
+  proc.send = send;
+  proc.wasKilled = () => killed;
+  return proc;
+}
+
+describe('OpenCodeAdapter ACP transport', () => {
+  it('initializes opencode acp with ACP_CLIENT_CAPABILITIES and detached:true', async () => {
+    const child = fakeAcpHarness();
+    let capturedCmd = '';
+    let capturedArgs: string[] = [];
+    let capturedOpts: Record<string, unknown> = {};
+    const adapter = new OpenCodeAdapter({
+      spawn: (cmd, args, opts) => {
+        capturedCmd = cmd;
+        capturedArgs = args;
+        capturedOpts = opts as Record<string, unknown>;
+        return child as never;
+      },
+    });
+
+    await adapter.start({
+      sessionId: 's1',
+      conversationId: 'c1',
+      cwd: '/tmp/proj',
+      model: 'opencode/big-pickle',
+    });
+
+    expect(capturedCmd).toBe('opencode');
+    expect(capturedArgs).toEqual(['acp']);
+    expect(capturedOpts.detached).toBe(true);
+    const initReq = child.written.find((m) => m.method === 'initialize');
+    expect(initReq?.params).toEqual({
+      protocolVersion: 1,
+      clientCapabilities: {
+        fs: { readTextFile: false, writeTextFile: false },
+        terminal: false,
+        subagents: {},
+      },
+    });
+    expect(adapter.nativeSessionId).toBe('ses_acp_001');
+    await adapter.stop();
+  });
+
+  it('passes toAcpMcpServers on session/new', async () => {
+    const child = fakeAcpHarness({ mcpCapabilities: { http: true, sse: false } });
+    const adapter = new OpenCodeAdapter({ spawn: () => child as never });
+
+    await adapter.start({
+      sessionId: 's1',
+      conversationId: 'c1',
+      cwd: '/tmp/proj',
+      model: 'opencode/big-pickle',
+      mcpServers: [
+        {
+          id: 'my-stdio',
+          transport: 'stdio',
+          command: 'npx',
+          args: ['-y', 'mcp-srv'],
+          env: { FOO: 'bar' },
+          headers: {},
+          secretEnvKeys: [],
+          secretHeaderKeys: [],
+        },
+        {
+          id: 'my-http',
+          transport: 'http',
+          url: 'https://example.com/mcp',
+          args: [],
+          env: {},
+          headers: { Authorization: 'Bearer tok' },
+          secretEnvKeys: [],
+          secretHeaderKeys: ['Authorization'],
+        },
+        {
+          id: 'my-sse',
+          transport: 'sse',
+          url: 'https://example.com/sse',
+          args: [],
+          env: {},
+          headers: {},
+          secretEnvKeys: [],
+          secretHeaderKeys: [],
+        },
+      ],
+    });
+
+    const newReq = child.written.find((m) => m.method === 'session/new');
+    const servers = (newReq?.params as { mcpServers?: Array<Record<string, unknown>> })?.mcpServers ?? [];
+    expect(servers.map((s) => s.name)).toEqual(['my-stdio', 'my-http']);
+    await adapter.stop();
+  });
+
+  it('sets OPENCODE_DISABLE_PROJECT_CONFIG and KILO_DISABLE_PROJECT_CONFIG when trustRepoConfig is false', async () => {
+    const child = fakeAcpHarness();
+    let capturedEnv: NodeJS.ProcessEnv | undefined;
+    const adapter = new OpenCodeAdapter({
+      spawn: (_c, _a, opts) => {
+        capturedEnv = (opts as { env?: NodeJS.ProcessEnv }).env;
+        return child as never;
+      },
+    });
+
+    await adapter.start({
+      sessionId: 's1',
+      conversationId: 'c1',
+      cwd: '/tmp/proj',
+      model: 'opencode/big-pickle',
+      trustRepoConfig: false,
+    });
+
+    expect(capturedEnv?.OPENCODE_DISABLE_PROJECT_CONFIG).toBe('1');
+    expect(capturedEnv?.KILO_DISABLE_PROJECT_CONFIG).toBe('1');
+    await adapter.stop();
+  });
+
+  it('interruptTurn sends session/cancel without killing process', async () => {
+    let resolvePrompt: (() => void) | undefined;
+    const child = fakeAcpHarness({
+      onPrompt: (msg, send) => {
+        resolvePrompt = () => send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'cancelled' } });
+      },
+    });
+    const adapter = new OpenCodeAdapter({ spawn: () => child as never });
+    let ended = false;
+    adapter.streamEvents().on('end', () => { ended = true; });
+
+    await adapter.start({ sessionId: 's1', conversationId: 'c1', cwd: '/tmp', model: 'opencode/big-pickle' });
+    const promptP = adapter.sendPrompt('long task');
+    await new Promise((r) => setImmediate(r));
+
+    adapter.interruptTurn();
+    expect(child.wasKilled()).toBe(false);
+    expect(ended).toBe(false);
+    const cancelNotif = child.written.find((m) => m.method === 'session/cancel');
+    expect(cancelNotif?.params).toEqual({ sessionId: 'ses_acp_001' });
+
+    resolvePrompt?.();
+    await promptP;
+    await adapter.stop();
+  });
+
+  it('stopHelper cancels child sessionId', async () => {
+    let finishPrompt: (() => void) | undefined;
+    const child = fakeAcpHarness({
+      onPrompt: (msg, send) => {
+        send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: 'ses_acp_001',
+            update: {
+              sessionUpdate: 'subagent_update',
+              sessionId: 'ses_child_42',
+              title: 'Explorer',
+              status: 'running',
+              capabilities: { cancel: true },
+            },
+          },
+        });
+        finishPrompt = () => send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+      },
+    });
+    const adapter = new OpenCodeAdapter({ spawn: () => child as never });
+    const events = collectEvents(adapter);
+
+    await adapter.start({ sessionId: 's1', conversationId: 'c1', cwd: '/tmp', model: 'opencode/big-pickle' });
+    const promptP = adapter.sendPrompt('delegate something');
+    await new Promise((r) => setImmediate(r));
+
+    expect(events.some((e) => e.type === 'helper' && e.payload.taskId === 'ses_child_42')).toBe(true);
+    await adapter.stopHelper('ses_child_42');
+    const cancel = child.written.find(
+      (m) => m.method === 'session/cancel' && (m.params as { sessionId?: string })?.sessionId === 'ses_child_42',
+    );
+    expect(cancel).toBeDefined();
+
+    finishPrompt?.();
+    await promptP;
+    await adapter.stop();
+  });
+
+  it('emits contextWindowPct from usage_update and exposes getLiveContextWindowUsage', async () => {
+    const child = fakeAcpHarness({
+      onPrompt: (msg, send) => {
+        send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: 'ses_acp_001',
+            update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'pong' } },
+          },
+        });
+        send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: 'ses_acp_001',
+            update: {
+              sessionUpdate: 'usage_update',
+              used: 50000,
+              size: 200000,
+              cost: { amount: 0.02, currency: 'USD' },
+            },
+          },
+        });
+        send({
+          jsonrpc: '2.0',
+          id: msg.id,
+          result: {
+            stopReason: 'end_turn',
+            usage: { inputTokens: 40000, outputTokens: 100, cachedReadTokens: 10000 },
+          },
+        });
+      },
+    });
+    const adapter = new OpenCodeAdapter({ spawn: () => child as never });
+    const events = collectEvents(adapter);
+
+    await adapter.start({ sessionId: 's1', conversationId: 'c1', cwd: '/tmp', model: 'opencode/big-pickle' });
+    await adapter.sendPrompt('ping');
+
+    expect(adapter.getLiveContextWindowUsage()).toEqual({ contextWindowPct: 25 });
+    const done = [...events].reverse().find((e) => e.type === 'status' && e.payload.status === 'done');
+    expect(done && done.type === 'status' && done.payload).toMatchObject({
+      status: 'done',
+      contextWindowPct: 25,
+      inputTokens: 40000,
+      outputTokens: 100,
+      cacheReadTokens: 10000,
+      costUsd: 0.02,
+    });
+    await adapter.stop();
+  });
+
+  it('falls back to run --format json when transport is json', async () => {
+    const child = fakeChild();
+    let capturedArgs: string[] = [];
+    const adapter = new OpenCodeAdapter({
+      transport: 'json',
+      spawnFn: (_c, args) => { capturedArgs = args; return child as never; },
+    });
+    await adapter.start({ sessionId: 's1', conversationId: 'c1', cwd: '/tmp', model: 'opencode/big-pickle' });
+    const done = adapter.sendPrompt('hello');
+    child.stdout.end();
+    child.emit('close', 0);
+    await done;
+    expect(capturedArgs.slice(0, 3)).toEqual(['run', '--format', 'json']);
   });
 });

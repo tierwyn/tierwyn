@@ -53,7 +53,7 @@ describe('IMAGE_CAPABLE_ADAPTERS / profileAcceptsImages', () => {
 });
 
 describe('PERMISSION_CAPABLE_ADAPTERS', () => {
-  it('includes claude-code, codex, hermes, grok-build, kiro', () => {
+  it('includes claude-code, codex, hermes, grok-build, kiro, qwen, kimi, grok-bot, opencode, kilocode', () => {
     expect(PERMISSION_CAPABLE_ADAPTERS.has('claude-code')).toBe(true);
     expect(PERMISSION_CAPABLE_ADAPTERS.has('codex')).toBe(true);
     expect(PERMISSION_CAPABLE_ADAPTERS.has('hermes')).toBe(true);
@@ -62,12 +62,14 @@ describe('PERMISSION_CAPABLE_ADAPTERS', () => {
     expect(PERMISSION_CAPABLE_ADAPTERS.has('qwen')).toBe(true);
     expect(PERMISSION_CAPABLE_ADAPTERS.has('kimi')).toBe(true);
     expect(PERMISSION_CAPABLE_ADAPTERS.has('grok-bot')).toBe(true);
+    expect(PERMISSION_CAPABLE_ADAPTERS.has('opencode')).toBe(true);
+    expect(PERMISSION_CAPABLE_ADAPTERS.has('kilocode')).toBe(true);
   });
 
   it('excludes the bypass-only adapters', () => {
-    // pi, opencode, kilocode, cursor, antigravity, openclaw — no permission
+    // pi, cursor, antigravity, openclaw, copilot, deepseek — no permission
     // round-trip; they ignore interactionMode and run bypass-equivalent.
-    for (const agent of ['pi', 'opencode', 'kilocode', 'cursor', 'antigravity', 'openclaw', 'copilot', 'deepseek']) {
+    for (const agent of ['pi', 'cursor', 'antigravity', 'openclaw', 'copilot', 'deepseek']) {
       expect(PERMISSION_CAPABLE_ADAPTERS.has(agent)).toBe(false);
     }
   });
@@ -82,11 +84,12 @@ describe('agentSupportsPermissionMode', () => {
     expect(agentSupportsPermissionMode('kiro')).toBe(true);
     expect(agentSupportsPermissionMode('qwen')).toBe(true);
     expect(agentSupportsPermissionMode('grok-bot')).toBe(true);
+    expect(agentSupportsPermissionMode('opencode')).toBe(true);
+    expect(agentSupportsPermissionMode('kilocode')).toBe(true);
   });
 
   it('returns false for bypass-only agentTypes', () => {
     expect(agentSupportsPermissionMode('pi')).toBe(false);
-    expect(agentSupportsPermissionMode('opencode')).toBe(false);
     expect(agentSupportsPermissionMode('cursor')).toBe(false);
     expect(agentSupportsPermissionMode('antigravity')).toBe(false);
     expect(agentSupportsPermissionMode('openclaw')).toBe(false);
@@ -348,5 +351,18 @@ describe('hermes capability-set membership', () => {
     expect(SOFT_CANCEL_ADAPTERS.has('hermes')).toBe(true);
     expect(steerClass('hermes', true)).toBe('live');
     expect(forceMechanism('hermes')).toBe('soft');
+  });
+});
+
+describe('opencode & kilocode capability-set membership', () => {
+  it('are in SOFT_CANCEL_ADAPTERS and PERMISSION_CAPABLE_ADAPTERS, not LIVE_INJECT_ADAPTERS', () => {
+    for (const agent of ['opencode', 'kilocode']) {
+      expect(SOFT_CANCEL_ADAPTERS.has(agent)).toBe(true);
+      expect(PERMISSION_CAPABLE_ADAPTERS.has(agent)).toBe(true);
+      expect(LIVE_INJECT_ADAPTERS.has(agent)).toBe(false);
+      expect(steerClass(agent, true)).toBe('force');
+      expect(steerClass(agent, false)).toBe('force');
+      expect(forceMechanism(agent)).toBe('soft');
+    }
   });
 });
