@@ -1942,6 +1942,12 @@ socketServer.on('connection', (ws: WebSocket) => {
       }
       return;
     }
+    if (frame.type === 'background_helper') {
+      if (typeof frame.conversationId === 'string' && typeof frame.taskId === 'string' && frame.taskId.length <= 200) {
+        await sessionManager.backgroundHelper(frame.conversationId, frame.taskId);
+      }
+      return;
+    }
     if (frame.type === 'edit_steer') {
       await sessionManager.editSteerMessage(
         frame.conversationId,

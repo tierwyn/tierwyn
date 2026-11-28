@@ -331,4 +331,28 @@ describe('ClaudeCodeAdapter helper mapping', () => {
     const { adapter: dead } = await startedAdapter();
     await expect(dead.stopHelper('t1')).rejects.toThrow('no_live_query');
   });
+
+  it('backgroundHelper maps taskId to toolUseId and calls query.backgroundTasks', async () => {
+    const { adapter } = await startedAdapter();
+    const backgroundTasks = vi.fn().mockResolvedValue(true);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (adapter as any)._query = { backgroundTasks };
+    handle(adapter, {
+      type: 'system', subtype: 'task_started', task_id: 't1', tool_use_id: 'tu1',
+      task_type: 'local_agent', subagent_type: 'Explore', description: 'work',
+    });
+    handle(adapter, {
+      type: 'system', subtype: 'task_started', task_id: 't2',
+      task_type: 'local_agent', subagent_type: 'Explore', description: 'no tool use id',
+    });
+    expect(await adapter.backgroundHelper('t1')).toBe(true);
+    expect(backgroundTasks).toHaveBeenCalledWith('tu1');
+    backgroundTasks.mockClear();
+    expect(await adapter.backgroundHelper('t2')).toBe(false);
+    expect(await adapter.backgroundHelper('nope')).toBe(false);
+    expect(backgroundTasks).not.toHaveBeenCalled();
+
+    const { adapter: dead } = await startedAdapter();
+    expect(await dead.backgroundHelper('t1')).toBe(false);
+  });
 });

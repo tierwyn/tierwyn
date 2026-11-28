@@ -3138,6 +3138,17 @@ export class SessionManager {
     }
   }
 
+  async backgroundHelper(conversationId: string, taskId: string): Promise<boolean> {
+    const s = this.activeSessionForConversation(conversationId);
+    if (!s?.adapter.backgroundHelper) return false;
+    try {
+      return await s.adapter.backgroundHelper(taskId);
+    } catch (err) {
+      console.warn('[helpers] backgroundHelper failed:', err instanceof Error ? err.message : 'error');
+      return false;
+    }
+  }
+
   /** Reap parked (terminal-status) hold-open sessions for a conversation so their
    *  subprocess exits and the Map entry clears. Await before mutating the transcript. */
   async reapParkedSessions(conversationId: string, opts?: { all?: boolean }): Promise<void> {

@@ -387,7 +387,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
   const [catalogueVersion, setCatalogueVersion] = useState(0);
   const remoteDeletedRef = useRef<(ids: string[]) => void>(() => {});
   const sidebarBumpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const { connState, profiles, profilesLoaded, events, activeConversationIds, conversationStatuses, liveActivityAt, errorRecoveredConversationIds, wsObservedConversationIds, unreadConversationIds, clearUnread, acknowledgeConversationError, setEvents, flushEvents, isSocketOpen, refreshProfiles, subscribe, sendPrompt, sendCommand, sendSteer, steerQueueLengths, steerQueues, cancelSteer, editSteer, currentSessionId, requestStop, stopSessionById, pendingPromptConversationId, stopResult, clearStopResult, sendInteractionResponse, forceInterruptedPromptIds, forceSteerToast, clearForceSteerToast, pingOnce, helpersRunningIds, stopHelper, commandsRev } = useWs({
+  const { connState, profiles, profilesLoaded, events, activeConversationIds, conversationStatuses, liveActivityAt, errorRecoveredConversationIds, wsObservedConversationIds, unreadConversationIds, clearUnread, acknowledgeConversationError, setEvents, flushEvents, isSocketOpen, refreshProfiles, subscribe, sendPrompt, sendCommand, sendSteer, steerQueueLengths, steerQueues, cancelSteer, editSteer, currentSessionId, requestStop, stopSessionById, pendingPromptConversationId, stopResult, clearStopResult, sendInteractionResponse, forceInterruptedPromptIds, forceSteerToast, clearForceSteerToast, pingOnce, helpersRunningIds, stopHelper, backgroundHelper, commandsRev } = useWs({
     enabled: true,
     onUnauthorized: onDeauthenticate,
     onExternalSessionStarted: () => setSidebarRefetchTrigger((prev) => prev + 1),
@@ -4719,6 +4719,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
           highlightQuery={helperHighlightQuery}
           canStop={activeAgentType === 'claude-code' && helperLive}
           onStop={(t) => stopHelper(conversation.id, t)}
+          onBackground={(t) => backgroundHelper(conversation.id, t)}
           onClose={() => { setShowHelpers(false); setHelperFocus(undefined); setHelperHighlightQuery(undefined); }}
         />
       )}

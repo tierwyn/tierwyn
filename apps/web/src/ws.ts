@@ -126,6 +126,7 @@ export interface UseWsResult {
   /** Conversations whose native CLI helpers are still running (sidebar ring). */
   helpersRunningIds: ReadonlySet<string>;
   stopHelper: (conversationId: string, taskId: string) => void;
+  backgroundHelper: (conversationId: string, taskId: string) => void;
   /** Bumped when `commands_updated` arrives for the open conversation so InputBar refetches. */
   commandsRev: number;
 }
@@ -1055,6 +1056,10 @@ export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtw
     setForceSteerToast(null);
   }, []);
 
+  const backgroundHelper = useCallback((conversationId: string, taskId: string) => {
+    sendFrame({ type: 'background_helper', conversationId, taskId });
+  }, [sendFrame]);
+
   const stopHelper = useCallback((conversationId: string, taskId: string) => {
     sendFrame({ type: 'stop_helper', conversationId, taskId });
   }, [sendFrame]);
@@ -1188,6 +1193,6 @@ export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtw
     forceInterruptedPromptIds, forceSteerToast, clearForceSteerToast,
     requestStop, stopSessionById, pendingPromptConversationId, stopResult, clearStopResult,
     sendInteractionResponse, pingOnce,
-    helpersRunningIds, stopHelper, commandsRev,
+    helpersRunningIds, stopHelper, backgroundHelper, commandsRev,
   };
 }

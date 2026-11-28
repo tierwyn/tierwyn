@@ -167,4 +167,12 @@ describe('SessionManager helpers lifetime', () => {
     expect(adapter.stoppedHelpers).toEqual(['t1']);
     expect(await mgr.stopHelper('missing', 't1')).toBe(false);
   });
+
+  it('backgroundHelper returns false when the adapter lacks the method', async () => {
+    const { projectId, conversationId } = boot();
+    registry.register('claude-code', () => new ClaudeHelpersFakeAdapter());
+    const mgr = new SessionManager({ broadcast: () => {} });
+    await mgr.handlePrompt(prompt(projectId, conversationId, 'turn 1'));
+    expect(await mgr.backgroundHelper(conversationId, 't1')).toBe(false);
+  });
 });

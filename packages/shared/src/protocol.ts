@@ -135,9 +135,16 @@ export interface StopHelperMessage {
   taskId: string;
 }
 
+/** Operator-only: send one running native CLI helper to the background. */
+export interface BackgroundHelperMessage {
+  type: 'background_helper';
+  conversationId: string;
+  taskId: string;
+}
+
 export type ClientFrame = PromptMessage | CommandMessage | SubscribeMessage | StopMessage
   | SteerMessage | CancelSteerMessage | EditSteerMessage | InteractionResponseMessage | PingMessage
-  | StopHelperMessage;
+  | StopHelperMessage | BackgroundHelperMessage;
 
 // ── WS server → client ───────────────────────────────────────────────
 export interface EventFrame {

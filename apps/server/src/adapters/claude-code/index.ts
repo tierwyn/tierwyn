@@ -1127,6 +1127,12 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     await this._query.stopTask(taskId);
   }
 
+  async backgroundHelper(taskId: string): Promise<boolean> {
+    const toolUseId = this._helpers.get(taskId)?.toolUseId;
+    if (!this._query || this._textOnly || !toolUseId) return false;
+    return this._query.backgroundTasks(toolUseId);
+  }
+
   private async _subprocessFallback(text: string, model?: string, options?: PromptOptions): Promise<void> {
     this._emit({ type: 'status', payload: { status: 'running' } });
 

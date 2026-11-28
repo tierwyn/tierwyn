@@ -183,6 +183,8 @@ export interface AgentAdapter {
   setMcpServersLive?(servers: ResolvedMcpServer[]): Promise<boolean>;
   /** Stop one native helper (Claude Code stopTask). */
   stopHelper?(taskId: string): Promise<void>;
+  /** Send a running native helper to the background (Claude Code Query.backgroundTasks). */
+  backgroundHelper?(taskId: string): Promise<boolean>;
   /**
    * Ephemeral prompt → answer. MUST NOT touch Tierwyn state (no conversations,
    * events, WS, sessionManager). When `allowTools` is false/omitted, MUST

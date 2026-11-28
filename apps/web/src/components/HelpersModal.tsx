@@ -14,6 +14,7 @@ interface Props {
   highlightQuery?: string;
   canStop: boolean;
   onStop: (taskId: string) => void;
+  onBackground: (taskId: string) => void;
   onClose: () => void;
 }
 
@@ -46,7 +47,7 @@ function HelperElapsed({ run }: { run: HelperRun }) {
   return <>{formatElapsedMs(Math.max(0, helperElapsed(run, Date.now())))}</>;
 }
 
-export function HelpersModal({ runs, events, focusKey, highlightQuery, canStop, onStop, onClose }: Props) {
+export function HelpersModal({ runs, events, focusKey, highlightQuery, canStop, onStop, onBackground, onClose }: Props) {
   const [selectedKey, setSelectedKey] = useState(() => defaultKey(runs, focusKey));
   const [stopping, setStopping] = useState<Record<string, true>>({});
   const threadRef = useRef<HTMLDivElement>(null);
@@ -133,6 +134,15 @@ export function HelpersModal({ runs, events, focusKey, highlightQuery, canStop, 
                   onClick={() => handleStop(selected.key)}
                 >
                   {stopping[selected.key] ? 'stopping…' : 'Stop'}
+                </button>
+              )}
+              {canStop && selected.source === 'adapter' && selected.status === 'running' && (
+                <button
+                  type="button"
+                  className="helpers-stop-btn"
+                  onClick={() => onBackground(selected.key)}
+                >
+                  Background
                 </button>
               )}
             </div>
