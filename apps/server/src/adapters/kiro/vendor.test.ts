@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mapKiroVendor, detectKiroEngine, resolveKiroConfigId } from './mapping.js';
+import { mapKiroVendor, detectKiroEngine, resolveKiroConfigId, mapKiroMcpStatus } from './mapping.js';
 
 describe('mapKiroVendor', () => {
   it('maps _kiro.dev/metadata contextUsagePercentage: 42 to contextPct 42', () => {
@@ -102,5 +102,50 @@ describe('resolveKiroConfigId', () => {
     expect(resolveKiroConfigId([{ id: 'reasoning_effort' }], 'effort')).toBe('reasoning_effort');
     expect(resolveKiroConfigId(undefined, 'model')).toBe('model');
     expect(resolveKiroConfigId([], 'effort')).toBe('effortLevel');
+  });
+});
+
+describe('mapKiroMcpStatus', () => {
+  it('maps connected, failed, needs-auth, pending, disabled and tags injected servers as tierwyn', () => {
+    const injected = new Set(['docs', 'auth-srv']);
+    const result = mapKiroMcpStatus({
+      servers: [
+        { name: 'docs', status: 'connected', toolCount: 4 },
+        { name: 'broken', status: 'failed' },
+        { name: 'auth-srv', status: 'needs-auth', tools: ['search', 'fetch'] },
+        { name: 'booting', status: 'pending' },
+        { name: 'muted', status: 'disabled', toolCount: 0 },
+      ],
+    }, injected);
+
+    expect(result).toEqual([
+      { name: 'docs', status: 'connected', source: 'tierwyn', toolCount: 4 },
+      { name: 'broken', status: 'failed', source: 'native' },
+      { name: 'auth-srv', status: 'needs-auth', source: 'tierwyn', toolCount: 2 },
+      { name: 'booting', status: 'pending', source: 'native' },
+      { name: 'muted', status: 'disabled', source: 'native', toolCount: 0 },
+    ]);
+  });
+
+  it('normalises status aliases and handles record/empty shapes safely', () => {
+    const result = mapKiroMcpStatus({
+      servers: {
+        alpha: { state: 'ready', tools: { a: {}, b: {}, c: {} } },
+        beta: { status: 'error' },
+        gamma: { status: 'auth_required' },
+        delta: { status: 'connecting' },
+        epsilon: { enabled: false },
+      },
+    }, new Set(['alpha']));
+
+    expect(result).toEqual([
+      { name: 'alpha', status: 'connected', source: 'tierwyn', toolCount: 3 },
+      { name: 'beta', status: 'failed', source: 'native' },
+      { name: 'gamma', status: 'needs-auth', source: 'native' },
+      { name: 'delta', status: 'pending', source: 'native' },
+      { name: 'epsilon', status: 'disabled', source: 'native' },
+    ]);
+
+    expect(mapKiroMcpStatus({}, new Set())).toEqual([]);
   });
 });

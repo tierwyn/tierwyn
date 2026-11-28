@@ -768,3 +768,186 @@ describe('KiroAdapter ACP subagents & stopHelper', () => {
     await expect(adapter.stopHelper('child-1')).rejects.toThrow('no_live_query');
   });
 });
+
+describe('KiroAdapter live MCP status & _meta.kiro.consent', () => {
+  it('mcpStatus throws no_live_query when not started and after stop()', async () => {
+    const adapter = new KiroAdapter({ spawnFn: () => fakeChild().proc as never });
+    await expect(adapter.mcpStatus()).rejects.toThrow('no_live_query');
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto' });
+    expect(await adapter.mcpStatus()).toEqual([]);
+    await adapter.stop();
+    await expect(adapter.mcpStatus()).rejects.toThrow('no_live_query');
+  });
+
+  it('mcpStatus returns latest _kiro/mcp/status snapshot and tags injected servers as tierwyn', async () => {
+    const { proc } = fakeChild({ engine: 'v3' });
+    const adapter = new KiroAdapter({ spawnFn: () => proc as never });
+    await adapter.start({
+      sessionId: 'sx',
+      conversationId: 'cx',
+      cwd: '/tmp',
+      model: 'auto',
+      mcpServers: [{
+        id: 'tierwyn-docs',
+        transport: 'stdio',
+        command: 'npx',
+        args: ['-y', 'docs-mcp'],
+        env: {},
+        headers: {},
+        secretEnvKeys: [],
+        secretHeaderKeys: [],
+      }],
+    });
+
+    proc.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      method: '_kiro/mcp/status',
+      params: {
+        servers: [
+          { name: 'tierwyn-docs', status: 'pending' },
+          { name: 'local-git', status: 'connected', toolCount: 3 },
+        ],
+      },
+    }) + '\n');
+    await new Promise((r) => setImmediate(r));
+
+    expect(await adapter.mcpStatus()).toEqual([
+      { name: 'tierwyn-docs', status: 'pending', source: 'tierwyn' },
+      { name: 'local-git', status: 'connected', source: 'native', toolCount: 3 },
+    ]);
+
+    // Later snapshot replaces earlier snapshot cleanly.
+    proc.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      method: '_kiro/mcp/status',
+      params: {
+        servers: [
+          { name: 'tierwyn-docs', status: 'connected', toolCount: 5 },
+          { name: 'local-git', status: 'failed' },
+        ],
+      },
+    }) + '\n');
+    await new Promise((r) => setImmediate(r));
+
+    const snapshot = await adapter.mcpStatus();
+    expect(snapshot).toEqual([
+      { name: 'tierwyn-docs', status: 'connected', source: 'tierwyn', toolCount: 5 },
+      { name: 'local-git', status: 'failed', source: 'native' },
+    ]);
+
+    // Shallow copy: mutating returned array/rows does not affect cached snapshot.
+    snapshot[0].status = 'disabled';
+    snapshot.pop();
+    expect(await adapter.mcpStatus()).toEqual([
+      { name: 'tierwyn-docs', status: 'connected', source: 'tierwyn', toolCount: 5 },
+      { name: 'local-git', status: 'failed', source: 'native' },
+    ]);
+  });
+
+  it('preserves _meta.kiro.consent on permissionSelected when selected option carries consent metadata', async () => {
+    const { proc, writes } = fakeChild({ engine: 'v3' });
+    const adapter = new KiroAdapter({ spawnFn: () => proc as never, interactionMode: 'prompt' });
+    const events = collect(adapter);
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto' });
+
+    const consent = { scope: 'workspace', tool: 'fs_write', remember: true };
+    proc.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: 101,
+      method: 'session/request_permission',
+      params: {
+        description: 'Write file?',
+        options: [
+          { optionId: 'allow_once', kind: 'allow_once', name: 'Allow once' },
+          { optionId: 'allow_always', kind: 'allow_always', name: 'Allow always', _meta: { kiro: { consent } } },
+          { optionId: 'reject_once', kind: 'reject_once', name: 'Deny' },
+        ],
+      },
+    }) + '\n');
+    await new Promise((r) => setImmediate(r));
+
+    const req = events.find((e) => e.type === 'interaction_request') as Extract<NormalisedEvent, { type: 'interaction_request' }>;
+    expect(req).toBeDefined();
+    expect(req.payload.choices?.map((c) => c.label)).toEqual(['Allow once', 'Allow always', 'Deny']);
+
+    adapter.respondToInteraction(req.payload.requestId, { selection: ['allow_always'] });
+    const reply = writes.find((w) => w.id === 101);
+    expect(reply).toMatchObject({
+      result: {
+        outcome: { outcome: 'selected', optionId: 'allow_always' },
+        _meta: { kiro: { consent } },
+      },
+    });
+  });
+
+  it('preserves _meta.kiro.consent from request-level consent choices and omits it on reject', async () => {
+    const { proc, writes } = fakeChild({ engine: 'v3' });
+    const adapter = new KiroAdapter({ spawnFn: () => proc as never, interactionMode: 'prompt' });
+    const events = collect(adapter);
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto' });
+
+    const choiceConsent = { scope: 'session', pattern: 'npm test' };
+    proc.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: 102,
+      method: 'session/request_permission',
+      params: {
+        description: 'Run command?',
+        options: [
+          { optionId: 'allow_session', kind: 'allow_session', label: 'Allow for session' },
+          { optionId: 'reject_once', kind: 'reject_once', label: 'Deny' },
+        ],
+        _meta: {
+          kiro: {
+            consent: {
+              choices: [
+                { optionId: 'allow_session', consent: choiceConsent },
+              ],
+            },
+          },
+        },
+      },
+    }) + '\n');
+    await new Promise((r) => setImmediate(r));
+
+    const req1 = events.find((e) => e.type === 'interaction_request') as Extract<NormalisedEvent, { type: 'interaction_request' }>;
+    adapter.respondToInteraction(req1.payload.requestId, { selection: ['allow_session'] });
+    const reply1 = writes.find((w) => w.id === 102);
+    expect(reply1).toMatchObject({
+      result: {
+        outcome: { outcome: 'selected', optionId: 'allow_session' },
+        _meta: { kiro: { consent: choiceConsent } },
+      },
+    });
+
+    // Reject should not attach consent metadata.
+    proc.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: 103,
+      method: 'session/request_permission',
+      params: {
+        description: 'Run command?',
+        options: [
+          { optionId: 'allow_always', kind: 'allow_always', label: 'Allow always' },
+          { optionId: 'reject_once', kind: 'reject_once', label: 'Deny' },
+        ],
+        _meta: {
+          kiro: {
+            consent: { scope: 'workspace' },
+          },
+        },
+      },
+    }) + '\n');
+    await new Promise((r) => setImmediate(r));
+
+    const req2 = events.filter((e) => e.type === 'interaction_request')[1] as Extract<NormalisedEvent, { type: 'interaction_request' }>;
+    adapter.respondToInteraction(req2.payload.requestId, { selection: ['reject_once'] });
+    const reply2 = writes.find((w) => w.id === 103);
+    expect(reply2).toMatchObject({
+      result: {
+        outcome: { outcome: 'selected', optionId: 'reject_once' },
+      },
+    });
+    expect((reply2?.result as Record<string, unknown>)?._meta).toBeUndefined();
+  });
+});

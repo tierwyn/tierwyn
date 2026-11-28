@@ -9,14 +9,14 @@ import { dirname, join } from 'path';
 import { randomUUID } from 'crypto';
 import type {
   AgentAdapter, SessionConfig, Attachment, NormalisedEvent, ModelDescriptor, CommandDescriptor,
-  EffortLevel, PromptOptions, InteractionMode,
+  EffortLevel, PromptOptions, InteractionMode, McpLiveStatus,
 } from '@tierwyn/shared';
 import type { ResolvedMcpServer } from '@tierwyn/shared';
 import { acpMcpCaps, toAcpMcpServers } from '../../mcp/inject.js';
 import { recordAcpMcpCaps } from '../../mcp/resolve.js';
 import { clampEffort, sanitisePromptOptions } from '@tierwyn/shared';
 import { AcpClient, permissionCancelled, permissionSelected } from './acp.js';
-import { mapAcpUpdate, mapKiroVendor, detectKiroEngine, resolveKiroConfigId } from './mapping.js';
+import { mapAcpUpdate, mapKiroVendor, mapKiroMcpStatus, detectKiroEngine, resolveKiroConfigId } from './mapping.js';
 import { ACP_CLIENT_CAPABILITIES, AcpSubagentTracker } from '../acp/subagents.js';
 import { listKiroModels } from './models.js';
 import { readProfiles } from '../../profiles.js';
@@ -57,6 +57,54 @@ function mergeCommands(
   return [...byName.values()];
 }
 
+interface KiroPermissionOption {
+  optionId: string;
+  kind?: string;
+  label?: string;
+  name?: string;
+  _meta?: { kiro?: { consent?: unknown } };
+}
+
+function extractKiroConsentMeta(
+  optionId: string,
+  options: readonly KiroPermissionOption[],
+  params: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const selected = options.find((o) => o.optionId === optionId);
+  const optConsent = selected?._meta?.kiro?.consent;
+  if (optConsent !== undefined) {
+    return { kiro: { consent: optConsent } };
+  }
+
+  const reqMeta = params._meta as { kiro?: { consent?: unknown } } | undefined;
+  const reqConsent = reqMeta?.kiro?.consent;
+  if (!reqConsent || typeof reqConsent !== 'object') return undefined;
+
+  const consentRec = reqConsent as Record<string, unknown>;
+  if (Array.isArray(consentRec.choices)) {
+    const matched = consentRec.choices.find(
+      (c): c is Record<string, unknown> =>
+        Boolean(c && typeof c === 'object' && (c as { optionId?: unknown }).optionId === optionId),
+    );
+    if (!matched) return undefined;
+    const payload = matched.consent !== undefined ? matched.consent : matched;
+    return { kiro: { consent: payload } };
+  }
+
+  const kind = (selected?.kind ?? '').toLowerCase();
+  const isAllow = kind.includes('allow') || (!kind && optionId.toLowerCase().includes('allow'));
+  return isAllow ? { kiro: { consent: reqConsent } } : undefined;
+}
+
+function pickKiroAutoAllow(options: readonly KiroPermissionOption[]): KiroPermissionOption | undefined {
+  return (
+    options.find((o) => o.kind === 'allow_once') ??
+    options.find((o) => o.kind === 'allow_session') ??
+    options.find((o) => (o.kind ?? '').includes('allow')) ??
+    options[0]
+  );
+}
+
 export class KiroAdapter implements AgentAdapter {
   private _emitter = new EventEmitter();
   private _acp: AcpClient | null = null;
@@ -84,11 +132,15 @@ export class KiroAdapter implements AgentAdapter {
   private _commands: CommandDescriptor[] = [];
   private _usage: Partial<Extract<NormalisedEvent, { type: 'status' }>['payload']> = {};
   private _contextPct: number | undefined;
-  private _pendingInteractions = new Map<string, (decision: unknown) => void>();
+  private _pendingInteractions = new Map<string, { select: (optionId: string) => void; cancel: () => void }>();
   private _getNextSteer?: () => Promise<{ text: string; attachments?: Attachment[] } | null>;
   /** Soft-yield flag set by interruptTurn(); sendPrompt treats cancel as done + steer. */
   private _turnInterrupted = false;
   private _subagents: AcpSubagentTracker | null = null;
+  /** Latest `_kiro/mcp/status` snapshot for `mcpStatus()`. */
+  private _mcpStatus: McpLiveStatus[] = [];
+  /** Registry server ids injected into the current session (tagged `tierwyn` in `mcpStatus()`). */
+  private _injectedMcpNames = new Set<string>();
 
   private readonly _bin: string;
   readonly _spawn: SpawnFn;
@@ -186,6 +238,8 @@ export class KiroAdapter implements AgentAdapter {
 
   async start(config: SessionConfig): Promise<void> {
     this._mcpServers = config.textOnly ? [] : (config.mcpServers ?? []);
+    this._injectedMcpNames = new Set(this._mcpServers.map((s) => s.id));
+    this._mcpStatus = [];
     this._sessionId = config.sessionId;
     this._model = config.model;
     this._cwd = config.cwd ?? '';
@@ -224,6 +278,7 @@ export class KiroAdapter implements AgentAdapter {
     });
     this._acp = acp;
     this._appliedEffort = effort;
+    this._mcpStatus = [];
     this._subagents?.close();
     this._subagents = new AcpSubagentTracker({
       emit: (ev) => this._emit(ev),
@@ -231,7 +286,7 @@ export class KiroAdapter implements AgentAdapter {
 
     acp.on('notification', ({ method, params }: { method: string; params: Record<string, unknown> }) => {
       if (method === '_kiro/mcp/status') {
-        // Reserved for Task 7 (Kiro V3 live MCP status snapshots).
+        this._mcpStatus = mapKiroMcpStatus(params, this._injectedMcpNames);
         return;
       }
       if (method.startsWith('_kiro.dev/')) {
@@ -517,10 +572,18 @@ export class KiroAdapter implements AgentAdapter {
     });
   }
 
+  /** Live MCP server status from the latest Kiro V3 `_kiro/mcp/status` snapshot. */
+  async mcpStatus(): Promise<McpLiveStatus[]> {
+    if (!this._acp) throw new Error('no_live_query');
+    return this._mcpStatus.map((row) => ({ ...row }));
+  }
+
   private _onAcpPermissionRequest(params: Record<string, unknown>, reply: (decision: unknown) => void): void {
     // params._meta.trustOptions (path/command scoping) is richer than hermes;
     // read and ignored for MVP — surfacing it needs a UI change, not an adapter change.
     void (params._meta as { trustOptions?: unknown } | undefined)?.trustOptions;
+
+    const options = (params.options ?? []) as KiroPermissionOption[];
 
     // questions has no AskUserQuestion here — every ACP permission is a tool gate, so auto-allow like bypass.
     // trustAllTools (session-level or per-turn) also auto-approves without respawning.
@@ -530,21 +593,30 @@ export class KiroAdapter implements AgentAdapter {
       this._trustAllTools ||
       this._turnTrustAllTools
     ) {
-      const options = (params.options ?? []) as Array<{ optionId: string; kind?: string }>;
-      const allow = options.find((o) => (o.kind ?? '').includes('allow')) ?? options[0];
-      reply(allow ? permissionSelected(allow.optionId) : permissionCancelled());
+      const allow = pickKiroAutoAllow(options);
+      if (!allow) {
+        reply(permissionCancelled());
+        return;
+      }
+      const consentMeta = extractKiroConsentMeta(allow.optionId, options, params);
+      reply(permissionSelected(allow.optionId, consentMeta));
       return;
     }
     const requestId = randomUUID();
-    const options = (params.options ?? []) as Array<{ optionId: string; kind?: string; label?: string }>;
-    this._pendingInteractions.set(requestId, reply);
+    this._pendingInteractions.set(requestId, {
+      select: (optionId) => {
+        const consentMeta = extractKiroConsentMeta(optionId, options, params);
+        reply(permissionSelected(optionId, consentMeta));
+      },
+      cancel: () => reply(permissionCancelled()),
+    });
     this._emit({
       type: 'interaction_request',
       payload: {
         requestId,
         kind: 'permission',
         prompt: String(params.description ?? 'The agent is requesting permission'),
-        choices: options.map((o) => ({ id: o.optionId, label: o.label ?? o.kind ?? o.optionId })),
+        choices: options.map((o) => ({ id: o.optionId, label: o.label ?? o.name ?? o.kind ?? o.optionId })),
         allowFreeText: false,
       },
     });
@@ -552,22 +624,22 @@ export class KiroAdapter implements AgentAdapter {
   }
 
   respondToInteraction(requestId: string, response: { selection: string[]; text?: string }): void {
-    const reply = this._pendingInteractions.get(requestId);
-    if (!reply) return;
+    const pending = this._pendingInteractions.get(requestId);
+    if (!pending) return;
     this._pendingInteractions.delete(requestId);
     this._emit({
       type: 'interaction_resolved',
       payload: { requestId, selection: response.selection, text: response.text, resolution: 'answered' },
     });
     this._emit({ type: 'status', payload: { status: 'running' } });
-    reply(permissionSelected(response.selection[0] ?? ''));
+    pending.select(response.selection[0] ?? '');
   }
 
   async stop(): Promise<void> {
     try {
-      for (const [requestId, reply] of this._pendingInteractions) {
+      for (const [requestId, pending] of this._pendingInteractions) {
         this._emit({ type: 'interaction_resolved', payload: { requestId, selection: [], resolution: 'auto' } });
-        reply(permissionCancelled());
+        pending.cancel();
       }
       this._pendingInteractions.clear();
       this._subagents?.close();

@@ -1,4 +1,4 @@
-import type { CommandDescriptor, NormalisedEvent } from '@tierwyn/shared';
+import type { CommandDescriptor, McpLiveStatus, NormalisedEvent } from '@tierwyn/shared';
 
 // Distributive Omit — preserves the discriminated union so narrowing on
 // `partial.type` works. A bare `Omit<Union, K>` collapses the union and
@@ -338,4 +338,107 @@ export function resolveKiroConfigId(configOptions: unknown, kind: 'model' | 'eff
   });
   if (byId) return byId.id;
   return fallback;
+}
+
+function normaliseKiroMcpState(entry: Record<string, unknown>): McpLiveStatus['status'] {
+  const raw = String(entry.status ?? entry.state ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, '-');
+
+  switch (raw) {
+    case 'connected':
+    case 'ready':
+    case 'running':
+    case 'active':
+    case 'ok':
+    case 'healthy':
+      return 'connected';
+    case 'failed':
+    case 'error':
+    case 'errored':
+    case 'disconnected':
+    case 'unhealthy':
+      return 'failed';
+    case 'needs-auth':
+    case 'needsauth':
+    case 'auth-required':
+    case 'unauthenticated':
+    case 'unauthorized':
+      return 'needs-auth';
+    case 'disabled':
+    case 'off':
+    case 'stopped':
+      return 'disabled';
+    case 'pending':
+    case 'connecting':
+    case 'initializing':
+    case 'starting':
+    case 'loading':
+      return 'pending';
+    default:
+      if (entry.enabled === false || entry.disabled === true) return 'disabled';
+      return 'pending';
+  }
+}
+
+function extractToolCount(entry: Record<string, unknown>): number | undefined {
+  if (typeof entry.toolCount === 'number' && Number.isFinite(entry.toolCount) && entry.toolCount >= 0) {
+    return entry.toolCount;
+  }
+  if (typeof entry.toolsCount === 'number' && Number.isFinite(entry.toolsCount) && entry.toolsCount >= 0) {
+    return entry.toolsCount;
+  }
+  if (Array.isArray(entry.tools)) return entry.tools.length;
+  if (entry.tools && typeof entry.tools === 'object') {
+    return Object.keys(entry.tools as Record<string, unknown>).length;
+  }
+  return undefined;
+}
+
+/**
+ * Map a Kiro V3 `_kiro/mcp/status` notification payload to McpLiveStatus[].
+ * Pure — never leaks endpoint URLs, headers, env, or auth details.
+ */
+export function mapKiroMcpStatus(
+  params: Record<string, unknown>,
+  injectedNames: ReadonlySet<string>,
+): McpLiveStatus[] {
+  const entries: Array<{ name: string; rec: Record<string, unknown> }> = [];
+  const rawList = Array.isArray(params.servers)
+    ? params.servers
+    : Array.isArray(params.mcpServers)
+      ? params.mcpServers
+      : null;
+
+  if (rawList) {
+    for (const item of rawList) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const name =
+        typeof rec.name === 'string' && rec.name
+          ? rec.name
+          : typeof rec.id === 'string' && rec.id
+            ? rec.id
+            : typeof rec.serverName === 'string' && rec.serverName
+              ? rec.serverName
+              : '';
+      if (name) entries.push({ name, rec });
+    }
+  } else if (params.servers && typeof params.servers === 'object') {
+    for (const [name, value] of Object.entries(params.servers as Record<string, unknown>)) {
+      if (!name || !value || typeof value !== 'object') continue;
+      entries.push({ name, rec: value as Record<string, unknown> });
+    }
+  }
+
+  return entries.map(({ name, rec }) => {
+    const toolCount = extractToolCount(rec);
+    return {
+      name,
+      status: normaliseKiroMcpState(rec),
+      source: injectedNames.has(name) ? 'tierwyn' : 'native',
+      ...(toolCount !== undefined ? { toolCount } : {}),
+    };
+  });
 }

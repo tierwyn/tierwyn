@@ -19,7 +19,7 @@ describe('MCP_NATIVE_WRITABLE_AGENTS & nativeWriteSupports', () => {
 describe('MCP_LIVE_STATUS_ADAPTERS', () => {
   it('lists exactly the adapters with a live MCP status query', () => {
     // Drives the web chip's live-status gate; mcpControl stays claude-code only.
-    expect([...MCP_LIVE_STATUS_ADAPTERS]).toEqual(['claude-code', 'codex']);
+    expect([...MCP_LIVE_STATUS_ADAPTERS]).toEqual(['claude-code', 'codex', 'kiro']);
   });
 });
 

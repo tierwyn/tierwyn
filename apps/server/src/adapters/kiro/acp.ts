@@ -21,7 +21,10 @@ interface Pending { resolve: (v: unknown) => void; reject: (e: Error) => void; }
 
 /** Legal kiro `session/request_permission` result. `'cancel'` (single L) is a
  *  parse error on kiro's side and hangs the turn. */
-export const permissionSelected = (optionId: string) => ({ outcome: { outcome: 'selected', optionId } });
+export const permissionSelected = (optionId: string, meta?: Record<string, unknown>) => ({
+  outcome: { outcome: 'selected', optionId },
+  ...(meta ? { _meta: meta } : {}),
+});
 export const permissionCancelled = () => ({ outcome: { outcome: 'cancelled' } });
 
 /**
