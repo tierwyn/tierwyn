@@ -60,7 +60,7 @@ function setupAdapter(conversationsDir = EMPTY_CONVERSATIONS_DIR, customSpawnFn?
     return child as never;
   };
 
-  const adapter = new AntigravityAdapter({
+  const adapter = new AntigravityAdapter({ transport: 'print',
     conversationsDir,
     spawnFn,
     probeRateLimits: async () => ({}),
@@ -147,7 +147,7 @@ describe('AntigravityAdapter', () => {
     const child = fakeChild();
     let capturedArgs: string[] = [];
 
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: (_cmd, args) => {
@@ -181,7 +181,7 @@ describe('AntigravityAdapter', () => {
     const child = fakeChild();
     let capturedArgs: string[] = [];
 
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: (_cmd, args) => {
@@ -207,7 +207,7 @@ describe('AntigravityAdapter', () => {
     const child = fakeChild();
     let capturedArgs: string[] = [];
 
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: (_cmd, args) => {
@@ -339,7 +339,7 @@ describe('AntigravityAdapter', () => {
     const child = fakeChild();
     let onSpawn: (() => void) | null = null;
     const spawned = new Promise<void>((resolve) => { onSpawn = resolve; });
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       subagentPollMs: 40,
@@ -436,7 +436,7 @@ describe('AntigravityAdapter', () => {
     const child = fakeChild();
     let onSpawn: (() => void) | null = null;
     const spawned = new Promise<void>((resolve) => { onSpawn = resolve; });
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       spawnFn: () => {
         onSpawn?.();
@@ -498,7 +498,7 @@ describe('AntigravityAdapter', () => {
     let onSpawn: (() => void) | null = null;
     const spawned = new Promise<void>((resolve) => { onSpawn = resolve; });
     let probes = 0;
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       spawnFn: () => { onSpawn?.(); return child as never; },
       probeRateLimits: async () => { probes += 1; return { fiveHourPct: 21.4 }; },
@@ -615,7 +615,7 @@ describe('AntigravityAdapter', () => {
       onSpawn = resolve;
     });
 
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: () => {
@@ -644,7 +644,7 @@ describe('AntigravityAdapter', () => {
   it("stop() emits 'end' so hard Interrupt & Send can drain", async () => {
     const child = fakeChild();
     child.kill = () => { child.emit('close', 0); };
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: () => child as never,
@@ -664,7 +664,7 @@ describe('AntigravityAdapter', () => {
     ];
 
     const child = fakeChild();
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       spawnFn: (_cmd, args) => {
         if (args[0] === 'models') {
           // Schedule the write after current tick so listeners are attached.
@@ -709,7 +709,7 @@ describe('AntigravityAdapter', () => {
 
   it('listModels() filters blank lines from agy models output', async () => {
     const child = fakeChild();
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       spawnFn: () => {
         Promise.resolve().then(() => {
           child.stdout.write('\nGemini 3.5 Flash (High)\n\n');
@@ -731,7 +731,7 @@ describe('AntigravityAdapter', () => {
     // which previously became a fake model row. The filter must strip it while
     // keeping the legitimate entries.
     const child = fakeChild();
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       spawnFn: () => {
         Promise.resolve().then(() => {
           child.stdout.write(
@@ -763,7 +763,7 @@ describe('AntigravityAdapter', () => {
     // display label must land in `label` (picker text). Passing the whole line
     // as `name` reproduces the original bug: agy rejects the contaminated id.
     const child = fakeChild();
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       spawnFn: (_cmd, args) => {
         if (args[0] === 'models') {
           Promise.resolve().then(() => {
@@ -814,7 +814,7 @@ describe('AntigravityAdapter', () => {
 
   it('listModels() never stamps contextWindow, even for known models (FW-7 D6)', async () => {
     const child = fakeChild();
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       spawnFn: () => {
         Promise.resolve().then(() => {
           child.stdout.write('Gemini 3.5 Flash (High)\nUnknown Vendor Model\n');
@@ -847,7 +847,7 @@ describe('AntigravityAdapter', () => {
       // Unrelated file (no .db extension) should be ignored.
       writeFileSync(pathNode.join(dir, 'README.txt'), '');
 
-      const adapter = new AntigravityAdapter({ conversationsDir: dir });
+      const adapter = new AntigravityAdapter({ transport: 'print', conversationsDir: dir });
       const sessions = await adapter.listSessions();
 
       expect(sessions).toHaveLength(2);
@@ -860,7 +860,7 @@ describe('AntigravityAdapter', () => {
   });
 
   it('listSessions() returns [] when the conversations dir does not exist', async () => {
-    const adapter = new AntigravityAdapter({ conversationsDir: EMPTY_CONVERSATIONS_DIR });
+    const adapter = new AntigravityAdapter({ transport: 'print', conversationsDir: EMPTY_CONVERSATIONS_DIR });
     expect(await adapter.listSessions()).toEqual([]);
   });
 
@@ -870,7 +870,7 @@ describe('AntigravityAdapter', () => {
       const id = '33333333-3333-3333-3333-333333333333';
       writeFileSync(pathNode.join(dir, `${id}.db`), '');
 
-      const adapter = new AntigravityAdapter({ conversationsDir: dir });
+      const adapter = new AntigravityAdapter({ transport: 'print', conversationsDir: dir });
       expect(await adapter.isNativeSessionAvailable(id)).toBe(true);
       expect(await adapter.isNativeSessionAvailable('missing-id-99999999-9999-9999-9999-999999999999')).toBe(false);
       expect(await adapter.isNativeSessionAvailable('')).toBe(false);
@@ -920,7 +920,7 @@ describe('AntigravityAdapter', () => {
       const spawned = new Promise<void>((resolve) => {
         onSpawn = resolve;
       });
-      const adapter = new AntigravityAdapter({
+      const adapter = new AntigravityAdapter({ transport: 'print',
         conversationsDir: dir,
         probeRateLimits: async () => ({}),
         spawnFn: () => {
@@ -974,7 +974,7 @@ describe('AntigravityAdapter', () => {
     const child = fakeChild();
     let capturedArgs: string[] = [];
 
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: (_cmd, args) => {
@@ -1021,7 +1021,7 @@ describe('AntigravityAdapter', () => {
     const child = fakeChild();
     let onSpawn: (() => void) | null = null;
     const spawned = new Promise<void>((resolve) => { onSpawn = resolve; });
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: (_cmd, args) => {
@@ -1057,7 +1057,7 @@ describe('AntigravityAdapter', () => {
     const child = fakeChild();
     let onSpawn: (() => void) | null = null;
     const spawned = new Promise<void>((resolve) => { onSpawn = resolve; });
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: (_cmd, args) => {
@@ -1085,7 +1085,7 @@ describe('AntigravityAdapter', () => {
     const child = fakeChild();
     let onSpawn: (() => void) | null = null;
     const spawned = new Promise<void>((resolve) => { onSpawn = resolve; });
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: (_cmd, args) => {
@@ -1112,7 +1112,7 @@ describe('AntigravityAdapter', () => {
     const child = fakeChild();
     let onSpawn: (() => void) | null = null;
     const spawned = new Promise<void>((resolve) => { onSpawn = resolve; });
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: (_cmd, args) => {
@@ -1136,7 +1136,7 @@ describe('AntigravityAdapter', () => {
     const child = fakeChild();
     let onSpawn: (() => void) | null = null;
     const spawned = new Promise<void>((resolve) => { onSpawn = resolve; });
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: (_cmd, args) => {
@@ -1159,7 +1159,7 @@ describe('AntigravityAdapter', () => {
     const child = fakeChild();
     let onSpawn: (() => void) | null = null;
     const spawned = new Promise<void>((resolve) => { onSpawn = resolve; });
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: (_cmd, args) => {
@@ -1190,7 +1190,7 @@ describe('AntigravityAdapter', () => {
     const child = fakeChild();
     let onSpawn: (() => void) | null = null;
     const spawned = new Promise<void>((resolve) => { onSpawn = resolve; });
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: (_cmd, args) => {
@@ -1218,7 +1218,7 @@ describe('AntigravityAdapter', () => {
     const child = fakeChild();
     let onSpawn: (() => void) | null = null;
     const spawned = new Promise<void>((resolve) => { onSpawn = resolve; });
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: (_cmd, args) => {
@@ -1250,7 +1250,7 @@ describe('AntigravityAdapter', () => {
     const child = fakeChild();
     let onSpawn: (() => void) | null = null;
     const spawned = new Promise<void>((resolve) => { onSpawn = resolve; });
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: (_cmd, args) => {
@@ -1312,7 +1312,7 @@ describe('AntigravityAdapter', () => {
     const child = fakeChild();
     let onSpawn: (() => void) | null = null;
     const spawned = new Promise<void>((resolve) => { onSpawn = resolve; });
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: (_cmd, args) => {
@@ -1337,7 +1337,7 @@ describe('AntigravityAdapter', () => {
     const spawn1 = fakeChild();
     let onSpawn1: (() => void) | null = null;
     const s1 = new Promise<void>((r) => { onSpawn1 = r; });
-    const a1 = new AntigravityAdapter({
+    const a1 = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: (_cmd, args) => { argsWithout = args; onSpawn1?.(); return spawn1 as never; },
@@ -1352,7 +1352,7 @@ describe('AntigravityAdapter', () => {
     const spawn2 = fakeChild();
     let onSpawn2: (() => void) | null = null;
     const s2 = new Promise<void>((r) => { onSpawn2 = r; });
-    const a2 = new AntigravityAdapter({
+    const a2 = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: (_cmd, args) => { argsWithEmpty = args; onSpawn2?.(); return spawn2 as never; },
@@ -1395,7 +1395,7 @@ describe('AntigravityAdapter', () => {
     const child = fakeChild();
     let onSpawn: (() => void) | null = null;
     const spawned = new Promise<void>((resolve) => { onSpawn = resolve; });
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: (_cmd, args) => {
@@ -1487,7 +1487,7 @@ describe('AntigravityAdapter', () => {
     let spawnCount = 0;
     let onSpawn: (() => void) | null = null;
     const spawned = new Promise<void>((resolve) => { onSpawn = resolve; });
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: () => {
@@ -1521,7 +1521,7 @@ describe('AntigravityAdapter', () => {
     let onSpawn: (() => void) | null = null;
     const spawned = new Promise<void>((resolve) => { onSpawn = resolve; });
     const queued: Array<{ text: string } | null> = [{ text: 'PONG' }];
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: () => {
@@ -1574,7 +1574,7 @@ describe('AntigravityAdapter', () => {
     idleChild.kill = (sig) => { idleKilled = sig ?? 'SIGTERM'; idleChild.emit('close', 0); };
     let idleSpawned: () => void = () => {};
     const idleReady = new Promise<void>((resolve) => { idleSpawned = resolve; });
-    const idleAdapter = new AntigravityAdapter({
+    const idleAdapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: () => { idleSpawned(); return idleChild as never; },
@@ -1593,7 +1593,7 @@ describe('AntigravityAdapter', () => {
     hotChild.kill = (sig) => { hotKilled = sig ?? 'SIGTERM'; hotChild.emit('close', 1); };
     let hotSpawned: () => void = () => {};
     const hotReady = new Promise<void>((resolve) => { hotSpawned = resolve; });
-    const hotAdapter = new AntigravityAdapter({
+    const hotAdapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: () => { hotSpawned(); return hotChild as never; },
@@ -1615,7 +1615,7 @@ describe('AntigravityAdapter', () => {
     child.kill = (sig) => { signals.push(sig ?? 'SIGTERM'); };
     let hotSpawned: () => void = () => {};
     const hotReady = new Promise<void>((resolve) => { hotSpawned = resolve; });
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: () => { hotSpawned(); return child as never; },
@@ -1647,7 +1647,7 @@ describe('AntigravityAdapter', () => {
     };
     let hotSpawned: () => void = () => {};
     const hotReady = new Promise<void>((resolve) => { hotSpawned = resolve; });
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: () => { hotSpawned(); return child as never; },
@@ -1690,7 +1690,7 @@ describe('AntigravityAdapter', () => {
       child.emit('close', 143);
     };
 
-    const adapter = new AntigravityAdapter({
+    const adapter = new AntigravityAdapter({ transport: 'print',
       conversationsDir: EMPTY_CONVERSATIONS_DIR,
       probeRateLimits: async () => ({}),
       spawnFn: () => {
@@ -1859,5 +1859,94 @@ describe('AntigravityAdapter permission block handling', () => {
     await prompt;
 
     expect(errors.some((e) => /needed approval/.test(e.payload.message as string))).toBe(true);
+  });
+});
+
+describe('AntigravityAdapter ACP transport (agy acp)', () => {
+  const SID = '33333333-3333-3333-3333-333333333333';
+  function acpHarness(opts: { promptDelayMs?: number } = {}) {
+    const child = fakeChild();
+    const received: Record<string, unknown>[] = [];
+    const write = (o: unknown) => child.stdout.write(JSON.stringify(o) + '\n');
+    let buf = '';
+    child.stdin.on('data', (d: Buffer) => {
+      buf += d.toString();
+      let i: number;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 1);
+        if (!line.trim()) continue;
+        const msg = JSON.parse(line) as Record<string, unknown>;
+        received.push(msg);
+        const reply = (result: unknown) => write({ jsonrpc: '2.0', id: msg.id, result });
+        if (msg.method === 'initialize') reply({ protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } });
+        else if (msg.method === 'session/new' || msg.method === 'session/load') {
+          reply({ sessionId: SID, modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'accept-edits' }, { id: 'plan' }] } });
+        } else if (msg.method === 'session/set_mode') reply({});
+        else if (msg.method === 'session/prompt') setTimeout(() => reply({ stopReason: 'end_turn' }), opts.promptDelayMs ?? 5);
+      }
+    });
+    const spawnCalls: string[][] = [];
+    const adapter = new AntigravityAdapter({
+      spawn: ((_c: string, args: string[]) => { spawnCalls.push(args); return child; }) as never,
+      probeRateLimits: async () => ({}),
+      settingsPath: null,
+      projectsCachePath: pathNode.join(EMPTY_CONVERSATIONS_DIR, 'x.json'),
+    });
+    return { adapter, received, spawnCalls, write };
+  }
+  const methods = (r: Record<string, unknown>[]) => r.map((m) => m.method);
+
+  it('spawns agy acp without --dangerously-skip-permissions', async () => {
+    const h = acpHarness();
+    await h.adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: '' });
+    await h.adapter.sendPrompt('hi');
+    expect(h.spawnCalls[0]).toEqual(['acp']);
+    expect(h.spawnCalls[0]).not.toContain('--dangerously-skip-permissions');
+    await h.adapter.stop();
+  });
+
+  it('advertises ACP_CLIENT_CAPABILITIES', async () => {
+    const h = acpHarness();
+    await h.adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: '' });
+    await h.adapter.sendPrompt('hi');
+    const init = h.received.find((m) => m.method === 'initialize') as { params: { clientCapabilities: Record<string, unknown> } };
+    expect(init.params.clientCapabilities.subagents).toEqual({});
+    await h.adapter.stop();
+  });
+
+  it('applies per-turn plan mode and restores conversation mode', async () => {
+    const h = acpHarness();
+    await h.adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: '' });
+    await h.adapter.sendPrompt('plan it', [], undefined, undefined, { mode: 'plan' });
+    const modes = h.received.filter((m) => m.method === 'session/set_mode').map((m) => (m.params as { modeId: string }).modeId);
+    expect(modes).toEqual(['accept-edits', 'plan', 'accept-edits']);
+    await h.adapter.stop();
+  });
+
+  it('interruptTurn sends session/cancel', async () => {
+    const h = acpHarness({ promptDelayMs: 200 });
+    await h.adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: '' });
+    const p = h.adapter.sendPrompt('long');
+    await new Promise((r) => setTimeout(r, 30));
+    h.adapter.interruptTurn();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(h.received.find((m) => m.method === 'session/cancel')?.params).toEqual({ sessionId: SID });
+    await p;
+    await h.adapter.stop();
+  });
+
+  it('stopHelper cancels child sessionId', async () => {
+    const h = acpHarness({ promptDelayMs: 200 });
+    await h.adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: '' });
+    const p = h.adapter.sendPrompt('go');
+    await new Promise((r) => setTimeout(r, 30));
+    h.write({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: SID, update: {
+      sessionUpdate: 'subagent_update', sessionId: 'child-1', status: 'running', capabilities: { cancel: true } } } });
+    await new Promise((r) => setTimeout(r, 10));
+    await h.adapter.stopHelper('child-1');
+    expect(h.received.find((m) => m.method === 'session/cancel' && (m.params as { sessionId: string }).sessionId === 'child-1')).toBeDefined();
+    await p;
+    await h.adapter.stop();
+    expect(methods(h.received)).toContain('session/prompt');
   });
 });

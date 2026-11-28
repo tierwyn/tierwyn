@@ -196,8 +196,8 @@ export const PROMPT_OPTIONS_BY_ADAPTER: Record<string, readonly PromptOptionDesc
       kind: 'select',
       key: 'mode',
       label: 'Execution mode',
-      description: 'Maps to agy --mode.',
-      caveat: 'In headless print mode agy still executes tools in plan mode — plan biases the model toward proposing first, it is not a hard gate.',
+      description: 'Maps to agy ACP session modes (default / accept-edits / plan / auto) or --mode in print mode.',
+      caveat: 'Plan biases the model toward proposing first; under ACP the conversation mode is restored after the turn. In legacy print mode agy still executes tools in plan mode, so it is not a hard gate.',
       choices: [
         { value: 'default', label: 'Default' }, // neutral default: no flag emitted
         { value: 'plan', label: 'Plan first' },

@@ -26,6 +26,7 @@ import { buildChildEnv } from '../../childEnv.js';
 import { safeNativeSessionId } from '../sessionId.js';
 import { escalateKill } from '../escalateKill.js';
 import { createInterface } from 'readline';
+import { randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
@@ -44,6 +45,15 @@ import {
   type StreamPipe,
 } from './streamRpc.js';
 import { scanSkillDirs, scanGeminiPluginSkills } from '../skillScan.js';
+import { mapAgyAcpUpdate, type AgyAcpUsage } from './acpMapping.js';
+import { AcpStdioClient, type AcpSpawnFn } from '../acp/client.js';
+import { ACP_CLIENT_CAPABILITIES, AcpSubagentTracker } from '../acp/subagents.js';
+import { formatAcpPermissionChoices, pickAcpAutoAllow, type AcpPermissionOption } from '../acp/permissions.js';
+import { withImagePathRefs } from '../../imageHelper.js';
+
+const ACP_PROTOCOL_VERSION = 1;
+const permissionSelected = (optionId: string) => ({ outcome: { outcome: 'selected', optionId } });
+const permissionCancelled = () => ({ outcome: { outcome: 'cancelled' } });
 
 export { modelNameBakesEffort };
 
@@ -204,10 +214,25 @@ export class AntigravityAdapter implements AgentAdapter {
   private readonly _subagentMissingMs: number;
   private _subagentTails: SubagentTailerSet | null = null;
   private _interactionMode: InteractionMode;
+  // ── ACP transport state ──
+  private readonly _transport: 'acp' | 'print';
+  private readonly _innerSpawn: SpawnFn | AcpSpawnFn;
+  private _acp: AcpStdioClient | null = null;
+  private _acpSubagents: AcpSubagentTracker | null = null;
+  private _accepting = false;
+  private _turnInterrupted = false;
+  private _acpUsage: AgyAcpUsage = {};
+  private _acpModes: string[] = [];
+  private _conversationMode = '';
+  private _acpExited = false;
+  private _pendingInteractions = new Map<string, (decision: unknown) => void>();
+  private _acpGetNextSteer?: SessionConfig['getNextSteer'];
 
   constructor(opts: {
-    spawn?: SpawnFn;
-    spawnFn?: SpawnFn;
+    /** 'acp' (default, `agy acp`) or 'print' (legacy stream-json hold-open). */
+    transport?: 'acp' | 'print';
+    spawn?: SpawnFn | AcpSpawnFn;
+    spawnFn?: SpawnFn | AcpSpawnFn;
     bin?: string;
     conversationsDir?: string;
     projectsCachePath?: string;
@@ -219,7 +244,9 @@ export class AntigravityAdapter implements AgentAdapter {
     interactionMode?: InteractionMode;
   } = {}) {
     const inner = opts.spawn ?? opts.spawnFn ?? nodeSpawn;
-    this._spawn = (cmd, args, o) => inner(cmd, args, { ...o, stdio: ['pipe', 'pipe', 'pipe'], env: buildChildEnv(undefined, undefined, 'antigravity') });
+    this._innerSpawn = inner;
+    this._transport = opts.transport ?? 'acp';
+    this._spawn = (cmd, args, o) => (inner as AcpSpawnFn)(cmd, args, { ...o, stdio: ['pipe', 'pipe', 'pipe'], env: buildChildEnv(undefined, undefined, 'antigravity') });
     this._spawnFn = this._spawn;
     this._bin = opts.bin ?? 'agy';
     this._conversationsDir = opts.conversationsDir ?? DEFAULT_CONVERSATIONS_DIR;
@@ -277,6 +304,16 @@ export class AntigravityAdapter implements AgentAdapter {
     this._reorder = new ReorderBuffer<string>();
     this._stopped = false;
     this._sawInterruptStderr = false;
+    this._acp = null;
+    this._acpSubagents?.close();
+    this._acpSubagents = null;
+    this._accepting = false;
+    this._turnInterrupted = false;
+    this._acpUsage = {};
+    this._acpExited = false;
+    this._conversationMode = '';
+    this._pendingInteractions.clear();
+    this._acpGetNextSteer = config.getNextSteer;
   }
 
   async sendPrompt(text: string, attachments: Attachment[] = [], model?: string, effort?: EffortLevel, options?: PromptOptions): Promise<void> {
@@ -288,6 +325,8 @@ export class AntigravityAdapter implements AgentAdapter {
       this._model = model;
     }
     this._activeModel = effectiveModel;
+
+    if (this._transport === 'acp') return this._sendPromptAcp(text, attachments, effectiveModel);
 
     // Follow-up on the live child: same stdin, no second spawn.
     if (this._child && !this._pipe.stdinClosed) {
@@ -857,14 +896,250 @@ export class AntigravityAdapter implements AgentAdapter {
   }
 
   getLiveContextWindowUsage(): { contextWindowPct?: number; contextWindowSize?: number } {
+    const { used, size } = this._acpUsage;
+    if (this._transport === 'acp' && used !== undefined && size) {
+      return { contextWindowPct: computeContextWindowPct(used, size), contextWindowSize: size };
+    }
     const windowSize = contextWindowForAgyModel(this._activeModel);
     if (!windowSize || this._lastTurnOccupancy <= 0) return {};
     const contextWindowPct = computeContextWindowPct(this._lastTurnOccupancy, windowSize);
     return { contextWindowPct, contextWindowSize: windowSize };
   }
 
+
+  // ───────────────────────── ACP transport (`agy acp`) ─────────────────────────
+
+  /** Session mode for the conversation's interaction mode (never skips permissions via CLI flag). */
+  private _desiredMode(): string {
+    if (this._interactionMode === 'prompt') return 'default';
+    if (this._interactionMode === 'questions') return 'accept-edits';
+    return this._acpModes.includes('auto') ? 'auto' : 'accept-edits';
+  }
+
+  private async _connectAcp(): Promise<void> {
+    // Same workspace-pollution protection as print mode (agy resolves cwd via this cache).
+    await this._repairProjectsCache(this._cwd);
+    this._acpExited = false;
+    // NEVER pass --dangerously-skip-permissions; permissions flow through session/request_permission.
+    const args: string[] = [];
+    if (this._options['sandbox'] === true) args.push('--sandbox');
+    const acp = new AcpStdioClient({
+      bin: this._bin,
+      subcommandArgs: ['acp'],
+      agentType: 'antigravity',
+      spawn: this._innerSpawn as AcpSpawnFn,
+      onRequest: (method, params, reply) => {
+        if (method === 'session/request_permission') this._onAcpPermissionRequest(params, reply);
+        else reply({});
+      },
+    });
+    this._acp = acp;
+    this._acpSubagents?.close();
+    this._acpSubagents = new AcpSubagentTracker({ emit: (ev) => this._emit(ev) });
+
+    acp.on('notification', ({ method, params }: { method: string; params: Record<string, unknown> }) => {
+      if (method !== 'session/update') return;
+      const update = (params.update ?? {}) as Record<string, unknown>;
+      const mapped = mapAgyAcpUpdate(params);
+      if (mapped.usage) this._acpUsage = { ...this._acpUsage, ...mapped.usage };
+      if (!this._accepting) return; // drops session/load history replay
+      if (this._acpSubagents?.observe(update)) return;
+      for (const partial of mapped.events) this._emit(partial);
+    });
+    acp.on('stderr', (chunk: string) => {
+      if (this._stopped) return;
+      for (const line of chunk.split('\n')) {
+        const fatal = detectAgyFatalStderr(line);
+        if (fatal && !this._fatalStderrEmitted) {
+          this._fatalStderrEmitted = true;
+          this._emit({ type: 'error', payload: { message: fatal } });
+        }
+      }
+    });
+    acp.on('error', (err: Error) => {
+      if (this._stopped) return;
+      this._accepting = false;
+      this._emit({ type: 'error', payload: { message: err.message } });
+      this._emit({ type: 'status', payload: { status: 'error' } });
+      this._emitter.emit('end');
+    });
+    acp.on('exit', () => {
+      this._acpExited = true;
+      this._emitter.emit('end');
+    });
+
+    acp.start({ cwd: this._cwd || undefined, args });
+
+    const init = await acp.request<{
+      agentCapabilities?: { loadSession?: boolean; sessionCapabilities?: { resume?: unknown } };
+    }>('initialize', { protocolVersion: ACP_PROTOCOL_VERSION, clientCapabilities: ACP_CLIENT_CAPABILITIES });
+
+    const cwd = this._cwd || process.cwd();
+    const mcpServers: unknown[] = []; // ponytail: agy does not advertise mcpCapabilities (probe 1.5.19); inject when it does
+    type NewRes = { sessionId?: string; modes?: { currentModeId?: string; availableModes?: Array<{ id: string }> } };
+    let res: NewRes;
+    if (this._resumeId && init.agentCapabilities?.sessionCapabilities?.resume) {
+      res = (await acp.request<NewRes>('session/resume', { sessionId: this._resumeId, cwd, mcpServers })) ?? {};
+      res.sessionId ??= this._resumeId;
+    } else if (this._resumeId && init.agentCapabilities?.loadSession) {
+      this._accepting = false;
+      res = (await acp.request<NewRes>('session/load', { sessionId: this._resumeId, cwd, mcpServers })) ?? {};
+      res.sessionId ??= this._resumeId;
+    } else {
+      res = await acp.request<NewRes>('session/new', { cwd, mcpServers });
+    }
+    const captured = safeNativeSessionId(res.sessionId);
+    if (captured && captured !== this._nativeSessionId) {
+      this._nativeSessionId = captured;
+      this._emit({ type: 'status', payload: { status: 'running' } });
+    }
+    this._acpModes = (res.modes?.availableModes ?? []).map((m) => m.id);
+    const desired = this._desiredMode();
+    this._conversationMode = res.modes?.currentModeId ?? '';
+    await this._setAcpMode(desired);
+
+    if (this._model && this._nativeSessionId) {
+      try {
+        await acp.request('session/set_model', { sessionId: this._nativeSessionId, modelId: this._model });
+      } catch { /* best-effort model pin */ }
+    }
+  }
+
+  private async _setAcpMode(modeId: string): Promise<void> {
+    if (!this._acp || !this._nativeSessionId || modeId === this._conversationMode) return;
+    try {
+      await this._acp.request('session/set_mode', { sessionId: this._nativeSessionId, modeId });
+      this._conversationMode = modeId;
+    } catch { /* mode not supported by this agy build: keep going */ }
+  }
+
+  private async _acpTurn(text: string, attachments: Attachment[] | undefined, perTurnMode?: string): Promise<boolean> {
+    const acp = this._acp;
+    if (!acp) return false;
+    const restore = this._conversationMode;
+    let errored = false;
+    this._accepting = true;
+    this._turnInterrupted = false;
+    this._emit({ type: 'status', payload: { status: 'running' } });
+    try {
+      if (perTurnMode && this._acpModes.includes(perTurnMode)) await this._setAcpMode(perTurnMode);
+      await acp.request('session/prompt', {
+        sessionId: this._nativeSessionId,
+        prompt: [{ type: 'text', text: withImagePathRefs(text, attachments) }],
+      });
+    } catch (err) {
+      if (!this._turnInterrupted && !this._stopped) {
+        errored = true;
+        this._emit({ type: 'error', payload: { message: err instanceof Error ? err.message : String(err) } });
+        this._emit({ type: 'status', payload: { status: 'error' } });
+      }
+    } finally {
+      this._accepting = false;
+      if (perTurnMode && !this._acpExited) await this._setAcpMode(restore);
+    }
+    if (!errored) {
+      this._emit({ type: 'message', payload: { chunk: '', final: true } });
+      const u = this._acpUsage;
+      await this._overlayRateLimits(this._activeModel, {
+        ...(u.inputTokens !== undefined ? { inputTokens: u.inputTokens } : {}),
+        ...(u.outputTokens !== undefined ? { outputTokens: u.outputTokens } : {}),
+        ...(u.cacheReadTokens !== undefined ? { cacheReadTokens: u.cacheReadTokens } : {}),
+      });
+    }
+    this._turnInterrupted = false;
+    return !errored;
+  }
+
+  private async _sendPromptAcp(text: string, attachments: Attachment[], model: string): Promise<void> {
+    if (!this._acp) {
+      this._nativeSessionId = this._resumeId;
+      try {
+        await this._connectAcp();
+      } catch (err) {
+        this._emit({ type: 'error', payload: { message: err instanceof Error ? err.message : String(err) } });
+        this._emit({ type: 'status', payload: { status: 'error' } });
+        (this._acp as AcpStdioClient | null)?.kill();
+        this._acp = null;
+        this._emitter.emit('end');
+        return;
+      }
+    } else if (model && this._nativeSessionId && model !== this._model) {
+      try { await this._acp.request('session/set_model', { sessionId: this._nativeSessionId, modelId: model }); } catch { /* best-effort */ }
+    }
+    this._model = model;
+    this._acpUsage = {};
+    const mode = this._options['mode'];
+    const ok = await this._acpTurn(text, attachments, mode === 'plan' || mode === 'accept-edits' ? mode : undefined);
+    if (ok && this._acpGetNextSteer && !this._stopped) {
+      void this._runAcpSteerLoop().catch(() => { /* loop exit is benign */ });
+    } else if (!ok) {
+      this._emitter.emit('end');
+    }
+  }
+
+  private async _runAcpSteerLoop(): Promise<void> {
+    while (this._acp && this._acpGetNextSteer && !this._stopped) {
+      let next: { text: string; attachments?: Attachment[] } | null;
+      try { next = await this._acpGetNextSteer(); } catch { break; }
+      if (!next || !this._acp) break;
+      this._acpUsage = {};
+      if (!(await this._acpTurn(next.text, next.attachments))) break;
+    }
+    this._emitter.emit('end');
+  }
+
+  /** Soft-end the live ACP prompt (`session/cancel`) without killing the process. */
+  interruptTurn(): void {
+    if (!this._acp || !this._nativeSessionId) return;
+    this._turnInterrupted = true;
+    this._acp.notify('session/cancel', { sessionId: this._nativeSessionId });
+  }
+
+  async stopHelper(taskId: string): Promise<void> {
+    const acp = this._acp;
+    if (!acp || !this._acpSubagents) throw new Error('no_live_query');
+    this._acpSubagents.cancel(taskId, (childId) => acp.notify('session/cancel', { sessionId: childId }));
+  }
+
+  private _onAcpPermissionRequest(params: Record<string, unknown>, reply: (decision: unknown) => void): void {
+    const options = (params.options ?? []) as AcpPermissionOption[];
+    if (this._interactionMode === 'bypass' || this._interactionMode === 'questions') {
+      const allow = pickAcpAutoAllow(options);
+      reply(allow ? permissionSelected(allow.optionId) : permissionCancelled());
+      return;
+    }
+    const requestId = randomUUID();
+    const toolCall = params.toolCall as { title?: string } | undefined;
+    this._pendingInteractions.set(requestId, reply);
+    this._emit({
+      type: 'interaction_request',
+      payload: {
+        requestId,
+        kind: 'permission',
+        prompt: String(params.description ?? toolCall?.title ?? 'The agent is requesting permission'),
+        choices: formatAcpPermissionChoices(options),
+        allowFreeText: false,
+      },
+    });
+    this._emit({ type: 'status', payload: { status: 'waiting' } });
+  }
+
+  respondToInteraction(requestId: string, response: { selection: string[]; text?: string }): void {
+    const reply = this._pendingInteractions.get(requestId);
+    if (!reply) return;
+    this._pendingInteractions.delete(requestId);
+    this._emit({
+      type: 'interaction_resolved',
+      payload: { requestId, selection: response.selection, text: response.text, resolution: 'answered' },
+    });
+    this._emit({ type: 'status', payload: { status: 'running' } });
+    const chosen = response.selection[0];
+    reply(chosen ? permissionSelected(chosen) : permissionCancelled());
+  }
+
   async setPermissionMode(mode: InteractionMode): Promise<void> {
     this._interactionMode = mode;
+    if (this._acp) await this._setAcpMode(this._desiredMode());
   }
 
   /**
@@ -883,6 +1158,19 @@ export class AntigravityAdapter implements AgentAdapter {
 
   async stop(): Promise<void> {
     this._stopped = true;
+    if (this._acp) {
+      const acp = this._acp;
+      if (this._accepting && this._nativeSessionId) acp.notify('session/cancel', { sessionId: this._nativeSessionId });
+      this._acpSubagents?.close();
+      this._acpSubagents = null;
+      acp.kill();
+      this._acp = null;
+      this._accepting = false;
+      this._pendingInteractions.clear();
+      this._emit({ type: 'status', payload: { status: 'idle' } });
+      this._emitter.emit('end');
+      return;
+    }
     this._subagentTails?.stopAll();
     this._subagentTails = null;
     const child = this._child;

@@ -53,7 +53,7 @@ describe('IMAGE_CAPABLE_ADAPTERS / profileAcceptsImages', () => {
 });
 
 describe('PERMISSION_CAPABLE_ADAPTERS', () => {
-  it('includes claude-code, codex, hermes, grok-build, kiro, qwen, kimi, grok-bot, opencode, kilocode', () => {
+  it('includes claude-code, codex, hermes, grok-build, kiro, qwen, kimi, grok-bot, opencode, kilocode, antigravity', () => {
     expect(PERMISSION_CAPABLE_ADAPTERS.has('claude-code')).toBe(true);
     expect(PERMISSION_CAPABLE_ADAPTERS.has('codex')).toBe(true);
     expect(PERMISSION_CAPABLE_ADAPTERS.has('hermes')).toBe(true);
@@ -64,14 +64,23 @@ describe('PERMISSION_CAPABLE_ADAPTERS', () => {
     expect(PERMISSION_CAPABLE_ADAPTERS.has('grok-bot')).toBe(true);
     expect(PERMISSION_CAPABLE_ADAPTERS.has('opencode')).toBe(true);
     expect(PERMISSION_CAPABLE_ADAPTERS.has('kilocode')).toBe(true);
+    expect(PERMISSION_CAPABLE_ADAPTERS.has('antigravity')).toBe(true);
   });
 
   it('excludes the bypass-only adapters', () => {
-    // pi, cursor, antigravity, openclaw, copilot, deepseek — no permission
+    // pi, cursor, openclaw, copilot, deepseek — no permission
     // round-trip; they ignore interactionMode and run bypass-equivalent.
-    for (const agent of ['pi', 'cursor', 'antigravity', 'openclaw', 'copilot', 'deepseek']) {
+    for (const agent of ['pi', 'cursor', 'openclaw', 'copilot', 'deepseek']) {
       expect(PERMISSION_CAPABLE_ADAPTERS.has(agent)).toBe(false);
     }
+  });
+});
+
+describe('antigravity ACP capabilities', () => {
+  it('is soft-cancel (kept in hard-stop like kiro; not live-inject: concurrent session/prompt did not steer in probe)', () => {
+    expect(SOFT_CANCEL_ADAPTERS.has('antigravity')).toBe(true);
+    expect(LIVE_INJECT_ADAPTERS.has('antigravity')).toBe(false);
+    expect(forceMechanism('antigravity')).toBe('soft');
   });
 });
 
@@ -86,12 +95,12 @@ describe('agentSupportsPermissionMode', () => {
     expect(agentSupportsPermissionMode('grok-bot')).toBe(true);
     expect(agentSupportsPermissionMode('opencode')).toBe(true);
     expect(agentSupportsPermissionMode('kilocode')).toBe(true);
+    expect(agentSupportsPermissionMode('antigravity')).toBe(true);
   });
 
   it('returns false for bypass-only agentTypes', () => {
     expect(agentSupportsPermissionMode('pi')).toBe(false);
     expect(agentSupportsPermissionMode('cursor')).toBe(false);
-    expect(agentSupportsPermissionMode('antigravity')).toBe(false);
     expect(agentSupportsPermissionMode('openclaw')).toBe(false);
     expect(agentSupportsPermissionMode('copilot')).toBe(false);
   });
@@ -321,7 +330,7 @@ describe('antigravity hold-open follow-up', () => {
     expect(HARD_STOP_ADAPTERS.has('antigravity')).toBe(true);
     expect(steerClass('antigravity', true)).toBe('force');
     expect(steerClass('antigravity', false)).toBe('force');
-    expect(forceMechanism('antigravity')).toBe('hard');
+    expect(forceMechanism('antigravity')).toBe('soft'); // ACP session/cancel; HARD_STOP kept as print-mode fallback
   });
 });
 
