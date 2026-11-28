@@ -543,3 +543,82 @@ describe('CopilotAdapter — registry MCP @file', () => {
     expect(capturedArgs[0]).not.toContain('--additional-mcp-config');
   });
 });
+
+describe('CopilotAdapter ACP transport', () => {
+  function acpHarness(interactionMode?: 'bypass' | 'prompt', transport: 'acp' | 'jsonl' = 'acp') {
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough(), pid: 1, kill: () => true,
+    });
+    const writes: Array<Record<string, unknown>> = [];
+    child.stdin.on('data', (d: Buffer) => {
+      for (const l of d.toString().split('\n').filter(Boolean)) {
+        const m = JSON.parse(l) as Record<string, unknown>;
+        writes.push(m);
+        const reply = (result: unknown) => child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }) + '\n');
+        if (m.method === 'initialize') reply({ agentCapabilities: { loadSession: true } });
+        else if (m.method === 'session/new') reply({ sessionId: KNOWN_UUID });
+        else if (m.method === 'session/prompt') {
+          child.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: KNOWN_UUID, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hi' } } } }) + '\n');
+          child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 900, method: 'session/request_permission', params: { sessionId: KNOWN_UUID, toolCall: { title: 'echo' }, options: [{ optionId: 'allow_always', kind: 'allow_always' }, { optionId: 'allow_once', kind: 'allow_once' }, { optionId: 'reject_once', kind: 'reject_once' }] } }) + '\n');
+          pendingPrompt = reply;
+          if (interactionMode !== 'prompt') setTimeout(() => reply({ stopReason: 'end_turn', usage: { inputTokens: 5, outputTokens: 2 } }), 30);
+        }
+      }
+    });
+    let pendingPrompt: ((r: unknown) => void) | undefined;
+    const args: string[][] = [];
+    const adapter = new CopilotAdapter({
+      bin: 'copilot', transport, interactionMode,
+      spawnFn: ((_b: string, a: string[]) => { args.push(a); return child; }) as never,
+    });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e: NormalisedEvent) => events.push(e));
+    return { adapter, writes, args, events, finish: () => pendingPrompt?.({ stopReason: 'end_turn' }) };
+  }
+  const startCfg = { sessionId: 's1', model: 'auto', cwd: '/tmp' } as never;
+
+  it('spawns copilot --acp with DENY_TOOLS and auto-allows (allow_once) in bypass', async () => {
+    const h = acpHarness();
+    await h.adapter.start(startCfg);
+    await h.adapter.sendPrompt('go');
+    expect(h.args[0]).toEqual(expect.arrayContaining(['--acp', '--no-auto-update', '--disable-builtin-mcps', ...DENY_TOOLS.map((d) => `--deny-tool=${d}`)]));
+    expect(h.args[0]).not.toContain('--allow-all');
+    expect(h.writes.find((m) => m.id === 900)).toMatchObject({ result: { outcome: { outcome: 'selected', optionId: 'allow_once' } } });
+    expect(h.events.some((e) => e.type === 'status' && (e.payload as { status: string }).status === 'done')).toBe(true);
+    expect(h.adapter.nativeSessionId).toBe(KNOWN_UUID);
+  });
+
+  it('emits interaction_request in prompt mode and replies with the chosen option', async () => {
+    const h = acpHarness('prompt');
+    await h.adapter.start(startCfg);
+    const p = h.adapter.sendPrompt('go');
+    await new Promise((r) => setTimeout(r, 50));
+    const req = h.events.find((e) => e.type === 'interaction_request');
+    expect(req).toBeTruthy();
+    h.adapter.respondToInteraction((req!.payload as { requestId: string }).requestId, { selection: ['reject_once'] });
+    expect(h.writes.find((m) => m.id === 900)).toMatchObject({ result: { outcome: { optionId: 'reject_once' } } });
+    h.finish();
+    await p;
+  });
+
+  it('interruptTurn sends session/cancel without killing the process', async () => {
+    const h = acpHarness('prompt');
+    await h.adapter.start(startCfg);
+    const p = h.adapter.sendPrompt('go');
+    await new Promise((r) => setTimeout(r, 50));
+    h.adapter.interruptTurn();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(h.writes.some((m) => m.method === 'session/cancel')).toBe(true);
+    h.finish();
+    await p;
+  });
+
+  it('keeps the JSONL path when transport is jsonl', async () => {
+    const h = acpHarness(undefined, 'jsonl');
+    await h.adapter.start(startCfg);
+    void h.adapter.sendPrompt('go');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(h.args[0]).toEqual(expect.arrayContaining(['-p', 'go', '--output-format', 'json']));
+    expect(h.args[0]).not.toContain('--acp');
+  });
+});

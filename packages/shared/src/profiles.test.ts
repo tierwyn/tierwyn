@@ -68,9 +68,9 @@ describe('PERMISSION_CAPABLE_ADAPTERS', () => {
   });
 
   it('excludes the bypass-only adapters', () => {
-    // cursor, openclaw, copilot, deepseek — no permission
+    // cursor, openclaw, deepseek — no permission
     // round-trip; they ignore interactionMode and run bypass-equivalent.
-    for (const agent of ['cursor', 'openclaw', 'copilot', 'deepseek']) {
+    for (const agent of ['cursor', 'openclaw', 'deepseek']) {
       expect(PERMISSION_CAPABLE_ADAPTERS.has(agent)).toBe(false);
     }
   });
@@ -101,7 +101,7 @@ describe('agentSupportsPermissionMode', () => {
   it('returns false for bypass-only agentTypes', () => {
     expect(agentSupportsPermissionMode('cursor')).toBe(false);
     expect(agentSupportsPermissionMode('openclaw')).toBe(false);
-    expect(agentSupportsPermissionMode('copilot')).toBe(false);
+    expect(agentSupportsPermissionMode('copilot')).toBe(true);
   });
 
   it('fails closed for undefined / null / empty / unknown', () => {
@@ -300,15 +300,15 @@ describe('kimi capability-set membership', () => {
 });
 
 describe('copilot capability-set membership', () => {
-  it('is image-capable hard-stop without effort; not permission, slash, or live-inject', () => {
+  it('is image-capable hard-stop without effort; permission + soft-cancel via ACP; not slash or live-inject', () => {
     expect(IMAGE_CAPABLE_ADAPTERS.has('copilot')).toBe(true);
     expect(HARD_STOP_ADAPTERS.has('copilot')).toBe(true);
-    expect(PERMISSION_CAPABLE_ADAPTERS.has('copilot')).toBe(false);
+    expect(PERMISSION_CAPABLE_ADAPTERS.has('copilot')).toBe(true);
     expect(LIVE_INJECT_ADAPTERS.has('copilot')).toBe(false);
-    expect(SOFT_CANCEL_ADAPTERS.has('copilot')).toBe(false);
+    expect(SOFT_CANCEL_ADAPTERS.has('copilot')).toBe(true);
     expect(agentSupportsSlashCommands('copilot')).toBe(false);
     expect(steerClass('copilot', false)).toBe('force');
-    expect(forceMechanism('copilot')).toBe('hard');
+    expect(forceMechanism('copilot')).toBe('soft');
     expect(effortLevelsFor('copilot')).toEqual([]);
   });
 });

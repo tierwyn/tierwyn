@@ -145,6 +145,7 @@ export const PERMISSION_CAPABLE_ADAPTERS = new Set([
   'kilocode',
   'antigravity',
   'pi',
+  'copilot',
   'grok-bot',
 ]);
 

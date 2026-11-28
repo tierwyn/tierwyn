@@ -18,10 +18,14 @@ import { join, isAbsolute } from 'path';
 import { randomUUID } from 'crypto';
 import { mkdirSync, writeFileSync, unlinkSync } from 'fs';
 import { toCopilotMcpConfig } from '../../mcp/inject.js';
+import { AcpStdioClient, type AcpSpawnFn } from '../acp/client.js';
+import { ACP_CLIENT_CAPABILITIES } from '../acp/subagents.js';
+import { formatAcpPermissionChoices, pickAcpAutoAllow, type AcpPermissionOption } from '../acp/permissions.js';
+import { mapCopilotAcpUpdate, type CopilotAcpUsage } from './acpMapping.js';
 import { openAgentSqliteReadonly } from '../agentSqlite.js';
 import type {
   AgentAdapter, SessionConfig, ResolvedMcpServer, Attachment, NormalisedEvent, ModelDescriptor, EffortLevel,
-  OneShotOpts, OneShotResult, OneShotMode, PromptOptions,
+  OneShotOpts, OneShotResult, OneShotMode, PromptOptions, InteractionMode,
 } from '@tierwyn/shared';
 import { contextWindowOccupancy, computeContextWindowPct } from '@tierwyn/shared';
 import { buildChildEnv } from '../../childEnv.js';
@@ -93,6 +97,16 @@ export const DENY_TOOLS = [
   'write(.env)',          // relative pattern matches any .env at any depth
 ] as const;
 
+const permissionSelected = (optionId: string) => ({ outcome: { outcome: 'selected', optionId } });
+
+/** Registry MCP servers → ACP `mcpServers` (name/value pair lists for env + headers). */
+function toAcpMcpServers(servers: ResolvedMcpServer[]): unknown[] {
+  const pairs = (o: Record<string, string>) => Object.entries(o).map(([name, value]) => ({ name, value }));
+  return servers.map((s) => (s.url
+    ? { type: s.transport === 'sse' ? 'sse' : 'http', name: s.id, url: s.url, headers: pairs(s.headers) }
+    : { name: s.id, command: s.command, args: s.args, env: pairs(s.env) }));
+}
+
 export const COPILOT_READONLY_TOOLS = new Set(['view', 'grep', 'glob']);
 
 export type CopilotPromptOptionCtx = {
@@ -160,8 +174,26 @@ export class CopilotAdapter implements AgentAdapter {
   private readonly _copilotHome: string;
   private readonly _customSpawn: boolean;
   private readonly _sandboxed: boolean;
+  // ── ACP transport (`copilot --acp`) ──
+  private readonly _transport: 'acp' | 'jsonl';
+  private _interactionMode: InteractionMode;
+  private readonly _rawSpawn: SpawnFn;
+  private _acp: AcpStdioClient | null = null;
+  private _acpUsage: CopilotAcpUsage = {};
+  private _acpSessionId = '';
+  private _accepting = false;
+  private _turnInterrupted = false;
+  private readonly _pendingInteractions = new Map<string, (decision: unknown) => void>();
 
-  constructor(opts: { spawn?: SpawnFn; spawnFn?: SpawnFn; bin?: string; copilotHome?: string; sandboxed?: boolean } = {}) {
+  constructor(opts: {
+    spawn?: SpawnFn; spawnFn?: SpawnFn; bin?: string; copilotHome?: string; sandboxed?: boolean;
+    /** 'jsonl' (default: `copilot -p` per turn) or 'acp' (`copilot --acp`, long-lived). */
+    transport?: 'acp' | 'jsonl';
+    interactionMode?: InteractionMode;
+  } = {}) {
+    this._transport = opts.transport ?? 'jsonl';
+    this._interactionMode = opts.interactionMode ?? 'bypass';
+    this._rawSpawn = (opts.spawn ?? opts.spawnFn ?? nodeSpawn) as SpawnFn;
     this._sandboxed = opts.sandboxed === true;
     this._bin = opts.bin ?? 'copilot';
     this._customSpawn = Boolean(opts.spawn ?? opts.spawnFn);
@@ -199,6 +231,11 @@ export class CopilotAdapter implements AgentAdapter {
     this._mcpServers = config.mcpServers ?? [];
     this._stopping = false;
     this._child = null;
+    this._acp?.kill();
+    this._acp = null;
+    this._acpSessionId = '';
+    this._accepting = false;
+    this._pendingInteractions.clear();
     this._sessionEstablished = false;
     this._hasSpawned = false;
     // --session-id rejects anything that is not a v4-shaped UUID, and --resume
@@ -225,6 +262,10 @@ export class CopilotAdapter implements AgentAdapter {
   ): Promise<void> {
     this._turnProducedContent = false;
     this._stopping = false;
+    // readOnly tools policy is a spawn-time flag: only the per-turn JSONL path can honour it.
+    if (this._transport === 'acp' && options?.['toolsPolicy'] !== 'readOnly') {
+      return this._sendPromptAcp(text, attachments, model, effort);
+    }
     // Resume only once the CLI has actually echoed a session id on a `result`
     // frame — i.e. a session really exists on its side. And when starting a
     // new session after a previous spawn on this instance (a crashed turn),
@@ -364,9 +405,178 @@ export class CopilotAdapter implements AgentAdapter {
     this._mcpFile = null;
   }
 
+  // ───────────────────────── ACP transport ─────────────────────────
+
+  private async _connectAcp(activeModel: string, activeEffort?: EffortLevel): Promise<void> {
+    const args = ['--no-auto-update', '--disable-builtin-mcps', '--no-remote-export', '--log-level', 'none'];
+    const hasConcreteModel = activeModel !== '' && activeModel !== 'auto';
+    if (hasConcreteModel) args.push('--model', activeModel);
+    if (activeEffort && hasConcreteModel && ['low', 'medium', 'high'].includes(activeEffort)) args.push('--effort', activeEffort);
+    for (const deny of DENY_TOOLS) args.push(`--deny-tool=${deny}`);
+    if (this._sandboxed && !copilotTokenSource()?.trim()) throw new Error(COPILOT_SANDBOX_TOKEN_MISSING);
+    const mcp = toAcpMcpServers(this._mcpServers);
+    const acp = new AcpStdioClient({
+      bin: this._bin,
+      subcommandArgs: ['--acp'],
+      agentType: 'copilot',
+      spawn: this._rawSpawn as unknown as AcpSpawnFn,
+      onRequest: (method, params, reply) => {
+        if (method === 'session/request_permission') this._onAcpPermissionRequest(params, reply);
+        else reply({});
+      },
+    });
+    this._acp = acp;
+    acp.on('notification', ({ method, params }: { method: string; params: Record<string, unknown> }) => {
+      if (method !== 'session/update') return;
+      const mapped = mapCopilotAcpUpdate(params);
+      if (mapped.usage) this._acpUsage = { ...this._acpUsage, ...mapped.usage };
+      if (!this._accepting) return; // drops session/load history replay
+      for (const partial of mapped.events) {
+        this._emit(partial);
+        if (partial.type === 'tool_call' || (partial.type === 'message' && 'chunk' in partial.payload && partial.payload.chunk)) {
+          this._turnProducedContent = true;
+        }
+      }
+    });
+    acp.on('error', (err: Error) => {
+      if (this._stopping) return;
+      this._accepting = false;
+      this._fail(err.message);
+      this._emitter.emit('end');
+    });
+    acp.on('exit', () => { this._acp = null; this._emitter.emit('end'); });
+    acp.start({
+      cwd: this._cwd || undefined,
+      args,
+      extraEnv: { COPILOT_AUTO_UPDATE: 'false', ...(this._sandboxed ? copilotSandboxAuthEnv() : copilotAuthEnv()) },
+    });
+
+    const init = await acp.request<{ agentCapabilities?: { loadSession?: boolean } }>(
+      'initialize', { protocolVersion: 1, clientCapabilities: ACP_CLIENT_CAPABILITIES },
+    );
+    const cwd = this._cwd || process.cwd();
+    if (this._resuming && init?.agentCapabilities?.loadSession) {
+      this._accepting = false;
+      await acp.request('session/load', { sessionId: this._nativeSessionId, cwd, mcpServers: mcp });
+      this._acpSessionId = this._nativeSessionId;
+    } else {
+      const res = await acp.request<{ sessionId?: string }>('session/new', { cwd, mcpServers: mcp });
+      const sid = safeNativeSessionId(res?.sessionId);
+      if (sid) this._nativeSessionId = sid;
+      this._acpSessionId = res?.sessionId ?? this._nativeSessionId;
+    }
+  }
+
+  private async _sendPromptAcp(
+    text: string, attachments: Attachment[], model?: string, effort?: EffortLevel,
+  ): Promise<void> {
+    this._acpUsage = {};
+    if (!this._acp) {
+      try {
+        await this._connectAcp(model ?? this._model, effort ?? this._effort);
+      } catch (err) {
+        (this._acp as AcpStdioClient | null)?.kill();
+        this._acp = null;
+        this._fail(err instanceof Error ? err.message : String(err));
+        this._emitter.emit('end');
+        return;
+      }
+    }
+    const acp = this._acp as AcpStdioClient | null;
+    if (!acp) return;
+    this._accepting = true;
+    this._turnInterrupted = false;
+    let usage: { inputTokens?: number; outputTokens?: number; cachedReadTokens?: number } | undefined;
+    let errored = false;
+    try {
+      const res = await acp.request<{ usage?: typeof usage }>('session/prompt', {
+        sessionId: this._acpSessionId,
+        prompt: [{ type: 'text', text: withImagePathRefs(text, attachments) }],
+      });
+      usage = res?.usage;
+    } catch (err) {
+      if (!this._turnInterrupted && !this._stopping) {
+        errored = true;
+        this._fail(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      this._accepting = false;
+    }
+    if (!errored && !this._stopping) {
+      this._emit({ type: 'message', payload: { chunk: '', final: true } });
+      const { used, size } = this._acpUsage;
+      this._emit({
+        type: 'status',
+        payload: {
+          status: 'done',
+          ...(usage?.inputTokens !== undefined ? { inputTokens: usage.inputTokens } : {}),
+          ...(usage?.outputTokens !== undefined ? { outputTokens: usage.outputTokens } : {}),
+          ...(usage?.cachedReadTokens !== undefined ? { cacheReadTokens: usage.cachedReadTokens } : {}),
+          ...(used !== undefined && size ? { contextWindowPct: computeContextWindowPct(used, size) } : {}),
+        },
+      });
+    }
+    this._turnInterrupted = false;
+    this._emitter.emit('end');
+  }
+
+  /** Soft-end the live ACP prompt (`session/cancel`) without killing the process. */
+  interruptTurn(): void {
+    if (!this._acp || !this._acpSessionId) return;
+    this._turnInterrupted = true;
+    this._acp.notify('session/cancel', { sessionId: this._acpSessionId });
+  }
+
+  private _onAcpPermissionRequest(params: Record<string, unknown>, reply: (decision: unknown) => void): void {
+    const options = (params.options ?? []) as AcpPermissionOption[];
+    if (this._interactionMode !== 'prompt') {
+      const allow = pickAcpAutoAllow(options);
+      reply(allow ? permissionSelected(allow.optionId) : { outcome: { outcome: 'cancelled' } });
+      return;
+    }
+    const requestId = randomUUID();
+    const toolCall = params.toolCall as { title?: string } | undefined;
+    this._pendingInteractions.set(requestId, reply);
+    this._emit({
+      type: 'interaction_request',
+      payload: {
+        requestId,
+        kind: 'permission',
+        prompt: String(toolCall?.title ?? 'The agent is requesting permission'),
+        choices: formatAcpPermissionChoices(options),
+        allowFreeText: false,
+      },
+    });
+    this._emit({ type: 'status', payload: { status: 'waiting' } });
+  }
+
+  respondToInteraction(requestId: string, response: { selection: string[]; text?: string }): void {
+    const reply = this._pendingInteractions.get(requestId);
+    if (!reply) return;
+    this._pendingInteractions.delete(requestId);
+    this._emit({
+      type: 'interaction_resolved',
+      payload: { requestId, selection: response.selection, text: response.text, resolution: 'answered' },
+    });
+    this._emit({ type: 'status', payload: { status: 'running' } });
+    const chosen = response.selection[0];
+    reply(chosen ? permissionSelected(chosen) : { outcome: { outcome: 'cancelled' } });
+  }
+
+  async setPermissionMode(mode: InteractionMode): Promise<void> {
+    this._interactionMode = mode;
+  }
+
   async stop(): Promise<void> {
     this._stopping = true;
     this._cleanupMcpFile();
+    if (this._acp) {
+      if (this._accepting && this._acpSessionId) this._acp.notify('session/cancel', { sessionId: this._acpSessionId });
+      this._acp.kill();
+      this._acp = null;
+      this._accepting = false;
+      this._pendingInteractions.clear();
+    }
     try {
       this._child?.kill('SIGTERM');
       this._emit({ type: 'status', payload: { status: 'idle' } });
