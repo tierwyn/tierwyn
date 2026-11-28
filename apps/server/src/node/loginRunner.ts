@@ -1,5 +1,7 @@
 import { spawn, type ChildProcess } from 'child_process';
-import { homedir } from 'os';
+import { mkdtempSync, writeFileSync } from 'fs';
+import { homedir, tmpdir } from 'os';
+import { join } from 'path';
 import { stripVTControlCharacters } from 'node:util';
 import type { AgentsLoginEvent } from '@tierwyn/shared';
 import { escalateKill } from '../adapters/escalateKill.js';
@@ -21,13 +23,32 @@ import {
 
 export type LoginAgentType = 'codex' | 'claude-code' | 'copilot' | 'grok-build' | 'cursor';
 
+let noOpenDir: string | undefined;
+
+function getNoOpenDir(): string {
+  if (noOpenDir) return noOpenDir;
+  const dir = mkdtempSync(join(tmpdir(), 'tierwyn-noopen-'));
+  for (const bin of ['xdg-open', 'open']) {
+    writeFileSync(join(dir, bin), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  }
+  noOpenDir = dir;
+  return dir;
+}
+
+export function loginSpawnEnv(extra?: Record<string, string>): NodeJS.ProcessEnv {
+  const env = buildChildEnv(extra);
+  const dir = getNoOpenDir();
+  env.PATH = env.PATH ? `${dir}:${env.PATH}` : dir;
+  return env;
+}
+
 export function defaultSpawnLogin(argv: string[], agentType: string): ChildProcess {
   const spec = isLoginAgent(agentType) ? LOGIN_SPECS[agentType] : undefined;
   const bin = AGENT_BINARIES[agentType]?.bin ?? 'codex';
   const extra = spec?.env;
   return spawn(bin, argv, {
     cwd: homedir(),
-    env: buildChildEnv(extra),
+    env: loginSpawnEnv(extra),
     stdio: [spec?.stdin ?? 'ignore', 'pipe', 'pipe'],
     detached: true,
   });

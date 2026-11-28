@@ -107,12 +107,21 @@ function isProgressOnlyLoginLine(line: string): boolean {
     || /^confirm this code in your browser:?$/i.test(line)
     || /^open a browser and navigate to this link: \[url\]$/i.test(line)
     || /^starting login process[.…]*$/i.test(line)
-    || /^authenticating with cursor[.…]*$/i.test(line);
+    || /^authenticating with cursor[.…]*$/i.test(line)
+    || /^[▰▱\s]*logging in[.…]*$/i.test(line)
+    || /^confirm the following code in the browser$/i.test(line)
+    || /^code: \[code\]$/i.test(line)
+    || /^open this url: \[url\]$/i.test(line)
+    || /^opening browser for kimi device login: \[url\]$/i.test(line)
+    || /^if the browser did not open, paste the url above and enter code: \[code\]$/i.test(line)
+    || /^code expires in \d+s\.?$/i.test(line)
+    || /^open this link in a browser to log in with google:?$/i.test(line)
+    || /^then paste the authorization code, or the full url of the page you land on, and press enter:?$/i.test(line);
 }
 
 /** Last non-secret line of login stdio. Redacts URLs and XXXX-XXXX codes in-place. */
 export function deviceLoginError(buf: string): string {
-  const lines = stripVTControlCharacters(buf).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const lines = stripVTControlCharacters(buf).split(/\r\n|\r|\n/).map((l) => l.trim()).filter(Boolean);
   for (let i = lines.length - 1; i >= 0; i--) {
     const redacted = redactLoginSecrets(lines[i]!);
     if (!redacted || isProgressOnlyLoginLine(redacted)) continue;

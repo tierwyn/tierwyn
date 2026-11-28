@@ -161,6 +161,36 @@ describe('deviceLoginError', () => {
     expect(err).toContain('[url]');
     expect(err).toContain('[uuid]');
   });
+
+  it('skips a \\r-redrawn kiro spinner', () => {
+    const buf = 'Code: BBNN-LWPJ\nOpen this URL: https://view.awsapps.com/start/#/device?user_code=BBNN-LWPJ\n\x1b[?25l\r▰▱▱ Logging in...\r▰▰▱ Logging in...\nerror: authorization expired\n';
+    expect(deviceLoginError(buf)).toBe('error: authorization expired');
+  });
+
+  it('treats kiro/kimi/agy banner lines as progress', () => {
+    const kiroBuf = [
+      'Confirm the following code in the browser',
+      'Code: BBNN-LWPJ',
+      'Open this URL: https://view.awsapps.com/start/#/device?user_code=BBNN-LWPJ',
+      '\x1b[?25l\r▰▱▱▱▱▱▱ Logging in...\r▰▰▱▱▱▱▱ Logging in...',
+    ].join('\n');
+    expect(deviceLoginError(kiroBuf)).toBe('login failed');
+
+    const kimiBuf = [
+      'Opening browser for Kimi device login: https://www.kimi.ai/code/authorize_device?user_code=GREL-3CDA',
+      'If the browser did not open, paste the URL above and enter code: GREL-3CDA',
+      'Code expires in 1800s.',
+      'Waiting for authorization to complete…',
+    ].join('\n');
+    expect(deviceLoginError(kimiBuf)).toBe('login failed');
+
+    const agyBuf = [
+      'Open this link in a browser to log in with Google:',
+      '  https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=1071006060591-abc.apps.googleusercontent.com&code_challenge=xyz&code_challenge_method=S256&prompt=consent&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&scope=openid&state=abc',
+      'Then paste the authorization code, or the full URL of the page you land on, and press Enter:',
+    ].join('\n');
+    expect(deviceLoginError(agyBuf)).toBe('login failed');
+  });
 });
 
 const CODE = 'XXXX-XXXX';
