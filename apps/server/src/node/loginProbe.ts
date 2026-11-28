@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { NodeHello } from '@tierwyn/shared';
@@ -24,6 +24,7 @@ const PROBES: Record<string, ProbeEntry> = {
   cursor: { env: ['CURSOR_API_KEY'], check: cursorLoggedIn },
   kimi: { env: ['KIMI_API_KEY'], check: kimiLoggedIn },
   kiro: { env: ['KIRO_API_KEY'], check: kiroLoggedIn },
+  antigravity: { check: antigravityLoggedIn },
 };
 
 function nonEmpty(v: unknown): v is string {
@@ -181,6 +182,18 @@ function kiroLoggedIn(home: string, env: NodeJS.ProcessEnv): boolean {
     return false;
   } finally {
     try { db.close(); } catch { /* ignore */ }
+  }
+}
+
+// ponytail: tokens live in the OS keyring; this marker file is the only fs signal,
+// and it is unverified after logout (upgrade path: `agy` auth-status subcommand if one ships).
+function antigravityLoggedIn(home: string, env: NodeJS.ProcessEnv): boolean {
+  const path = join(xdgConfigHome(home, env), 'antigravity', 'credential-user-scope');
+  try {
+    const s = statSync(path);
+    return s.isFile() && s.size > 0;
+  } catch {
+    return false;
   }
 }
 

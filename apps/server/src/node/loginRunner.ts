@@ -22,8 +22,9 @@ import {
   CLAUDE_LOGIN_ARGV, CLAUDE_LOGIN_WAIT_MS, CLAUDE_URL_PARSE_MS,
   claudeLoginError, isClaudePasteCode, parseClaudeAuthUrl,
 } from './claudeAuth.js';
+import { AGY_LOGIN_ARGV, normalizeAgyPasteCode, parseAgyAuthUrl } from './pasteLogin.js';
 
-export type LoginAgentType = 'codex' | 'claude-code' | 'copilot' | 'grok-build' | 'cursor' | 'kiro' | 'kimi';
+export type LoginAgentType = 'codex' | 'claude-code' | 'copilot' | 'grok-build' | 'cursor' | 'kiro' | 'kimi' | 'antigravity';
 
 let noOpenDir: string | undefined;
 
@@ -81,6 +82,7 @@ interface LoginSpec {
   parseMs: number;
   waitMs: number;
   parse(buf: string): AgentsLoginEvent | null;
+  normalizeCode?(raw: unknown): string | null;
   abort?(buf: string): string | null;
   error(buf: string): string;
   parseTimeoutMessage: string;
@@ -118,6 +120,7 @@ export const LOGIN_SPECS: Record<LoginAgentType, LoginSpec> = {
       if (!url) return null;
       return { agentType: 'claude-code', phase: 'authorize', url };
     },
+    normalizeCode: (raw) => (typeof raw === 'string' && isClaudePasteCode(raw) ? raw : null),
     error: claudeLoginError,
     parseTimeoutMessage: 'claude did not print a sign-in URL — update Claude Code on the host',
     timeoutMessage: 'claude login timed out',
@@ -213,7 +216,31 @@ export const LOGIN_SPECS: Record<LoginAgentType, LoginSpec> = {
     parseTimeoutMessage: 'kimi did not print a device code — update Kimi on the host',
     timeoutMessage: 'kimi login timed out',
   },
+  antigravity: {
+    argv: AGY_LOGIN_ARGV,
+    stdin: 'pipe',
+    env: { BROWSER: 'true' },
+    parseMs: CLAUDE_URL_PARSE_MS,
+    waitMs: CLAUDE_LOGIN_WAIT_MS,
+    parse(buf) {
+      const url = parseAgyAuthUrl(buf);
+      if (!url) return null;
+      return { agentType: 'antigravity', phase: 'authorize', url };
+    },
+    normalizeCode: normalizeAgyPasteCode,
+    error(buf) {
+      const msg = deviceLoginError(buf);
+      return msg === 'login failed' ? 'antigravity login failed' : msg;
+    },
+    parseTimeoutMessage: 'agy did not print a sign-in URL — update Antigravity on the host',
+    timeoutMessage: 'antigravity login timed out',
+  },
 };
+
+export function normalizeLoginPasteCode(agentType: string, raw: unknown): string | null {
+  if (!isLoginAgent(agentType)) return null;
+  return LOGIN_SPECS[agentType].normalizeCode?.(raw) ?? null;
+}
 
 interface LoginChild {
   child: ChildProcess;
@@ -253,13 +280,18 @@ export class LoginRunner {
   }
 
   submit(agentType: string, code: string | undefined): { submitted: true } {
-    if (agentType !== 'claude-code') throw new RpcError('bad_request', 'submit is only implemented for claude-code');
-    if (typeof code !== 'string' || !isClaudePasteCode(code)) {
+    if (!isLoginAgent(agentType) || !LOGIN_SPECS[agentType].normalizeCode) {
+      throw new RpcError('bad_request', `submit is not supported for ${agentType}`);
+    }
+    const normalized = LOGIN_SPECS[agentType].normalizeCode(code);
+    if (normalized === null) {
       throw new RpcError('bad_request', 'malformed code');
     }
     const state = this.login;
-    if (!state || state.finished || !state.lastEvent) throw new RpcError('no_login', agentType);
-    state.child.stdin?.write(code + '\n');
+    if (!state || state.finished || !state.lastEvent || state.agentType !== agentType) {
+      throw new RpcError('no_login', agentType);
+    }
+    state.child.stdin?.write(normalized + '\n');
     return { submitted: true };
   }
 

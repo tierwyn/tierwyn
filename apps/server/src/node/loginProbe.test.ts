@@ -466,6 +466,37 @@ describe('probeLogin kiro', () => {
   });
 });
 
+describe('probeLogin antigravity', () => {
+  it('true when credential-user-scope is non-empty', () => {
+    const home = tmpHome();
+    const dir = join(home, '.config', 'antigravity');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'credential-user-scope'), 'user@example.com');
+    expect(probeLogin('antigravity', home, {}, 'linux')).toBe(true);
+  });
+
+  it('false when missing', () => {
+    expect(probeLogin('antigravity', tmpHome(), {}, 'linux')).toBe(false);
+  });
+
+  it('false when credential-user-scope is empty', () => {
+    const home = tmpHome();
+    const dir = join(home, '.config', 'antigravity');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'credential-user-scope'), '');
+    expect(probeLogin('antigravity', home, {}, 'linux')).toBe(false);
+  });
+
+  it('honours XDG_CONFIG_HOME', () => {
+    const home = tmpHome();
+    const xdg = join(tmpHome(), 'xdg-config');
+    const dir = join(xdg, 'antigravity');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'credential-user-scope'), 'user@example.com');
+    expect(probeLogin('antigravity', home, { XDG_CONFIG_HOME: xdg }, 'linux')).toBe(true);
+  });
+});
+
 describe('probeAllLogins timing', () => {
   it('answers well inside a 5s window with a real kiro sqlite read', () => {
     const home = tmpHome();

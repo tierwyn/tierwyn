@@ -90,6 +90,7 @@ export const NODE_FEATURES = [
   'agents.login.cursor',
   'agents.login.kiro',
   'agents.login.kimi',
+  'agents.login.antigravity',
   'agents.loginStatus',
 ] as const;
 export type NodeFeature = (typeof NODE_FEATURES)[number];
@@ -127,6 +128,7 @@ export const AGENT_LOGIN_HINTS: Record<string, { cmd: string; env?: string }> = 
   kimi: { cmd: 'kimi login', env: 'KIMI_API_KEY' },
   copilot: { cmd: 'copilot login', env: 'COPILOT_GITHUB_TOKEN' },
   kiro: { cmd: 'kiro-cli login --use-device-flow', env: 'KIRO_API_KEY' },
+  antigravity: { cmd: 'agy acp --login' },
 };
 
 /** Agents the hub can start an interactive remote login for. Feature ids must be in NODE_FEATURES. */
@@ -138,6 +140,7 @@ export const REMOTE_LOGIN_AGENTS = {
   cursor: { feature: 'agents.login.cursor', label: 'Cursor', flow: 'url' },
   kiro: { feature: 'agents.login.kiro', label: 'Kiro', flow: 'device' },
   kimi: { feature: 'agents.login.kimi', label: 'Kimi', flow: 'device' },
+  antigravity: { feature: 'agents.login.antigravity', label: 'Antigravity', flow: 'authorize' },
 } as const satisfies Record<string, { feature: NodeFeature; label: string; flow: 'device' | 'authorize' | 'url' }>;
 
 export type RemoteLoginAgent = keyof typeof REMOTE_LOGIN_AGENTS;

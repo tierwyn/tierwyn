@@ -230,6 +230,16 @@ describe('REMOTE_LOGIN_AGENTS', () => {
     });
     expect(NODE_FEATURES).toContain('agents.login.cursor');
   });
+
+  it('Antigravity is authorize-flow with agents.login.antigravity', () => {
+    expect(NODE_FEATURES).toContain('agents.login.antigravity');
+    expect(isRemoteLoginAgent('antigravity')).toBe(true);
+    expect(REMOTE_LOGIN_AGENTS.antigravity).toEqual({
+      feature: 'agents.login.antigravity',
+      label: 'Antigravity',
+      flow: 'authorize',
+    });
+  });
 });
 
 describe('AGENT_LOGIN_HINTS', () => {
@@ -239,6 +249,7 @@ describe('AGENT_LOGIN_HINTS', () => {
     expect(AGENT_LOGIN_HINTS.kimi?.cmd).toBe('kimi login');
     expect(AGENT_LOGIN_HINTS.copilot?.cmd).toBe('copilot login');
     expect(AGENT_LOGIN_HINTS.kiro?.cmd).toBe('kiro-cli login --use-device-flow');
+    expect(AGENT_LOGIN_HINTS.antigravity?.cmd).toBe('agy acp --login');
   });
 
   it('points at the vault env where one exists', () => {
