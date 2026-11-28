@@ -310,6 +310,67 @@ describe('computeNextFireAt — interval timeOfDay', () => {
     expect(formatIsoLocalInTimezone(next, 'America/New_York')).toBe('2026-03-09T02:30');
   });
 
+  function chainFires(input: {
+    scheduleKind: 'interval';
+    scheduleExpr: string;
+    timezone: string;
+    afterMs: number;
+    createdAtMs: number;
+  }, count: number): number[] {
+    const out: number[] = [];
+    let afterMs = input.afterMs;
+    for (let i = 0; i < count; i++) {
+      const next = computeNextFireAt({ ...input, afterMs });
+      out.push(next);
+      afterMs = next;
+    }
+    return out;
+  }
+
+  it('weekly 02:30 NY skips the DST gap without leaving Sunday', () => {
+    const tz = 'America/New_York';
+    const createdAtMs = Date.parse('2026-03-01T06:00:00.000Z'); // Sun Mar 1 01:00 EST
+    const fires = chainFires({
+      scheduleKind: 'interval',
+      scheduleExpr: JSON.stringify({ everyMs: 7 * 86_400_000, timeOfDay: '02:30' }),
+      timezone: tz,
+      afterMs: createdAtMs,
+      createdAtMs,
+    }, 4);
+    const local = fires.map((ms) => formatIsoLocalInTimezone(ms, tz));
+    expect(local).toEqual([
+      '2026-03-01T02:30',
+      '2026-03-15T02:30',
+      '2026-03-22T02:30',
+      '2026-03-29T02:30',
+    ]);
+    expect(local).not.toContain('2026-03-08T02:30');
+    expect(local).not.toContain('2026-03-09T02:30');
+    expect(local).not.toContain('2026-03-16T02:30');
+  });
+
+  it('every 2 days 02:30 NY skips the gap and stays on even dates', () => {
+    const tz = 'America/New_York';
+    const createdAtMs = Date.parse('2026-03-06T06:00:00.000Z'); // Fri Mar 6 01:00 EST
+    const fires = chainFires({
+      scheduleKind: 'interval',
+      scheduleExpr: JSON.stringify({ everyMs: 2 * 86_400_000, timeOfDay: '02:30' }),
+      timezone: tz,
+      afterMs: createdAtMs,
+      createdAtMs,
+    }, 4);
+    const local = fires.map((ms) => formatIsoLocalInTimezone(ms, tz));
+    expect(local).toEqual([
+      '2026-03-06T02:30',
+      '2026-03-10T02:30',
+      '2026-03-12T02:30',
+      '2026-03-14T02:30',
+    ]);
+    expect(local).not.toContain('2026-03-08T02:30');
+    expect(local).not.toContain('2026-03-09T02:30');
+    expect(local).not.toContain('2026-03-11T02:30');
+  });
+
   it('invalid timezone with timeOfDay throws', () => {
     expect(() => computeNextFireAt({
       scheduleKind: 'interval',

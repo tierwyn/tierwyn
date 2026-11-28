@@ -106,23 +106,18 @@ function nextWallClockAfter(afterMs: number, timeOfDay: string, tz: string): num
   throw new Error('interval timeOfDay could not be resolved in timezone');
 }
 
-/**
- * Shift `ms`'s local calendar date by `days` (may be negative) and parse at
- * `timeOfDay`. On a DST gap, take one more civil day toward the step direction
- * (cap 3). Never `ms + days * 86400000`.
- */
-function addCivilDays(ms: number, days: number, timeOfDay: string, tz: string): number {
-  const local = formatIsoLocalInTimezone(ms, tz);
+/** Origin-indexed grid slot `k`. NaN means that `k` falls in a DST gap. */
+function slotAt(
+  origin: number,
+  k: number,
+  n: number,
+  timeOfDay: string,
+  tz: string,
+): number {
+  const local = formatIsoLocalInTimezone(origin, tz);
   const [y, mo, d] = local.slice(0, 10).split('-').map(Number);
-  const direction = days >= 0 ? 1 : -1;
-  for (let extra = 0; extra < 3; extra++) {
-    const isoDate = new Date(Date.UTC(y, mo - 1, d + days + extra * direction))
-      .toISOString()
-      .slice(0, 10);
-    const parsed = parseIsoLocalInTimezone(`${isoDate}T${timeOfDay}`, tz);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  throw new Error('interval timeOfDay could not be resolved in timezone');
+  const isoDate = new Date(Date.UTC(y, mo - 1, d + k * n)).toISOString().slice(0, 10);
+  return parseIsoLocalInTimezone(`${isoDate}T${timeOfDay}`, tz);
 }
 
 function nextDayAlignedFire(
@@ -134,17 +129,19 @@ function nextDayAlignedFire(
 ): number {
   if (afterMs < origin) return origin;
   const n = everyMs / DAY_MS;
-  const approx = Math.floor((afterMs - origin) / everyMs);
-  let candidate = addCivilDays(origin, approx * n, timeOfDay, tz);
-  while (true) {
-    const prev = addCivilDays(candidate, -n, timeOfDay, tz);
-    if (prev < origin || prev <= afterMs) break;
-    candidate = prev;
+  let k = Math.max(0, Math.floor((afterMs - origin) / everyMs));
+  const walkCap = 8;
+  for (let i = 0; i < walkCap && k - 1 >= 0; i++) {
+    const prev = slotAt(origin, k - 1, n, timeOfDay, tz);
+    if (!Number.isFinite(prev) || prev <= afterMs) break;
+    k -= 1;
   }
-  while (candidate <= afterMs || candidate < origin) {
-    candidate = addCivilDays(candidate, n, timeOfDay, tz);
+  for (let i = 0; i < walkCap; i++) {
+    const ms = slotAt(origin, k, n, timeOfDay, tz);
+    if (Number.isFinite(ms) && ms > afterMs) return ms;
+    k += 1;
   }
-  return candidate;
+  throw new Error('interval timeOfDay could not be resolved in timezone');
 }
 
 function nextMsSteppedFire(afterMs: number, origin: number, everyMs: number): number {
