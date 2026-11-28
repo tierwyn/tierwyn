@@ -12,6 +12,7 @@ import type {
   TtsRecording,
   TtsRecordingsListResponse,
   ConversationUsageResponse, AgentUsageSnapshot, ClaudeInsights, CodexInsights, AntigravityInsights, CursorInsights,
+  ContextUsageBreakdown,
   PluginEnvelope, PluginInvocationRow, PluginsResponse,
   MeshPeer,
   Project, Conversation, Workdir, UpdateProjectRequest,
@@ -634,6 +635,10 @@ export const api = {
     ),
   conversationUsage: (conversationId: string, fresh = false) =>
     getJson<ConversationUsageResponse>(`/conversations/${conversationId}/usage${fresh ? '?fresh=1' : ''}`).then((r) => r.usage),
+  /** Live per-category context breakdown; only a live claude-code session answers
+   *  (404 no_live_session otherwise — callers treat that as "no breakdown to show"). */
+  conversationContextUsage: (conversationId: string) =>
+    getJson<ContextUsageBreakdown>(`/conversations/${conversationId}/context-usage`),
   agentUsage: (fresh = false) =>
     getJson<{ agents: AgentUsageSnapshot[] }>(`/settings/agent-usage${fresh ? '?fresh=1' : ''}`)
       .then((r) => r.agents),

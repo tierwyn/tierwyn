@@ -971,6 +971,23 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
     }
   });
 
+  // Live per-category context breakdown (claude-code). 404 — not the 409 the
+  // live-mutation routes use — because the client treats "nothing live to break
+  // down" as an empty section, and a live non-claude session is the same answer.
+  app.get('/conversations/:id/context-usage', async (req, res) => {
+    const live = resolved.sessionManager?.activeSessionForConversation(req.params.id);
+    if (!live || typeof live.adapter.getContextUsage !== 'function') {
+      res.status(404).json({ error: 'no_live_session' }); return;
+    }
+    try {
+      res.json(await live.adapter.getContextUsage!());
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg === 'no_live_query') { res.status(404).json({ error: 'no_live_session' }); return; }
+      res.status(502).json({ error: msg.slice(0, 300) });
+    }
+  });
+
   app.post('/conversations/:id/reissue-token', async (req, res) => {
     const db = resolved.getDb();
     const conv = getConversation(db, req.params.id);

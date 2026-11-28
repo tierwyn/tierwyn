@@ -1311,3 +1311,60 @@ describe('ClaudeCodeAdapter native compaction', () => {
     expect(events).toEqual([]);
   });
 });
+
+describe('ClaudeCodeAdapter getContextUsage', () => {
+  /** Mirrors SDKControlGetContextUsageResponse (sdk.d.ts 0.3.332): every documented
+   *  field present, including the ones the adapter must NOT forward (memory-file
+   *  paths, MCP tool config, row colors). Input order is deliberately unsorted. */
+  function fakeContextUsageResponse() {
+    return {
+      categories: [
+        { id: 'messages', name: 'Messages', tokens: 48_000, color: '#a', kind: 'used' },
+        { id: 'system_prompt', name: 'System prompt', tokens: 12_500, color: '#b', kind: 'used' },
+        { id: 'free_space', name: 'Free space', tokens: 138_000, color: '#c', kind: 'free' },
+        { id: 'mcp_tools', name: 'MCP tools', tokens: 1_200, color: '#d', kind: 'used' },
+        { id: 'mcp_tools_deferred', name: 'MCP tools (deferred)', tokens: 900, color: '#e', isDeferred: true, kind: 'deferred' },
+      ],
+      totalTokens: 62_700,
+      maxTokens: 189_000,
+      rawMaxTokens: 200_000,
+      percentage: 31,
+      gridRows: [[{ color: '#a', isFilled: true, categoryName: 'Messages', tokens: 48_000, percentage: 24, squareFullness: 1 }]],
+      model: 'claude-sonnet-4-6',
+      memoryFiles: [{ path: '/home/user/.claude/CLAUDE.md', type: 'User', tokens: 900 }],
+      mcpTools: [{ name: 'mcp__linear__create_issue', serverName: 'linear', tokens: 400, isLoaded: true }],
+      agents: [{ agentType: 'Explore', source: 'userSettings', tokens: 300 }],
+    };
+  }
+
+  it('throws no_live_query with no live query', async () => {
+    const adapter = new CCAdapter();
+    await adapter.start({ sessionId: 's', conversationId: 'c-ctx-none', cwd: '/tmp', model: 'sonnet' });
+    await expect(adapter.getContextUsage!()).rejects.toThrow('no_live_query');
+  });
+
+  it('asks for the summary detail and maps to name+token rows sorted desc, totalTokens and contextWindow only', async () => {
+    const adapter = new CCAdapter();
+    await adapter.start({ sessionId: 's', conversationId: 'c-ctx-map', cwd: '/tmp', model: 'sonnet' });
+    const getContextUsage = vi.fn().mockResolvedValue(fakeContextUsageResponse());
+    (adapter as any)._query = { getContextUsage };
+
+    const out = await adapter.getContextUsage!();
+
+    expect(getContextUsage).toHaveBeenCalledTimes(1);
+    expect(getContextUsage).toHaveBeenCalledWith({ detail: 'summary' });
+    expect(out).toEqual({
+      categories: [
+        { name: 'Free space', tokens: 138_000 },
+        { name: 'Messages', tokens: 48_000 },
+        { name: 'System prompt', tokens: 12_500 },
+        { name: 'MCP tools', tokens: 1_200 },
+        { name: 'MCP tools (deferred)', tokens: 900 },
+      ],
+      totalTokens: 62_700,
+      contextWindow: 200_000,
+    });
+    // Nothing beyond the mapped shape leaks (no paths, MCP config, colors, ids).
+    expect(JSON.stringify(out)).not.toMatch(/CLAUDE\.md|linear|#[a-e]|userSettings/);
+  });
+});

@@ -195,6 +195,7 @@ The Grok Bot adapter (`adapters/grok-bot/`) is **CDP attach** of the official de
 - `DELETE /mcp/native/:agentType/entry/:name`: write-through remove of an MCP server entry from native agent config (cookie)
 - `GET /conversations/:id/mcp?agentType=<type>`: effective MCP selection & skip reasons for conversation (cookie)
 - `GET /conversations/:id/mcp/status`: live MCP status from running agent (`claude-code` only; cookie)
+- `GET /conversations/:id/context-usage`: live per-category context-window breakdown from the running `claude-code` session (SDK `getContextUsage` summary; `{ categories[{name,tokens}] sorted desc, totalTokens, contextWindow? }` — numbers only, no paths/config; 404 `no_live_session` when nothing live can answer; cookie)
 - `POST /conversations/:id/mcp/:serverName/:action`: live MCP control (`enable` | `disable` | `reconnect`; `claude-code` only; cookie)
 - `GET|POST /conversations/:id/timers`: list / create per-conversation prompt timers (cookie; not schedule_jobs)
 - `POST /conversations/:id/timers/agent`: agent self-timer (bearer, own conversation only; `TIERWYN_AGENT_SELF_TIMERS` level0|all|off, default level0; ≤ usageAutoResumeMaxDeferMs; one pending non-operator timer → 409; origin 'agent-self'; guide: [`docs/architecture/conversation-timers.md`](docs/architecture/conversation-timers.md))

@@ -95,6 +95,18 @@ export interface OneShotResult {
   raw?: unknown;
 }
 
+/** Live per-category breakdown of the context window (claude-code `Query.getContextUsage`).
+ *  Display names and token counts only — adapters must never forward memory-file
+ *  paths or MCP server config from the underlying report. */
+export interface ContextUsageBreakdown {
+  /** One row per category the agent reports, sorted by tokens desc. */
+  categories: { name: string; tokens: number }[];
+  totalTokens: number;
+  /** Window `totalTokens` is measured against (the agent's resolved autocompact
+   *  window), when the agent reports one. */
+  contextWindow?: number;
+}
+
 export interface AgentAdapter {
   start(config: SessionConfig): Promise<void>;
   sendPrompt(text: string, attachments?: Attachment[], model?: string, effort?: EffortLevel, options?: PromptOptions): Promise<void>;
@@ -137,6 +149,10 @@ export interface AgentAdapter {
    *  occupancy. GET /usage calls this while a session is still running so the
    *  panel can tick context % during long tool loops without waiting for turn end. */
   getLiveContextWindowUsage?(): { contextWindowPct?: number; contextWindowSize?: number };
+  /** Optional: live per-category breakdown of the context window for the running
+   *  session (claude-code `Query.getContextUsage({ detail: 'summary' })`). Numbers
+   *  and display names only. Throws `no_live_query` without a live transport. */
+  getContextUsage?(): Promise<ContextUsageBreakdown>;
   /** Optional (Phase 2): invoke a named command non-interactively when the CLI supports it. */
   runCommand?(name: string, args?: string, options?: PromptOptions): Promise<void>;
   /** Optional: inject a user message into the live, in-flight turn. Implemented

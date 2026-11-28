@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { coalesceConversationUsage, type ConversationUsage } from '@tierwyn/shared';
+import { coalesceConversationUsage, type ConversationUsage, type ContextUsageBreakdown } from '@tierwyn/shared';
 import { api } from '../api.js';
 import { fmt, ago, Bar, AllowanceRows, fmtPct, RefreshIcon } from './usageBars.js';
 import { storageGet } from '../prefixedStorage.js';
@@ -39,6 +39,20 @@ function KiroContextBreakdown({ breakdown }: {
 
 const conversationUsageCache = new Map<string, ConversationUsage>();
 
+/** One label/value row per live context category (claude-code breakdown). */
+export function ContextUsageRows({ categories }: { categories: ContextUsageBreakdown['categories'] }): JSX.Element {
+  return (
+    <div className="usage-rows">
+      {categories.map((c) => (
+        <div className="usage-row" key={c.name}>
+          <span className="usage-row-label">{c.name}</span>
+          <span className="usage-row-value">{fmt(c.tokens)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function humanize(t: string): string {
   return t.split(/[-_]/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
 }
@@ -64,6 +78,8 @@ export function UsagePanel({ conversationId, onClose, agentType, isRunning = fal
   const [error, setError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const fetchGen = useRef(0);
+  const [contextUsage, setContextUsage] = useState<ContextUsageBreakdown | null>(null);
+  const ctxGen = useRef(0);
 
   const isClaude = (agentType ?? usage?.agentType) === 'claude-code';
   const isGrok = (agentType ?? usage?.agentType) === 'grok-build';
@@ -104,13 +120,27 @@ export function UsagePanel({ conversationId, onClose, agentType, isRunning = fal
       .finally(() => { if (!opts?.silent && gen === fetchGen.current) setRefreshing(false); });
   };
 
+  // Live per-category breakdown: only a live claude-code session answers (SDK
+  // Query.getContextUsage). A 404 (parked/ended session) or any other failure
+  // just leaves the section empty — it is supplementary to the context % bar.
+  const fetchContextUsage = () => {
+    if (!isClaude) return;
+    const gen = ++ctxGen.current;
+    api.conversationContextUsage(conversationId)
+      .then((data) => { if (gen === ctxGen.current) setContextUsage(data); })
+      .catch(() => { /* no live session — nothing to show */ });
+  };
+
   useEffect(() => {
     fetchGen.current += 1; // drop in-flight polls from the previous conversation
+    ctxGen.current += 1;
+    setContextUsage(null);
     const cached = getPersistedUsage(conversationId);
     if (cached) {
       setUsage(cached);
     }
     fetchUsage({ silent: Boolean(cached) });
+    fetchContextUsage();
   }, [conversationId]);
 
   // Poll while a turn is in progress so live estimates tick upward.
@@ -153,7 +183,7 @@ export function UsagePanel({ conversationId, onClose, agentType, isRunning = fal
           <span className="usage-panel-actions">
             <button
               className={`usage-refresh-btn${refreshing ? ' spinning' : ''}`}
-              onClick={() => fetchUsage()}
+              onClick={() => { fetchUsage(); fetchContextUsage(); }}
               disabled={refreshing}
               title="Refresh — re-reads live usage and rate-limit data"
               aria-label="Refresh usage"
@@ -261,6 +291,9 @@ export function UsagePanel({ conversationId, onClose, agentType, isRunning = fal
                   </span>
                 </div>
                 <Bar ratio={ctxPct / 100} color="" allowance />
+                {isClaude && contextUsage && (
+                  <ContextUsageRows categories={contextUsage.categories} />
+                )}
                 {isKiro && usage.contextBreakdown && (
                   <KiroContextBreakdown breakdown={usage.contextBreakdown} />
                 )}

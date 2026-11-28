@@ -12,7 +12,7 @@ import { toClaudeSdkMcp, type ClaudeMcpConfig } from '../../mcp/inject.js';
 import { escalateKill } from '../escalateKill.js';
 import { termChildProcess } from '../../sandbox/bwrap.js';
 import { createInterface } from 'readline';
-import type { AgentAdapter, SessionConfig, Attachment, NormalisedEvent, HelperEvent, ModelDescriptor, CommandDescriptor, EffortLevel, OneShotOpts, OneShotResult, OneShotMode, PromptOptions, McpLiveStatus, McpControlAction, ResolvedMcpServer } from '@tierwyn/shared';
+import type { AgentAdapter, SessionConfig, Attachment, NormalisedEvent, HelperEvent, ModelDescriptor, CommandDescriptor, EffortLevel, OneShotOpts, OneShotResult, OneShotMode, PromptOptions, McpLiveStatus, McpControlAction, ResolvedMcpServer, ContextUsageBreakdown } from '@tierwyn/shared';
 import { clampEffort, contextWindowOccupancy, computeContextWindowPct, QUOTA_SHAPE } from '@tierwyn/shared';
 import { readProfiles } from '../../profiles.js';
 import { adapterContextWindow } from '../../contextWindow.js';
@@ -1650,6 +1650,23 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     if (!this._contextWindowSize || this._lastTurnOccupancy <= 0) return {};
     const contextWindowPct = computeContextWindowPct(this._lastTurnOccupancy, this._contextWindowSize);
     return { contextWindowPct, contextWindowSize: this._contextWindowSize };
+  }
+
+  /** Live per-category context breakdown (SDK Query.getContextUsage, `summary`
+   *  detail — answered from the last response's usage, no per-category token-count
+   *  calls). Only display names and token counts leave the adapter: never the
+   *  memory-file paths, MCP tool config or row colors the full report carries. */
+  async getContextUsage(): Promise<ContextUsageBreakdown> {
+    const q = this._query;
+    if (!q) throw new Error('no_live_query');
+    const res = await q.getContextUsage({ detail: 'summary' });
+    return {
+      categories: res.categories
+        .map((c) => ({ name: c.name, tokens: c.tokens }))
+        .sort((a, b) => b.tokens - a.tokens),
+      totalTokens: res.totalTokens,
+      contextWindow: res.rawMaxTokens,
+    };
   }
 
   async oneShot(prompt: string, opts: OneShotOpts = {}): Promise<OneShotResult> {
