@@ -4,7 +4,7 @@ import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { PACKAGED } from '../../installSource.js';
 import { resolveOnPath } from '../../discovery.js';
-import { bundledClaudeCliVersion, claudeExecutableOpt } from './executable.js';
+import { bundledClaudeCliVersion, claudeExecutableOpt, claudeSupportsInitializeMcp } from './executable.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -72,5 +72,39 @@ describe('claudeExecutableOpt', () => {
     const spreads = (src.match(/claudeExecutableOpt\(/g) ?? []).length;
     expect(queryCalls).toBeGreaterThan(0);
     expect(spreads).toBe(queryCalls);
+  });
+});
+
+describe('claudeSupportsInitializeMcp', () => {
+  it('bundled ({}) → true without probing version', () => {
+    let probed = false;
+    expect(claudeSupportsInitializeMcp({}, () => { probed = true; return undefined; }, '2.1.332')).toBe(true);
+    expect(probed).toBe(false);
+  });
+
+  it('PATH newer or equal to bundled → true', () => {
+    expect(claudeSupportsInitializeMcp({ pathToClaudeCodeExecutable: '/u/claude' }, () => '2.1.340', '2.1.332')).toBe(true);
+    expect(claudeSupportsInitializeMcp({ pathToClaudeCodeExecutable: '/u/claude' }, () => '2.1.332', '2.1.332')).toBe(true);
+  });
+
+  it('PATH older than bundled → false', () => {
+    expect(claudeSupportsInitializeMcp({ pathToClaudeCodeExecutable: '/u/claude' }, () => '2.1.260', '2.1.332')).toBe(false);
+  });
+
+  it('PATH version unknown or bundled unknown → false', () => {
+    expect(claudeSupportsInitializeMcp({ pathToClaudeCodeExecutable: '/u/claude' }, () => undefined, '2.1.332')).toBe(false);
+    expect(claudeSupportsInitializeMcp({ pathToClaudeCodeExecutable: '/u/claude' }, () => '2.1.340', null)).toBe(false);
+  });
+
+  it('packaged + old PATH keeps PATH binary but gates off initialize delivery', () => {
+    const opt = claudeExecutableOpt(true, () => '/usr/bin/claude', () => '2.1.200', '2.1.332', {});
+    expect(opt).toEqual({ pathToClaudeCodeExecutable: '/usr/bin/claude' });
+    expect(claudeSupportsInitializeMcp(opt, () => '2.1.200', '2.1.332')).toBe(false);
+  });
+
+  it('TIERWYN_CLAUDE_CLI=path + old PATH keeps PATH binary but gates off initialize delivery', () => {
+    const opt = claudeExecutableOpt(false, () => '/u/claude', () => '2.1.1', '2.1.332', { TIERWYN_CLAUDE_CLI: 'path' });
+    expect(opt).toEqual({ pathToClaudeCodeExecutable: '/u/claude' });
+    expect(claudeSupportsInitializeMcp(opt, () => '2.1.1', '2.1.332')).toBe(false);
   });
 });

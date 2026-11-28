@@ -1,5 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { EventEmitter } from 'events';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import { PassThrough } from 'stream';
 import type { NormalisedEvent, ResolvedMcpServer } from '@tierwyn/shared';
 
@@ -8,7 +11,13 @@ vi.mock('child_process', async (importOriginal) => {
   return { ...actual, spawn: vi.fn(actual.spawn) };
 });
 
+vi.mock('./executable.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./executable.js')>();
+  return { ...actual, claudeExecutableOpt: vi.fn(actual.claudeExecutableOpt) };
+});
+
 import { spawn } from 'child_process';
+import { claudeExecutableOpt } from './executable.js';
 import {
   ClaudeCodeAdapter as CCAdapter,
   buildClaudeCodeSdkOptionOverrides,
@@ -595,6 +604,48 @@ describe('ClaudeCodeAdapter prompt options', () => {
     expect(serversJson).not.toContain(secret);
     expect(JSON.stringify(opts.extraArgs ?? {})).not.toMatch(/mcp-config/);
     expect((opts.env as Record<string, string>).TIERWYN_MCPV_0).toBe(secret);
+  });
+
+  it('omits initialize delivery when resolved PATH claude is older than bundled', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tierwyn-old-claude-'));
+    const oldBin = join(dir, 'claude');
+    writeFileSync(oldBin, '#!/bin/sh\necho "2.1.200 (Claude Code)"\n');
+    chmodSync(oldBin, 0o755);
+    vi.mocked(claudeExecutableOpt).mockReturnValueOnce({ pathToClaudeCodeExecutable: oldBin });
+    try {
+      const queryFn = vi.fn((_args: unknown) => resultIterable({
+        type: 'result',
+        is_error: false,
+        result: 'ok',
+        usage: { output_tokens: 4 },
+      }));
+      const adapter = new CCAdapter({ queryFn: queryFn as never });
+      const secret = 'raw-secret-must-not-appear';
+      await adapter.start({
+        sessionId: 's', conversationId: 'c-mcp-old-cli', cwd: '/tmp', model: 'claude-sonnet-4-6',
+        mcpServers: [{
+          id: 'srv-one',
+          transport: 'stdio',
+          command: 'node',
+          args: ['srv1.js'],
+          cwd: '/tmp',
+          env: { SECRET_KEY: secret, PLAIN: 'abc' },
+          secretEnvKeys: ['SECRET_KEY'],
+          headers: {},
+          secretHeaderKeys: [],
+        }],
+      });
+      await adapter.sendPrompt('hi');
+      const opts = (queryFn.mock.calls[0]![0] as { options: Record<string, unknown> }).options;
+      expect(opts.pathToClaudeCodeExecutable).toBe(oldBin);
+      expect(opts.mcpServersDelivery).toBeUndefined();
+      const serversJson = JSON.stringify(opts.mcpServers);
+      expect(serversJson).toContain('${TIERWYN_MCPV_');
+      expect(serversJson).not.toContain(secret);
+      expect((opts.env as Record<string, string>).TIERWYN_MCPV_0).toBe(secret);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('textOnly sessions do not set mcpServersDelivery', async () => {

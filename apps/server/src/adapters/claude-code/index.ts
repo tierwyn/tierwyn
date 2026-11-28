@@ -21,7 +21,7 @@ import { attachmentToContentBlocks, type AnthropicContentBlock } from '../anthro
 import { silentSuccessAckFor } from '../silentSuccessCommands.js';
 import { forkClaudeJsonl, locateJsonlFile, exciseTurnFromJsonl } from '../nativeJsonlFork.js';
 import { applyModelSettings, readClaudeModelCatalog, readClaudeModelSettings } from './modelCatalog.js';
-import { claudeExecutableOpt } from './executable.js';
+import { claudeExecutableOpt, claudeSupportsInitializeMcp } from './executable.js';
 import { safeNativeSessionId } from '../sessionId.js';
 
 // Tool names used by Claude Code for file operations
@@ -570,6 +570,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       };
       const activeEffort = clampEffort('claude-code', this._effort);
       const perm = buildClaudeCodeSdkPermissionOptions(this._interactionMode, options);
+      const execOpt = claudeExecutableOpt();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const result = this._queryFn({
         prompt: promptStream() as any,
@@ -588,12 +589,19 @@ export class ClaudeCodeAdapter implements AgentAdapter {
           includePartialMessages: true,
           ...(this._textOnly ? {} : { perTaskStopAffordance: true, agentProgressSummaries: true }),
           // Registry MCP: additive (no strictMcpConfig). Deliver mcpServers over initialize
-          // (mcpServersDelivery: 'initialize') so env/headers stay off argv. Secrets stay
-          // ${TIERWYN_MCPV_n} placeholders expanded by the CLI from this child env.
+          // (mcpServersDelivery: 'initialize') when running the bundled CLI or a PATH CLI >=
+          // bundled version, so env/headers stay off argv without breaking older packaged/forced
+          // PATH CLIs (which stay on default 'argv'). Secrets stay ${TIERWYN_MCPV_n} placeholders
+          // expanded by the CLI from this child env either way.
           // Probe 0.3.332: (a) expanded (b) --mcp-config absent (c) spawn-time servers still
           // unremovable via setMcpServers. CLI fallback still uses --mcp-config.
           env: buildChildEnv(this._mcp?.env, undefined, 'claude-code'),
-          ...(this._mcp ? { mcpServers: this._mcp.mcpServers, mcpServersDelivery: 'initialize' as const } : {}),
+          ...(this._mcp
+            ? {
+                mcpServers: this._mcp.mcpServers,
+                ...(claudeSupportsInitializeMcp(execOpt) ? { mcpServersDelivery: 'initialize' as const } : {}),
+              }
+            : {}),
           abortController: this._abortController ?? undefined,
           ...(this._resumeNativeSessionId ? { resume: this._resumeNativeSessionId } : {}),
           managedSettings,
@@ -603,7 +611,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
           ...(perm.extraArgs ? { extraArgs: perm.extraArgs } : {}),
           ...(this._disableNativeMcp ? { strictMcpConfig: true } : {}),
           ...this._sdkSpawnProcessOpt(),
-          ...claudeExecutableOpt(),
+          ...execOpt,
           settingSources: this._textOnly ? [] : (this._trustRepoConfig ? undefined : ['user']),
           ...(this._textOnly
             ? {

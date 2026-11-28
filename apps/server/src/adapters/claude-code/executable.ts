@@ -88,3 +88,19 @@ export function claudeExecutableOpt(
   logChoice('bundled', path, pathVer, bundled);
   return {};
 }
+
+/**
+ * SDK `mcpServersDelivery: 'initialize'` requires the bundled CLI or a PATH CLI
+ * at least as new as the bundled CLI (older CLIs fail at startup). Reuses the
+ * cached `pathClaudeVersion` probe so unpackaged paths do not re-probe.
+ */
+export function claudeSupportsInitializeMcp(
+  execOpt: { pathToClaudeCodeExecutable?: string },
+  versionOf = pathClaudeVersion,
+  bundled: string | null | undefined = bundledClaudeCliVersion(),
+): boolean {
+  const path = execOpt.pathToClaudeCodeExecutable;
+  if (!path) return true;
+  const pathVer = versionOf(path);
+  return !!pathVer && !!bundled && cmpSemver(pathVer, bundled) >= 0;
+}
