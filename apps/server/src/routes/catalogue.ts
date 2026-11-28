@@ -10,7 +10,7 @@ import type {
   UpgradeAgentResponse, AgentsInstallAllResponse, InstallAllMode, InstallAllSkip,
   VersionsRefreshResponse, RemoteHostLoginState,
 } from '@tierwyn/shared';
-import { isRemoteLoginAgent, REMOTE_LOGIN_AGENTS } from '@tierwyn/shared';
+import { isKimiLoginRegion, isRemoteLoginAgent, REMOTE_LOGIN_AGENTS } from '@tierwyn/shared';
 import {
   listAgents, getAgent, createAgent, updateAgent, deleteAgent, ensureAgent,
   listModels, createModel, updateModel, deleteModel, getModel,
@@ -592,6 +592,11 @@ export function registerCatalogueRoutes(
       res.status(400).json({ error: `login is only implemented for ${loginAgentList()}` });
       return;
     }
+    const region = (req.body as { region?: unknown } | undefined)?.region;
+    if (region !== undefined && (agentType !== 'kimi' || !isKimiLoginRegion(region))) {
+      res.status(400).json({ error: 'region must be global or mainland-cn (kimi only)' });
+      return;
+    }
     const bin = AGENT_BINARIES[agentType]?.bin;
     if (!bin || !binaryOnPath(bin)) {
       res.status(400).json({ error: `${agentType} is not installed` });
@@ -616,7 +621,7 @@ export function registerCatalogueRoutes(
     reloadCatalogue();
     res.status(202).json({ ok: true, started: true });
     try {
-      loginRunner!.start(agentType);
+      loginRunner!.start(agentType, region === undefined ? undefined : { region });
     } catch (e) {
       const message = (e instanceof Error ? e.message : String(e)).slice(0, 300);
       localLogins.set(agentType, { agentType, running: false, error: message });

@@ -144,3 +144,25 @@ describe('LoginRunner.submit', () => {
     expect(normalizeLoginPasteCode('cursor', 'anything')).toBeNull();
   });
 });
+
+describe('LoginRunner kimi region', () => {
+  const run = (region?: unknown) => {
+    const fake = fakeLoginChild();
+    const spawn = vi.fn(() => fake.child);
+    const runner = new LoginRunner({ emit: () => {}, spawn: spawn as never });
+    try { runner.start('kimi', region === undefined ? undefined : { region: region as never }); } finally { runner.dispose(); }
+    return spawn;
+  };
+  it('defaults to global', () => {
+    expect(run().mock.calls[0][0]).toEqual(['login', '--region', 'global']);
+  });
+  it('passes mainland-cn', () => {
+    expect(run('mainland-cn').mock.calls[0][0]).toEqual(['login', '--region', 'mainland-cn']);
+  });
+  it('rejects an invalid region with bad_request', () => {
+    const runner = new LoginRunner({ emit: () => {}, spawn: (() => fakeLoginChild().child) as never });
+    try { runner.start('kimi', { region: 'mars' as never }); expect.unreachable(); } catch (e) {
+      expect((e as RpcError).code).toBe('bad_request');
+    }
+  });
+});

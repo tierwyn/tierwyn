@@ -882,7 +882,7 @@ export class NodeRuntime {
   }
 
   private agentsLogin(p: unknown): AgentsLoginResult {
-    const { agentType, op, code } = (typeof p === 'object' && p !== null ? p : {}) as AgentsLoginParams;
+    const { agentType, op, code, region } = (typeof p === 'object' && p !== null ? p : {}) as AgentsLoginParams;
     if (!isLoginAgent(agentType)) throw new RpcError('not_supported', agentType ?? '');
     this.assertAgentAllowed(agentType);
     if (op !== 'start' && op !== 'cancel' && op !== 'submit') {
@@ -893,7 +893,7 @@ export class NodeRuntime {
       this.loginRunner.cancel(agentType);
       return { cancelled: true };
     }
-    this.loginRunner.start(agentType);
+    this.loginRunner.start(agentType, region === undefined ? undefined : { region });
     return { started: true };
   }
 

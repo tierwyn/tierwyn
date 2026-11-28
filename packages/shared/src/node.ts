@@ -355,7 +355,13 @@ export interface AgentsInstallParams { agentType: string }
 export interface AgentsInstallResult { code: number | null; tail: string }
 
 export type AgentsLoginOp = 'start' | 'cancel' | 'submit';
-export interface AgentsLoginParams { agentType: string; op: AgentsLoginOp; code?: string }
+/** Kimi sign-in region: global = kimi.ai (default), mainland-cn = kimi.com. */
+export type KimiLoginRegion = 'global' | 'mainland-cn';
+export const KIMI_LOGIN_REGIONS: readonly KimiLoginRegion[] = ['global', 'mainland-cn'];
+export function isKimiLoginRegion(v: unknown): v is KimiLoginRegion {
+  return typeof v === 'string' && (KIMI_LOGIN_REGIONS as readonly string[]).includes(v);
+}
+export interface AgentsLoginParams { agentType: string; op: AgentsLoginOp; code?: string; region?: KimiLoginRegion }
 export type AgentsLoginResult = { started: true } | { cancelled: true } | { submitted: true };
 /** Cheap fs-only re-probe of credential files. Values are the same as hello `loggedIn`. */
 export interface AgentsLoginStatusResult { loggedIn: Record<string, boolean | undefined> };

@@ -5,6 +5,7 @@ import type { Database } from 'better-sqlite3';
 import {
   hostHasFeature,
   isRemoteCapableAgentType,
+  isKimiLoginRegion,
   isRemoteLoginAgent,
   REMOTE_LOGIN_AGENTS,
   type AgentsInstallAllResponse,
@@ -669,6 +670,11 @@ export function registerRemoteHostRoutes(
       res.status(400).json({ error: `remote login is only implemented for ${remoteLoginAgentList()}` });
       return;
     }
+    const region = (req.body as { region?: unknown } | undefined)?.region;
+    if (region !== undefined && (agentType !== 'kimi' || !isKimiLoginRegion(region))) {
+      res.status(400).json({ error: 'region must be global or mainland-cn (kimi only)' });
+      return;
+    }
     const view = viewed(host);
     if (!hostHasFeature(view.hello, REMOTE_LOGIN_AGENTS[agentType].feature)) {
       res.status(409).json({ error: 'update the tierwyn node on the host to log in from here' });
@@ -698,7 +704,7 @@ export function registerRemoteHostRoutes(
     putLogin(host.id, { agentType, running: true });
     res.status(202).json({ ok: true, started: true });
     pushHost(host.id);
-    void hub.link(host.id).request('agents.login', { agentType, op: 'start' }, 10_000).catch((e: unknown) => {
+    void hub.link(host.id).request('agents.login', { agentType, op: 'start', ...(region !== undefined ? { region } : {}) }, 10_000).catch((e: unknown) => {
       const message = e instanceof RpcError ? e.message : String(e);
       putLogin(host.id, { agentType, running: false, error: message });
       pushHost(host.id);

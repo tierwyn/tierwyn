@@ -86,6 +86,7 @@ import type {
   SandboxSettings,
   SubtreeTimeSummary,
   EffortPreference,
+  KimiLoginRegion,
 } from '@tierwyn/shared';
 import type { ScheduleCalendarResponse } from './scheduleCalendar.js';
 import { modelResourcePath } from './cataloguePaths.js';
@@ -418,8 +419,8 @@ export const api = {
     postJson<{ host: RemoteHostView }>(`/remote-hosts/${id}/refresh`, {}).then((r) => r.host),
   installRemoteAgent: (id: string, agentType: string) =>
     postJson<{ ok: true; started: true }>(`/remote-hosts/${id}/agents/${encodeURIComponent(agentType)}/install`, {}),
-  loginRemoteAgent: (id: string, agentType: string) =>
-    postJson<{ ok: true; started: true }>(`/remote-hosts/${id}/agents/${encodeURIComponent(agentType)}/login`, {}),
+  loginRemoteAgent: (id: string, agentType: string, region?: KimiLoginRegion) =>
+    postJson<{ ok: true; started: true }>(`/remote-hosts/${id}/agents/${encodeURIComponent(agentType)}/login`, region ? { region } : {}),
   cancelRemoteAgentLogin: (id: string, agentType: string) =>
     postJson<{ ok: true; cancelled: true }>(`/remote-hosts/${id}/agents/${encodeURIComponent(agentType)}/login/cancel`, {}),
   submitRemoteAgentLoginCode: (id: string, agentType: string, code: string) =>
@@ -903,8 +904,8 @@ export const api = {
     postJson<PullModelsResponse>(`/agents/${agentId}/pull-models`, {}).then((r) => r.models),
   upgradeAgent: (id: string): Promise<UpgradeAgentResponse> =>
     postJson<UpgradeAgentResponse>(`/agents/${encodeURIComponent(id)}/upgrade`, {}),
-  loginLocalAgent: (type: string) =>
-    postJson<{ ok: true; started: true }>(`/agents/${encodeURIComponent(type)}/login`, {}),
+  loginLocalAgent: (type: string, region?: KimiLoginRegion) =>
+    postJson<{ ok: true; started: true }>(`/agents/${encodeURIComponent(type)}/login`, region ? { region } : {}),
   cancelLocalAgentLogin: (type: string) =>
     postJson<{ ok: true; cancelled: true }>(`/agents/${encodeURIComponent(type)}/login/cancel`, {}),
   submitLocalAgentLoginCode: (type: string, code: string) =>

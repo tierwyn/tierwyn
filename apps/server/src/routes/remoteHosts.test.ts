@@ -1424,6 +1424,22 @@ describe('POST /remote-hosts/:id/agents/:type/login', () => {
     expect(host?.logins).toEqual([expect.objectContaining({ agentType: 'codex', running: true })]);
   });
 
+  it('kimi region forwarded to agents.login; invalid → 400', async () => {
+    const h = loginHub();
+    const { app } = boot({ hub: h.hub as never });
+    const id = await enrollHello(app, {
+      hostname: 'node-a', os: 'linux', arch: 'x64',
+      features: ['agents.login', 'agents.login.kimi'],
+      agents: { kimi: { installed: true, allowed: true, loggedIn: false, methods: [] } },
+    }, 'login-kimi');
+    const bad = await call(app, 'POST', `/remote-hosts/${id}/agents/kimi/login`, { region: 'mars' });
+    expect(bad.status).toBe(400);
+    expect(h.request).not.toHaveBeenCalled();
+    const ok = await call(app, 'POST', `/remote-hosts/${id}/agents/kimi/login`, { region: 'mainland-cn' });
+    expect(ok.status).toBe(202);
+    expect(h.request).toHaveBeenCalledWith('agents.login', { agentType: 'kimi', op: 'start', region: 'mainland-cn' }, 10_000);
+  });
+
   it('409 without agents.login in hello', async () => {
     const h = loginHub();
     const { app } = boot({ hub: h.hub as never });

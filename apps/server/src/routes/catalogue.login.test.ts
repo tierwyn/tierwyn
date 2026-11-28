@@ -203,6 +203,18 @@ describe('POST /agents/:type/login', () => {
     });
   });
 
+  it('kimi region: mainland-cn forwarded to argv; invalid → 400', async () => {
+    const fake = fakeLoginChild();
+    const spawnLogin = vi.fn(() => fake.child);
+    const { app } = setup({ spawnLogin: spawnLogin as never });
+    const bad = await call(app, 'POST', '/agents/kimi/login', { region: 'mars' });
+    expect(bad.status).toBe(400);
+    expect(spawnLogin).not.toHaveBeenCalled();
+    const ok = await call(app, 'POST', '/agents/kimi/login', { region: 'mainland-cn' });
+    expect(ok.status).toBe(202);
+    expect(spawnLogin.mock.calls[0][0]).toEqual(['login', '--region', 'mainland-cn']);
+  });
+
   it('second agent while one runs → 409', async () => {
     const fake = fakeLoginChild();
     const { app } = setup({ spawnLogin: () => fake.child });

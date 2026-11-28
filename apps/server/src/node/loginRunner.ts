@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'fs';
 import { homedir, tmpdir } from 'os';
 import { join } from 'path';
 import { stripVTControlCharacters } from 'node:util';
-import type { AgentsLoginEvent } from '@tierwyn/shared';
+import { isKimiLoginRegion, type AgentsLoginEvent, type KimiLoginRegion } from '@tierwyn/shared';
 import { escalateKill } from '../adapters/escalateKill.js';
 import { buildChildEnv } from '../childEnv.js';
 import { AGENT_BINARIES, binaryOnPath } from '../discovery.js';
@@ -199,7 +199,7 @@ export const LOGIN_SPECS: Record<LoginAgentType, LoginSpec> = {
     timeoutMessage: 'kiro login timed out',
   },
   kimi: {
-    argv: ['login', '--region', 'global'],
+    argv: ['login'], // --region appended in startLogin
     stdin: 'ignore',
     env: { BROWSER: 'true' },
     parseMs: CODEX_DEVICE_PARSE_MS,
@@ -266,7 +266,7 @@ export class LoginRunner {
   }
 
   /** Throws RpcError('login_busy' | 'not_installed' | 'not_supported'). Re-emits lastEvent on same-agent restart. */
-  start(agentType: LoginAgentType): void {
+  start(agentType: LoginAgentType, opts?: { region?: KimiLoginRegion }): void {
     if (this.login && !this.login.finished) {
       if (this.login.agentType !== agentType) throw new RpcError('login_busy', agentType);
       if (this.login.lastEvent) this.opts.emit(this.login.lastEvent);
@@ -276,7 +276,10 @@ export class LoginRunner {
     if (!spec) throw new RpcError('not_supported', agentType);
     const bin = AGENT_BINARIES[agentType]?.bin;
     if (!bin || !binaryOnPath(bin)) throw new RpcError('not_installed', bin ?? agentType);
-    this.startLogin(agentType);
+    if (opts?.region !== undefined && !isKimiLoginRegion(opts.region)) {
+      throw new RpcError('bad_request', 'region must be global or mainland-cn');
+    }
+    this.startLogin(agentType, opts?.region);
   }
 
   submit(agentType: string, code: string | undefined): { submitted: true } {
@@ -310,10 +313,13 @@ export class LoginRunner {
     this.cancel(state.agentType);
   }
 
-  private startLogin(agentType: LoginAgentType): void {
+  private startLogin(agentType: LoginAgentType, region?: KimiLoginRegion): void {
     const spec = LOGIN_SPECS[agentType];
     if (!spec) throw new RpcError('not_supported', agentType);
-    const child = (this.opts.spawn ?? defaultSpawnLogin)(spec.argv, agentType);
+    const child = (this.opts.spawn ?? defaultSpawnLogin)(
+      agentType === 'kimi' ? [...spec.argv, '--region', region ?? 'global'] : spec.argv,
+      agentType,
+    );
     // Prevent an EPIPE on a closed stdin from crashing the node daemon.
     child.stdin?.on('error', () => {});
     const state: LoginChild = {

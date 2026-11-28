@@ -1,6 +1,6 @@
 import { copyText } from '../clipboard';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { hostHasFeature, type RemoteHostState, type RemoteHostView } from '@tierwyn/shared';
+import { hostHasFeature, type KimiLoginRegion, type RemoteHostState, type RemoteHostView } from '@tierwyn/shared';
 import { api } from '../api.js';
 import { pickOneLiner, remoteSelectableTypes, withAgentFlags } from '../remoteHostsOneLiner.js';
 import {
@@ -9,6 +9,7 @@ import {
   type RemoteHostAgentRow,
 } from '../remoteHostAgents.js';
 import { AgentLoginModalFor } from './AgentLoginModalFor.js';
+import { KimiRegionModal } from './KimiRegionModal.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 import { SelectDropdown } from './SelectDropdown.js';
 import { sidecarAdvisoryText, type SidecarHostAdvisory } from '../sidecarAdvisoryText.js';
@@ -303,10 +304,12 @@ export function RemoteHostsSettings({ hosts, onHostsChange }: Props) {
       .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
   }, [onHostsChange]);
 
-  const loginAgent = useCallback((hostId: string, agentType: string) => {
+  const [kimiPrompt, setKimiPrompt] = useState<string | null>(null); // hostId awaiting a region
+  const loginAgent = useCallback((hostId: string, agentType: string, region?: KimiLoginRegion) => {
+    if (agentType === 'kimi' && !region) { setKimiPrompt(hostId); return; }
     setError(null);
     setLoginOpened((s) => new Set(s).add(loginResumeKey(hostId, agentType)));
-    api.loginRemoteAgent(hostId, agentType)
+    api.loginRemoteAgent(hostId, agentType, region)
       .then(() => api.listRemoteHosts())
       .then(onHostsChange)
       .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
@@ -752,6 +755,13 @@ export function RemoteHostsSettings({ hosts, onHostsChange }: Props) {
             );
           })}
         </div>
+      )}
+
+      {kimiPrompt && (
+        <KimiRegionModal
+          onClose={() => setKimiPrompt(null)}
+          onPick={(r) => { const id = kimiPrompt; setKimiPrompt(null); loginAgent(id, 'kimi', r); }}
+        />
       )}
 
       {hosts.flatMap((h) => (h.logins ?? []).filter((login) => shouldShowLoginModal(loginGate(h.id, login.agentType))).map((login) => {

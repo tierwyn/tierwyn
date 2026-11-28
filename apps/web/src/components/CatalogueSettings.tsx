@@ -10,6 +10,7 @@ import {
   type ModelRecord,
   type SandboxSettings,
   type UpdateCommandRequest,
+  type KimiLoginRegion,
 } from '@tierwyn/shared';
 import { api, type AgentEnvList, type AgentEnvVar } from '../api.js';
 import { isValidEnvName, relativeEnvTime } from '../agentEnvName.js';
@@ -23,6 +24,7 @@ import {
   type LoginActions,
 } from '../remoteHostAgents.js';
 import { AgentLoginModalFor } from './AgentLoginModalFor.js';
+import { KimiRegionModal } from './KimiRegionModal.js';
 import { SelectDropdown, type SelectDropdownOption } from './SelectDropdown.js';
 
 const HUB = 'hub';
@@ -846,10 +848,13 @@ export function CatalogueSettings({ onClose, onChanged, embedded = false, catalo
     submitCode: (c) => api.submitLocalAgentLoginCode(type, c),
   });
 
-  const startLogin = (type: string) => {
+  const [kimiPrompt, setKimiPrompt] = useState(false);
+  // Kimi asks for a region first (popup); everything else starts directly.
+  const startLogin = (type: string, region?: KimiLoginRegion) => {
+    if (type === 'kimi' && !region) { setKimiPrompt(true); return; }
     setError(null);
     setLoginOpened((s) => new Set(s).add(loginResumeKey(HUB, type)));
-    api.loginLocalAgent(type)
+    api.loginLocalAgent(type, region)
       .then(() => reload())
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   };
@@ -860,7 +865,7 @@ export function CatalogueSettings({ onClose, onChanged, embedded = false, catalo
 
   const restartLogin = (type: string) => {
     setLoginOpened((s) => new Set(s).add(loginResumeKey(HUB, type)));
-    api.cancelLocalAgentLogin(type).catch(() => {}).then(() => startLogin(type));
+    api.cancelLocalAgentLogin(type).catch(() => {}).then(() => startLogin(type)); // kimi re-prompts for region
   };
 
   const dismissLogin = (type: string, running: boolean) => {
@@ -1699,6 +1704,13 @@ export function CatalogueSettings({ onClose, onChanged, embedded = false, catalo
             </div>
           </div>
         </div>
+      )}
+
+      {kimiPrompt && (
+        <KimiRegionModal
+          onClose={() => setKimiPrompt(false)}
+          onPick={(r) => { setKimiPrompt(false); startLogin('kimi', r); }}
+        />
       )}
 
       {agents.filter((a) => a.login && shouldShowLoginModal(loginGate(a.type))).map((a) => (
