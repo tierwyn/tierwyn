@@ -33,13 +33,13 @@ import { safeNativeSessionId } from '../sessionId.js';
 import { toCodexArgs } from '../../mcp/inject.js';
 import { randomUUID } from 'crypto';
 import type { ChildProcess } from 'child_process';
-import type { AgentAdapter, SessionConfig, Attachment, NormalisedEvent, ModelDescriptor, CommandDescriptor, EffortLevel, PromptOptions, InteractionMode } from '@tierwyn/shared';
+import type { AgentAdapter, SessionConfig, Attachment, NormalisedEvent, ModelDescriptor, CommandDescriptor, EffortLevel, PromptOptions, InteractionMode, McpLiveStatus } from '@tierwyn/shared';
 import { clampEffort } from '@tierwyn/shared';
 import { readProfiles } from '../../profiles.js';
 import { scanSkillDirs, scanProjectSkillDirs } from '../skillScan.js';
 import { readCodexModelsCache } from './modelsCache.js';
 import { CodexRpc } from './protocol.js';
-import type { RequestId, Thread, ThreadListResult, TurnStartResult, ReviewStartResult, SkillsListParams, SkillsListResponse, UserInput } from './protocol.js';
+import type { RequestId, Thread, ThreadListResult, TurnStartResult, ReviewStartResult, SkillsListParams, SkillsListResponse, UserInput, ListMcpServerStatusParams, ListMcpServerStatusResponse, McpServerConnectionStatus } from './protocol.js';
 import {
   buildApprovalCard,
   approvalResponse,
@@ -117,6 +117,13 @@ export class CodexAdapter implements AgentAdapter {
  *  path is what lets runCommand send the official `{type:'skill'}` item. */
   private _skillPaths = new Map<string, string>();
 
+  // ── MCP ────────────────────────────────────────────────────────────────────
+  /** Registry server ids injected at start() (`-c mcp_servers.<id>.*`; toCodexArgs
+ *  keys by ResolvedMcpServer.id). mcpStatus() tags those rows `tierwyn`; anything
+ *  else codex lists comes from its own config.toml / plugins (`native`). Empty on
+ *  text-only sessions, which inject nothing. */
+  private _injectedMcp: ReadonlySet<string> = new Set();
+
   // ── Account rate limits (pushed via account/rateLimits/updated) ────────────
   private _lastRateLimits?: ProbedRateLimits;
 
@@ -185,7 +192,9 @@ export class CodexAdapter implements AgentAdapter {
     const effortArgs = this._effortCliArgs();
     // Registry MCP via `-c mcp_servers.<id>.*` (V4). Secrets never on argv: stdio
     // secret env is forwarded by name (env_vars), secret headers via env_http_headers.
-    const mcp = config.textOnly ? { args: [], env: {} } : toCodexArgs(config.mcpServers ?? []);
+    const servers = config.textOnly ? [] : (config.mcpServers ?? []);
+    const mcp = config.textOnly ? { args: [], env: {} } : toCodexArgs(servers);
+    this._injectedMcp = new Set(servers.map((s) => s.id));
     // workspace-write blocks all sockets by default — including loopback, so the
     // agent couldn't reach Tierwyn's own API (/spawn, /agent/plugins, …). Keep the
     // file-write jail, allow network. No effect in read-only / danger-full-access.
@@ -585,6 +594,40 @@ export class CodexAdapter implements AgentAdapter {
     return occ ? { contextWindowPct: occ.pct, contextWindowSize: occ.size } : {};
   }
 
+  /** Live MCP server status for the chip: `mcpServerStatus/list` against the live
+   *  thread (stable in 0.171), so codex reuses the thread's own MCP connections.
+   *  Only name / status / source / toolCount leave the adapter — the raw row also
+   *  carries endpoint origins and auth details. `no_live_query` before start() or
+   *  before the first turn (no thread yet); the route maps it to 409 no_live_session.
+   *  Forwarded on remote hosts (SESSION_CALL_METHODS). */
+  async mcpStatus(): Promise<McpLiveStatus[]> {
+    if (!this._rpc || !this._threadId) throw new Error('no_live_query');
+    const out: McpLiveStatus[] = [];
+    let cursor: string | undefined;
+    // Pages are followed; the bound keeps a server that keeps handing back a
+    // cursor from spinning the request.
+    for (let page = 0; page < 50; page++) {
+      const params: ListMcpServerStatusParams = {
+        threadId: this._threadId,
+        detail: 'toolsAndAuthOnly',
+        ...(cursor ? { cursor } : {}),
+      };
+      const res = await this._rpc.send('mcpServerStatus/list', params) as ListMcpServerStatusResponse;
+      for (const s of res?.data ?? []) {
+        if (!s || typeof s.name !== 'string') continue;
+        out.push({
+          name: s.name,
+          status: mcpRuntimeStatusToLive(s.runtimeStatus),
+          source: this._injectedMcp.has(s.name) ? 'tierwyn' : 'native',
+          toolCount: Object.keys(s.tools ?? {}).length,
+        });
+      }
+      if (!res?.nextCursor) break;
+      cursor = res.nextCursor;
+    }
+    return out;
+  }
+
   // ── Private helpers ───────────────────────────────────────────────────────
 
   /** Drop the live thread so the next _ensureThread call starts a new one with a different sandbox. */
@@ -882,6 +925,19 @@ function walkForThread(dir: string, threadId: string): boolean {
     }
   } catch { /* skip unreadable dirs */ }
   return false;
+}
+
+/** v2 McpServerConnectionStatus → McpLiveStatus.status. notStarted / starting /
+ *  unavailable (null) all read as `pending`; an unknown future value too. */
+function mcpRuntimeStatusToLive(status: McpServerConnectionStatus | null | undefined): McpLiveStatus['status'] {
+  switch (status) {
+    case 'connected': return 'connected';
+    case 'authenticationRequired': return 'needs-auth';
+    case 'failed':
+    case 'cancelled': return 'failed';
+    case 'disabled': return 'disabled';
+    default: return 'pending';
+  }
 }
 
 /** Build the turn/start input array from text + attachments (§2.8), followed by

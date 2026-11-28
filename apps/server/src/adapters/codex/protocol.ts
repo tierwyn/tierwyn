@@ -339,6 +339,42 @@ export interface SkillMetadata {
   pluginId: string | null;
 }
 
+// ── MCP server status (app-server v2, codex-cli 0.171.0) ───────────────────
+
+/** v2 McpServerStatusDetail. `toolsAndAuthOnly` skips resources / prompt catalogues. */
+export type McpServerStatusDetail = 'full' | 'toolsAndAuthOnly';
+
+/** v2 ListMcpServerStatusParams, the fields we send. `threadId` makes codex reuse
+ *  that thread's live MCP connections instead of opening its own. */
+export interface ListMcpServerStatusParams {
+  threadId: string;
+  detail: McpServerStatusDetail;
+  /** Opaque cursor from the previous page's `nextCursor`. */
+  cursor?: string;
+}
+
+/** v2 McpServerConnectionStatus. `null` = unavailable (the configuration changed
+ *  mid-flight); reads as `pending` on the chip. */
+export type McpServerConnectionStatus =
+  | 'notStarted' | 'starting' | 'connected' | 'authenticationRequired'
+  | 'failed' | 'cancelled' | 'disabled';
+
+/** v2 McpServerStatus — only the fields mcpStatus() reads. The full row also
+ *  carries `httpOrigin`, `serverInfo`, `serverCapabilities`, `toolsError`,
+ *  resources and auth details that must not leave the adapter. */
+export interface McpServerStatus {
+  name: string;
+  runtimeStatus: McpServerConnectionStatus | null;
+  /** Tool catalog keyed by tool name (empty without the tools detail). */
+  tools: Record<string, unknown>;
+}
+
+export interface ListMcpServerStatusResponse {
+  data: McpServerStatus[];
+  /** Opaque cursor for the next page; null = no more pages. */
+  nextCursor: string | null;
+}
+
 // Approval server-request param shapes (app-server v2, codex-cli 0.171.0)
 export interface CommandExecutionApprovalParams {
   threadId: string;

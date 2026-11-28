@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { MCP_ENV_FALLBACK_RE, validateMcpServerInput } from './mcp.js';
+import { MCP_ENV_FALLBACK_RE, MCP_LIVE_STATUS_ADAPTERS, validateMcpServerInput } from './mcp.js';
+
+describe('MCP_LIVE_STATUS_ADAPTERS', () => {
+  it('lists exactly the adapters with a live MCP status query', () => {
+    // Drives the web chip's live-status gate; mcpControl stays claude-code only.
+    expect([...MCP_LIVE_STATUS_ADAPTERS]).toEqual(['claude-code', 'codex']);
+  });
+});
 
 describe('MCP_ENV_FALLBACK_RE (C11)', () => {
   it('accepts TIERWYN_MCP_*', () => {

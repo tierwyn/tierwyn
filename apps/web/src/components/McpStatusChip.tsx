@@ -15,7 +15,7 @@ import type {
   McpNativeView,
   McpServerDef,
 } from '@tierwyn/shared';
-import { MCP_INJECTABLE_ADAPTERS, mcpAgentCapability } from '@tierwyn/shared';
+import { MCP_INJECTABLE_ADAPTERS, MCP_LIVE_STATUS_ADAPTERS, mcpAgentCapability } from '@tierwyn/shared';
 import { api } from '../api.js';
 import {
   describeSkipReason,
@@ -70,7 +70,9 @@ function McpStatusChipInner({
   const capability = agentType ? mcpAgentCapability(agentType) : undefined;
   /** Native overrides are stored on the conversation but only some adapters enforce them. */
   const nativeEnforced = capability?.nativeOverrides === 'enforced';
-  const canQueryLive = agentType === 'claude-code' && hasLiveSession;
+  /** Live status query exists for a few adapters (shared MCP_LIVE_STATUS_ADAPTERS);
+   *  the Enable / Disable / Reconnect controls below stay claude-code only. */
+  const canQueryLive = Boolean(agentType && MCP_LIVE_STATUS_ADAPTERS.has(agentType)) && hasLiveSession;
 
   const fetchConvSummary = useCallback(async () => {
     if (!conversationId || !agentType || !MCP_INJECTABLE_ADAPTERS.has(agentType)) {
@@ -101,7 +103,7 @@ function McpStatusChipInner({
       } else {
         setConvMcp(null);
       }
-      if (agentType === 'claude-code' && hasLiveSession) {
+      if (canQueryLive) {
         tasks.push(
           api
             .getMcpStatus(conversationId)
@@ -120,7 +122,7 @@ function McpStatusChipInner({
     } finally {
       setLoading(false);
     }
-  }, [conversationId, agentType, profileId, projectId, hasLiveSession]);
+  }, [conversationId, agentType, profileId, projectId, canQueryLive]);
 
   useEffect(() => {
     void fetchConvSummary();
@@ -158,7 +160,7 @@ function McpStatusChipInner({
         const view = await api.getConversationMcp(conversationId, { agentType, profileId });
         setConvMcp(view);
       }
-      if (agentType === 'claude-code' && hasLiveSession) {
+      if (canQueryLive) {
         await api
           .getMcpStatus(conversationId)
           .then((r) => setStatuses(r.statuses))
@@ -194,7 +196,7 @@ function McpStatusChipInner({
         const view = await api.getConversationMcp(conversationId, { agentType, profileId });
         setConvMcp(view);
       }
-      if (agentType === 'claude-code' && hasLiveSession) {
+      if (canQueryLive) {
         await api
           .getMcpStatus(conversationId)
           .then((r) => setStatuses(r.statuses))
@@ -626,7 +628,7 @@ function McpStatusChipInner({
             </div>
           )}
 
-          {/* Section 3: Live Session Status & Controls (Claude Code while turn is running) */}
+          {/* Section 3: Live Session Status (adapters in MCP_LIVE_STATUS_ADAPTERS) & Controls (Claude Code only) */}
           {statuses && statuses.length > 0 && (
             <div
               style={{

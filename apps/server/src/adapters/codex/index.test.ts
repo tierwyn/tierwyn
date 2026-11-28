@@ -14,7 +14,7 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
-import type { NormalisedEvent, CommandDescriptor } from '@tierwyn/shared';
+import type { NormalisedEvent, CommandDescriptor, ResolvedMcpServer } from '@tierwyn/shared';
 import { CodexAdapter, resolveCodexSandbox } from './index.js';
 
 let tmpHome: string;
@@ -435,7 +435,10 @@ function collectFrames(stdin: PassThrough, out: Frame[]): void {
  * onServerRequest wiring and every reply is observed as a raw JSONL frame.
  * `initialize` is answered automatically; everything else stays pending.
  */
-async function liveHarness(mode: 'bypass' | 'questions' | 'prompt' = 'prompt') {
+async function liveHarness(
+  mode: 'bypass' | 'questions' | 'prompt' = 'prompt',
+  config: Record<string, unknown> = {},
+) {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const proc = Object.assign(new EventEmitter(), { stdin, stdout, stderr: null, kill: () => true });
@@ -456,7 +459,7 @@ async function liveHarness(mode: 'bypass' | 'questions' | 'prompt' = 'prompt') {
   const adapter = new CodexAdapter({ codexHome: tmpHome, interactionMode: mode, spawn: (() => proc) as never });
   const events: NormalisedEvent[] = [];
   adapter.streamEvents().on('event', (e) => events.push(e));
-  await adapter.start({ sessionId: 's1', model: 'm', cwd: tmpHome } as never);
+  await adapter.start({ sessionId: 's1', model: 'm', cwd: tmpHome, ...config } as never);
   // Drop only the initialize handshake frames (request + `initialized` notification):
   // start() also fires skills/list, which the skills tests need to see.
   written.splice(0, written.length, ...written.filter((f) => f.method !== 'initialize' && f.method !== 'initialized'));
@@ -1060,5 +1063,133 @@ describe('CodexAdapter skills (skills/list + official $name invoke)', () => {
     const start = sent.find((s) => s.method === 'turn/start')!;
     // Never the old "/<skill>" form — codex treats that as plain text.
     expect(start.params.input).toEqual([{ type: 'text', text: '$foo', text_elements: [] }]);
+  });
+});
+
+// ── Live MCP status (mcpServerStatus/list) ─────────────────────────────────
+
+/** A registry server as the resolver hands it to start(). */
+function registryServer(id: string, transport: 'stdio' | 'http' = 'stdio'): ResolvedMcpServer {
+  return transport === 'stdio'
+    ? { id, transport, command: 'npx', args: ['-y', id], env: {}, headers: {}, secretEnvKeys: [], secretHeaderKeys: [] }
+    : { id, transport, args: [], url: `https://${id}.example.com/mcp`, env: {}, headers: {}, secretEnvKeys: [], secretHeaderKeys: [] };
+}
+
+/** Boots through liveHarness (real initialize handshake, so start() runs the real
+ *  toCodexArgs path over `config.mcpServers` and captures the injected names),
+ *  parks a thread, then swaps in a recording rpc whose `mcpServerStatus/list`
+ *  answer is whatever `respond` returns for the params it was sent. */
+async function mcpStatusHarness(
+  config: Record<string, unknown> = {},
+  respond: (params: Record<string, unknown>) => unknown = () => ({ data: [], nextCursor: null }),
+) {
+  const h = await liveHarness('prompt', config);
+  const sent: { method: string; params: Record<string, unknown> }[] = [];
+  /* eslint-disable @typescript-eslint/no-explicit-any */
+  const a = h.adapter as any;
+  a._rpc = {
+    send: async (method: string, params: Record<string, unknown>) => {
+      sent.push({ method, params });
+      return respond(params);
+    },
+  };
+  a._threadId = 'thread-1';
+  /* eslint-enable @typescript-eslint/no-explicit-any */
+  return { adapter: h.adapter, sent };
+}
+
+describe('CodexAdapter.mcpStatus (live MCP status chip)', () => {
+  const row = (name: string, runtimeStatus: string | null, tools: Record<string, unknown> = {}) =>
+    ({ name, runtimeStatus, tools });
+
+  it('throws no_live_query before start (no rpc)', async () => {
+    const adapter = new CodexAdapter({ codexHome: tmpHome });
+    await expect(adapter.mcpStatus!()).rejects.toThrow('no_live_query');
+  });
+
+  it('throws no_live_query before the thread exists', async () => {
+    // Started, but no turn has created/resumed the thread yet: there is no live
+    // MCP connection to query. The route maps this to 409 no_live_session.
+    const h = await liveHarness();
+    await expect(h.adapter.mcpStatus!()).rejects.toThrow('no_live_query');
+  });
+
+  it('queries mcpServerStatus/list on the live thread with toolsAndAuthOnly detail', async () => {
+    const { adapter, sent } = await mcpStatusHarness();
+    await adapter.mcpStatus!();
+    expect(sent).toEqual([{
+      method: 'mcpServerStatus/list',
+      params: { threadId: 'thread-1', detail: 'toolsAndAuthOnly' },
+    }]);
+  });
+
+  it('mcpStatus maps runtime states', async () => {
+    const { adapter } = await mcpStatusHarness({}, () => ({
+      data: [
+        row('a', 'notStarted'),
+        row('b', 'starting'),
+        row('c', 'connected'),
+        row('d', 'authenticationRequired'),
+        row('e', 'failed'),
+        row('f', 'cancelled'),
+        row('g', 'disabled'),
+        row('h', null),
+      ],
+      nextCursor: null,
+    }));
+    expect((await adapter.mcpStatus!()).map((s) => [s.name, s.status])).toEqual([
+      ['a', 'pending'],
+      ['b', 'pending'],
+      ['c', 'connected'],
+      ['d', 'needs-auth'],
+      ['e', 'failed'],
+      ['f', 'failed'],
+      ['g', 'disabled'],
+      ['h', 'pending'],
+    ]);
+  });
+
+  it('mcpStatus marks injected servers as tierwyn', async () => {
+    // alpha + beta came from the registry (captured in start()); codex-native is
+    // from codex's own config.toml. Only name/status/source/toolCount leave the
+    // adapter — toEqual pins that no endpoint or header config rides along.
+    const { adapter } = await mcpStatusHarness(
+      { mcpServers: [registryServer('alpha'), registryServer('beta', 'http')] },
+      () => ({
+        data: [
+          { ...row('alpha', 'connected', { t1: {}, t2: {}, t3: {} }), url: 'https://secret.example.com', http_headers: { Authorization: 'x' } },
+          row('beta', 'connected'),
+          row('codex-native', 'authenticationRequired'),
+        ],
+        nextCursor: null,
+      }),
+    );
+    expect(await adapter.mcpStatus!()).toEqual([
+      { name: 'alpha', status: 'connected', source: 'tierwyn', toolCount: 3 },
+      { name: 'beta', status: 'connected', source: 'tierwyn', toolCount: 0 },
+      { name: 'codex-native', status: 'needs-auth', source: 'native', toolCount: 0 },
+    ]);
+  });
+
+  it('text-only sessions inject nothing, so a same-named row is native', async () => {
+    // start() drops every registry server when textOnly; the captured set must
+    // reflect that, not the config it was handed.
+    const { adapter } = await mcpStatusHarness(
+      { textOnly: true, mcpServers: [registryServer('alpha')] },
+      () => ({ data: [row('alpha', 'connected')], nextCursor: null }),
+    );
+    expect(await adapter.mcpStatus!()).toEqual([
+      { name: 'alpha', status: 'connected', source: 'native', toolCount: 0 },
+    ]);
+  });
+
+  it('mcpStatus follows nextCursor across pages', async () => {
+    const { adapter, sent } = await mcpStatusHarness({}, (params) => (
+      params.cursor
+        ? { data: [row('second', 'connected')], nextCursor: null }
+        : { data: [row('first', 'connected')], nextCursor: 'page-2' }
+    ));
+    expect((await adapter.mcpStatus!()).map((s) => s.name)).toEqual(['first', 'second']);
+    expect(sent.map((s) => s.params.cursor)).toEqual([undefined, 'page-2']);
   });
 });

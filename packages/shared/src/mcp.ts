@@ -22,6 +22,10 @@ export const ACP_MCP_ADAPTERS: ReadonlySet<string> = new Set(['qwen', 'kimi', 'k
  *  (claude-code: `--strict-mcp-config` + per-server filter). */
 export const MCP_NATIVE_OVERRIDE_ADAPTERS: ReadonlySet<string> = new Set(['claude-code']);
 
+/** Adapters with a live MCP status query (`mcpStatus()`) — read by the web chip's
+ *  live-status gate. Live *controls* (`mcpControl`) stay claude-code only. */
+export const MCP_LIVE_STATUS_ADAPTERS: ReadonlySet<string> = new Set(['claude-code', 'codex']);
+
 /** What Tierwyn's MCP controls actually do for one agent — drives honest UI (no silent no-ops). */
 export interface McpAgentCapability {
   /** Tierwyn registry servers are passed to the agent at spawn. */
