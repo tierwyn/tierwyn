@@ -753,24 +753,30 @@ async function resolveCodexTarget(
   const target = join(root!, '.codex', 'config.toml');
   const parent = dirname(target);
   assertInsideRoot(await realpathExisting(parent), realRoot);
+  let safeTarget = target;
   if (ensureParentDir) {
     await mkdir(parent, { recursive: true });
     const realParent = await realpath(parent);
     assertInsideRoot(realParent, realRoot);
-    const safeTarget = join(realParent, basename(target));
+    safeTarget = join(realParent, basename(target));
+  } else {
     try {
-      const st = await lstat(safeTarget);
-      if (st.isSymbolicLink() || !st.isFile()) {
-        throw new NativeWriteError(400, `${basename(target)} is a symlink or not a regular file — refusing`);
-      }
+      const realParent = await realpath(parent);
+      assertInsideRoot(realParent, realRoot);
+      safeTarget = join(realParent, basename(target));
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
     }
-    return { file: safeTarget, filePath: safeTarget };
   }
-  const realParent = await realpathExisting(parent);
-  assertInsideRoot(realParent, realRoot);
-  return { file: target, filePath: target };
+  try {
+    const st = await lstat(safeTarget);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      throw new NativeWriteError(400, `${basename(target)} is a symlink or not a regular file — refusing`);
+    }
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+  }
+  return { file: safeTarget, filePath: safeTarget };
 }
 
 export async function installNativeMcp(

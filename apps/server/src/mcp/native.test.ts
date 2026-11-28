@@ -643,20 +643,19 @@ describe('native MCP viewer', () => {
         expect(res.secrets).toBe('placeholders');
         expect(res.placeholderVars).toEqual(['X_API_KEY']);
         expect(res.file).toBe(join(root, '.codex', 'config.toml'));
-        expect(batchWrites[0]).toEqual({
-          filePath: join(root, '.codex', 'config.toml'),
-          edits: [
-            {
-              keyPath: 'mcp_servers.remote-http',
-              mergeStrategy: 'replace',
-              value: {
-                url: 'https://api.example.com/mcp',
-                http_headers: { 'X-Org': 'acme' },
-                env_http_headers: { 'X-Api-Key': 'X_API_KEY' },
-              },
+        expect(batchWrites[0].filePath).toEqual(expect.stringMatching(/tierwyn-codex-home-[^/]+\/config\.toml$/));
+        expect(batchWrites[0].filePath).not.toBe(join(root, '.codex', 'config.toml'));
+        expect(batchWrites[0].edits).toEqual([
+          {
+            keyPath: 'mcp_servers.remote-http',
+            mergeStrategy: 'replace',
+            value: {
+              url: 'https://api.example.com/mcp',
+              http_headers: { 'X-Org': 'acme' },
+              env_http_headers: { 'X-Api-Key': 'X_API_KEY' },
             },
-          ],
-        });
+          },
+        ]);
       });
 
       it('sse install for codex is refused', async () => {
@@ -694,10 +693,26 @@ describe('native MCP viewer', () => {
 
         const resProj = await removeNativeMcp('codex', 'remote-http', { scope: 'project', root, home: h, spawnFn });
         expect(resProj).toEqual({ ok: true, file: join(root, '.codex', 'config.toml') });
-        expect(batchWrites[1]).toEqual({
-          filePath: join(root, '.codex', 'config.toml'),
-          edits: [{ keyPath: 'mcp_servers.remote-http', value: null, mergeStrategy: 'replace' }],
-        });
+        expect(batchWrites[1].filePath).toEqual(expect.stringMatching(/tierwyn-codex-home-[^/]+\/config\.toml$/));
+        expect(batchWrites[1].filePath).not.toBe(join(root, '.codex', 'config.toml'));
+        expect(batchWrites[1].edits).toEqual([
+          { keyPath: 'mcp_servers.remote-http', value: null, mergeStrategy: 'replace' },
+        ]);
+      });
+
+      it('removeNativeMcp for codex rejects a symlinked .codex/config.toml', async () => {
+        const { h, root } = home();
+        const { spawnFn, batchWrites } = makeCodexSpawn();
+        const outside = join(h, 'outside-config.toml');
+        writeFileSync(outside, '[mcp_servers.keep]\ncommand = "true"\n');
+        mkdirSync(join(root, '.codex'), { recursive: true });
+        symlinkSync(outside, join(root, '.codex', 'config.toml'));
+
+        await expect(
+          removeNativeMcp('codex', 'keep', { scope: 'project', root, home: h, spawnFn }),
+        ).rejects.toMatchObject({ status: 400 });
+        expect(batchWrites).toHaveLength(0);
+        expect(readFileSync(outside, 'utf8')).toBe('[mcp_servers.keep]\ncommand = "true"\n');
       });
     });
   });
