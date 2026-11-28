@@ -1044,3 +1044,98 @@ describe('ClaudeCodeAdapter interruptTurn', () => {
   });
 });
 
+describe('ClaudeCodeAdapter live slash-command list', () => {
+  const slash = (name: string, description = `${name} desc`) => ({
+    name, description, argumentHint: '',
+  });
+
+  it('after system/init, supportedCommands() is called once and commands are emitted including MCP skills', async () => {
+    const adapter = new CCAdapter();
+    await adapter.start({ sessionId: 's', conversationId: 'c-cmd-init', cwd: '/tmp', model: 'sonnet' });
+    const supportedCommands = vi.fn().mockResolvedValue([
+      slash('compact'),
+      slash('github:triage', 'triage issues'),
+      { name: '', description: 'empty', argumentHint: '' },
+    ]);
+    (adapter as any)._query = { supportedCommands };
+    const lists: unknown[] = [];
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('commands', (list: unknown) => lists.push(list));
+    adapter.streamEvents().on('event', (e: NormalisedEvent) => events.push(e));
+
+    (adapter as any)._handleSdkMessage({ type: 'system', subtype: 'init', session_id: 'native-1' });
+    await vi.waitFor(() => expect(lists).toHaveLength(1));
+
+    expect(supportedCommands).toHaveBeenCalledTimes(1);
+    expect(lists[0]).toEqual([
+      { name: 'compact', label: 'compact', description: 'compact desc', sourceDetail: 'skill' },
+      { name: 'github:triage', label: 'github:triage', description: 'triage issues', sourceDetail: 'skill' },
+    ]);
+    expect(events.some((e) => (e as { type: string }).type === 'commands')).toBe(false);
+  });
+
+  it('system/commands_changed replaces the cached list (does not merge)', async () => {
+    const adapter = new CCAdapter();
+    await adapter.start({ sessionId: 's', conversationId: 'c-cmd-chg', cwd: '/tmp', model: 'sonnet' });
+    const lists: unknown[] = [];
+    adapter.streamEvents().on('commands', (list: unknown) => lists.push(list));
+
+    (adapter as any)._handleSdkMessage({
+      type: 'system',
+      subtype: 'commands_changed',
+      commands: [slash('a'), slash('github:triage')],
+    });
+    (adapter as any)._handleSdkMessage({
+      type: 'system',
+      subtype: 'commands_changed',
+      commands: [slash('b')],
+    });
+
+    expect(lists).toHaveLength(2);
+    expect(lists[1]).toEqual([
+      { name: 'b', label: 'b', description: 'b desc', sourceDetail: 'skill' },
+    ]);
+  });
+
+  it('supportedCommands() rejecting emits nothing and does not error the turn', async () => {
+    const adapter = new CCAdapter();
+    await adapter.start({ sessionId: 's', conversationId: 'c-cmd-rej', cwd: '/tmp', model: 'sonnet' });
+    (adapter as any)._query = { supportedCommands: vi.fn().mockRejectedValue(new Error('boom')) };
+    const lists: unknown[] = [];
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('commands', (list: unknown) => lists.push(list));
+    adapter.streamEvents().on('event', (e: NormalisedEvent) => events.push(e));
+
+    (adapter as any)._handleSdkMessage({ type: 'system', subtype: 'init', session_id: 'native-1' });
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(lists).toHaveLength(0);
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+  });
+
+  it('reloadCommands() calls reloadSkills then supportedCommands, emits and returns the list', async () => {
+    const adapter = new CCAdapter();
+    await adapter.start({ sessionId: 's', conversationId: 'c-cmd-rel', cwd: '/tmp', model: 'sonnet' });
+    const order: string[] = [];
+    const reloadSkills = vi.fn(async () => { order.push('reload'); return {}; });
+    const supportedCommands = vi.fn(async () => { order.push('list'); return [slash('github:triage')]; });
+    (adapter as any)._query = { reloadSkills, supportedCommands };
+    const lists: unknown[] = [];
+    adapter.streamEvents().on('commands', (list: unknown) => lists.push(list));
+
+    const returned = await adapter.reloadCommands();
+    expect(order).toEqual(['reload', 'list']);
+    expect(returned).toEqual([
+      { name: 'github:triage', label: 'github:triage', description: 'github:triage desc', sourceDetail: 'skill' },
+    ]);
+    expect(lists).toEqual([returned]);
+  });
+
+  it('reloadCommands() throws no_live_query with no query', async () => {
+    const adapter = new CCAdapter();
+    await adapter.start({ sessionId: 's', conversationId: 'c-cmd-none', cwd: '/tmp', model: 'sonnet' });
+    await expect(adapter.reloadCommands()).rejects.toThrow('no_live_query');
+  });
+});
+
+

@@ -454,6 +454,12 @@ export interface CatalogueUpdatedFrame {
   type: 'catalogue_updated';
 }
 
+/** Live slash-command list changed for a conversation (ids only — client refetches). */
+export interface CommandsUpdatedFrame {
+  type: 'commands_updated';
+  conversationId: string;
+}
+
 /** Operator-global: a memory was saved, superseded, flagged, or reviewed. */
 export interface MemoryUpdatedFrame {
   type: 'memory_updated';
@@ -469,6 +475,7 @@ export type ServerFrame =
   | RemoteHostStatusFrame
   | GlobalTaskUpdatedFrame
   | CatalogueUpdatedFrame
+  | CommandsUpdatedFrame
   | MemoryUpdatedFrame
   | ConversationsChangedFrame
   | TimersChangedFrame;

@@ -955,6 +955,22 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
     res.json({ ok: true });
   });
 
+  app.post('/conversations/:id/commands/reload', async (req, res) => {
+    const live = resolved.sessionManager?.activeSessionForConversation(req.params.id);
+    if (!live) { res.status(409).json({ error: 'no_live_session' }); return; }
+    if (typeof live.adapter.reloadCommands !== 'function') {
+      res.status(409).json({ error: 'unsupported_agent' });
+      return;
+    }
+    try {
+      res.json({ commands: await live.adapter.reloadCommands() });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg === 'no_live_query') { res.status(409).json({ error: 'no_live_session' }); return; }
+      res.status(502).json({ error: msg.slice(0, 300) });
+    }
+  });
+
   app.post('/conversations/:id/reissue-token', async (req, res) => {
     const db = resolved.getDb();
     const conv = getConversation(db, req.params.id);

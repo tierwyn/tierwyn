@@ -408,6 +408,7 @@ export class RemoteAdapterProxy implements AgentAdapter {
   }
 
   private onFrame(f: Extract<NodeFrame, { sid: string }>): void {
+    // ponytail: live list is hub-local only — do not forward adapter `'commands'`
     if (f.t === 'ev') this.emitter.emit('event', f.ev);
     else if (f.t === 'err') this.emitter.emit('error', new Error(f.message));
     else if (f.t === 'end') {

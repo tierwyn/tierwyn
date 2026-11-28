@@ -361,6 +361,8 @@ interface Props {
   onMcpServersChange?: (mcpServers: string[] | null) => void;
   /** Open operator rules modal for the active conversation/project. */
   onOpenRules?: () => void;
+  /** Bumped on `commands_updated` for this conversation so the picker refetches. */
+  commandsRev?: number;
 }
 
 /** Imperative handle so the parent can push text into the draft (e.g. "repeat
@@ -382,7 +384,7 @@ export interface InputBarHandle {
   applyRemoteDraft: (frame: DraftUpdatedFrame) => void;
 }
 
-export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ profiles, profilesLoaded = false, unavailable, selectedProfileId, onProfileChange, onSend, disabled, isRunning, onSteer, onEditSteer, steerQueueLength = 0, steerQueue = [], onCancelSteer, onStop, stopDisabled, showStop, wrappingUp = false, conversationId, projectId, isScheduleHome = false, onBtw, btwDisabledReason, onBtwQuestion, onOpenFile, effort, effectiveEffort, effortLevels = [], effortSessionState = 'immediate', onEffortChange, permissionMode, permissionDefaultMode = 'bypass', permissionCapable = true, onPermissionModeChange, sandbox, sandboxState, onSandboxChange, roles, conversationTitle, isSidebarOpen = false, onCloseSidebar, promptOptionDescriptors = [], promptOptions = {}, promptOptionCount = 0, promptOptionsError = null, promptOptionsSticky = false, onPromptOptionsApply, onPromptOptionsClear, lastSessionProfileId, pendingSessionAction = null, onSessionActionChange, sessionActionsDisabled = false, grokBotBanner, onGrokBotAction, grokBotInputDisabled = false, liveAgentType, hasLiveSession, onMcpServersChange, onOpenRules }, ref) {
+export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ profiles, profilesLoaded = false, unavailable, selectedProfileId, onProfileChange, onSend, disabled, isRunning, onSteer, onEditSteer, steerQueueLength = 0, steerQueue = [], onCancelSteer, onStop, stopDisabled, showStop, wrappingUp = false, conversationId, projectId, isScheduleHome = false, onBtw, btwDisabledReason, onBtwQuestion, onOpenFile, effort, effectiveEffort, effortLevels = [], effortSessionState = 'immediate', onEffortChange, permissionMode, permissionDefaultMode = 'bypass', permissionCapable = true, onPermissionModeChange, sandbox, sandboxState, onSandboxChange, roles, conversationTitle, isSidebarOpen = false, onCloseSidebar, promptOptionDescriptors = [], promptOptions = {}, promptOptionCount = 0, promptOptionsError = null, promptOptionsSticky = false, onPromptOptionsApply, onPromptOptionsClear, lastSessionProfileId, pendingSessionAction = null, onSessionActionChange, sessionActionsDisabled = false, grokBotBanner, onGrokBotAction, grokBotInputDisabled = false, liveAgentType, hasLiveSession, onMcpServersChange, onOpenRules, commandsRev = 0 }, ref) {
   const isRemoteAgents = projectId === REMOTE_AGENTS_PROJECT_ID;
   const isRemoteAgentsRef = useRef(isRemoteAgents);
   isRemoteAgentsRef.current = isRemoteAgents;
@@ -1615,11 +1617,11 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ pr
     let stale = false;
     setCommands([]);
     setHostSkillsOff(false);
-    void api.listCommandsWithStatus(selectedProfile.agentType, projectId)
+    void api.listCommandsWithStatus(selectedProfile.agentType, projectId, conversationId)
       .then((r) => { if (!stale) { setCommands(r.commands); setHostSkillsOff(r.hostOffline); } })
       .catch(() => { if (!stale) setCommands([]); });
     return () => { stale = true; };
-  }, [selectedProfile?.agentType, projectId]);
+  }, [selectedProfile?.agentType, projectId, conversationId, commandsRev]);
 
   useEffect(() => {
     if (!projectId || projectId === REMOTE_AGENTS_PROJECT_ID || selectedProfile?.agentType === 'grok-bot') {

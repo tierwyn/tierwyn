@@ -240,6 +240,8 @@ export function registerCatalogueRoutes(
     runUpgrade?: (cmd: string) => Promise<{ code: number | null; stdout: string; stderr: string }>;
     /** Test seam for hub-local agent login (avoids a real CLI). */
     spawnLogin?: (argv: string[], agentType: string) => ChildProcess;
+    /** Hub-local live CLI slash-command list for a conversation, if any. */
+    liveCommandsFor?: (conversationId: string) => CommandDescriptor[] | undefined;
   },
 ): void {
   loginRunner?.dispose();
@@ -419,6 +421,7 @@ export function registerCatalogueRoutes(
       if (!agent) { res.status(404).json({ error: 'no such agent' }); return; }
       const all = req.query.includeDisabled === '1' || req.query.includeDisabled === 'true';
       const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+      const conversationId = typeof req.query.conversationId === 'string' ? req.query.conversationId : undefined;
       // Remote-host project: ask the host's adapter; never touch the global table.
       if (!all && projectId && remoteHostIdFor(db, { projectId })) {
         let remote: CommandDescriptor[] = [];
@@ -440,6 +443,17 @@ export function registerCatalogueRoutes(
         };
         res.json(body);
         return;
+      }
+      // ponytail: live list is hub-local only
+      if (!all && conversationId) {
+        const live = opts?.liveCommandsFor?.(conversationId);
+        if (live) {
+          const body: CommandsResponse = {
+            commands: mergeRemoteCommands(listAllCommandsForAgent(db, agent.id), live, agent.id),
+          };
+          res.json(body);
+          return;
+        }
       }
       const commands = all ? listAllCommandsForAgent(db, agent.id) : listCommandsForAgent(db, agent.id);
       if (!all && agent.type === 'claude-code' && projectId) {

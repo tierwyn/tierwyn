@@ -113,4 +113,10 @@ describe('protocol frames', () => {
     expect(updated.pendingHandoffMode).toBe('fresh');
     expect(cleared.pendingHandoffMode).toBeNull();
   });
+
+  it('accepts commands_updated with conversationId only', () => {
+    const frame: ServerFrame = { type: 'commands_updated', conversationId: 'c1' };
+    expect(frame.type).toBe('commands_updated');
+    expect(frame.conversationId).toBe('c1');
+  });
 });

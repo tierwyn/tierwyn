@@ -131,6 +131,8 @@ export interface AgentAdapter {
   estimateTokenCount?(text: string): number;
   /** Optional: enumerate filesystem skills/commands for catalogue discovery. */
   listCommands?(): Promise<CommandDescriptor[]>;
+  /** Optional: reload the live CLI slash-command list (claude-code `reloadSkills` + `supportedCommands`). */
+  reloadCommands?(): Promise<CommandDescriptor[]>;
   /** Optional: mid-turn context-window fill from the adapter's last assistant-step
    *  occupancy. GET /usage calls this while a session is still running so the
    *  panel can tick context % during long tool loops without waiting for turn end. */

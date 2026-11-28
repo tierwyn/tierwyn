@@ -8,6 +8,7 @@ import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
 import { registry } from '../registry.js';
 import { registerCatalogueRoutes } from './catalogue.js';
+import { registerConversationMutationRoutes } from './conversations.js';
 import { AGENT_BINARIES } from '../discovery.js';
 import { buildPrereqPrefix } from '../node/install.js';
 import { ensureAgent } from '../repositories/models.js';
@@ -865,5 +866,97 @@ description: ${description}
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe('GET /agents/:id/commands live list', () => {
+  function insertCmd(
+    db: InstanceType<typeof Database>,
+    name: string,
+    enabled: number,
+    sourceDetail = 'skill',
+  ) {
+    db.prepare(
+      `INSERT INTO agent_commands (id, agent_id, name, label, description, source, source_detail, enabled_flag, created_at)
+       VALUES (?, 'claude-code', ?, ?, '', 'discovered', ?, ?, 1)`,
+    ).run(`cc:${name}`, name, name, sourceDetail, enabled);
+  }
+
+  it('conversationId with live list uses mergeRemoteCommands (file-backed DB-only rows dropped)', async () => {
+    const live = [
+      { name: 'a', label: 'a', sourceDetail: 'skill' as const },
+      { name: 'github:triage', label: 'github:triage', sourceDetail: 'skill' as const },
+    ];
+    const { app, db } = setup({ liveCommandsFor: (id) => id === 'live-c' ? live : undefined });
+    ensureAgent(db, { id: 'claude-code', label: 'Claude Code' });
+    insertCmd(db, 'b', 1);
+    const res = await call(app, 'GET', '/agents/claude-code/commands?conversationId=live-c');
+    expect(res.status).toBe(200);
+    expect(res.json.commands.map((c: { name: string }) => c.name).sort()).toEqual(['a', 'github:triage']);
+  });
+
+  it('disabled row stays hidden with live list', async () => {
+    const live = [
+      { name: 'a', label: 'a', sourceDetail: 'skill' as const },
+      { name: 'github:triage', label: 'github:triage', sourceDetail: 'skill' as const },
+    ];
+    const { app, db } = setup({ liveCommandsFor: (id) => id === 'live-c' ? live : undefined });
+    ensureAgent(db, { id: 'claude-code', label: 'Claude Code' });
+    insertCmd(db, 'a', 0);
+    const res = await call(app, 'GET', '/agents/claude-code/commands?conversationId=live-c');
+    expect(res.status).toBe(200);
+    expect(res.json.commands.map((c: { name: string }) => c.name)).toEqual(['github:triage']);
+    expect(res.json.commands.find((c: { name: string }) => c.name === 'a')).toBeUndefined();
+  });
+
+  it('conversationId with no live list falls back to Task 5 project skills', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'tierwyn-cmd-live-fb-'));
+    mkdirSync(join(root, '.claude', 'skills', 'proj-skill'), { recursive: true });
+    writeFileSync(join(root, '.claude', 'skills', 'proj-skill', 'SKILL.md'), `---
+name: proj-skill
+description: from project
+---
+`);
+    const { app, db } = setup({ liveCommandsFor: () => undefined });
+    ensureAgent(db, { id: 'claude-code', label: 'Claude Code' });
+    db.prepare(
+      'INSERT INTO projects (id, name, root_path, created_at, trust_repo_config) VALUES (?, ?, ?, 1, 1)',
+    ).run('p-fb', 'p-fb', root);
+    const res = await call(app, 'GET', '/agents/claude-code/commands?projectId=p-fb&conversationId=idle-c');
+    expect(res.status).toBe(200);
+    expect(res.json.commands.find((c: { name: string }) => c.name === 'proj-skill')).toBeTruthy();
+  });
+});
+
+describe('POST /conversations/:id/commands/reload', () => {
+  function convApp(sessionManager: object) {
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    runMigrations(db, migrations);
+    const app = express();
+    app.use(express.json());
+    registerConversationMutationRoutes(app, { getDb: () => db, sessionManager: sessionManager as never });
+    return app;
+  }
+
+  it('returns 409 no_live_session when none', async () => {
+    const app = convApp({ activeSessionForConversation: () => undefined });
+    const res = await call(app, 'POST', '/conversations/c1/commands/reload');
+    expect(res.status).toBe(409);
+    expect(res.json.error).toBe('no_live_session');
+  });
+
+  it('returns the list from adapter.reloadCommands', async () => {
+    const commands = [
+      { name: 'github:triage', label: 'github:triage', description: 'triage', sourceDetail: 'skill' as const },
+    ];
+    const reloadCommands = vi.fn(async () => commands);
+    const app = convApp({
+      activeSessionForConversation: () => ({ adapter: { reloadCommands } }),
+    });
+    const res = await call(app, 'POST', '/conversations/c1/commands/reload');
+    expect(res.status).toBe(200);
+    expect(res.json.commands).toEqual(commands);
+    expect(reloadCommands).toHaveBeenCalledTimes(1);
   });
 });

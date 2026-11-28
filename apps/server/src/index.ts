@@ -1068,7 +1068,7 @@ registerCatalogueRoutes(
     grokSupervisor.refresh();
     fanOpenClients({ type: 'catalogue_updated' });
   },
-  { getActiveSessions: () => sessionManager.activeSessions() },
+  { getActiveSessions: () => sessionManager.activeSessions(), liveCommandsFor: (id) => sessionManager.liveCommandsFor(id) },
 );
 registerFileRoutes(app, () => db, {
   dataDir,

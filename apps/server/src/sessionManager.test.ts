@@ -2115,4 +2115,46 @@ describe('SessionManager follow-up drain settle race (M2)', () => {
   });
 });
 
+describe('SessionManager live command list', () => {
+  class CommandsHoldOpenAdapter extends HoldOpenFakeAdapter {
+    emitCommands(list: { name: string; label: string; description?: string; sourceDetail?: 'skill' }[]) {
+      this.streamEvents().emit('commands', list);
+    }
+  }
+
+  it('stores a commands emission and broadcasts commands_updated; end drops the list', async () => {
+    const { db, projectId, conversationId } = boot();
+    const adapter = new CommandsHoldOpenAdapter();
+    registry.register('claude-code', () => adapter);
+    const broadcasts: { type: string; conversationId?: string }[] = [];
+    const mgr = new SessionManager({
+      broadcast: (_cid, frame) => broadcasts.push(frame as { type: string; conversationId?: string }),
+    });
+
+    const sessionId = await mgr.handlePrompt({
+      projectId, conversationId, agent: 'claude-code',
+      model: 'claude-opus-4-8', profileId: 'claude-code:opus-4.8', text: 'hi',
+    });
+
+    adapter.emitCommands([
+      { name: 'github:triage', label: 'github:triage', description: 'triage', sourceDetail: 'skill' },
+    ]);
+    expect(mgr.liveCommandsFor(conversationId)).toEqual([
+      { name: 'github:triage', label: 'github:triage', description: 'triage', sourceDetail: 'skill' },
+    ]);
+    expect(broadcasts.filter((b) => b.type === 'commands_updated')).toEqual([
+      { type: 'commands_updated', conversationId },
+    ]);
+    expect(listEventsForConversation(db, conversationId).some((e) => e.type === 'commands')).toBe(false);
+
+    await mgr.stopSession(sessionId);
+    expect(mgr.liveCommandsFor(conversationId)).toBeUndefined();
+    expect(broadcasts.filter((b) => b.type === 'commands_updated')).toEqual([
+      { type: 'commands_updated', conversationId },
+      { type: 'commands_updated', conversationId },
+    ]);
+  });
+});
+
+
 

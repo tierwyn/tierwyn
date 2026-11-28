@@ -126,6 +126,8 @@ export interface UseWsResult {
   /** Conversations whose native CLI helpers are still running (sidebar ring). */
   helpersRunningIds: ReadonlySet<string>;
   stopHelper: (conversationId: string, taskId: string) => void;
+  /** Bumped when `commands_updated` arrives for the open conversation so InputBar refetches. */
+  commandsRev: number;
 }
 
 // ponytail: route WS through the same host that served the page. Dev = Vite
@@ -212,6 +214,7 @@ export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtw
   const [errorRecoveredIds, setErrorRecoveredIds] = useState<ReadonlySet<string>>(() => new Set());
   const [wsObservedIds, setWsObservedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [helpersRunningIds, setHelpersRunningIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [commandsRev, setCommandsRev] = useState(0);
   const markWsObserved = useCallback((...ids: string[]) => {
     if (ids.length === 0) return;
     setWsObservedIds((prev) => {
@@ -711,6 +714,10 @@ export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtw
           onRemoteHostStatusRef.current?.(frame);
         } else if (frame.type === 'global_task_updated') {
           onGlobalTaskUpdatedRef.current?.(frame);
+        } else if (frame.type === 'commands_updated') {
+          if (frame.conversationId === subscribedRef.current) {
+            setCommandsRev((n) => n + 1);
+          }
         } else if (frame.type === 'catalogue_updated') {
           refreshProfiles();
           onCatalogueUpdatedRef.current?.(frame);
@@ -1181,6 +1188,6 @@ export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtw
     forceInterruptedPromptIds, forceSteerToast, clearForceSteerToast,
     requestStop, stopSessionById, pendingPromptConversationId, stopResult, clearStopResult,
     sendInteractionResponse, pingOnce,
-    helpersRunningIds, stopHelper,
+    helpersRunningIds, stopHelper, commandsRev,
   };
 }

@@ -105,7 +105,7 @@ import { recordAutoCheckpoint } from './checkpointService.js';
 import { autoTagConversationIfDue } from './autoTags.js';
 import { resolveConversationCwd } from './git/shadowCheckpoint.js';
 import { describeConversationIfFirst } from './conversationDescribe.js';
-import type { AgentAdapter, AgentProfile, AgentStatus, EffortLevel, HandoffOverride, HandoffRequestedMode, NormalisedEvent, ServerFrame, StatusEvent, StopSessionResult, SteerSessionResult, QueuedMessage, SpawnMarker, SubagentNotifyMeta, PromptOptions, SpawnTemplate } from '@tierwyn/shared';
+import type { AgentAdapter, AgentProfile, AgentStatus, CommandDescriptor, EffortLevel, HandoffOverride, HandoffRequestedMode, NormalisedEvent, ServerFrame, StatusEvent, StopSessionResult, SteerSessionResult, QueuedMessage, SpawnMarker, SubagentNotifyMeta, PromptOptions, SpawnTemplate } from '@tierwyn/shared';
 import { agentSupportsPermissionMode, agentTakesBarePrompt, hostHasFeature, BARE_PROMPT_ADAPTERS, capabilityProfileFp, clampEffort, grokBotUsable, HARD_STOP_ADAPTERS, HOLD_OPEN_FOLLOWUP_ADAPTERS, interactionModeRequiresPermissionCapable, matchesQuotaShape, profileAcceptsImages, profileAllowsMemory, promptOptionsEqual, sanitisePromptOptions, stripCommandIncompatibleOptions, PromptOptionError, type GrokBotLifecycleStatus, selfTimerAllowed } from '@tierwyn/shared';
 
 import type { LimitCandidate } from './schedules/usageLimitWatcher.js';
@@ -328,6 +328,8 @@ export interface SessionRecord {
   templateName?: string | null;
   /** Hash of the template definition at spawn time. */
   templateHash?: string;
+  /** Hub-local live slash-command list from the adapter `'commands'` emitter. */
+  liveCommands?: CommandDescriptor[];
   /** Token entitlement kind ('none' | 'spawn' | 'schedule') at spawn time.
    *  Parked adoption requires equality so enabling/disabling maxConcurrentSpawns
    *  on the model reaps the parked session and injects the updated preamble + token. */
@@ -869,6 +871,11 @@ export class SessionManager {
     return this.activeSessions().some((s) => s.conversationId === conversationId);
   }
 
+  /** Live CLI slash-command list for a hub session, if the adapter has emitted one. */
+  liveCommandsFor(conversationId: string): CommandDescriptor[] | undefined {
+    return this.activeSessionForConversation(conversationId)?.liveCommands;
+  }
+
   /** Attach the usage-limit watcher after construction (avoids a boot-order cycle). */
   setUsageWatcher(w: NonNullable<Deps['usageWatcher']>): void {
     this.deps = { ...this.deps, usageWatcher: w };
@@ -1150,9 +1157,14 @@ export class SessionManager {
       this.clearSourcedInterrupt(record);
       adapterEvents.removeAllListeners('event');
       adapterEvents.removeAllListeners('error');
+      adapterEvents.removeAllListeners('commands');
       for (const f of tempFiles) f.cleanup();
       for (const f of record.attachmentTempFiles) f.cleanup();
+      const hadLiveCommands = record.liveCommands !== undefined;
       this.sessions.delete(sessionId);
+      if (hadLiveCommands) {
+        this.deps.broadcast(input.conversationId, { type: 'commands_updated', conversationId: input.conversationId });
+      }
       revokeSpawnTokensForSession(sessionId);
       // NOTE: pending spawn requests are deliberately NOT expired here.
       // The operator's contract is that a queued request "sits there until I
@@ -1310,6 +1322,11 @@ export class SessionManager {
       // before stopping the session.
       void this.stopWhenSettled(input.conversationId, sessionId);
     };
+
+    adapterEvents.on('commands', (list: CommandDescriptor[]) => {
+      record.liveCommands = list;
+      this.deps.broadcast(input.conversationId, { type: 'commands_updated', conversationId: input.conversationId });
+    });
 
     adapterEvents.on('event', (event: NormalisedEvent) => {
       usageTracker.trackMessage(event);
@@ -1938,9 +1955,14 @@ export class SessionManager {
       this.clearSourcedInterrupt(record);
       adapterEvents.removeAllListeners('event');
       adapterEvents.removeAllListeners('error');
+      adapterEvents.removeAllListeners('commands');
       for (const f of tempFiles) f.cleanup();
       for (const f of record.attachmentTempFiles) f.cleanup();
+      const hadLiveCommands = record.liveCommands !== undefined;
       this.sessions.delete(sessionId);
+      if (hadLiveCommands) {
+        this.deps.broadcast(input.conversationId, { type: 'commands_updated', conversationId: input.conversationId });
+      }
       const resolvers = this.steerResolvers.get(sessionId);
       if (resolvers) {
         for (const res of resolvers) {
@@ -1968,6 +1990,11 @@ export class SessionManager {
         nativePersisted = true;
       }
     };
+
+    adapterEvents.on('commands', (list: CommandDescriptor[]) => {
+      record.liveCommands = list;
+      this.deps.broadcast(input.conversationId, { type: 'commands_updated', conversationId: input.conversationId });
+    });
 
     adapterEvents.on('event', (event: NormalisedEvent) => {
       usageTracker.trackMessage(event);

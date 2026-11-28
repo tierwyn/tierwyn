@@ -916,10 +916,14 @@ export const api = {
     const qs = q.toString();
     return getJson<CommandsResponse>(`/agents/${agentId}/commands${qs ? `?${qs}` : ''}`).then((r) => r.commands);
   },
-  listCommandsWithStatus: (agentId: string, projectId?: string): Promise<{ commands: CommandRecord[]; hostOffline: boolean }> =>
-    getJson<CommandsResponse>(
-      `/agents/${agentId}/commands${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`,
-    ).then((r) => ({ commands: r.commands, hostOffline: r.hostOffline === true })),
+  listCommandsWithStatus: (agentId: string, projectId?: string, conversationId?: string): Promise<{ commands: CommandRecord[]; hostOffline: boolean }> => {
+    const q = new URLSearchParams();
+    if (projectId) q.set('projectId', projectId);
+    if (conversationId) q.set('conversationId', conversationId);
+    const qs = q.toString();
+    return getJson<CommandsResponse>(`/agents/${agentId}/commands${qs ? `?${qs}` : ''}`)
+      .then((r) => ({ commands: r.commands, hostOffline: r.hostOffline === true }));
+  },
   createCommand: (agentId: string, req: CreateCommandRequest) =>
     postJson<{ command: CommandRecord }>(`/agents/${agentId}/commands`, req).then((r) => r.command),
   updateCommand: (agentId: string, cmdId: string, patch: UpdateCommandRequest) =>

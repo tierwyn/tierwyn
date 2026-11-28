@@ -4,7 +4,7 @@ import { join, isAbsolute } from 'path';
 import { homedir } from 'os';
 import { randomUUID } from 'crypto';
 import { query } from '@anthropic-ai/claude-agent-sdk';
-import type { Settings } from '@anthropic-ai/claude-agent-sdk';
+import type { Settings, SlashCommand } from '@anthropic-ai/claude-agent-sdk';
 import { spawn } from 'child_process';
 import { buildChildEnv } from '../../childEnv.js';
 import { runDir } from '../../config/brand.js';
@@ -37,6 +37,22 @@ type SdkPermissionMode = 'default' | 'acceptEdits' | 'plan' | 'dontAsk' | 'bypas
 
 const AUTO_MODE_FALLBACK_NOTICE =
   '\n[permissions] Auto mode is not available for this model; running in default (permission cards).\n';
+
+/** Map SDK slash commands to catalogue descriptors. Empty names are dropped. */
+export function toCommandDescriptors(cmds: SlashCommand[]): CommandDescriptor[] {
+  const out: CommandDescriptor[] = [];
+  for (const c of cmds) {
+    const name = typeof c.name === 'string' ? c.name.trim() : '';
+    if (!name) continue;
+    out.push({
+      name,
+      label: name,
+      description: typeof c.description === 'string' ? c.description : '',
+      sourceDetail: 'skill',
+    });
+  }
+  return out;
+}
 
 /** Append per-session prompt-option flags after --effort and before --resume. */
 function appendClaudePromptOptionArgs(args: string[], options?: PromptOptions | null): void {
@@ -693,6 +709,12 @@ export class ClaudeCodeAdapter implements AgentAdapter {
         this._nativeSessionId = safeNativeSessionId(msg.session_id) ?? '';
         this._streamingContent = false;
         this._emit({ type: 'status', payload: { status: 'running' } });
+        this._pullSupportedCommands();
+        return;
+      }
+      if (subtype === 'commands_changed') {
+        const raw = Array.isArray(msg.commands) ? msg.commands as SlashCommand[] : [];
+        this._emitter.emit('commands', toCommandDescriptors(raw));
         return;
       }
 
@@ -1292,6 +1314,22 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     }
     this._pendingAskUserQuestions.clear();
     this._pendingInputs.clear();
+  }
+
+  private _pullSupportedCommands(): void {
+    const q = this._query;
+    if (!q) return;
+    void q.supportedCommands()
+      .then((cmds) => this._emitter.emit('commands', toCommandDescriptors(cmds)))
+      .catch(() => { /* live list is best-effort; never error the turn */ });
+  }
+
+  async reloadCommands(): Promise<CommandDescriptor[]> {
+    if (!this._query) throw new Error('no_live_query');
+    await this._query.reloadSkills();
+    const list = toCommandDescriptors(await this._query.supportedCommands());
+    this._emitter.emit('commands', list);
+    return list;
   }
 
   /** Live MCP status from the SDK query. `source: 'tierwyn'` iff Tierwyn injected it. */
