@@ -74,6 +74,20 @@ class GatedHoldOpenAdapter extends HoldOpenFakeAdapter {
   }
 }
 
+/** Hold-open whose turn ends with a helper still running, so the parked record
+ *  is adoption-eligible (hasRunningHelpers) — the codex shape when a spawned
+ *  sub-agent outlives the parent turn. */
+class HelperHoldOpenFakeAdapter extends HoldOpenFakeAdapter {
+  override async sendPrompt() {
+    await super.sendPrompt();
+    this.streamEvents().emit('event', {
+      type: 'helper',
+      payload: { taskId: 'sub-1', label: 'helper', description: 'sub', status: 'running', startedAt: Date.now() },
+      sessionId: '', seq: 4, ts: Date.now(),
+    });
+  }
+}
+
 /** Hold-open: status:done fires, but sendPrompt stays pending until the child closes. */
 class HangAfterDoneAdapter implements AgentAdapter {
   protected emitter = new EventEmitter();
@@ -532,6 +546,88 @@ describe('SessionManager (phase 2)', () => {
     expect(s5).not.toBe(s3);
     expect(parked[1]!.stopped).toBe(1);
     expect(parked).toHaveLength(3);
+  });
+
+  it('reaps a parked codex session when effort differs, adopts when it matches', async () => {
+    // codex keeps app-server open across turns ('end' only on process exit), and
+    // turn/start.effort (0.171) is per-turn but sticky. An adopted parked session
+    // is driven through the steer loop's turn/start, which inherits that sticky
+    // level — so a changed effort would be silently ignored. Reap instead; the
+    // fresh process resumes the thread and binds the new level on turn/start.
+    const { db, projectId, conversationId } = boot();
+    insertProfile(db, 'codex:gpt-x', 'codex', 'gpt-x');
+    catalogue.load(db);
+    const parked: HelperHoldOpenFakeAdapter[] = [];
+    registry.register('codex', () => {
+      const a = new HelperHoldOpenFakeAdapter();
+      parked.push(a);
+      return a;
+    });
+    const mgr = new SessionManager({ broadcast: () => {} });
+
+    // Turn 1 at medium -> session 1 parks with a helper still running
+    const s1 = await mgr.handlePrompt({
+      projectId, conversationId, agent: 'codex',
+      model: 'gpt-x', profileId: 'codex:gpt-x', text: 'hello', effort: 'medium',
+    });
+    expect(parked).toHaveLength(1);
+    expect(parked[0]!.stopped).toBe(0);
+
+    // Turn 2 at max -> must reap (not adopt) so the fresh process runs at max
+    const s2 = await mgr.handlePrompt({
+      projectId, conversationId, agent: 'codex',
+      model: 'gpt-x', profileId: 'codex:gpt-x', text: 'followup', effort: 'max',
+    });
+    expect(s2).not.toBe(s1);
+    expect(parked).toHaveLength(2);
+    expect(parked[0]!.stopped).toBe(1);
+
+    // Turn 3 at max again -> same level, adopts the parked session
+    const s3 = await mgr.handlePrompt({
+      projectId, conversationId, agent: 'codex',
+      model: 'gpt-x', profileId: 'codex:gpt-x', text: 'another', effort: 'max',
+    });
+    expect(s3).toBe(s2);
+    expect(parked).toHaveLength(2);
+    expect(parked[1]!.stopped).toBe(0);
+  });
+
+  it('reaps a parked codex session when effort differs (slash command path)', async () => {
+    // handleCommand carries its own copy of the parked-adoption guard; a slash
+    // command sent after an effort flip must not adopt the stale-level process.
+    const { db, projectId, conversationId } = boot();
+    insertProfile(db, 'codex:gpt-x', 'codex', 'gpt-x');
+    catalogue.load(db);
+    const parked: HelperHoldOpenFakeAdapter[] = [];
+    registry.register('codex', () => {
+      const a = new HelperHoldOpenFakeAdapter();
+      parked.push(a);
+      return a;
+    });
+    const mgr = new SessionManager({ broadcast: () => {} });
+
+    const s1 = await mgr.handleCommand({
+      projectId, conversationId, agent: 'codex',
+      model: 'gpt-x', profileId: 'codex:gpt-x', name: 'review', effort: 'medium',
+    });
+    expect(parked).toHaveLength(1);
+    expect(parked[0]!.stopped).toBe(0);
+
+    const s2 = await mgr.handleCommand({
+      projectId, conversationId, agent: 'codex',
+      model: 'gpt-x', profileId: 'codex:gpt-x', name: 'review', effort: 'max',
+    });
+    expect(s2).not.toBe(s1);
+    expect(parked).toHaveLength(2);
+    expect(parked[0]!.stopped).toBe(1);
+
+    const s3 = await mgr.handleCommand({
+      projectId, conversationId, agent: 'codex',
+      model: 'gpt-x', profileId: 'codex:gpt-x', name: 'review', effort: 'max',
+    });
+    expect(s3).toBe(s2);
+    expect(parked).toHaveLength(2);
+    expect(parked[1]!.stopped).toBe(0);
   });
 
   it('handleCommand calls adapter.runCommand with name and args', async () => {

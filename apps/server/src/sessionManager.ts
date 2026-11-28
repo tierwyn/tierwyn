@@ -349,6 +349,17 @@ export interface SessionRecord {
   runningHelpers?: Set<string>;
 }
 
+/** ponytail: codex binds effort per turn via turn/start.effort (0.171), but that
+ *  override is sticky and an adopted parked session is driven through the steer
+ *  loop's turn/start, which inherits the sticky level — a changed effort would be
+ *  silently ignored. Reap instead, so the fresh process resumes the thread and
+ *  re-binds the new level on its first turn/start. Scoped to codex on purpose:
+ *  claude-code parked sessions with running helpers must keep being adopted. */
+function parkedEffortStale(parked: SessionRecord, agentType: string, effort: EffortLevel | undefined): boolean {
+  if (agentType !== 'codex') return false;
+  return (parked.effort ?? undefined) !== clampEffort(agentType, effort);
+}
+
 /** Prefix for hold-open adoption when operator rules changed since spawn. Adapter-only. */
 function holdOpenRulesPrefix(
   db: ReturnType<typeof getDb>,
@@ -1020,7 +1031,10 @@ export class SessionManager {
         && (parked.mcpHash ?? '') === resolveMcpForConversation(db, input.conversationId, input.agent, input.profileId, promptOptions).hash
         // WP-2.1: a parked session created under a different mode must be stopped, not adopted.
         && (parked.interactionMode ?? 'bypass') === effectiveMode
-        && (parked.sandbox ?? false) === parkedSandboxOn;
+        && (parked.sandbox ?? false) === parkedSandboxOn
+        // Effort is per-turn on codex but sticky inside a parked process: a changed
+        // level reaps so the fresh turn/start binds it.
+        && !parkedEffortStale(parked, input.agent, input.effort);
       // Per-turn options are argv, bound at spawn. Adopt only when the parked
       // process already carries the same bag (sticky repeats); otherwise reap
       // so this turn gets a fresh process with the new (or empty) flags.
@@ -1829,7 +1843,10 @@ export class SessionManager {
         && (parked.mcpHash ?? '') === resolveMcpForConversation(db, input.conversationId, input.agent, input.profileId, promptOptions).hash
         // WP-2.1: a parked session created under a different mode must be stopped, not adopted.
         && (parked.interactionMode ?? 'bypass') === effectiveMode
-        && (parked.sandbox ?? false) === parkedSandboxOn;
+        && (parked.sandbox ?? false) === parkedSandboxOn
+        // Effort is per-turn on codex but sticky inside a parked process: a changed
+        // level reaps so the fresh turn/start binds it.
+        && !parkedEffortStale(parked, input.agent, input.effort);
       // Per-turn options are argv, bound at spawn. Adopt only when the parked
       // process already carries the same bag (sticky repeats); otherwise reap
       // so this turn gets a fresh process with the new (or empty) flags.
