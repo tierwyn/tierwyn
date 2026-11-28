@@ -109,4 +109,26 @@ describe('HermesAdapter permission interaction', () => {
     expect((answered as any).outcome.outcome).toBe('cancelled');
     expect(events.some((e) => e.type === 'interaction_resolved')).toBe(true);
   });
+
+  it('maps allow_session option kind to "Allow for session" label', async () => {
+    const { adapter, events } = await started('prompt');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (adapter as any)._onAcpPermissionRequest(
+      {
+        description: 'Run command?',
+        options: [
+          { optionId: 'once', kind: 'allow_once' },
+          { optionId: 'sess', kind: 'allow_session' },
+          { optionId: 'deny', kind: 'reject_once' },
+        ],
+      },
+      () => {},
+    );
+    const req = events.find((e) => e.type === 'interaction_request');
+    expect(req && req.type === 'interaction_request' && req.payload.choices).toEqual([
+      { id: 'once', label: 'Allow once' },
+      { id: 'sess', label: 'Allow for session' },
+      { id: 'deny', label: 'Deny' },
+    ]);
+  });
 });

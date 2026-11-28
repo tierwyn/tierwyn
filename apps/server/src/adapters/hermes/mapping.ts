@@ -77,6 +77,10 @@ export function mapAcpUpdate(update: Record<string, unknown>): PartialEvent[] {
       const name = String(update.title ?? update.toolCallId ?? 'tool');
       const input: Record<string, unknown> = {};
       if (update.content !== undefined) input.content = update.content;
+      const lowerName = name.toLowerCase();
+      if (lowerName === 'delegate_task' || lowerName.startsWith('delegate_task:')) {
+        input.subagent_type = typeof input.subagent_type === 'string' ? input.subagent_type : 'general-purpose';
+      }
       const out: PartialEvent[] = [{ type: 'tool_call', payload: { toolUseId: id, name, input } }];
       const toolKind = String(update.kind ?? '');
       if (WRITE_KINDS.has(toolKind)) {

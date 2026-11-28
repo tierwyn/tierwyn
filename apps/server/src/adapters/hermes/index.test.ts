@@ -51,6 +51,17 @@ describe('autoAllow', () => {
     autoAllow('session/request_permission', { options: [{ optionId: 'no', kind: 'reject_once' }, { optionId: 'yes', kind: 'allow_once' }] }, (r) => { result = r; });
     expect(result).toEqual({ outcome: { outcome: 'selected', optionId: 'yes' } });
   });
+  it('prefers allow_once over allow_always and allow_session', () => {
+    let result: unknown;
+    autoAllow('session/request_permission', {
+      options: [
+        { optionId: 'always', kind: 'allow_always' },
+        { optionId: 'session', kind: 'allow_session' },
+        { optionId: 'once', kind: 'allow_once' },
+      ],
+    }, (r) => { result = r; });
+    expect(result).toEqual({ outcome: { outcome: 'selected', optionId: 'once' } });
+  });
   it('replies with {} for other methods', () => {
     let result: unknown;
     autoAllow('fs/read_text_file', {}, (r) => { result = r; });
@@ -600,6 +611,41 @@ describe('HermesAdapter prompt options', () => {
     await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'zai/glm-5.2' });
     await adapter.runCommand('compact', undefined, { yolo: true });
     expect(spawnCalls.at(-1)).toEqual(['--yolo', 'acp', '--accept-hooks']);
+  });
+
+  it('passes --reasoning <effort> before acp', async () => {
+    const child = fakeChild();
+    const spawnCalls: string[][] = [];
+    const adapter = new HermesAdapter({
+      spawnFn: (_cmd, args) => {
+        spawnCalls.push(args);
+        return child as never;
+      },
+    });
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'zai/glm-5.2', effort: 'high' });
+    expect(spawnCalls[0]).toEqual(['--reasoning', 'high', 'acp', '--accept-hooks']);
+  });
+
+  it('respawns when effort changes on sendPrompt', async () => {
+    const child = fakeChild({ loadSession: true });
+    const spawnCalls: string[][] = [];
+    const adapter = new HermesAdapter({
+      spawnFn: (_cmd, args) => {
+        spawnCalls.push(args);
+        return child as never;
+      },
+    });
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'zai/glm-5.2', effort: 'medium' });
+    expect(spawnCalls[0]).toEqual(['--reasoning', 'medium', 'acp', '--accept-hooks']);
+
+    // Same or omitted effort does not respawn
+    await adapter.sendPrompt('turn 1');
+    expect(spawnCalls).toHaveLength(1);
+
+    // Changed effort respawns with new --reasoning before acp
+    await adapter.sendPrompt('turn 2', undefined, undefined, 'xhigh', { yolo: true });
+    expect(spawnCalls).toHaveLength(2);
+    expect(spawnCalls[1]).toEqual(['--yolo', '--reasoning', 'xhigh', 'acp', '--accept-hooks']);
   });
 });
 

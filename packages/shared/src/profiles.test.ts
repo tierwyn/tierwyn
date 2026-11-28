@@ -198,10 +198,13 @@ describe('effortLevelsFor / clampEffort / resolveEffort', () => {
     expect(effortLevelsFor('grok-build')).toEqual(['low', 'medium', 'high', 'xhigh']);
   });
 
+  it('returns 5 levels for hermes', () => {
+    expect(effortLevelsFor('hermes')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+  });
+
   it('returns empty for no-effort adapters', () => {
     expect(effortLevelsFor('opencode')).toEqual([]);
     expect(effortLevelsFor('cursor')).toEqual([]);
-    expect(effortLevelsFor('hermes')).toEqual([]);
     expect(effortLevelsFor('pi')).toEqual([]);
     expect(effortLevelsFor(undefined)).toEqual([]);
     expect(effortLevelsFor(null)).toEqual([]);

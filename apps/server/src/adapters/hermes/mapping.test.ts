@@ -92,4 +92,24 @@ describe('mapAcpUpdate', () => {
     expect(mapAcpUpdate({ sessionUpdate: 'plan' })).toEqual([]);
     expect(mapAcpUpdate({})).toEqual([]);
   });
+
+  it('delegate_task tool_call injects subagent_type for Path B grouping', () => {
+    expect(mapAcpUpdate({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'dt-1',
+      title: 'delegate_task',
+      kind: 'other',
+    })).toEqual([
+      { type: 'tool_call', payload: { toolUseId: 'dt-1', name: 'delegate_task', input: { subagent_type: 'general-purpose' } } },
+    ]);
+
+    expect(mapAcpUpdate({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'dt-2',
+      title: 'Delegate_Task: audit auth routes',
+      kind: 'other',
+    })).toEqual([
+      { type: 'tool_call', payload: { toolUseId: 'dt-2', name: 'Delegate_Task: audit auth routes', input: { subagent_type: 'general-purpose' } } },
+    ]);
+  });
 });

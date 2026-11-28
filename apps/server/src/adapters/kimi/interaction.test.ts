@@ -171,4 +171,35 @@ describe('KimiAdapter permission interaction', () => {
     expect(writes.length).toBe(before);
     expect(writes.find((w) => w.id === 12)).toBeUndefined();
   });
+
+  it('prompt mode maps allow_session kind to "Allow for session" when name/label absent', async () => {
+    const { events, proc } = await started('prompt');
+    sendPermission(proc, 14, {
+      options: [
+        { optionId: 'sess', kind: 'allow_session' },
+        { optionId: 'deny', kind: 'reject_once' },
+      ],
+      description: 'Run tool?',
+    });
+    await new Promise((r) => setImmediate(r));
+    const req = events.find((e) => e.type === 'interaction_request');
+    expect(req && req.type === 'interaction_request' && req.payload.choices).toEqual([
+      { id: 'sess', label: 'Allow for session' },
+      { id: 'deny', label: 'Deny' },
+    ]);
+  });
+
+  it('bypass mode prefers allow_once over allow_always', async () => {
+    const { proc, writes } = await started('bypass');
+    sendPermission(proc, 15, {
+      options: [
+        { optionId: 'always', kind: 'allow_always' },
+        { optionId: 'once', kind: 'allow_once' },
+      ],
+    });
+    await new Promise((r) => setImmediate(r));
+    expect(writes.find((w) => w.id === 15)).toMatchObject({
+      result: { outcome: { outcome: 'selected', optionId: 'once' } },
+    });
+  });
 });

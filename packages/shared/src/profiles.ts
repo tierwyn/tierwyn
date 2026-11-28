@@ -246,6 +246,7 @@ const EFFORT_LEVELS_BY_ADAPTER: Record<string, readonly EffortLevel[]> = {
   'claude-code': ['low', 'medium', 'high', 'xhigh', 'max'],
   'codex':       ['low', 'medium', 'high', 'xhigh', 'max'],
   'grok-build':  ['low', 'medium', 'high', 'xhigh'],
+  'hermes':      ['low', 'medium', 'high', 'xhigh', 'max'],
   'kiro':        ['low', 'medium', 'high', 'xhigh', 'max'],
   // agy 1.1.27+: native `--effort <low|medium|high>`. Baked model names
   // (`gemini-3.5-flash-medium`, `Gemini 3.5 Flash (Medium)`) still omit the

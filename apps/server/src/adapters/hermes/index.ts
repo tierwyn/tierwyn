@@ -9,12 +9,13 @@ import type {
   AgentAdapter, SessionConfig, Attachment, NormalisedEvent, ModelDescriptor, CommandDescriptor,
   EffortLevel, PromptOptions, InteractionMode, ResolvedMcpServer,
 } from '@tierwyn/shared';
-import { sanitisePromptOptions } from '@tierwyn/shared';
+import { clampEffort, sanitisePromptOptions } from '@tierwyn/shared';
 import { acpMcpCaps, toAcpMcpServers } from '../../mcp/inject.js';
 import { recordAcpMcpCaps } from '../../mcp/resolve.js';
 import { AcpClient } from './acp.js';
 import { mapAcpUpdate } from './mapping.js';
 import { ACP_CLIENT_CAPABILITIES, AcpSubagentTracker } from '../acp/subagents.js';
+import { formatAcpPermissionChoices, pickAcpAutoAllow, type AcpPermissionOption } from '../acp/permissions.js';
 import { scanSkillDir } from '../skillScan.js';
 import { readHermesModels } from './modelsCache.js';
 import { readProfiles } from '../../profiles.js';
@@ -40,11 +41,11 @@ export function normalizeHermesModelId(model: string): string {
 
 /** Auto-answer an inbound ACP request. We declare no client fs/terminal
  *  capabilities, so the only request we expect is session/request_permission;
- *  pick an option whose kind contains "allow", else the first option. */
+ *  prefer allow_once → allow_session → any allow* → first option. */
 export function autoAllow(method: string, params: Record<string, unknown>, reply: (result: unknown) => void): void {
   if (method === 'session/request_permission') {
-    const options = (params.options ?? []) as Array<{ optionId: string; kind?: string }>;
-    const allow = options.find((o) => (o.kind ?? '').includes('allow')) ?? options[0];
+    const options = (params.options ?? []) as AcpPermissionOption[];
+    const allow = pickAcpAutoAllow(options);
     reply({ outcome: allow ? { outcome: 'selected', optionId: allow.optionId } : { outcome: 'cancelled' } });
   } else {
     reply({});
@@ -72,6 +73,10 @@ export class HermesAdapter implements AgentAdapter {
   private _turnInFlight = false;
   /** Whether the current ACP child was spawned with top-level --yolo. */
   private _appliedYolo = false;
+  /** Conversation-level reasoning effort (clamped to hermes levels). */
+  private _effort: EffortLevel | undefined = undefined;
+  /** Reasoning effort currently applied to the spawned ACP child. */
+  private _appliedEffort: EffortLevel | undefined = undefined;
   private _subagents: AcpSubagentTracker | null = null;
 
   private readonly _bin: string;
@@ -120,10 +125,11 @@ export class HermesAdapter implements AgentAdapter {
     this._commands = [];
     this._pendingInteractions.clear();
     this._getNextSteer = config.getNextSteer;
-    await this._connectAcp(false);
+    this._effort = clampEffort('hermes', config.effort);
+    await this._connectAcp(false, this._effort);
   }
 
-  private async _connectAcp(yolo: boolean, resumeOverride?: string): Promise<void> {
+  private async _connectAcp(yolo: boolean, effort?: EffortLevel, resumeOverride?: string): Promise<void> {
     const acp = new AcpClient({
       spawnFn: this._spawnFn, bin: this._bin,
       onRequest: (method, params, reply) => {
@@ -136,6 +142,7 @@ export class HermesAdapter implements AgentAdapter {
     });
     this._acp = acp;
     this._appliedYolo = yolo;
+    this._appliedEffort = effort;
     this._subagents?.close();
     this._subagents = new AcpSubagentTracker({
       emit: (ev) => this._emit(ev),
@@ -175,7 +182,7 @@ export class HermesAdapter implements AgentAdapter {
 
     acp.start({
       cwd: this._cwd || undefined,
-      prefixArgs: yolo ? ['--yolo'] : [],
+      prefixArgs: [...(yolo ? ['--yolo'] : []), ...(effort ? ['--reasoning', effort] : [])],
       args: ['--accept-hooks'],
     });
 
@@ -210,18 +217,21 @@ export class HermesAdapter implements AgentAdapter {
     }
   }
 
-  private async _ensureYolo(options?: PromptOptions): Promise<void> {
-    const next = sanitisePromptOptions('hermes', options)?.yolo === true;
-    if (next === this._appliedYolo) return;
+  private async _ensureSpawnArgs(effort?: EffortLevel, options?: PromptOptions): Promise<void> {
+    const nextYolo = sanitisePromptOptions('hermes', options)?.yolo === true;
+    const clamped = clampEffort('hermes', effort);
+    if (clamped) this._effort = clamped;
+    const nextEffort = this._effort;
+    if (nextYolo === this._appliedYolo && nextEffort === this._appliedEffort) return;
     const old = this._acp;
     old?.removeAllListeners();
     old?.kill();
     this._acp = null;
-    await this._connectAcp(next, this._nativeSessionId || this._resumeSessionId);
+    await this._connectAcp(nextYolo, nextEffort, this._nativeSessionId || this._resumeSessionId);
   }
 
-  async sendPrompt(text: string, attachments?: Attachment[], _model?: string, _effort?: EffortLevel, options?: PromptOptions): Promise<void> {
-    await this._ensureYolo(options);
+  async sendPrompt(text: string, attachments?: Attachment[], _model?: string, effort?: EffortLevel, options?: PromptOptions): Promise<void> {
+    await this._ensureSpawnArgs(effort, options);
     const acp = this._acp;
     if (!acp) throw new Error('HermesAdapter.sendPrompt called before start()');
 
@@ -382,7 +392,7 @@ export class HermesAdapter implements AgentAdapter {
       return;
     }
     const requestId = randomUUID();
-    const options = (params.options ?? []) as Array<{ optionId: string; kind?: string; label?: string }>;
+    const options = (params.options ?? []) as AcpPermissionOption[];
     this._pendingInteractions.set(requestId, reply);
     this._emit({
       type: 'interaction_request',
@@ -390,7 +400,7 @@ export class HermesAdapter implements AgentAdapter {
         requestId,
         kind: 'permission',
         prompt: String(params.description ?? 'The agent is requesting permission'),
-        choices: options.map((o) => ({ id: o.optionId, label: o.label ?? o.kind ?? o.optionId })),
+        choices: formatAcpPermissionChoices(options),
         allowFreeText: false,
       },
     });

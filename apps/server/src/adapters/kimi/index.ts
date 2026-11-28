@@ -17,6 +17,7 @@ import { sanitisePromptOptions } from '@tierwyn/shared';
 import { AcpClient, permissionCancelled, permissionSelected } from './acp.js';
 import { contextPctFromUsageUpdate, mapKimiUpdate, type ToolMeta } from './mapping.js';
 import { ACP_CLIENT_CAPABILITIES, AcpSubagentTracker } from '../acp/subagents.js';
+import { formatAcpPermissionChoices, pickAcpAutoAllow, type AcpPermissionOption } from '../acp/permissions.js';
 import { listKimiModels, kimiModelsCachePath } from './models.js';
 import { readProfiles } from '../../profiles.js';
 import { withImagePathRefs } from '../../imageHelper.js';
@@ -450,15 +451,15 @@ export class KimiAdapter implements AgentAdapter {
 
   private _onAcpPermissionRequest(params: Record<string, unknown>, reply: (decision: unknown) => void): void {
     if (this._interactionMode === 'bypass' || this._interactionMode === 'questions') {
-      const options = (params.options ?? []) as Array<{ optionId: string; kind?: string }>;
-      // Prefer an allow-* kind; if none, take the first optionId so the ACP
-      // request is always answered (an unanswered permission hangs the turn).
-      const allow = options.find((o) => (o.kind ?? '').includes('allow')) ?? options[0];
+      const options = (params.options ?? []) as AcpPermissionOption[];
+      // Prefer allow_once → allow_session → any allow* → first option so bypass
+      // never mutates permanent allowlists ahead of allow_once.
+      const allow = pickAcpAutoAllow(options);
       reply(allow ? permissionSelected(allow.optionId) : permissionCancelled());
       return;
     }
     const requestId = randomUUID();
-    const options = (params.options ?? []) as Array<{ optionId: string; kind?: string; label?: string; name?: string }>;
+    const options = (params.options ?? []) as AcpPermissionOption[];
     const toolCall = params.toolCall as { title?: string } | undefined;
     this._pendingInteractions.set(requestId, reply);
     // The turn is legitimately parked on human input — the stall watchdog must
@@ -470,7 +471,7 @@ export class KimiAdapter implements AgentAdapter {
         requestId,
         kind: 'permission',
         prompt: String(params.description ?? toolCall?.title ?? 'The agent is requesting permission'),
-        choices: options.map((o) => ({ id: o.optionId, label: o.name ?? o.label ?? o.kind ?? o.optionId })),
+        choices: formatAcpPermissionChoices(options),
         allowFreeText: false,
       },
     });
