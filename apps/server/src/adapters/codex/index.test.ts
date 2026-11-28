@@ -47,6 +47,26 @@ describe('CodexAdapter.listCommands()', () => {
     expect(review?.description).toContain('code review');
   });
 
+  it('listCommands includes compact after review', async () => {
+    const skillsDir = join(tmpHome, 'skills');
+    mkdirSync(skillsDir);
+    writeSkill(skillsDir, 'foo', 'The foo skill');
+    // Builtin compact must shadow a skill of the same name.
+    writeSkill(skillsDir, 'compact', 'User compact skill');
+
+    const adapter = new CodexAdapter({ codexHome: tmpHome });
+    const cmds = await adapter.listCommands();
+
+    expect(cmds[0]?.name).toBe('review');
+    expect(cmds[1]).toEqual({
+      name: 'compact',
+      label: 'compact',
+      description: 'Compact the Codex thread history (native, this thread only).',
+      sourceDetail: 'builtin',
+    });
+    expect(cmds.filter((c) => c.name === 'compact')).toHaveLength(1);
+  });
+
   it('includes a user skill from skills/<name>/SKILL.md', async () => {
     const skillsDir = join(tmpHome, 'skills');
     mkdirSync(skillsDir);
@@ -993,6 +1013,7 @@ describe('CodexAdapter skills (skills/list + official $name invoke)', () => {
     expect(lists).toHaveLength(1);
     expect(lists[0]).toEqual([
       { name: 'review', label: 'review', description: 'Run a Codex code review on the current changes.', sourceDetail: 'builtin' },
+      { name: 'compact', label: 'compact', description: 'Compact the Codex thread history (native, this thread only).', sourceDetail: 'builtin' },
       { name: 'live-on', label: 'live-on', description: 'Enabled skill', sourceDetail: 'skill' },
     ]);
     // Only enabled skills get a known path (what runCommand turns into a skill item).
@@ -1007,7 +1028,7 @@ describe('CodexAdapter skills (skills/list + official $name invoke)', () => {
 
     await answerSkillsList(h, [{ name: 'live-on', description: 'Enabled skill', path: '/skills/live-on/SKILL.md', enabled: true }]);
 
-    expect((await h.adapter.listCommands()).map((c) => c.name)).toEqual(['review', 'live-on']);
+    expect((await h.adapter.listCommands()).map((c) => c.name)).toEqual(['review', 'compact', 'live-on']);
   });
 
   it('skills/changed re-runs skills/list with forceReload', async () => {
@@ -1063,6 +1084,15 @@ describe('CodexAdapter skills (skills/list + official $name invoke)', () => {
     const start = sent.find((s) => s.method === 'turn/start')!;
     // Never the old "/<skill>" form — codex treats that as plain text.
     expect(start.params.input).toEqual([{ type: 'text', text: '$foo', text_elements: [] }]);
+  });
+
+  it('runCommand compact sends thread/compact/start with threadId', async () => {
+    const { adapter, sent } = rpcHarness();
+
+    await adapter.runCommand('compact');
+
+    expect(sent.map((s) => s.method)).toEqual(['thread/start', 'thread/compact/start']);
+    expect(sent[1].params).toEqual({ threadId: 'thread-1' });
   });
 });
 

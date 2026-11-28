@@ -119,6 +119,13 @@ export function mapItemStarted(
         },
       };
     }
+    case 'contextCompaction': {
+      const it = item as Extract<ThreadItem, { type: 'contextCompaction' }>;
+      return {
+        type: 'tool_call',
+        payload: { toolUseId: it.id, name: 'Compact', input: {} },
+      };
+    }
     // webSearch: codex leaves `query` empty at item/started — the tool_call
     // is emitted at item/completed instead, when the query is known.
     // collabAgentToolCall: spawn completes instantly with receiver ids on
@@ -218,6 +225,14 @@ export function mapItemCompleted(
 
     case 'collabAgentToolCall':
       return mapCollabAgentToolCall(item);
+
+    case 'contextCompaction': {
+      const it = item as Extract<ThreadItem, { type: 'contextCompaction' }>;
+      return [{
+        type: 'tool_result',
+        payload: { toolUseId: it.id, content: 'Context compacted', isError: false },
+      }];
+    }
 
     // userMessage, reasoning, plan, etc. — no output event
     default:

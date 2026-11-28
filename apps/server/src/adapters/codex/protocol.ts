@@ -273,6 +273,7 @@ export type ThreadItem =
       receiverAgents?: Array<{ threadId: string; agentNickname?: string | null }>;
     }
   | SubAgentActivityItem
+  | { type: 'contextCompaction'; id: string }
   | { type: string; id: string };
 
 /** First-class sub-agent lifecycle item (app-server v2, 0.171). One item per

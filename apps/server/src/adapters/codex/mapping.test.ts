@@ -216,6 +216,28 @@ describe('mapItemStarted', () => {
     const ev = mapItemStarted(FIXTURE_ITEM_STARTED_WEB_SEARCH as Parameters<typeof mapItemStarted>[0], {});
     expect(ev).toBeNull();
   });
+
+  it('contextCompaction started/completed map to Compact tool card', () => {
+    const started = mapItemStarted(
+      { item: { type: 'contextCompaction', id: 'cmp-1' }, threadId: THREAD_ID, turnId: TURN_ID, startedAtMs: 0 } as Parameters<typeof mapItemStarted>[0],
+      {},
+    );
+    expect(started).toEqual({
+      type: 'tool_call',
+      payload: { toolUseId: 'cmp-1', name: 'Compact', input: {} },
+    });
+
+    const completed = mapItemCompleted(
+      { item: { type: 'contextCompaction', id: 'cmp-1' }, threadId: THREAD_ID, turnId: TURN_ID, completedAtMs: 0 } as Parameters<typeof mapItemCompleted>[0],
+      {},
+    );
+    expect(completed).toEqual([
+      {
+        type: 'tool_result',
+        payload: { toolUseId: 'cmp-1', content: 'Context compacted', isError: false },
+      },
+    ]);
+  });
 });
 
 describe('mapItemCompleted', () => {

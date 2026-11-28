@@ -545,6 +545,15 @@ export class CodexAdapter implements AgentAdapter {
       return;
     }
 
+    if (name === 'compact') {
+      // Response is {}; _activeTurnId arrives on the `turn/started` notification.
+      // Mid-compact steers fail `turn/steer` (compact turns aren't steerable) and
+      // fall back to `turn/start` in the steer loop automatically.
+      await this._rpc.send('thread/compact/start', { threadId: this._threadId });
+      void this._runSteerLoop().catch(() => { /* swallow */ });
+      return;
+    }
+
     // Skill: codex's official invoke — `$name` text plus a `{type:'skill'}` item
     // carrying the path codex reported in skills/list. Without a known path
     // (scan-only skill, skills/list not answered yet, remote host) the `$name`
@@ -898,11 +907,18 @@ const REVIEW_COMMAND: CommandDescriptor = {
   sourceDetail: 'builtin',
 };
 
-/** Builtins first, then skills; first name wins (a skill named `review` loses). */
+const COMPACT_COMMAND: CommandDescriptor = {
+  name: 'compact',
+  label: 'compact',
+  description: 'Compact the Codex thread history (native, this thread only).',
+  sourceDetail: 'builtin',
+};
+
+/** Builtins first, then skills; first name wins (skills named `review`/`compact` lose). */
 function commandList(skills: CommandDescriptor[]): CommandDescriptor[] {
   const seen = new Set<string>();
   const out: CommandDescriptor[] = [];
-  for (const cmd of [REVIEW_COMMAND, ...skills]) {
+  for (const cmd of [REVIEW_COMMAND, COMPACT_COMMAND, ...skills]) {
     if (seen.has(cmd.name)) continue;
     seen.add(cmd.name);
     out.push(cmd);
