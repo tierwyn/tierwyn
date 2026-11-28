@@ -163,11 +163,13 @@ Tierwyn injects registry MCP configurations into the following adapters (`MCP_IN
 | `qwen` | ACP `session/new` / `session/load` on stdin | `stdio`, `http`\*, `sse`\* |
 | `kimi` | ACP `session/new` / `session/load` on stdin | `stdio`, `http`\*, `sse`\* |
 | `hermes` | ACP `session/new` / `session/load` on stdin (from 0.22) | `stdio` (until `mcpCapabilities` advertised) |
+| `opencode`, `kilocode` | ACP `session/new` / `session/load` on stdin | `stdio`, `http`\*, `sse`\* |
+| `copilot` | `--additional-mcp-config @<0600 file>` under `<copilotHome>/.tierwyn-mcp/` (never inline on argv; unlinked on turn end / `stop()`; `--disable-builtin-mcps` stays) | `stdio`, `http`, `sse` |
 
 *\*For ACP adapters, `http` and `sse` transports are optimistically advertised on the first turn
 and subsequently filtered based on the agent's reported ACP capabilities.*
 
-Other adapters (`cursor`, `copilot`, `antigravity`, `pi`, `opencode`) do not
+Other adapters (`cursor`, `antigravity`, `pi`) do not
 receive registry injection in Phase 1 (they use static native configs).
 
 ### Per-agent capability matrix
@@ -185,9 +187,10 @@ for agents that ignore native overrides the popover renders native rows read-onl
 | `codex` | supported | ignored | `stdio` + `http` only; `sse` skipped |
 | `qwen`, `kimi`, `kiro`, `grok-build` | supported (ACP) | ignored | `http`/`sse` gated by runtime ACP caps |
 | `hermes` | supported (ACP, ≥ 0.22) | ignored | same ACP caps gate |
+| `copilot` | supported (`@file`) | ignored | `--disable-builtin-mcps`; user `~/.copilot/mcp-config.json` still loads |
 | `antigravity` | unsupported | ignored | loads `~/.gemini/config/mcp_config.json` itself |
 | `cursor` | unsupported | ignored | loads `~/.cursor/mcp.json` itself |
-| `opencode`, `kilocode` | unsupported | ignored | load `opencode.json` / `kilo.json` `mcp` themselves |
+| `opencode`, `kilocode` | supported (ACP) | ignored | `http`/`sse` gated by runtime ACP caps; native `opencode.json` / `kilo.json` still load |
 | everything else | unsupported | ignored | - |
 
 Disabling a registry server stops **Tierwyn injection only**. A same-named entry in an agent's
