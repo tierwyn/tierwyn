@@ -201,19 +201,20 @@ to stop it.
 ### Native Viewer (`GET /mcp/native`)
 
 The operator can inspect existing agent-native MCP configurations (e.g. `~/.claude.json`,
-`.mcp.json`, `~/.codex/config.toml`, `~/.cursor/mcp.json`) in **Settings → MCP Servers**:
+`.mcp.json`, `~/.codex/config.toml`, `~/.cursor/mcp.json`, `~/.kimi-code/mcp.json`) in **Settings → MCP Servers**:
 - Read-only inspection; Tierwyn never modifies native configuration files.
 - All credential-looking arguments, environment variables, header values, and URL credentials
   are masked (`••••`).
 - Unparseable or malformed URLs are replaced with `'invalid-url'` to prevent leaking raw tokens.
 
-### Live Status Chip (`claude-code`, `codex`)
+### Live Status Chip (`claude-code`, `codex`, `kiro`)
 
-For active sessions whose adapter is in `MCP_LIVE_STATUS_ADAPTERS` (`claude-code`, `codex`), Tierwyn queries real-time MCP health:
+For active sessions whose adapter is in `MCP_LIVE_STATUS_ADAPTERS` (`claude-code`, `codex`, `kiro`), Tierwyn queries real-time MCP health:
 - Displayed in the topbar header via `McpStatusChip`.
 - Reports status: `connected`, `failed`, `needs-auth`, `pending`, or `disabled`, plus `toolCount` and `source` (`tierwyn` for injected registry servers vs `native`).
 - **`claude-code`** queries the SDK and also provides operator controls to `enable`, `disable`, or `reconnect` individual servers (`POST /conversations/:id/mcp/:serverName/:action`). Live apply applies only when the change is an addition of secret-free servers (SDK control-channel limitation); any other change applies from the next turn.
 - **`codex`** queries `mcpServerStatus/list` (`detail: 'toolsAndAuthOnly'`) over the live `codex app-server` RPC (including over remote nodes). Status is read-only — Codex has no `mcpControl` RPC, so enable/disable/reconnect routes return HTTP 409 (`unsupported_agent`).
+- **`kiro`** caches live snapshots pushed by Kiro V3 `_kiro/mcp/status` notifications and serves them via `mcpStatus()`, tagging injected registry servers as `source: 'tierwyn'` vs `native`. Status is read-only — Kiro has no `mcpControl` RPC, so enable/disable/reconnect routes return HTTP 409 (`unsupported_agent`).
 
 ---
 
@@ -283,7 +284,7 @@ In addition to ephemeral in-memory injection during agent sessions, Tierwyn can 
 
 ### Supported Agents and Scopes
 
-Write-through supports 8 agent types across `user` and `project` scopes:
+Write-through supports 9 agent types across `user` and `project` scopes:
 
 | Agent | User file | Project file | Container | Transports | Secret handling |
 |---|---|---|---|---|---|
@@ -292,18 +293,22 @@ Write-through supports 8 agent types across `user` and `project` scopes:
 | antigravity | `~/.gemini/config/mcp_config.json` | `<root>/.agents/mcp_config.json` | `.mcpServers` | **stdio only** | copied (`copySecrets`) |
 | qwen | `~/.qwen/settings.json` | `<root>/.qwen/settings.json` | `.mcpServers` | **stdio only** | copied (`copySecrets`) |
 | kiro | `~/.kiro/settings/mcp.json` | `<root>/.kiro/settings/mcp.json` | `.mcpServers` (whole file) | **stdio only** | copied (`copySecrets`) |
+| kimi | `~/.kimi-code/mcp.json` | `<root>/.kimi-code/mcp.json` | `.mcpServers` | stdio, http, sse | copied (`copySecrets`) |
 | cursor | `~/.cursor/mcp.json` | `<root>/.cursor/mcp.json` | `.mcpServers` | **stdio only** | copied (`copySecrets`) |
 | opencode | `~/.config/opencode/opencode.json` | `<root>/opencode.json` | `.mcp` | stdio, http, sse | copied (`copySecrets`) |
 | kilocode | `~/.config/kilo/kilo.json` | `<root>/kilo.json` | `.mcp` | stdio, http, sse | copied (`copySecrets`) |
 
-HTTP write-through installs are supported for `claude-code`, `codex`, `opencode`, and `kilocode`; SSE write-through is supported for `claude-code`, `opencode`, and `kilocode` (`codex` rejects `sse`). Attempting to install an unsupported transport returns HTTP 400 (`transport <t> not supported for <agent>`).
+HTTP write-through installs are supported for `claude-code`, `codex`, `kimi`, `opencode`, and `kilocode`; SSE write-through is supported for `claude-code`, `kimi`, `opencode`, and `kilocode` (`codex` rejects `sse`). Attempting to install an unsupported transport returns HTTP 400 (`transport <t> not supported for <agent>`).
+
+> [!NOTE]
+> **Kimi 2.x project scope (`<root>/.kimi-code/mcp.json`):** Kimi 2.x requires explicit workspace trust before loading project-scoped MCP servers. Do **not** blindly set `KIMI_CODE_TRUST_WORKSPACE=1` under `bwrap` sandboxing; trust individual workspaces explicitly instead.
 
 ### Secret Safety & Placeholders
 
 1. **Placeholder / Env-Indirection Agents (`claude-code`, `codex`):**
    - For `claude-code`, config files are written with `${VAR}` references (e.g. `${GITHUB_TOKEN}` or `${X_API_KEY}`). Secret plaintext values are **never** written to disk; the operator must export the corresponding environment variables in their shell or environment. For header secrets, Tierwyn sanitizes keys to valid uppercase C-identifiers (e.g. `X-Api-Key` -> `${X_API_KEY}`).
    - For `codex`, when `copySecrets` is false (default), Tierwyn writes `env_vars` (stdio) or `env_http_headers` (http) name references so plaintext secrets stay out of `config.toml`. When `copySecrets: true`, values are written into the mode `0600` `config.toml` (`env` / `http_headers`).
-2. **Other Agents (`antigravity`, `qwen`, `kiro`, `cursor`, `opencode`, `kilocode`):**
+2. **Other Agents (`antigravity`, `qwen`, `kiro`, `kimi`, `cursor`, `opencode`, `kilocode`):**
    - These agents do not support environment variable expansion in their native MCP configs.
    - Tierwyn will **refuse** to write config files containing secret variables or headers unless the caller explicitly sets `"copySecrets": true`.
    - When `copySecrets` is true, secrets are copied into the file, which is strictly set to file mode `0600` (readable only by the current user).

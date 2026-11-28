@@ -33,15 +33,16 @@ The operator and developer reference for how Tierwyn integrates and runs local c
 
 | Adapter | Spawn argv | Notes |
 |---|---|---|
-| `grok-build` | `grok [--sandbox <profile>] agent stdio` | `--sandbox` is a top-level flag and must precede `agent`. Does **not** send the ACP `initialized` notification (grok logs a decode error for it). Effort/yolo travel in `_meta` on `session/new`/`session/load`/`session/set_model`. |
-| `hermes` | `hermes [--yolo] acp` | `--yolo` is a top-level flag, not an `acp` sub-flag. |
-| `kiro` | `kiro-cli acp [--effort …] [--trust-all-tools]` | Spawned `detached`. Changing effort/trust respawns and resumes by native id. |
-| `qwen` | `qwen --acp [-s]` | `-s` = container sandbox (see §7). |
-| `kimi` | `kimi acp` | Spawned `detached`. |
+| `grok-build` | `grok [--sandbox <profile>] agent stdio` | `--sandbox` is a top-level flag and must precede `agent`. Does **not** send the ACP `initialized` notification (grok logs a decode error for it). Effort/yolo travel in `_meta` on `session/new`/`session/load`/`session/set_model`. Per-turn `permissionMode`: `plan` calls `session/set_mode { modeId: 'plan' }` and restores `'default'` after the turn; `acceptEdits` auto-approves edit/write/create permission requests for that turn while still prompting for other tool kinds. |
+| `hermes` | `hermes [--yolo] [--reasoning <effort>] acp` | `--yolo` and `--reasoning` are top-level flags (must precede `acp`); changing either respawns and resumes. Supports live mid-turn inject via concurrent `session/prompt` (`/steer <text>` on `GatewayACPAgent`), `allow_session` permission cards, and `delegate_task` Path B helper grouping. |
+| `kiro` | `kiro-cli acp` | Spawned `detached` on the Kiro V3 engine (`kiro-cli 3.5.0`). `--effort` and `--trust-all-tools` are **not** passed on argv (they pin V2 and are rejected on V3). Passes `_meta.kiro.{modelId,effortLevel}` on `session/new`; updates model and per-turn effort in-place via `session/set_config_option` (`model`, `effortLevel`, falling back to `session/set_model` on V2 / `-32601`). `trustAllTools` auto-approves permissions (and toggles/restores session mode) for that turn without respawning. `_kiro.dev/*` vendor notifications are gated to V2; `_kiro/mcp/status` feeds `mcpStatus()` (`MCP_LIVE_STATUS_ADAPTERS`) and `_meta.kiro.consent` is preserved on permission replies. |
+| `qwen` | `qwen --acp [-s]` | `-s` = container sandbox (see §7). Supports `default`, `plan`, `auto-edit`, `auto`, and `yolo` modes via `session/set_mode`. `sessionUpdate: 'plan'` renders a `Plan` tool card + markdown checklist `tool_result`; `task` tool calls inject `subagent_type` for Path B helper grouping. |
+| `kimi` | `kimi acp` | Spawned `detached` (Kimi 2.x). Supports `default`, `plan`, `yolo` ("Ask when needed", auto routine edits), and `auto` ("Never ask", fully autonomous) via `session/set_mode` (gated by `availableModes`; `bypass`/`questions` prefers `auto` over `yolo`). Reuses shared `allow_session` permission labels and safe `allow_once`-first auto-allow. Native MCP config lives in `~/.kimi-code/mcp.json` / `<root>/.kimi-code/mcp.json` (project scope requires workspace trust; **never** blindly set `KIMI_CODE_TRUST_WORKSPACE=1` under `bwrap`). |
 
-Handshake: `initialize` → `session/new` (fresh) or `session/load` (resume), both with `{ cwd, mcpServers: [] }` → `session/set_model` → `session/prompt`. Output arrives as `session/update` notifications (`agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `available_commands_update`, …). Tool gates arrive as the server→client request `session/request_permission`.
+Handshake: `initialize` (advertising `clientCapabilities.subagents: {}`) → `session/new` (fresh) or `session/load` (resume), both with `{ cwd, mcpServers: [] }` → `session/set_model` (or `session/set_config_option` on Kiro V3) → `session/prompt`. Output arrives as `session/update` notifications (`agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `available_commands_update`, `subagent_update`, `plan`, …). Tool gates arrive as the server→client request `session/request_permission`.
 
-- **Resume:** `session/load` replays history as `session/update` notifications. Adapters suppress those replays until `sendPrompt()` sets `_accepting`, so the old transcript is not re-emitted into Tierwyn. `session/load` leaves the model unset on hermes/kiro/kimi, so every adapter follows it with `session/set_model`.
+- **Subagents & `stopHelper`:** All five ACP adapters share `apps/server/src/adapters/acp/subagents.ts` (`ACP_CLIENT_CAPABILITIES`, `AcpSubagentTracker`). `subagent_update` notifications map to Path A `helper` events, and `stopHelper(taskId)` sends `session/cancel` for the child `sessionId` — throwing `helper_not_cancellable` unless the helper advertised `capabilities.cancel === true` (and `no_live_query` when no live ACP client exists).
+- **Resume:** `session/load` replays history as `session/update` notifications. Adapters suppress those replays until `sendPrompt()` sets `_accepting`, so the old transcript is not re-emitted into Tierwyn. `session/load` leaves the model unset on hermes/kiro/kimi, so every adapter follows it with `session/set_model` (or `session/set_config_option` on Kiro V3).
 - **Stop:** soft. `interruptTurn()` sends `session/cancel` and the ACP process survives (`SOFT_CANCEL_ADAPTERS`).
 - **Kiro gotcha:** `kiro-cli` deserialises `mcpServers` as a `Vec`, not a map. Sending `{}` breaks `session/new`, so it must be `[]`.
 
@@ -100,6 +101,11 @@ The global setting lives in `CompactionSettings.interactionMode` and is passed t
 
 **Permission-capable** adapters: `claude-code` (`canUseTool`), `codex` (approval & user-input RPCs), `hermes` / `grok-build` / `kiro` / `qwen` / `kimi` (ACP `session/request_permission`), and `grok-bot` (Allow once / Deny / Always allow cards; never auto-approved).
 
+For **ACP permission cards** (`apps/server/src/adapters/acp/permissions.ts`):
+- `hermes` and `kimi` format options via `formatAcpPermissionChoices()`, which maps `allow_session` to **Allow for session** (preserving explicit option names/labels when provided).
+- In `bypass` and `questions` modes, `pickAcpAutoAllow()` prefers `allow_once` over `allow_session` and `allow_always` so bypass sessions never permanently mutate the agent's allowlist.
+- For `kiro`, `_meta.kiro.consent` payloads attached to permission options are preserved on `permissionSelected` replies.
+
 For **`codex`** specifically:
 - Command and file-change approvals offer **Allow**, **Allow for session** (`acceptForSession`), and **Deny** (network approvals render `Allow network access: <protocol>://<host>`). Permissions (`item/permissions/requestApproval`) and MCP elicitation (`mcpServer/elicitation/request`) use their own method-specific reply shapes.
 - `item/tool/requestUserInput` surfaces as **question cards** (`kind: 'question'`) in every non-bypass mode including `questions` (secret answers are never echoed into emitted events). `questions` mode auto-accepts command, file-change, and permissions gates, while still surfacing user-input and MCP elicitation cards.
@@ -111,7 +117,7 @@ For **`codex`** specifically:
 > Spawned children **always** run `bypass` internally, whatever the parent's mode. Spawn approval (`spawnApprovalRequired`) authorises the whole sub-task; it is not per-tool gating. See `SECURITY.md` § Safe mode.
 
 Some per-message options override the mode for **one** turn:
-- `permissionMode` on `claude-code`, `qwen` and `kimi`
+- `permissionMode` on `claude-code`, `qwen`, `kimi`, and `grok-build`
 - `yoloMode` on `grok-build`, `trustAllTools` on `kiro`, `yolo` on `hermes`
 - `sandbox` on `codex`
 
@@ -125,8 +131,8 @@ What happens when you press Enter while a turn is running (`steerClass()` in `pr
 
 | Class | Adapters | Behaviour |
 |---|---|---|
-| **live** | `claude-code`, `codex`, `pi`, `grok-bot` | Text is folded into the **running** turn. No Interrupt & Send needed. |
-| **force / soft** | `hermes`, `grok-build`, `kiro`, `qwen`, `kimi` | Queue, or Interrupt & Send via `session/cancel`. The process survives. |
+| **live** | `claude-code`, `codex`, `pi`, `grok-bot`, `hermes` | Text is folded into the **running** turn. No Interrupt & Send needed. (`claude-code` and `hermes` also stay in `SOFT_CANCEL_ADAPTERS` for Force Steer / sourced-notify yield.) |
+| **force / soft** | `grok-build`, `kiro`, `qwen`, `kimi` | Queue, or Interrupt & Send via `session/cancel`. The process survives. |
 | **force / hard** | `cursor`, `copilot`, `opencode`, `kilocode`, `openclaw`, `antigravity`, `kiro`* | Queue, or Interrupt & Send via kill + reinject |
 | **queue** | anything else with catalogue `steer: false` | Delivered after the turn ends |
 
@@ -152,11 +158,11 @@ The "+ options" menu is driven by `PROMPT_OPTIONS_BY_ADAPTER`. Values are saniti
 | `codex` | `sandbox` (`read-only` / `danger-full-access`) | New Codex thread |
 | `pi` | `thinking`, `toolsProfile` (`readOnly` / `none`) | Respawn, resumes by session path |
 | `deepseek` | `reasoningEffort` (`low` / `high` / `max`; `medium` and `xhigh` are rejected by dsh) | Respawn (binds at `initialize`), resumes by native id |
-| `grok-build` | `sandbox` (`workspace` / `read-only` / `strict`), `reasoningEffort`, `yoloMode` | `sandbox` restarts grok (resumes via `session/load`); the other two go via `_meta` |
-| `kiro` | `effort`, `trustAllTools` | Respawn, resumes by native id |
-| `hermes` | `yolo` | Respawn, resumes by native id |
-| `qwen` | `permissionMode` (via `session/set_mode`), `sandbox` (`-s`) | Next prompt; the ACP session persists |
-| `kimi` | `permissionMode` (default-strict / yolo / auto) | Next prompt; the ACP session persists |
+| `grok-build` | `sandbox` (`workspace` / `read-only` / `strict`), `reasoningEffort`, `yoloMode`, `permissionMode` (`plan` / `acceptEdits`) | `sandbox` restarts grok (resumes via `session/load`); `reasoningEffort`/`yoloMode` go via `_meta`; `plan` calls `session/set_mode` (restores `'default'` after turn); `acceptEdits` auto-approves edit/write/create permission requests for that turn |
+| `kiro` | `effort`, `trustAllTools` | In-place on V3 (`session/set_config_option` for effort; per-turn auto-approve / session mode for `trustAllTools`), no respawn |
+| `hermes` | `yolo` (conversation-level effort uses `--reasoning <effort>`) | Respawn, resumes by native id |
+| `qwen` | `permissionMode` (`default-strict` / `plan` / `auto-edit` / `auto` / `yolo` via `session/set_mode`), `sandbox` (`-s`) | Next prompt; the ACP session persists |
+| `kimi` | `permissionMode` (`default-strict` / `plan` / `yolo` [Ask when needed] / `auto` [Never ask]) | Next prompt; the ACP session persists |
 | `grok-bot` | none | - |
 
 ---
@@ -173,7 +179,7 @@ The "+ options" menu is driven by `PROMPT_OPTIONS_BY_ADAPTER`. Values are saniti
 | `codex` | Injects selected registry servers (`stdio`, `http`) via `-c mcp_servers.*` with `env_vars` / `env_http_headers` indirection; renders `mcpToolCall` items; queries live status chip via `mcpServerStatus/list` (read-only); supports native write-through into `~/.codex/config.toml` / `<root>/.codex/config.toml` via `config/batchWrite` | **Full** (native `config.toml` + registry injection + live status chip + native write-through) |
 | `antigravity` | Passes nothing MCP-related | **Full** via `~/.gemini/config/mcp_config.json`. `agy mcp enable/disable` is a **global** mutation, so per-conversation toggling is rejected by design. |
 | `opencode` / `kilocode` | Passes nothing (the `pure` option disables plugins) | Global config only |
-| `grok-build`, `kiro`, `qwen`, `kimi`, `hermes` | Tierwyn **injects** selected registry MCP servers on main `session/new` / `session/load` via ACP; secrets passed as literals on stdin (hermes: stdio only until `mcpCapabilities` advertised) | **Injected from registry** when selected |
+| `grok-build`, `kiro`, `qwen`, `kimi`, `hermes` | Tierwyn **injects** selected registry MCP servers on main `session/new` / `session/load` via ACP; secrets passed as literals on stdin (hermes: stdio only until `mcpCapabilities` advertised). `kiro` V3 also feeds the read-only live status chip from `_kiro/mcp/status` (`mcpStatus()`). `kimi` 2.x supports native viewer + write-through for `~/.kimi-code/mcp.json` / `<root>/.kimi-code/mcp.json` (`stdio`, `http`, `sse`). | **Injected from registry** when selected (+ live status chip on `kiro`; native viewer/write-through on `kimi`, `qwen`, `kiro`) |
 | `pi` | - | No MCP switch. Offline is a separate knob (`--offline` / `PI_OFFLINE=1`). |
 | `deepseek` | Tierwyn injects selected registry MCP servers (`stdio` + `streamable-http`) via a `0600` `--patch` overlay mounting `@deepseek-ai/dsh-mcp-client` (secrets passed via `TIERWYN_MCPV_*` env vars, never on disk or argv) | **Injected from registry** when selected |
 | `openclaw` | - | Not wired in Tierwyn |
@@ -246,6 +252,7 @@ Attachments are enabled only when **both** `profile.vision` is true **and** the 
 - **MCP egress plus a spawn token** lets a prompt-injected agent misuse the live token within its run window. Do not enable untrusted MCP egress in spawn-capable conversations (`SECURITY.md`).
 - **Copilot** has a hardcoded deny list (§2 D). Other bypass-only adapters have no Tierwyn-side tool policy at all.
 - **Safe mode** (`spawnApprovalRequired`) queues bearer spawns for operator approval. Combining it with `wait: true` is rejected.
+- **Kimi 2.x workspace trust (`bwrap`):** Project-scoped `.kimi-code/mcp.json` requires workspace trust in Kimi 2.x. Do **not** blindly set `KIMI_CODE_TRUST_WORKSPACE=1` in sandboxed (`bwrap`) environments, as it auto-trusts untrusted project MCP configs; trust individual workspaces explicitly instead.
 
 ---
 
