@@ -207,15 +207,13 @@ The operator can inspect existing agent-native MCP configurations (e.g. `~/.clau
   are masked (`••••`).
 - Unparseable or malformed URLs are replaced with `'invalid-url'` to prevent leaking raw tokens.
 
-### Live Status Chip (`claude-code`)
+### Live Status Chip (`claude-code`, `codex`)
 
-For active `claude-code` sessions, Tierwyn queries real-time MCP health via the SDK:
+For active sessions whose adapter is in `MCP_LIVE_STATUS_ADAPTERS` (`claude-code`, `codex`), Tierwyn queries real-time MCP health:
 - Displayed in the topbar header via `McpStatusChip`.
-- Reports status: `connected`, `failed`, `needs-auth`, `pending`, or `disabled`.
-- Provides operator controls to `enable`, `disable`, or `reconnect` individual servers
-  (`POST /conversations/:id/mcp/:serverName/:action`).
-
-Live apply applies only when the change is an addition of secret-free servers (SDK control-channel limitation); any other change applies from the next turn.
+- Reports status: `connected`, `failed`, `needs-auth`, `pending`, or `disabled`, plus `toolCount` and `source` (`tierwyn` for injected registry servers vs `native`).
+- **`claude-code`** queries the SDK and also provides operator controls to `enable`, `disable`, or `reconnect` individual servers (`POST /conversations/:id/mcp/:serverName/:action`). Live apply applies only when the change is an addition of secret-free servers (SDK control-channel limitation); any other change applies from the next turn.
+- **`codex`** queries `mcpServerStatus/list` (`detail: 'toolsAndAuthOnly'`) over the live `codex app-server` RPC (including over remote nodes). Status is read-only — Codex has no `mcpControl` RPC, so enable/disable/reconnect routes return HTTP 409 (`unsupported_agent`).
 
 ---
 
@@ -285,11 +283,12 @@ In addition to ephemeral in-memory injection during agent sessions, Tierwyn can 
 
 ### Supported Agents and Scopes
 
-Write-through supports 7 agent types across `user` and `project` scopes:
+Write-through supports 8 agent types across `user` and `project` scopes:
 
 | Agent | User file | Project file | Container | Transports | Secret handling |
 |---|---|---|---|---|---|
 | claude-code | `~/.claude.json` | `<root>/.mcp.json` | `.mcpServers` | stdio, http, sse | `${VAR}` placeholders |
+| codex | `~/.codex/config.toml` | `<root>/.codex/config.toml` | `[mcp_servers.<name>]` (TOML via `config/batchWrite`) | stdio, http | `env_vars` / `env_http_headers` (or copied via `copySecrets`) |
 | antigravity | `~/.gemini/config/mcp_config.json` | `<root>/.agents/mcp_config.json` | `.mcpServers` | **stdio only** | copied (`copySecrets`) |
 | qwen | `~/.qwen/settings.json` | `<root>/.qwen/settings.json` | `.mcpServers` | **stdio only** | copied (`copySecrets`) |
 | kiro | `~/.kiro/settings/mcp.json` | `<root>/.kiro/settings/mcp.json` | `.mcpServers` (whole file) | **stdio only** | copied (`copySecrets`) |
@@ -297,27 +296,27 @@ Write-through supports 7 agent types across `user` and `project` scopes:
 | opencode | `~/.config/opencode/opencode.json` | `<root>/opencode.json` | `.mcp` | stdio, http, sse | copied (`copySecrets`) |
 | kilocode | `~/.config/kilo/kilo.json` | `<root>/kilo.json` | `.mcp` | stdio, http, sse | copied (`copySecrets`) |
 
-HTTP and SSE write-through installs are supported only for `claude-code`, `opencode`, and `kilocode` because only those adapters have a well-known remote configuration shape. Attempting to install `http` or `sse` servers into the other agents returns HTTP 400 (`transport <t> not supported for <agent>`).
+HTTP write-through installs are supported for `claude-code`, `codex`, `opencode`, and `kilocode`; SSE write-through is supported for `claude-code`, `opencode`, and `kilocode` (`codex` rejects `sse`). Attempting to install an unsupported transport returns HTTP 400 (`transport <t> not supported for <agent>`).
 
 ### Secret Safety & Placeholders
 
-1. **Placeholder Agents (`claude-code`):**
-   - Config files are written with `${VAR}` references (e.g. `${GITHUB_TOKEN}` or `${X_API_KEY}`).
-   - Secret plaintext values are **never** written to disk. The operator must export the corresponding environment variables in their shell or environment.
-   - For header secrets, Tierwyn sanitizes keys to valid uppercase C-identifiers (e.g. `X-Api-Key` -> `${X_API_KEY}`).
+1. **Placeholder / Env-Indirection Agents (`claude-code`, `codex`):**
+   - For `claude-code`, config files are written with `${VAR}` references (e.g. `${GITHUB_TOKEN}` or `${X_API_KEY}`). Secret plaintext values are **never** written to disk; the operator must export the corresponding environment variables in their shell or environment. For header secrets, Tierwyn sanitizes keys to valid uppercase C-identifiers (e.g. `X-Api-Key` -> `${X_API_KEY}`).
+   - For `codex`, when `copySecrets` is false (default), Tierwyn writes `env_vars` (stdio) or `env_http_headers` (http) name references so plaintext secrets stay out of `config.toml`. When `copySecrets: true`, values are written into the mode `0600` `config.toml` (`env` / `http_headers`).
 2. **Other Agents (`antigravity`, `qwen`, `kiro`, `cursor`, `opencode`, `kilocode`):**
    - These agents do not support environment variable expansion in their native MCP configs.
    - Tierwyn will **refuse** to write config files containing secret variables or headers unless the caller explicitly sets `"copySecrets": true`.
    - When `copySecrets` is true, secrets are copied into the file, which is strictly set to file mode `0600` (readable only by the current user).
-3. **No CLI Writers / No Secrets on Argv:**
-   - Tierwyn never executes agent CLI commands (such as `claude mcp add`) to modify configuration files. Writing is performed directly by the server using file I/O, guaranteeing secret values never appear on `argv` or process listings.
+3. **No CLI Secret Args / No Secrets on Argv:**
+   - Tierwyn never executes agent CLI commands with secret flags (such as `claude mcp add` or `codex mcp add --env`). JSON-file agents are written directly by the server using file I/O; `codex` uses a short-lived `codex app-server` `config/batchWrite` JSON-RPC request over **stdin** (setting `CODEX_HOME` to the target directory for project-scope `<root>/.codex/config.toml`), guaranteeing secret values never appear on `argv` or process listings.
 
 ### Atomic Updates, Backup, and Locking
 
-- **Per-Path Mutex:** All read-modify-write operations on a config file are serialized using an in-process per-path mutex.
-- **Backup (`.bak`):** Prior to modifying an existing file, Tierwyn copies the file to `<path>.bak` with mode `0600`.
+- **Per-Path Mutex:** All read-modify-write operations on a JSON config file are serialized using an in-process per-path mutex.
+- **Backup (`.bak`):** Prior to modifying an existing JSON file, Tierwyn copies the file to `<path>.bak` with mode `0600`.
 - **Atomic Replace:** New content is written to a sibling temporary file (`<file>.tierwyn-tmp-<pid>-<ts>`) with mode `0600`, atomically renamed over the target file, and verified with `chmod(0600)`. On write failure, the temporary file is deleted.
-- **JSONC Comments Refusal:** If an existing configuration file contains JavaScript-style comments (`//` or `/* */`), Tierwyn refuses the write with HTTP 400 (`file contains JSONC comments that would be lost, edit it manually`) to prevent destructive comment loss during JSON serialization.
+- **JSONC Comments Refusal:** If an existing JSON configuration file contains JavaScript-style comments (`//` or `/* */`), Tierwyn refuses the write with HTTP 400 (`file contains JSONC comments that would be lost, edit it manually`) to prevent destructive comment loss during JSON serialization.
+- **Codex (`config.toml`):** Locking, TOML serialization, and atomic mode `0600` updates are handled by Codex's own `config/batchWrite` writer (`apps/server/src/adapters/codex/configWrite.ts`).
 
 ### Live-Agent Concurrency Guard
 
@@ -325,7 +324,7 @@ When targeting `project` scope, Tierwyn checks whether any active agent sessions
 
 ### Removal
 
-The `DELETE /mcp/native/:agentType/entry/:name` endpoint removes an entry from the agent's native config file using the same mutex, `.bak` backup, and atomic write-rename guarantees.
+The `DELETE /mcp/native/:agentType/entry/:name` endpoint removes an entry from the agent's native config file using the same mutex, `.bak` backup, and atomic write-rename guarantees for JSON-file agents, or `config/batchWrite` (`keyPath: 'mcp_servers.<name>'`, `value: null`, `mergeStrategy: 'replace'`) for `codex`.
 
 ## 12. Placement (P2a: remote hosts)
 
