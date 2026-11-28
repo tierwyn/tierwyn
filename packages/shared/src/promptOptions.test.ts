@@ -71,7 +71,7 @@ describe('promptOptionsFor', () => {
 
   it('returns descriptors for grok-build', () => {
     const descs = promptOptionsFor('grok-build');
-    expect(descs.map((d) => d.key)).toEqual(['sandbox', 'reasoningEffort', 'yoloMode']);
+    expect(descs.map((d) => d.key)).toEqual(['sandbox', 'reasoningEffort', 'yoloMode', 'permissionMode']);
     const sandbox = descs.find((d) => d.key === 'sandbox');
     expect(sandbox?.kind).toBe('select');
     if (sandbox?.kind === 'select') {
@@ -88,6 +88,11 @@ describe('promptOptionsFor', () => {
     if (yoloMode?.kind === 'select') {
       expect(yoloMode.choices.map((c) => c.value)).toEqual(['default', 'on', 'off']);
       expect(yoloMode.caveat).toMatch(/one turn/i);
+    }
+    const permissionMode = descs.find((d) => d.key === 'permissionMode');
+    expect(permissionMode?.kind).toBe('select');
+    if (permissionMode?.kind === 'select') {
+      expect(permissionMode.choices.map((c) => c.value)).toEqual(['default', 'plan', 'acceptEdits']);
     }
   });
 
@@ -554,6 +559,21 @@ describe('sanitisePromptOptions', () => {
 
   it('drops deepseek neutral default reasoningEffort', () => {
     expect(sanitisePromptOptions('deepseek', { reasoningEffort: 'default' })).toBeUndefined();
+  });
+
+  it('sanitises grok-build permissionMode (plan, acceptEdits) while keeping yoloMode', () => {
+    expect(sanitisePromptOptions('grok-build', { permissionMode: 'plan' })).toEqual({
+      permissionMode: 'plan',
+    });
+    expect(sanitisePromptOptions('grok-build', { permissionMode: 'acceptEdits' })).toEqual({
+      permissionMode: 'acceptEdits',
+    });
+    expect(sanitisePromptOptions('grok-build', { permissionMode: 'default' })).toBeUndefined();
+    expect(sanitisePromptOptions('grok-build', { permissionMode: 'bogus' })).toBeUndefined();
+    expect(sanitisePromptOptions('grok-build', { yoloMode: 'on', permissionMode: 'plan' })).toEqual({
+      yoloMode: 'on',
+      permissionMode: 'plan',
+    });
   });
 });
 

@@ -502,6 +502,18 @@ export const PROMPT_OPTIONS_BY_ADAPTER: Record<string, readonly PromptOptionDesc
         { value: 'off', label: 'Off' },
       ],
     },
+    {
+      kind: 'select',
+      key: 'permissionMode',
+      label: 'Permission mode',
+      description: 'Per-turn permission mode: plan-first via ACP session/set_mode, or auto-approve file edits.',
+      caveat: 'Overrides conversation interaction mode for one turn. `plan` switches Grok into ACP plan mode; `acceptEdits` auto-approves edit tool calls while still prompting for other tools.',
+      choices: [
+        { value: 'default', label: 'Use conversation setting' },
+        { value: 'plan', label: 'Plan first' },
+        { value: 'acceptEdits', label: 'Accept edits' },
+      ],
+    },
   ],
 };
 
@@ -532,7 +544,7 @@ export function promptOptionsFootnote(agentType: string | undefined | null): str
     return 'Changing yolo restarts the Hermes ACP process; session resumes via native session id.';
   }
   if (agentType === 'grok-build') {
-    return 'Sandbox binds at process spawn; effort/yolo apply via session/set_model. Changing sandbox restarts the grok subprocess.';
+    return 'Sandbox binds at process spawn; effort/yolo apply via session/set_model and permission mode via session/set_mode / permission gating. Changing sandbox restarts the grok subprocess.';
   }
   if (agentType === 'codex') {
     return 'sandbox binds at thread creation; changing it starts a new Codex thread for this turn.';

@@ -109,6 +109,10 @@ export class GrokBuildAdapter implements AgentAdapter {
   /** True when the last prompt applied a one-turn _meta override; next sendPrompt
    *  without options must re-bind conversation _sessionMeta(). */
   private _turnMetaOverridden = false;
+  /** Per-turn permissionMode override ('plan' via session/set_mode; 'acceptEdits' via permission gate). */
+  private _turnPermissionMode: 'plan' | 'acceptEdits' | undefined = undefined;
+  /** True while ACP session/set_mode was switched to 'plan' for the current turn. */
+  private _acpModeOverridden = false;
   private _seq = 0;
   private _accepting = false; // true only after sendPrompt(); suppresses session/load replays
   private _sawMessageChunk = false;
@@ -188,6 +192,8 @@ export class GrokBuildAdapter implements AgentAdapter {
     this._effort = clampEffort('grok-build', config.effort);
     this._appliedEffort = this._effort;
     this._turnMetaOverridden = false;
+    this._turnPermissionMode = undefined;
+    this._acpModeOverridden = false;
     this._cwd = config.cwd ?? process.cwd();
     this._resumeSessionId = safeNativeSessionId(config.nativeSessionId) ?? '';
     this._nativeSessionId = '';
@@ -367,6 +373,22 @@ export class GrokBuildAdapter implements AgentAdapter {
 
     await this._applyEffort(effort, options);
 
+    const rawPerm = options?.permissionMode;
+    const permMode: 'plan' | 'acceptEdits' | undefined =
+      rawPerm === 'plan' || rawPerm === 'acceptEdits' ? rawPerm : undefined;
+    this._turnPermissionMode = permMode;
+    if (permMode === 'plan') {
+      // CONFIRMED 1.0.92: `grok agent stdio` ignores top-level --permission-mode
+      // argv and _meta.permissionMode, but honours ACP `session/set_mode` with
+      // modeId 'plan' (rejects 'acceptEdits' with -32602). Restore 'default' in
+      // finally so subsequent turns and queued steers do not stay in plan mode.
+      await rpc.send('session/set_mode', {
+        sessionId: this._nativeSessionId,
+        modeId: 'plan',
+      }).catch(() => { /* permissionMode is advisory — keep the turn */ });
+      this._acpModeOverridden = true;
+    }
+
     // Open the gate so all notifications from this turn are captured.
     // session/load replays (during start()) are suppressed because _accepting
     // is false until here.
@@ -411,6 +433,16 @@ export class GrokBuildAdapter implements AgentAdapter {
       }
     } finally {
       this._turnInterrupted = false;
+      this._turnPermissionMode = undefined;
+      if (this._acpModeOverridden) {
+        this._acpModeOverridden = false;
+        if (this._rpc && this._nativeSessionId) {
+          await this._rpc.send('session/set_mode', {
+            sessionId: this._nativeSessionId,
+            modeId: 'default',
+          }).catch(() => { /* best-effort restore */ });
+        }
+      }
     }
 
     if (!errored && !interrupted && !this._sawMessageChunk) {
@@ -567,7 +599,11 @@ export class GrokBuildAdapter implements AgentAdapter {
     // Tool-gate permissions: 'questions' mode only surfaces ask_user_question
     // (see _handleAskUserQuestion); every ACP permission is a gate, so
     // auto-allow here like bypass.
-    if (this._interactionMode === 'bypass' || this._interactionMode === 'questions') {
+    if (
+      this._interactionMode === 'bypass'
+      || this._interactionMode === 'questions'
+      || (this._turnPermissionMode === 'acceptEdits' && isEditPermission(params))
+    ) {
       autoAllowPermission(params, (result) => this._rpc?.respond(rpcId, result));
       return;
     }
@@ -1020,6 +1056,20 @@ export function autoAllowPermission(
   const options = (params.options ?? []) as Array<{ optionId: string; kind?: string }>;
   const allow = options.find((o) => (o.kind ?? '').includes('allow')) ?? options[0];
   reply(allow ? { outcome: { outcome: 'selected', optionId: allow.optionId } } : { outcome: { outcome: 'cancelled' } });
+}
+
+const EDIT_PERMISSION_KINDS = new Set(['edit', 'write', 'create']);
+const EDIT_PERMISSION_TITLES = new Set([
+  'edit', 'write', 'write_file', 'search_replace', 'strreplace', 'apply_patch',
+]);
+
+/** True when a session/request_permission toolCall is a file edit/write (for acceptEdits mode). */
+function isEditPermission(params: Record<string, unknown>): boolean {
+  const toolCall = (params.toolCall ?? {}) as Record<string, unknown>;
+  const kind = typeof toolCall.kind === 'string' ? toolCall.kind.toLowerCase() : '';
+  if (EDIT_PERMISSION_KINDS.has(kind)) return true;
+  const title = typeof toolCall.title === 'string' ? toolCall.title.toLowerCase() : '';
+  return EDIT_PERMISSION_TITLES.has(title);
 }
 
 /** Build a human prompt for a permission request from Grok's toolCall block. */

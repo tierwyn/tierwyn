@@ -71,6 +71,13 @@ function fakeChild(opts: { loadSession?: boolean } = {}) {
         } else {
           stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { _meta: { model: { Ok: msg.params?.modelId } } } }) + '\n');
         }
+      } else if (msg.method === 'session/set_mode') {
+        const modeId = msg.params?.modeId;
+        if (modeId === 'plan' || modeId === 'default' || modeId === 'ask' || modeId === 'agent') {
+          stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }) + '\n');
+        } else {
+          stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: 'Invalid params', data: `unknown mode id: ${modeId}` } }) + '\n');
+        }
       } else if (msg.method === 'session/prompt') {
         lastPromptId = msg.id;
         lastPromptParams = msg.params ?? null;
@@ -961,6 +968,87 @@ describe('grok-build per-message prompt options', () => {
     await new Promise((r) => setImmediate(r));
     expect(child.setModelCallCount()).toBeGreaterThan(before);
     expect((child.lastSetModelParams()?._meta as Record<string, unknown> | undefined)?.yoloMode).toBe(false);
+    setImmediate(() => child.resolvePrompt('ok'));
+    await promptP;
+  });
+
+  it('sendPrompt with permissionMode plan sends session/set_mode plan and restores default after turn', async () => {
+    const { adapter, child } = await started({ interactionMode: 'prompt' });
+    const promptP = adapter.sendPrompt('plan this', undefined, undefined, undefined, { permissionMode: 'plan' });
+    await new Promise((r) => setImmediate(r));
+    const setModesBefore = child.writes.filter((w) => w.method === 'session/set_mode');
+    expect(setModesBefore).toHaveLength(1);
+    expect(setModesBefore[0]?.params).toEqual({ sessionId: 'grok-sess-1', modeId: 'plan' });
+    setImmediate(() => child.resolvePrompt('here is the plan'));
+    await promptP;
+    const setModesAfter = child.writes.filter((w) => w.method === 'session/set_mode');
+    expect(setModesAfter).toHaveLength(2);
+    expect(setModesAfter[1]?.params).toEqual({ sessionId: 'grok-sess-1', modeId: 'default' });
+  });
+
+  it('sendPrompt with permissionMode acceptEdits auto-approves edit permissions without session/set_mode while prompting for execute', async () => {
+    const { adapter, events, child } = await started({ interactionMode: 'prompt' });
+    const promptP = adapter.sendPrompt('edit file', undefined, undefined, undefined, { permissionMode: 'acceptEdits' });
+    await new Promise((r) => setImmediate(r));
+
+    // grok 1.0.92 rejects session/set_mode acceptEdits (-32602), so it must not be called.
+    expect(child.writes.filter((w) => w.method === 'session/set_mode')).toHaveLength(0);
+
+    // Edit permission request should be auto-approved without emitting interaction_request.
+    child.proc.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: 901,
+      method: 'session/request_permission',
+      params: {
+        sessionId: 'grok-sess-1',
+        toolCall: { toolCallId: 'tc-edit', title: 'edit', kind: 'edit', rawInput: { file_path: '/a.ts' } },
+        options: [
+          { optionId: 'allow_once', kind: 'allow_once', name: 'Allow once' },
+          { optionId: 'reject_once', kind: 'reject_once', name: 'Deny' },
+        ],
+      },
+    }) + '\n');
+    await new Promise((r) => setImmediate(r));
+
+    const editReply = child.writes.find((w) => w.id === 901);
+    expect(editReply?.result).toEqual({ outcome: { outcome: 'selected', optionId: 'allow_once' } });
+    expect(events.filter((e) => e.type === 'interaction_request')).toHaveLength(0);
+
+    // Execute permission request must still prompt the operator.
+    child.proc.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: 902,
+      method: 'session/request_permission',
+      params: {
+        sessionId: 'grok-sess-1',
+        toolCall: { toolCallId: 'tc-exec', title: 'bash', kind: 'execute', rawInput: { command: 'rm -rf /tmp/x' } },
+        options: [
+          { optionId: 'allow_once', kind: 'allow_once', name: 'Allow once' },
+          { optionId: 'reject_once', kind: 'reject_once', name: 'Deny' },
+        ],
+      },
+    }) + '\n');
+    await new Promise((r) => setImmediate(r));
+
+    const req = events.find((e) => e.type === 'interaction_request');
+    expect(req).toBeDefined();
+    if (req?.type === 'interaction_request') {
+      adapter.respondToInteraction(req.payload.requestId, { selection: ['reject_once'] });
+    }
+    await new Promise((r) => setImmediate(r));
+    expect(child.writes.find((w) => w.id === 902)?.result).toEqual({
+      outcome: { outcome: 'selected', optionId: 'reject_once' },
+    });
+
+    setImmediate(() => child.resolvePrompt('done'));
+    await promptP;
+  });
+
+  it('sendPrompt omits permissionMode when neutral default or unset', async () => {
+    const { adapter, child } = await started({ interactionMode: 'prompt' });
+    const promptP = adapter.sendPrompt('hi', undefined, undefined, undefined, { permissionMode: 'default' });
+    await new Promise((r) => setImmediate(r));
+    expect(child.writes.filter((w) => w.method === 'session/set_mode')).toHaveLength(0);
     setImmediate(() => child.resolvePrompt('ok'));
     await promptP;
   });
