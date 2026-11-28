@@ -256,12 +256,12 @@ const EFFORT_LEVELS_BY_ADAPTER: Record<string, readonly EffortLevel[]> = {
   'grok-build':  ['low', 'medium', 'high', 'xhigh'],
   'hermes':      ['low', 'medium', 'high', 'xhigh', 'max'],
   'kiro':        ['low', 'medium', 'high', 'xhigh', 'max'],
-  // agy 1.1.27+: native `--effort <low|medium|high>`. Baked model names
+  // agy 1.5.19: native `--effort <low|medium|high|xhigh|max>`. Baked model names
   // (`gemini-3.5-flash-medium`, `Gemini 3.5 Flash (Medium)`) still omit the
   // flag at spawn time via modelNameBakesEffort — this list only drives the
-  // picker + clamp. `max`/`xhigh` are not accepted by agy. The Claude
+  // picker + clamp. The Claude
   // Thinking rows reject the flag outright — modelRejectsEffort omits it.
-  'antigravity': ['low', 'medium', 'high'],
+  'antigravity': ['low', 'medium', 'high', 'xhigh', 'max'],
   // copilot: CLI has --effort, but it is only accepted alongside a pinned
   // --model, and account policy (model_picker_enabled=false) can make every
   // model pin rejected, leaving auto-only routing — which rejects effort

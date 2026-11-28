@@ -1171,7 +1171,7 @@ export class AntigravityAdapter implements AgentAdapter {
       this._emitter.emit('end');
       return;
     }
-    this._subagentTails?.stopAll();
+    this._subagentTails?.stopAll('stopped');
     this._subagentTails = null;
     const child = this._child;
     // Spike: stdin close while idle → exit 0; SIGTERM mid-stream → ERROR

@@ -43,6 +43,9 @@ type Tailer = {
   timer: ReturnType<typeof setInterval> | null;
   /** 0 = top-level adapter ensure(); nested = parent.depth + 1. */
   depth: number;
+  description: string;
+  startedAt: number;
+  parentTaskId?: string;
 };
 
 export class SubagentTailerSet {
@@ -75,7 +78,7 @@ export class SubagentTailerSet {
    * nested ensure() from a child transcript is parentDepth+1.
    * Returns true when a new interval was started.
    */
-  ensure(launch: AgySubagentLaunch, parentToolUseId: string, depth = 0): boolean {
+  ensure(launch: AgySubagentLaunch, parentToolUseId: string, depth = 0, parentTaskId?: string): boolean {
     if (!launch.conversation_id || this.tailers.has(launch.conversation_id)) return false;
     if (!launch.logPath) return false;
     if (depth >= this.maxDepth) return false;
@@ -90,8 +93,12 @@ export class SubagentTailerSet {
       missingSince: Date.now(),
       timer: null,
       depth,
+      description: launch.initial_prompt ?? '',
+      startedAt: Date.now(),
+      ...(parentTaskId ? { parentTaskId } : {}),
     };
     this.tailers.set(launch.conversation_id, tailer);
+    this._emitHelper(tailer, 'running');
     this._tick(tailer);
     tailer.timer = setInterval(() => this._tick(tailer), this.pollMs);
     return true;
@@ -105,7 +112,7 @@ export class SubagentTailerSet {
    * message is emitted. Closing tool_results are grouped by parentToolUseId
    * in deepest-first order so a grandchild card closes before its parent.
    */
-  stopAll(): void {
+  stopAll(final: 'completed' | 'stopped' = 'completed'): void {
     const seen = new Set<string>();
     // Nested launches discovered during a tick are ensure()'d into the map;
     // loop so those new tailers also get a final read + interval clear.
@@ -121,6 +128,7 @@ export class SubagentTailerSet {
         try { this._tick(t); } catch { /* emit/read must not skip interval clear */ }
         try { this._flushLeftover(t); } catch { /* same */ }
         this._stopOne(t);
+        this._emitHelper(t, final);
         seen.add(t.conversationId);
       }
     }
@@ -151,6 +159,23 @@ export class SubagentTailerSet {
         : `${labels.length} subagents finished: ${labels.join(', ')}`;
       this._emitClose(toolUseId, content);
     }
+  }
+
+  private _emitHelper(t: Tailer, status: 'running' | 'completed' | 'stopped'): void {
+    try {
+      this.opts.emit({
+        type: 'helper',
+        payload: {
+          taskId: t.conversationId,
+          label: t.label,
+          description: t.description,
+          status,
+          startedAt: t.startedAt,
+          toolUseId: t.parentToolUseId,
+          ...(t.parentTaskId ? { parentTaskId: t.parentTaskId } : {}),
+        },
+      });
+    } catch { /* helper emit must not break tailing */ }
   }
 
   private _stopOne(t: Tailer): void {
@@ -213,7 +238,7 @@ export class SubagentTailerSet {
     for (let i = 0; i < launches.length; i++) {
       const id = invokeIds[i];
       if (!id) break;
-      if (!this.ensure(launches[i], id, t.depth + 1)) this._noteOrphanClose(id, launches[i]);
+      if (!this.ensure(launches[i], id, t.depth + 1, t.conversationId)) this._noteOrphanClose(id, launches[i]);
     }
   }
 

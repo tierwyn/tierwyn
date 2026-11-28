@@ -185,8 +185,8 @@ describe('effortLevelsFor / clampEffort / resolveEffort', () => {
     expect(effortLevelsFor('codex')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
   });
 
-  it('returns 3 levels for antigravity (agy 1.1.27 --effort)', () => {
-    expect(effortLevelsFor('antigravity')).toEqual(['low', 'medium', 'high']);
+  it('returns 5 levels for antigravity (agy 1.5.19 --effort)', () => {
+    expect(effortLevelsFor('antigravity')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
   });
 
   it('modelRejectsEffort flags antigravity Claude Thinking rows only', () => {
@@ -203,7 +203,7 @@ describe('effortLevelsFor / clampEffort / resolveEffort', () => {
     expect(resolveEffortForModel('antigravity', 'gemini-3.7-flash-low', 'high')).toBeUndefined();
     expect(resolveEffortForModel('antigravity', 'gemini-3.7-flash', 'off')).toBeUndefined();
     expect(resolveEffortForModel('antigravity', 'gemini-3.7-flash', 'high')).toBe('high');
-    expect(resolveEffortForModel('antigravity', 'gemini-3.7-flash', 'max')).toBe('high');
+    expect(resolveEffortForModel('antigravity', 'gemini-3.7-flash', 'max')).toBe('max');
   });
 
   it('returns 4 levels for grok-build (no max)', () => {
@@ -224,7 +224,7 @@ describe('effortLevelsFor / clampEffort / resolveEffort', () => {
   });
 
   it('clampEffort omits unsupported levels', () => {
-    expect(clampEffort('antigravity', 'max')).toBeUndefined();
+    expect(clampEffort('antigravity', 'max')).toBe('max');
     expect(clampEffort('antigravity', 'high')).toBe('high');
     expect(clampEffort('claude-code', 'xhigh')).toBe('xhigh');
     expect(clampEffort('claude-code', undefined)).toBeUndefined();
@@ -232,7 +232,8 @@ describe('effortLevelsFor / clampEffort / resolveEffort', () => {
   });
 
   it('resolveEffort clamps to ceiling for effort-capable adapters', () => {
-    expect(resolveEffort('antigravity', 'max')).toBe('high');
+    expect(resolveEffort('antigravity', 'max')).toBe('max');
+    expect(resolveEffort('grok-build', 'max')).toBe('xhigh');
     expect(resolveEffort('claude-code', 'max')).toBe('max');
     expect(resolveEffort('claude-code', 'medium')).toBe('medium');
     expect(resolveEffort('opencode', 'medium')).toBeUndefined();

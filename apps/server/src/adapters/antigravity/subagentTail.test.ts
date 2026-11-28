@@ -51,7 +51,7 @@ describe('SubagentTailerSet', () => {
     ].join('\n'));
 
     const emitted: PartialEvent[] = [];
-    const set = new SubagentTailerSet({ emit: (e) => emitted.push(e), pollMs: 40 });
+    const set = new SubagentTailerSet({ emit: (e) => { if (e.type !== 'helper') emitted.push(e); }, pollMs: 40 });
     set.ensure(launch(dir), PARENT_ID);
     await new Promise((r) => setTimeout(r, 80));
     set.stopAll();
@@ -83,7 +83,7 @@ describe('SubagentTailerSet', () => {
     writeFileSync(log, '');
 
     const emitted: PartialEvent[] = [];
-    const set = new SubagentTailerSet({ emit: (e) => emitted.push(e), pollMs: 40 });
+    const set = new SubagentTailerSet({ emit: (e) => { if (e.type !== 'helper') emitted.push(e); }, pollMs: 40 });
     set.ensure(launch(dir), PARENT_ID);
 
     await new Promise((r) => setTimeout(r, 50));
@@ -107,7 +107,7 @@ describe('SubagentTailerSet', () => {
   it('tolerates a missing transcript and gives up after missingMs', async () => {
     const emitted: PartialEvent[] = [];
     const set = new SubagentTailerSet({
-      emit: (e) => emitted.push(e),
+      emit: (e) => { if (e.type !== 'helper') emitted.push(e); },
       pollMs: 30,
       missingMs: 80,
     });
@@ -131,7 +131,7 @@ describe('SubagentTailerSet', () => {
     writeFileSync(log, '');
 
     const emitted: PartialEvent[] = [];
-    const set = new SubagentTailerSet({ emit: (e) => emitted.push(e), pollMs: 30 });
+    const set = new SubagentTailerSet({ emit: (e) => { if (e.type !== 'helper') emitted.push(e); }, pollMs: 30 });
     set.ensure(launch(dir), PARENT_ID);
     set.stopAll();
     expect(set.activeCount).toBe(0);
@@ -157,7 +157,7 @@ describe('SubagentTailerSet', () => {
       }) + '\n');
     }
     const emitted: PartialEvent[] = [];
-    const set = new SubagentTailerSet({ emit: (e) => emitted.push(e), pollMs: 40 });
+    const set = new SubagentTailerSet({ emit: (e) => { if (e.type !== 'helper') emitted.push(e); }, pollMs: 40 });
     set.ensure(launch(dir, a), PARENT_ID);
     set.ensure(launch(dir, b), PARENT_ID);
     await new Promise((r) => setTimeout(r, 80));
@@ -187,7 +187,7 @@ describe('SubagentTailerSet', () => {
     writeFileSync(log, '');
 
     const emitted: PartialEvent[] = [];
-    const set = new SubagentTailerSet({ emit: (e) => emitted.push(e), pollMs: 10_000 });
+    const set = new SubagentTailerSet({ emit: (e) => { if (e.type !== 'helper') emitted.push(e); }, pollMs: 10_000 });
     set.ensure(launch(dir), PARENT_ID);
     appendFileSync(log, JSON.stringify({
       step_index: 1, type: 'MODEL_RESPONSE', status: 'DONE', content: 'final',
@@ -211,7 +211,7 @@ describe('SubagentTailerSet', () => {
       JSON.stringify({ step_index: 1, type: 'MODEL_RESPONSE', status: 'DONE', content: 'no nl' }),
     );
     const emitted: PartialEvent[] = [];
-    const set = new SubagentTailerSet({ emit: (e) => emitted.push(e), pollMs: 10_000 });
+    const set = new SubagentTailerSet({ emit: (e) => { if (e.type !== 'helper') emitted.push(e); }, pollMs: 10_000 });
     set.ensure(launch(dir), PARENT_ID);
     set.stopAll();
     expect(emitted).toEqual([{
@@ -280,7 +280,7 @@ describe('SubagentTailerSet', () => {
     writeTranscript(CHILD, [nestedInvokeStep(CHILD, GRAND, 'Nested')]);
 
     const emitted: PartialEvent[] = [];
-    const set = new SubagentTailerSet({ emit: (e) => emitted.push(e), pollMs: 40 });
+    const set = new SubagentTailerSet({ emit: (e) => { if (e.type !== 'helper') emitted.push(e); }, pollMs: 40 });
     set.ensure(launch(dir, CHILD), PARENT_ID);
     await new Promise((r) => setTimeout(r, 80));
     set.stopAll();
@@ -342,7 +342,7 @@ describe('SubagentTailerSet', () => {
     }
 
     const emitted: PartialEvent[] = [];
-    const set = new SubagentTailerSet({ emit: (e) => emitted.push(e), pollMs: 40 });
+    const set = new SubagentTailerSet({ emit: (e) => { if (e.type !== 'helper') emitted.push(e); }, pollMs: 40 });
     set.ensure(launch(dir, ids[0]), PARENT_ID);
     await new Promise((r) => setTimeout(r, 80));
 
@@ -383,7 +383,7 @@ describe('SubagentTailerSet', () => {
     writeTranscript(CHILD, [nestedInvokeStep(CHILD, GRAND, 'Nested')]);
 
     const emitted: PartialEvent[] = [];
-    const set = new SubagentTailerSet({ emit: (e) => emitted.push(e), pollMs: 30 });
+    const set = new SubagentTailerSet({ emit: (e) => { if (e.type !== 'helper') emitted.push(e); }, pollMs: 30 });
     set.ensure(launch(dir, CHILD), PARENT_ID);
     await new Promise((r) => setTimeout(r, 80));
     set.stopAll();
@@ -407,7 +407,7 @@ describe('SubagentTailerSet', () => {
 
     const emitted: PartialEvent[] = [];
     const set = new SubagentTailerSet({
-      emit: (e) => emitted.push(e),
+      emit: (e) => { if (e.type !== 'helper') emitted.push(e); },
       pollMs: 30,
       missingMs: 80,
     });
@@ -436,7 +436,7 @@ describe('SubagentTailerSet', () => {
     const childLog = writeTranscript(CHILD, [nestedInvokeStep(CHILD, GRAND, 'Nested')]);
 
     const emitted: PartialEvent[] = [];
-    const set = new SubagentTailerSet({ emit: (e) => emitted.push(e), pollMs: 30 });
+    const set = new SubagentTailerSet({ emit: (e) => { if (e.type !== 'helper') emitted.push(e); }, pollMs: 30 });
     set.ensure(launch(dir, CHILD), PARENT_ID);
     await new Promise((r) => setTimeout(r, 80));
     set.stopAll();
@@ -470,7 +470,7 @@ describe('SubagentTailerSet', () => {
     writeTranscript(sibB, [nestedInvokeStep(sibB, GRAND, 'FromB')]);
 
     const emitted: PartialEvent[] = [];
-    const set = new SubagentTailerSet({ emit: (e) => emitted.push(e), pollMs: 40 });
+    const set = new SubagentTailerSet({ emit: (e) => { if (e.type !== 'helper') emitted.push(e); }, pollMs: 40 });
     set.ensure(launch(dir, sibA), PARENT_ID);
     set.ensure(launch(dir, sibB), PARENT_ID);
     await new Promise((r) => setTimeout(r, 80));
@@ -493,7 +493,7 @@ describe('SubagentTailerSet', () => {
     writeTranscript(CHILD, [nestedInvokeStep(CHILD, CHILD, 'Loop')]);
 
     const emitted: PartialEvent[] = [];
-    const set = new SubagentTailerSet({ emit: (e) => emitted.push(e), pollMs: 40 });
+    const set = new SubagentTailerSet({ emit: (e) => { if (e.type !== 'helper') emitted.push(e); }, pollMs: 40 });
     set.ensure(launch(dir, CHILD), PARENT_ID);
     await new Promise((r) => setTimeout(r, 80));
     expect(set.activeCount).toBe(1);
@@ -517,7 +517,7 @@ describe('SubagentTailerSet', () => {
     }]);
 
     const emitted: PartialEvent[] = [];
-    const set = new SubagentTailerSet({ emit: (e) => emitted.push(e), pollMs: 10_000 });
+    const set = new SubagentTailerSet({ emit: (e) => { if (e.type !== 'helper') emitted.push(e); }, pollMs: 10_000 });
     set.ensure(launch(dir, CHILD), PARENT_ID);
     appendFileSync(childLog, JSON.stringify(nestedInvokeStep(CHILD, GRAND, 'Late')) + '\n');
     set.stopAll();
@@ -555,7 +555,7 @@ describe('SubagentTailerSet', () => {
   it('missingSince is not reset on later ticks of a still-missing file', async () => {
     const emitted: PartialEvent[] = [];
     const set = new SubagentTailerSet({
-      emit: (e) => emitted.push(e),
+      emit: (e) => { if (e.type !== 'helper') emitted.push(e); },
       pollMs: 25,
       missingMs: 70,
     });
@@ -579,7 +579,7 @@ describe('SubagentTailerSet', () => {
     }) + '\n');
 
     const emitted: PartialEvent[] = [];
-    const set = new SubagentTailerSet({ emit: (e) => emitted.push(e), pollMs: 30 });
+    const set = new SubagentTailerSet({ emit: (e) => { if (e.type !== 'helper') emitted.push(e); }, pollMs: 30 });
     set.ensure(launch(dir), PARENT_ID);
     await new Promise((r) => setTimeout(r, 50));
     const firstCount = emitted.filter((e) => e.type === 'message').length;
@@ -604,7 +604,7 @@ describe('SubagentTailerSet', () => {
     mkdirSync(convDir);
     // logPath points at the directory itself — readFileSync throws EISDIR.
     const emitted: PartialEvent[] = [];
-    const set = new SubagentTailerSet({ emit: (e) => emitted.push(e), pollMs: 30 });
+    const set = new SubagentTailerSet({ emit: (e) => { if (e.type !== 'helper') emitted.push(e); }, pollMs: 30 });
     set.ensure({
       ...launch(dir),
       logPath: convDir,
@@ -655,7 +655,7 @@ describe('SubagentTailerSet', () => {
     }]);
 
     const emitted: PartialEvent[] = [];
-    const set = new SubagentTailerSet({ emit: (e) => emitted.push(e), pollMs: 40 });
+    const set = new SubagentTailerSet({ emit: (e) => { if (e.type !== 'helper') emitted.push(e); }, pollMs: 40 });
     set.ensure(launch(dir, CHILD), PARENT_ID);
     await new Promise((r) => setTimeout(r, 80));
     // child + two grandchildren
@@ -676,5 +676,50 @@ describe('SubagentTailerSet', () => {
       .filter((e) => e.type === 'tool_result')
       .map((e) => (e.payload as { toolUseId: string }).toolUseId);
     for (const id of invokeIds) expect(closeIds).toContain(id);
+  });
+
+  describe('helper snapshots', () => {
+    const helpers = (em: PartialEvent[]) =>
+      em.filter((e) => e.type === 'helper').map((e) => (e as { payload: Record<string, unknown> }).payload);
+
+    it('ensure emits running helper snapshot with taskId and toolUseId', () => {
+      const emitted: PartialEvent[] = [];
+      const set = new SubagentTailerSet({ emit: (e) => emitted.push(e), pollMs: 1000 });
+      set.ensure(launch(dir), PARENT_ID);
+      const [h] = helpers(emitted);
+      expect(h).toMatchObject({ taskId: SUB_CONV, toolUseId: PARENT_ID, label: 'Lister', description: 'run ls', status: 'running' });
+      expect(typeof h.startedAt).toBe('number');
+      expect(h.parentTaskId).toBeUndefined();
+      set.stopAll();
+    });
+
+    it('stopAll emits completed helper snapshot preserving startedAt', () => {
+      const emitted: PartialEvent[] = [];
+      const set = new SubagentTailerSet({ emit: (e) => emitted.push(e), pollMs: 1000 });
+      set.ensure(launch(dir), PARENT_ID);
+      set.stopAll();
+      const hs = helpers(emitted);
+      expect(hs).toHaveLength(2);
+      expect(hs[1]).toMatchObject({ taskId: SUB_CONV, status: 'completed', startedAt: hs[0].startedAt });
+    });
+
+    it("stopAll('stopped') marks running helpers stopped", () => {
+      const emitted: PartialEvent[] = [];
+      const set = new SubagentTailerSet({ emit: (e) => emitted.push(e), pollMs: 1000 });
+      set.ensure(launch(dir), PARENT_ID);
+      set.stopAll('stopped');
+      expect(helpers(emitted)[1]).toMatchObject({ status: 'stopped' });
+    });
+
+    it('nested subagents populate parentTaskId', () => {
+      const emitted: PartialEvent[] = [];
+      const set = new SubagentTailerSet({ emit: (e) => emitted.push(e), pollMs: 1000 });
+      set.ensure(launch(dir), PARENT_ID);
+      const CHILD = 'cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee';
+      set.ensure(launch(dir, CHILD), 'agy:nested:1', 1, SUB_CONV);
+      set.stopAll();
+      const inner = helpers(emitted).find((h) => h.taskId === CHILD);
+      expect(inner?.parentTaskId).toBe(SUB_CONV);
+    });
   });
 });
