@@ -429,6 +429,47 @@ function collectFrames(stdin: PassThrough, out: Frame[]): void {
   });
 }
 
+/**
+ * Boots the adapter against a fake app-server: a REAL CodexRpc over
+ * PassThrough stdio, so server→client requests go through the production
+ * onServerRequest wiring and every reply is observed as a raw JSONL frame.
+ * `initialize` is answered automatically; everything else stays pending.
+ */
+async function liveHarness(mode: 'bypass' | 'questions' | 'prompt' = 'prompt') {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const proc = Object.assign(new EventEmitter(), { stdin, stdout, stderr: null, kill: () => true });
+  const written: Frame[] = [];
+  const answered = new Set<unknown>();
+  collectFrames(stdin, written);
+  stdin.on('data', () => {
+    for (const f of written) {
+      if (f.method === 'initialize' && !answered.has(f.id)) {
+        answered.add(f.id);
+        stdout.write(JSON.stringify({
+          id: f.id,
+          result: { userAgent: 'codex', codexHome: tmpHome, platformFamily: 'linux', platformOs: 'linux' },
+        }) + '\n');
+      }
+    }
+  });
+  const adapter = new CodexAdapter({ codexHome: tmpHome, interactionMode: mode, spawn: (() => proc) as never });
+  const events: NormalisedEvent[] = [];
+  adapter.streamEvents().on('event', (e) => events.push(e));
+  await adapter.start({ sessionId: 's1', model: 'm', cwd: tmpHome } as never);
+  written.length = 0; // drop the initialize handshake frames
+
+  /** Inject a server→client request as if codex had sent it. */
+  const request = async (id: number, method: string, params: unknown = {}) => {
+    stdout.write(JSON.stringify({ id, method, params }) + '\n');
+    await new Promise((r) => setImmediate(r));
+  };
+  const replies = () => written.filter((f) => f.id !== undefined && ('result' in f || 'error' in f));
+  const cards = () => events.filter((e) => e.type === 'interaction_request');
+  const resolved = () => events.filter((e) => e.type === 'interaction_resolved');
+  return { adapter, events, written, request, replies, cards, resolved, proc };
+}
+
 describe('CodexAdapter server→client requests (fail-closed)', () => {
   const CMD = 'item/commandExecution/requestApproval';
   const FILE = 'item/fileChange/requestApproval';
@@ -445,47 +486,6 @@ describe('CodexAdapter server→client requests (fail-closed)', () => {
     message: 'Proceed?',
     requestedSchema: { type: 'object', properties: {} },
   };
-
-  /**
-   * Boots the adapter against a fake app-server: a REAL CodexRpc over
-   * PassThrough stdio, so server→client requests go through the production
-   * onServerRequest wiring and every reply is observed as a raw JSONL frame.
-   * `initialize` is answered automatically; everything else stays pending.
-   */
-  async function liveHarness(mode: 'bypass' | 'questions' | 'prompt' = 'prompt') {
-    const stdin = new PassThrough();
-    const stdout = new PassThrough();
-    const proc = Object.assign(new EventEmitter(), { stdin, stdout, stderr: null, kill: () => true });
-    const written: Frame[] = [];
-    const answered = new Set<unknown>();
-    collectFrames(stdin, written);
-    stdin.on('data', () => {
-      for (const f of written) {
-        if (f.method === 'initialize' && !answered.has(f.id)) {
-          answered.add(f.id);
-          stdout.write(JSON.stringify({
-            id: f.id,
-            result: { userAgent: 'codex', codexHome: tmpHome, platformFamily: 'linux', platformOs: 'linux' },
-          }) + '\n');
-        }
-      }
-    });
-    const adapter = new CodexAdapter({ codexHome: tmpHome, interactionMode: mode, spawn: (() => proc) as never });
-    const events: NormalisedEvent[] = [];
-    adapter.streamEvents().on('event', (e) => events.push(e));
-    await adapter.start({ sessionId: 's1', model: 'm', cwd: tmpHome } as never);
-    written.length = 0; // drop the initialize handshake frames
-
-    /** Inject a server→client request as if codex had sent it. */
-    const request = async (id: number, method: string, params: unknown = {}) => {
-      stdout.write(JSON.stringify({ id, method, params }) + '\n');
-      await new Promise((r) => setImmediate(r));
-    };
-    const replies = () => written.filter((f) => f.id !== undefined && ('result' in f || 'error' in f));
-    const cards = () => events.filter((e) => e.type === 'interaction_request');
-    const resolved = () => events.filter((e) => e.type === 'interaction_resolved');
-    return { adapter, events, written, request, replies, cards, resolved, proc };
-  }
 
   it('unknown server request gets a JSON-RPC error, not accept', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -815,5 +815,70 @@ describe('CodexAdapter server→client requests (fail-closed)', () => {
       { jsonrpc: '2.0', id: 98, result: { decision: 'decline' } },
     ]);
     expect(h.resolved().map((e) => e.payload.resolution)).toEqual(['auto', 'auto']);
+  });
+});
+
+describe('CodexAdapter path-A helpers (subAgentActivity) across turns', () => {
+  const CHILD = 'child-01a1f05a';
+
+  /** One subAgentActivity notification for CHILD. */
+  function activity(method: 'item/started' | 'item/completed', kind: string) {
+    const item = { type: 'subAgentActivity', id: `act-${kind}`, kind, agentThreadId: CHILD, agentPath: 'root/explorer', model: null, reasoningEffort: null };
+    return {
+      method,
+      params: method === 'item/started'
+        ? { threadId: 'th', turnId: 'tu', item, startedAtMs: 0 }
+        : { threadId: 'th', turnId: 'tu', item, completedAtMs: 0 },
+    };
+  }
+
+  it('helpers survive mapping reset between turns', async () => {
+    let now = 1000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const h = await liveHarness('bypass');
+      const notify = (method: string, params: unknown) => h.proc.stdout.write(JSON.stringify({ method, params }) + '\n');
+      const helpers = () => h.events.filter((e) => e.type === 'helper');
+
+      // Turn 1: the sub-agent starts; some per-turn state is stashed alongside it.
+      notify('thread/tokenUsage/updated', {
+        threadId: 'th', turnId: 'tu',
+        tokenUsage: { last: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1 }, modelContextWindow: 100 },
+      });
+      notify(activity('item/started', 'started').method, activity('item/started', 'started').params);
+      await new Promise((r) => setImmediate(r));
+      expect(helpers()).toHaveLength(1);
+      expect(helpers()[0].payload).toMatchObject({ taskId: CHILD, status: 'running', startedAt: 1000 });
+
+      // Between turns: the steer loop opens a follow-up turn, which resets the per-turn mapping state.
+      /* eslint-disable @typescript-eslint/no-explicit-any */
+      const a = h.adapter as any;
+      a._threadId = 'th';
+      let calls = 0;
+      let parked: ((v: null) => void) | null = null;
+      a._getNextSteer = () => new Promise((resolve) => {
+        calls += 1;
+        if (calls === 1) resolve({ text: 'next' }); else parked = resolve;
+      });
+      const loop = a._runSteerLoop() as Promise<void>;
+      await new Promise((r) => setImmediate(r));
+      expect(a._mappingState.lastTokenUsage).toBeUndefined(); // …the reset really ran…
+      const startFrame = h.written.find((f) => f.method === 'turn/start')!;
+      h.proc.stdout.write(JSON.stringify({ id: startFrame.id, result: { turn: { id: 'turn-2' } } }) + '\n');
+      await new Promise((r) => setImmediate(r));
+      expect(calls).toBe(2); // loop re-parked
+      /* eslint-enable @typescript-eslint/no-explicit-any */
+
+      // Turn 2: the sub-agent finishes — its first-sighting startedAt must be kept.
+      now = 9000;
+      notify(activity('item/completed', 'completed').method, activity('item/completed', 'completed').params);
+      await new Promise((r) => setImmediate(r));
+      expect(helpers().at(-1)!.payload).toMatchObject({ taskId: CHILD, status: 'completed', startedAt: 1000 });
+
+      parked!(null);
+      await loop;
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

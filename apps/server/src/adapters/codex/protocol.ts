@@ -263,7 +263,24 @@ export type ThreadItem =
       /** Present on some rollouts / builds; not in app-server v2 ThreadItem. */
       receiverAgents?: Array<{ threadId: string; agentNickname?: string | null }>;
     }
+  | SubAgentActivityItem
   | { type: string; id: string };
+
+/** First-class sub-agent lifecycle item (app-server v2, 0.171). One item per
+ *  activity, each with its own id; `agentThreadId` is the child thread and
+ *  `agentPath` its ancestry path. Path A for the Helpers modal — the collab
+ *  `spawnAgent` tool_call (path B) stays as the fallback for older builds. */
+export interface SubAgentActivityItem {
+  type: 'subAgentActivity';
+  id: string;
+  kind: 'started' | 'interacted' | 'interrupted' | 'completed';
+  /** Resolved model at sub-agent creation; absent from older records and other activities. */
+  model: string | null;
+  /** Resolved reasoning effort at sub-agent creation, when known. */
+  reasoningEffort: string | null;
+  agentThreadId: string;
+  agentPath: string;
+}
 
 // ── Review types (hand-copied from /tmp/codex-ts/v2/ReviewStartParams.ts etc.) ──
 

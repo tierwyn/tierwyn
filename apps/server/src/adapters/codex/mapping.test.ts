@@ -6,13 +6,14 @@
  *   npx vitest run apps/server/src/adapters/codex/mapping.test.ts
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   mapThreadStatusChanged,
   mapTurnStarted,
   mapAgentMessageDelta,
   mapItemStarted,
   mapItemCompleted,
+  mapSubAgentActivity,
   mapTokenUsageUpdated,
   mapTurnCompleted,
   mapError,
@@ -197,12 +198,12 @@ describe('mapAgentMessageDelta', () => {
 
 describe('mapItemStarted', () => {
   it('returns null for agentMessage items', () => {
-    const ev = mapItemStarted(FIXTURE_ITEM_STARTED_AGENT_MSG as Parameters<typeof mapItemStarted>[0]);
+    const ev = mapItemStarted(FIXTURE_ITEM_STARTED_AGENT_MSG as Parameters<typeof mapItemStarted>[0], {});
     expect(ev).toBeNull();
   });
 
   it('returns tool_call for commandExecution', () => {
-    const ev = mapItemStarted(FIXTURE_ITEM_STARTED_CMD as Parameters<typeof mapItemStarted>[0]);
+    const ev = mapItemStarted(FIXTURE_ITEM_STARTED_CMD as Parameters<typeof mapItemStarted>[0], {});
     expect(ev).not.toBeNull();
     expect(ev?.type).toBe('tool_call');
     expect(p(ev).toolUseId).toBe('cmd-1');
@@ -211,14 +212,14 @@ describe('mapItemStarted', () => {
   });
 
   it('returns null for webSearch (query only arrives at item/completed)', () => {
-    const ev = mapItemStarted(FIXTURE_ITEM_STARTED_WEB_SEARCH as Parameters<typeof mapItemStarted>[0]);
+    const ev = mapItemStarted(FIXTURE_ITEM_STARTED_WEB_SEARCH as Parameters<typeof mapItemStarted>[0], {});
     expect(ev).toBeNull();
   });
 });
 
 describe('mapItemCompleted', () => {
   it('agentMessage → message final:true with empty chunk', () => {
-    const evs = mapItemCompleted(FIXTURE_ITEM_COMPLETED_AGENT_MSG as Parameters<typeof mapItemCompleted>[0]);
+    const evs = mapItemCompleted(FIXTURE_ITEM_COMPLETED_AGENT_MSG as Parameters<typeof mapItemCompleted>[0], {});
     expect(evs).toHaveLength(1);
     expect(evs[0].type).toBe('message');
     expect(p(evs[0]).final).toBe(true);
@@ -226,7 +227,7 @@ describe('mapItemCompleted', () => {
   });
 
   it('commandExecution → tool_result', () => {
-    const evs = mapItemCompleted(FIXTURE_ITEM_COMPLETED_CMD as Parameters<typeof mapItemCompleted>[0]);
+    const evs = mapItemCompleted(FIXTURE_ITEM_COMPLETED_CMD as Parameters<typeof mapItemCompleted>[0], {});
     expect(evs).toHaveLength(1);
     expect(evs[0].type).toBe('tool_result');
     expect(p(evs[0]).toolUseId).toBe('cmd-1');
@@ -235,7 +236,7 @@ describe('mapItemCompleted', () => {
   });
 
   it('fileChange → file_change events + tool_result', () => {
-    const evs = mapItemCompleted(FIXTURE_ITEM_COMPLETED_FILE_CHANGE as Parameters<typeof mapItemCompleted>[0]);
+    const evs = mapItemCompleted(FIXTURE_ITEM_COMPLETED_FILE_CHANGE as Parameters<typeof mapItemCompleted>[0], {});
     const fileChangeEvs = evs.filter((e) => e.type === 'file_change');
     const toolResultEvs = evs.filter((e) => e.type === 'tool_result');
     expect(fileChangeEvs).toHaveLength(1);
@@ -245,7 +246,7 @@ describe('mapItemCompleted', () => {
   });
 
   it('webSearch → tool_call with real query + non-empty tool_result', () => {
-    const evs = mapItemCompleted(FIXTURE_ITEM_COMPLETED_WEB_SEARCH as Parameters<typeof mapItemCompleted>[0]);
+    const evs = mapItemCompleted(FIXTURE_ITEM_COMPLETED_WEB_SEARCH as Parameters<typeof mapItemCompleted>[0], {});
     expect(evs).toHaveLength(2);
     expect(evs[0].type).toBe('tool_call');
     expect(p(evs[0]).toolUseId).toBe('ws-1');
@@ -325,13 +326,13 @@ describe('review mode items (tripwire)', () => {
   // but the operator smoke test (Task 8) will reveal unrendered findings → add mapping then.
   it('mapItemStarted returns null for enteredReviewMode', () => {
     const item = { type: 'enteredReviewMode', id: 'rev-1', review: {} };
-    const ev = mapItemStarted({ item, threadId: THREAD_ID, turnId: TURN_ID, startedAtMs: 0 } as Parameters<typeof mapItemStarted>[0]);
+    const ev = mapItemStarted({ item, threadId: THREAD_ID, turnId: TURN_ID, startedAtMs: 0 } as Parameters<typeof mapItemStarted>[0], {});
     expect(ev).toBeNull();
   });
 
   it('mapItemCompleted returns [] for exitedReviewMode', () => {
     const item = { type: 'exitedReviewMode', id: 'rev-2', review: {} };
-    const evs = mapItemCompleted({ item, threadId: THREAD_ID, turnId: TURN_ID, completedAtMs: 0 } as Parameters<typeof mapItemCompleted>[0]);
+    const evs = mapItemCompleted({ item, threadId: THREAD_ID, turnId: TURN_ID, completedAtMs: 0 } as Parameters<typeof mapItemCompleted>[0], {});
     expect(evs).toEqual([]);
   });
 });
@@ -376,7 +377,7 @@ describe('collabAgentToolCall (Codex native subagents)', () => {
   }
 
   it('spawn → tool_call with subagent_type keyed on receiver thread id', () => {
-    const evs = mapItemCompleted(completedParams(collabItem({})));
+    const evs = mapItemCompleted(completedParams(collabItem({})), {});
     expect(evs).toHaveLength(1);
     expect(evs[0].type).toBe('tool_call');
     expect(p(evs[0]).toolUseId).toBe(RECEIVER);
@@ -388,13 +389,13 @@ describe('collabAgentToolCall (Codex native subagents)', () => {
   });
 
   it('spawn without nickname falls back to subagent_type codex', () => {
-    const evs = mapItemCompleted(completedParams(collabItem({ receiverAgents: undefined })));
+    const evs = mapItemCompleted(completedParams(collabItem({ receiverAgents: undefined })), {});
     const input = p(evs[0]).input as Record<string, unknown>;
     expect(input.subagent_type).toBe('codex');
   });
 
   it('mapItemStarted emits nothing for spawn (avoid a duplicate helper row)', () => {
-    const ev = mapItemStarted(startedParams(collabItem({})));
+    const ev = mapItemStarted(startedParams(collabItem({})), {});
     expect(ev).toBeNull();
   });
 
@@ -403,7 +404,7 @@ describe('collabAgentToolCall (Codex native subagents)', () => {
       id: 'exec-wait-1',
       tool: 'wait',
       agentsStates: { [RECEIVER]: { status: 'completed', message: '`dev-box`' } },
-    })));
+    })), {});
     expect(evs).toHaveLength(1);
     expect(evs[0].type).toBe('tool_result');
     expect(p(evs[0]).toolUseId).toBe(RECEIVER);
@@ -416,7 +417,7 @@ describe('collabAgentToolCall (Codex native subagents)', () => {
       id: 'exec-wait-err',
       tool: 'wait',
       agentsStates: { [RECEIVER]: { status: 'errored', message: 'child panicked' } },
-    })));
+    })), {});
     expect(evs).toHaveLength(1);
     expect(evs[0].type).toBe('tool_result');
     expect(p(evs[0]).toolUseId).toBe(RECEIVER);
@@ -430,14 +431,14 @@ describe('collabAgentToolCall (Codex native subagents)', () => {
       tool: 'sendInput',
       prompt: 'keep going',
       agentsStates: { [RECEIVER]: { status: 'running', message: null } },
-    })));
+    })), {});
     expect(send).toEqual([]);
 
     const waitRunning = mapItemCompleted(completedParams(collabItem({
       id: 'exec-wait-timeout',
       tool: 'wait',
       agentsStates: { [RECEIVER]: { status: 'running', message: null } },
-    })));
+    })), {});
     expect(waitRunning).toEqual([]);
   });
 
@@ -445,9 +446,115 @@ describe('collabAgentToolCall (Codex native subagents)', () => {
     const evs = mapItemCompleted(completedParams(collabItem({
       tool: 'wait',
       agentsStates: { [RECEIVER]: { completed: '`dev-box`' } },
-    })));
+    })), {});
     expect(p(evs[0]).content).toBe('`dev-box`');
     expect(p(evs[0]).isError).toBe(false);
+  });
+});
+
+// ── subAgentActivity (path-A helpers, app-server v2 / 0.171) ────────────────
+
+describe('subAgentActivity (path-A helpers)', () => {
+  const CHILD = '01a1f05a-1555-7000-8000-00000000000a1';
+
+  /** One activity item for CHILD; each kind is its own ThreadItem (own id). */
+  function activity(kind: string, overrides: Record<string, unknown> = {}) {
+    return {
+      item: {
+        type: 'subAgentActivity',
+        id: `act-${kind}`,
+        kind,
+        agentThreadId: CHILD,
+        agentPath: 'root/explorer',
+        model: 'gpt-5.6-luna',
+        reasoningEffort: 'medium',
+        ...overrides,
+      },
+      threadId: THREAD_ID,
+      turnId: TURN_ID,
+      startedAtMs: 0,
+      completedAtMs: 0,
+    } as Parameters<typeof mapItemStarted>[0];
+  }
+
+  // startedAt is the adapter's wall clock at first sighting — drive it explicitly.
+  let clock: ReturnType<typeof vi.spyOn>;
+  let now: number;
+  beforeEach(() => {
+    now = 1000;
+    clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+  });
+  afterEach(() => clock.mockRestore());
+
+  it('started emits a running helper keyed by agentThreadId', () => {
+    const state: MappingState = {};
+    const ev = mapItemStarted(activity('started'), state);
+    expect(ev).toEqual({
+      type: 'helper',
+      payload: {
+        taskId: CHILD,
+        // Joins the path-B spawn tool_call (its toolUseId is the same child thread id).
+        toolUseId: CHILD,
+        label: 'explorer',
+        description: 'root/explorer · gpt-5.6-luna',
+        status: 'running',
+        startedAt: 1000,
+      },
+    });
+    expect(state.helpers?.get(CHILD)).toEqual(ev?.payload);
+  });
+
+  it('completed keeps startedAt and flips status', () => {
+    const state: MappingState = {};
+    mapItemStarted(activity('started'), state);
+    now = 9000;
+    const evs = mapItemCompleted(activity('completed'), state);
+    expect(evs).toHaveLength(1);
+    expect(evs[0].type).toBe('helper');
+    // Full snapshot, newest wins: status flips, first sighting is kept.
+    expect(evs[0].payload).toMatchObject({ taskId: CHILD, status: 'completed', startedAt: 1000 });
+    expect(state.helpers?.get(CHILD)?.status).toBe('completed');
+  });
+
+  it('interrupted maps to stopped', () => {
+    const state: MappingState = {};
+    mapItemStarted(activity('started'), state);
+    now = 9000;
+    const evs = mapItemCompleted(activity('interrupted'), state);
+    expect(evs).toHaveLength(1);
+    expect(evs[0].payload).toMatchObject({ taskId: CHILD, status: 'stopped', startedAt: 1000 });
+  });
+
+  it('interacted maps to running again (a resumed helper is live)', () => {
+    const state: MappingState = {};
+    mapItemStarted(activity('started'), state);
+    mapItemCompleted(activity('interrupted'), state);
+    const evs = mapItemCompleted(activity('interacted'), state);
+    expect(evs.map((e) => e.payload.status)).toEqual(['running']);
+    expect(evs[0].payload.startedAt).toBe(1000);
+  });
+
+  it('label is the last agentPath segment, else helper', () => {
+    const deep = mapItemStarted(activity('started', { agentPath: 'root/Halley/scout' }), {});
+    expect(deep?.payload.label).toBe('scout');
+    const blank = mapItemStarted(activity('started', { agentPath: '' }), {});
+    expect(blank?.payload.label).toBe('helper');
+  });
+
+  it('description is agentPath plus the model when known', () => {
+    const known = mapItemStarted(activity('started'), {});
+    expect(known?.payload.description).toBe('root/explorer · gpt-5.6-luna');
+    const unknown = mapItemStarted(activity('started', { model: null }), {});
+    expect(unknown?.payload.description).toBe('root/explorer');
+  });
+
+  it('mapSubAgentActivity takes now explicitly', () => {
+    const state: MappingState = {};
+    const ev = mapSubAgentActivity(activity('started').item as Parameters<typeof mapSubAgentActivity>[0], state, 4242);
+    expect(ev.payload.startedAt).toBe(4242);
+    now = 1; // ignored once the helper has been seen
+    const again = mapSubAgentActivity(activity('interacted').item as Parameters<typeof mapSubAgentActivity>[0], state, 7);
+    expect(again.payload.startedAt).toBe(4242);
   });
 });
 
@@ -462,8 +569,8 @@ describe('end semantics sanity check', () => {
       mapThreadStatusChanged(FIXTURE_THREAD_STATUS_ACTIVE),
       mapTurnStarted(FIXTURE_TURN_STARTED as Parameters<typeof mapTurnStarted>[0]),
       mapAgentMessageDelta(FIXTURE_AGENT_MSG_DELTA),
-      mapItemStarted(FIXTURE_ITEM_STARTED_AGENT_MSG as Parameters<typeof mapItemStarted>[0]),
-      ...mapItemCompleted(FIXTURE_ITEM_COMPLETED_AGENT_MSG as Parameters<typeof mapItemCompleted>[0]),
+      mapItemStarted(FIXTURE_ITEM_STARTED_AGENT_MSG as Parameters<typeof mapItemStarted>[0], {}),
+      ...mapItemCompleted(FIXTURE_ITEM_COMPLETED_AGENT_MSG as Parameters<typeof mapItemCompleted>[0], {}),
       mapTurnCompleted(FIXTURE_TURN_COMPLETED as Parameters<typeof mapTurnCompleted>[0], state),
       ...mapError(FIXTURE_ERROR_NO_RETRY),
     ].filter(Boolean);

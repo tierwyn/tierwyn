@@ -10,8 +10,10 @@
  */
 
 import { computeContextWindowPct } from '@tierwyn/shared';
+import type { HelperEvent } from '@tierwyn/shared';
 import type {
   ThreadItem,
+  SubAgentActivityItem,
   ThreadStatusChangedParams,
   TurnStartedParams,
   TurnCompletedParams,
@@ -30,6 +32,10 @@ export interface MappingState {
     cacheReadTokens: number;
     modelContextWindow: number | null;
   };
+  /** Path-A helper snapshots keyed by sub-agent thread id. NOT per turn: a
+   *  sub-agent can outlive the turn that spawned it, and `startedAt` is the
+   *  first sighting — the adapter's steer-loop reset carries this Map over. */
+  helpers?: Map<string, HelperEvent['payload']>;
 }
 
 /** A NormalisedEvent stripped of the BaseEvent fields that the adapter adds. */
@@ -39,7 +45,8 @@ export type EventPayload =
   | { type: 'tool_call'; payload: { toolUseId: string; name: string; input: Record<string, unknown> } }
   | { type: 'tool_result'; payload: { toolUseId: string; content: string; isError: boolean } }
   | { type: 'file_change'; payload: { path: string; kind: 'created' | 'modified' | 'deleted' } }
-  | { type: 'error'; payload: { message: string } };
+  | { type: 'error'; payload: { message: string } }
+  | { type: 'helper'; payload: HelperEvent['payload'] };
 
 // ── Per-notification mappers ──────────────────────────────────────────────────
 
@@ -68,12 +75,17 @@ export function mapAgentMessageDelta(
   return { type: 'message', payload: { chunk: params.delta, final: false } };
 }
 
-/** `item/started` → tool_call (for tool-type items) or null (for userMessage/agentMessage) */
+/** `item/started` → tool_call (for tool-type items), a helper snapshot (for
+ *  subAgentActivity), or null (for userMessage/agentMessage). Mutates `state`. */
 export function mapItemStarted(
   params: ItemStartedParams,
+  state: MappingState,
 ): EventPayload | null {
   const { item } = params;
   switch (item.type) {
+    case 'subAgentActivity':
+      return mapSubAgentActivity(item as SubAgentActivityItem, state);
+
     case 'commandExecution': {
       const it = item as Extract<ThreadItem, { type: 'commandExecution' }>;
       return {
@@ -117,12 +129,17 @@ export function mapItemStarted(
   }
 }
 
-/** `item/completed` → one or more events (tool_result, file_change, message final, …) */
+/** `item/completed` → one or more events (tool_result, file_change, message
+ *  final, helper snapshot, …). Mutates `state`. */
 export function mapItemCompleted(
   params: ItemCompletedParams,
+  state: MappingState,
 ): EventPayload[] {
   const { item } = params;
   switch (item.type) {
+    case 'subAgentActivity':
+      return [mapSubAgentActivity(item as SubAgentActivityItem, state)];
+
     case 'agentMessage':
       // Streaming already delivered the text as deltas; emit the final marker.
       return [{ type: 'message', payload: { chunk: '', final: true } }];
@@ -262,6 +279,49 @@ export function mapError(
     events.push({ type: 'status', payload: { status: 'error' } });
   }
   return events;
+}
+
+// ── subAgentActivity (path A: first-class sub-agent lifecycle items) ──────────
+//
+// Each activity item is one observation of ONE sub-agent thread: emit the full
+// snapshot every time (newest per taskId wins downstream) and keep the first
+// sighting's startedAt in MappingState.helpers. Status is NOT sticky: after an
+// `interrupted` the parent may followupTask / resumeAgent, which arrives as
+// `interacted` — the helper is live again. No stopHelper: app-server has no
+// client RPC to stop a sub-agent (cancel is the parent model's interruptAgent tool).
+
+function subAgentStatus(kind: SubAgentActivityItem['kind']): HelperEvent['payload']['status'] {
+  switch (kind) {
+    case 'completed': return 'completed';
+    case 'interrupted': return 'stopped';
+    default: return 'running'; // started | interacted
+  }
+}
+
+/** `subAgentActivity` (via item/started or item/completed) → helper snapshot keyed by `agentThreadId`. */
+export function mapSubAgentActivity(
+  item: SubAgentActivityItem,
+  state: MappingState,
+  now: number = Date.now(),
+): EventPayload {
+  const taskId = item.agentThreadId;
+  const prev = state.helpers?.get(taskId);
+  const path = item.agentPath ?? '';
+  const label = path.slice(path.lastIndexOf('/') + 1) || 'helper';
+  const description = path + (item.model ? ` · ${item.model}` : '');
+  const snapshot: HelperEvent['payload'] = {
+    taskId,
+    // The path-B spawn tool_call (mapCollabAgentToolCall) is keyed on the same
+    // child thread id: claiming it joins the row to that call's prompt and
+    // keeps the web from listing a second, transcript-derived row.
+    toolUseId: taskId,
+    label,
+    description,
+    status: subAgentStatus(item.kind),
+    startedAt: prev?.startedAt ?? now,
+  };
+  (state.helpers ??= new Map()).set(taskId, snapshot);
+  return { type: 'helper', payload: { ...snapshot } };
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────

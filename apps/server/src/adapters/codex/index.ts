@@ -213,12 +213,12 @@ export class CodexAdapter implements AgentAdapter {
     });
 
     rpc.on('item/started', (p) => {
-      const ev = mapItemStarted(p as Parameters<typeof mapItemStarted>[0]);
+      const ev = mapItemStarted(p as Parameters<typeof mapItemStarted>[0], this._mappingState);
       if (ev) this._emitE(ev);
     });
 
     rpc.on('item/completed', (p) => {
-      const evs = mapItemCompleted(p as Parameters<typeof mapItemCompleted>[0]);
+      const evs = mapItemCompleted(p as Parameters<typeof mapItemCompleted>[0], this._mappingState);
       for (const ev of evs) this._emitE(ev);
     });
 
@@ -638,7 +638,10 @@ export class CodexAdapter implements AgentAdapter {
         }
 
         // Between turns (or turn/steer fallback): start a fresh turn.
-        this._mappingState = {};
+        // Per-turn state is dropped; path-A helper snapshots survive it — a
+        // sub-agent can outlive the turn that spawned it and startedAt is the
+        // first sighting, not the turn's.
+        this._mappingState = { helpers: this._mappingState.helpers };
         this._emitE({ type: 'status', payload: { status: 'running' } });
         try {
           const turnResult = await this._rpc.send('turn/start', {
