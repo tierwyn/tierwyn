@@ -1195,4 +1195,164 @@ describe('OpenCodeAdapter ACP transport', () => {
     await done;
     expect(capturedArgs.slice(0, 3)).toEqual(['run', '--format', 'json']);
   });
+
+  it('emits running and completed helper snapshots from _meta["opencode/child-session"]', async () => {
+    const child = fakeAcpHarness({
+      onPrompt: (msg, send) => {
+        send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: 'ses_acp_001',
+            update: {
+              sessionUpdate: 'tool_call',
+              toolCallId: 'ses_child_7:call_1',
+              title: 'Explore: src/index.ts',
+              _meta: {
+                'opencode/child-session': {
+                  id: 'ses_child_7',
+                  parentID: 'ses_acp_001',
+                  depth: 1,
+                  title: 'Explore',
+                },
+              },
+            },
+          },
+        });
+        send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: 'ses_acp_001',
+            update: {
+              sessionUpdate: 'session_info_update',
+              _meta: {
+                'opencode/child-session': {
+                  id: 'ses_child_7',
+                  status: 'completed',
+                  summary: 'Done exploring',
+                },
+              },
+            },
+          },
+        });
+        send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+      },
+    });
+    const adapter = new OpenCodeAdapter({ spawn: () => child as never });
+    const events = collectEvents(adapter);
+
+    await adapter.start({ sessionId: 's1', conversationId: 'c1', cwd: '/tmp', model: 'opencode/big-pickle' });
+    await adapter.sendPrompt('explore');
+
+    const helpers = events
+      .filter((e): e is Extract<NormalisedEvent, { type: 'helper' }> => e.type === 'helper')
+      .map((e) => e.payload);
+    expect(helpers).toHaveLength(2);
+    expect(helpers[0]).toMatchObject({
+      taskId: 'ses_child_7',
+      label: 'Explore',
+      status: 'running',
+      parentTaskId: 'ses_acp_001',
+    });
+    expect(helpers[1]).toMatchObject({
+      taskId: 'ses_child_7',
+      label: 'Explore',
+      status: 'completed',
+      startedAt: helpers[0]!.startedAt,
+      summary: 'Done exploring',
+    });
+    await adapter.stop();
+  });
+
+  it('skips _meta["opencode/child-session"] emit when AcpSubagentTracker already tracks the same taskId', async () => {
+    const child = fakeAcpHarness({
+      onPrompt: (msg, send) => {
+        send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: 'ses_acp_001',
+            update: {
+              sessionUpdate: 'subagent_update',
+              sessionId: 'ses_shared_9',
+              title: 'Subagent',
+              status: 'running',
+            },
+          },
+        });
+        send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: 'ses_acp_001',
+            update: {
+              sessionUpdate: 'tool_call',
+              toolCallId: 'ses_shared_9:call_1',
+              title: 'Subagent: read',
+              _meta: {
+                'opencode/child-session': {
+                  id: 'ses_shared_9',
+                  parentID: 'ses_acp_001',
+                  title: 'Subagent',
+                },
+              },
+            },
+          },
+        });
+        send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+      },
+    });
+    const adapter = new OpenCodeAdapter({ spawn: () => child as never });
+    const events = collectEvents(adapter);
+
+    await adapter.start({ sessionId: 's1', conversationId: 'c1', cwd: '/tmp', model: 'opencode/big-pickle' });
+    await adapter.sendPrompt('run subagent');
+
+    const helpers = events.filter((e) => e.type === 'helper' && e.payload.taskId === 'ses_shared_9');
+    expect(helpers).toHaveLength(1);
+    await adapter.stop();
+  });
+
+  it('closes still-running _meta["opencode/child-session"] helpers as stopped on stop()', async () => {
+    const child = fakeAcpHarness({
+      onPrompt: (_msg, send) => {
+        send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: 'ses_acp_001',
+            update: {
+              sessionUpdate: 'tool_call',
+              toolCallId: 'ses_child_live:call_1',
+              title: 'Worker: bash',
+              _meta: {
+                'opencode/child-session': {
+                  id: 'ses_child_live',
+                  parentID: 'ses_acp_001',
+                  title: 'Worker',
+                },
+              },
+            },
+          },
+        });
+      },
+    });
+    const adapter = new OpenCodeAdapter({ spawn: () => child as never });
+    const events = collectEvents(adapter);
+
+    await adapter.start({ sessionId: 's1', conversationId: 'c1', cwd: '/tmp', model: 'opencode/big-pickle' });
+    void adapter.sendPrompt('long child').catch(() => {});
+    await new Promise((r) => setImmediate(r));
+
+    await adapter.stop();
+
+    const helpers = events
+      .filter((e): e is Extract<NormalisedEvent, { type: 'helper' }> => e.type === 'helper')
+      .map((e) => e.payload);
+    expect(helpers.map((h) => [h.taskId, h.status])).toEqual([
+      ['ses_child_live', 'running'],
+      ['ses_child_live', 'stopped'],
+    ]);
+  });
 });

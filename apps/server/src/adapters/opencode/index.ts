@@ -14,7 +14,7 @@ import type {
 } from '@tierwyn/shared';
 import { computeContextWindowPct } from '@tierwyn/shared';
 import { mapOpenCodeEvent, usageFromOpenCodeFrame } from './mapping.js';
-import { mapOpenCodeAcpUpdate, type OpenCodeAcpUsage } from './acpMapping.js';
+import { mapOpenCodeAcpUpdate, OpenCodeChildSessionTracker, type OpenCodeAcpUsage } from './acpMapping.js';
 import { AcpStdioClient, type AcpSpawnFn } from '../acp/client.js';
 import { ACP_CLIENT_CAPABILITIES, AcpSubagentTracker } from '../acp/subagents.js';
 import {
@@ -130,6 +130,7 @@ export class OpenCodeAdapter implements AgentAdapter {
   private _accepting = false;
   private _turnInterrupted = false;
   private _subagents: AcpSubagentTracker | null = null;
+  private _childSessions: OpenCodeChildSessionTracker | null = null;
   private _pendingInteractions = new Map<string, (decision: unknown) => void>();
   private _mcpServers: ResolvedMcpServer[] = [];
   private _mcpCaps: { http?: boolean; sse?: boolean } | undefined;
@@ -244,6 +245,10 @@ export class OpenCodeAdapter implements AgentAdapter {
     this._subagents = new AcpSubagentTracker({
       emit: (ev) => this._emit(ev),
     });
+    this._childSessions?.close();
+    this._childSessions = new OpenCodeChildSessionTracker({
+      emit: (ev) => this._emit(ev),
+    });
 
     acp.on('notification', ({ method, params }: { method: string; params: Record<string, unknown> }) => {
       if (method !== 'session/update') return;
@@ -257,6 +262,7 @@ export class OpenCodeAdapter implements AgentAdapter {
 
       if (!this._accepting) return;
       if (this._subagents?.observe(update)) return;
+      this._childSessions?.observe(params, (id) => this._subagents?.has(id) ?? false);
       for (const partial of mapped.events) {
         this._emit(partial);
       }
@@ -674,6 +680,8 @@ export class OpenCodeAdapter implements AgentAdapter {
         this._pendingInteractions.clear();
         this._subagents?.close();
         this._subagents = null;
+        this._childSessions?.close();
+        this._childSessions = null;
         if (this._acp && this._nativeSessionId) {
           this._acp.notify('session/cancel', { sessionId: this._nativeSessionId });
         }

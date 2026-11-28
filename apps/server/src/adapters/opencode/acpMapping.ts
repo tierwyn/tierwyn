@@ -1,3 +1,4 @@
+import type { HelperEvent, HelperStatus } from '@tierwyn/shared';
 import type { PartialEvent } from './mapping.js';
 
 export interface OpenCodeAcpUsage {
@@ -163,5 +164,144 @@ export function mapOpenCodeAcpUpdate(
 
     default:
       return { events: [] };
+  }
+}
+
+const CHILD_SESSION_META_KEY = 'opencode/child-session';
+
+function mapChildSessionStatus(raw: unknown, fallback: HelperStatus): HelperStatus {
+  if (typeof raw !== 'string') return fallback;
+  switch (raw.toLowerCase()) {
+    case 'running':
+    case 'pending':
+    case 'started':
+    case 'in_progress':
+      return 'running';
+    case 'completed':
+    case 'done':
+      return 'completed';
+    case 'failed':
+    case 'error':
+      return 'failed';
+    case 'cancelled':
+    case 'canceled':
+    case 'stopped':
+      return 'stopped';
+    default:
+      return fallback;
+  }
+}
+
+function extractChildSessionMeta(params: Record<string, unknown>): Record<string, unknown> | null {
+  const update = params.update && typeof params.update === 'object'
+    ? (params.update as Record<string, unknown>)
+    : null;
+  const updateMeta = update?._meta && typeof update._meta === 'object'
+    ? (update._meta as Record<string, unknown>)
+    : null;
+  const fromUpdate = updateMeta?.[CHILD_SESSION_META_KEY];
+  if (fromUpdate && typeof fromUpdate === 'object' && !Array.isArray(fromUpdate)) {
+    return fromUpdate as Record<string, unknown>;
+  }
+  const paramsMeta = params._meta && typeof params._meta === 'object'
+    ? (params._meta as Record<string, unknown>)
+    : null;
+  const fromParams = paramsMeta?.[CHILD_SESSION_META_KEY];
+  if (fromParams && typeof fromParams === 'object' && !Array.isArray(fromParams)) {
+    return fromParams as Record<string, unknown>;
+  }
+  return null;
+}
+
+function sameHelperPayload(a: HelperEvent['payload'], b: HelperEvent['payload']): boolean {
+  return (
+    a.taskId === b.taskId
+    && a.label === b.label
+    && a.description === b.description
+    && a.status === b.status
+    && a.startedAt === b.startedAt
+    && a.toolUseId === b.toolUseId
+    && a.parentTaskId === b.parentTaskId
+    && a.summary === b.summary
+  );
+}
+
+export interface OpenCodeChildSessionTrackerOptions {
+  emit: (ev: { type: 'helper'; payload: HelperEvent['payload'] }) => void;
+  now?: () => number;
+}
+
+export class OpenCodeChildSessionTracker {
+  private readonly _tracked = new Map<string, HelperEvent['payload']>();
+
+  constructor(private readonly opts: OpenCodeChildSessionTrackerOptions) {}
+
+  /** Inspects `params._meta?.['opencode/child-session']` (or `update._meta?.['opencode/child-session']`).
+   *  Returns true when a child-session helper event was emitted (skips duplicate if AcpSubagentTracker already owns taskId). */
+  observe(params: Record<string, unknown>, isTrackedBySubagents?: (id: string) => boolean): boolean {
+    const meta = extractChildSessionMeta(params);
+    if (!meta) return false;
+
+    const rawId = meta.sessionId ?? meta.id ?? '';
+    const taskId = String(rawId).trim();
+    if (!taskId) return false;
+
+    if (isTrackedBySubagents?.(taskId)) return false;
+
+    const existing = this._tracked.get(taskId);
+    const rawLabel = meta.title ?? meta.agent ?? meta.name;
+    const label = rawLabel !== undefined && rawLabel !== null && String(rawLabel).trim() !== ''
+      ? String(rawLabel)
+      : (existing?.label ?? 'helper');
+
+    const rawDescription = meta.description ?? meta.prompt;
+    const description = rawDescription !== undefined && rawDescription !== null
+      ? String(rawDescription)
+      : (existing?.description ?? '');
+
+    const status = mapChildSessionStatus(meta.status, existing?.status ?? 'running');
+    const startedAt = existing?.startedAt ?? (this.opts.now?.() ?? Date.now());
+
+    const rawParent = meta.parentSessionId ?? meta.parentID;
+    const parentTaskId = typeof rawParent === 'string' && rawParent.trim() !== ''
+      ? rawParent.trim()
+      : existing?.parentTaskId;
+
+    const toolUseId = typeof meta.toolCallId === 'string' && meta.toolCallId.trim() !== ''
+      ? meta.toolCallId.trim()
+      : existing?.toolUseId;
+
+    const summary = typeof meta.summary === 'string'
+      ? meta.summary
+      : existing?.summary;
+
+    const payload: HelperEvent['payload'] = {
+      taskId,
+      label,
+      description,
+      status,
+      startedAt,
+      ...(toolUseId !== undefined ? { toolUseId } : {}),
+      ...(parentTaskId !== undefined ? { parentTaskId } : {}),
+      ...(summary !== undefined ? { summary } : {}),
+    };
+
+    if (existing && sameHelperPayload(existing, payload)) {
+      return false;
+    }
+
+    this._tracked.set(taskId, payload);
+    this.opts.emit({ type: 'helper', payload: { ...payload } });
+    return true;
+  }
+
+  /** Marks any still-running child helpers 'stopped' on session end. */
+  close(): void {
+    for (const [taskId, entry] of this._tracked.entries()) {
+      if (entry.status !== 'running') continue;
+      const stopped: HelperEvent['payload'] = { ...entry, status: 'stopped' };
+      this._tracked.set(taskId, stopped);
+      this.opts.emit({ type: 'helper', payload: { ...stopped } });
+    }
   }
 }
