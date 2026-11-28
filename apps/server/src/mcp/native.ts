@@ -99,8 +99,10 @@ const SOURCES: Record<string, Source> = {
   openclaw: { kind: 'cli', bin: 'openclaw', args: ['mcp', 'show'] },
   // ponytail: no yaml dependency — show hermes' own listing as masked raw text.
   hermes: { kind: 'cli', bin: 'hermes', args: ['mcp', 'list'], raw: true },
-  // V8: kimi-code 0.39 has no MCP config file or `mcp` subcommand.
-  kimi: { kind: 'note', note: 'not readable (ACP injection only)' },
+  kimi: { kind: 'files', files: (h, root) => [
+    { path: join(h, '.kimi-code', 'mcp.json'), scope: 'user', pick: mcpKey },
+    ...(root ? [{ path: join(root, '.kimi-code', 'mcp.json'), scope: 'project' as Scope, pick: mcpKey }] : []),
+  ] },
   deepseek: { kind: 'note', note: 'not applicable' },
   'grok-bot': { kind: 'note', note: 'not applicable' },
 };
@@ -150,13 +152,17 @@ export function maskRaw(text: string): string {
 export function toEntry(name: string, cfg: any, scope: Scope, file: string): McpNativeEntry {
   const c = cfg && typeof cfg === 'object' ? cfg : {};
   const t = c.transport && typeof c.transport === 'object' ? { ...c, ...c.transport } : c;
+  const url = t.url ?? t.serverUrl ?? t.httpUrl;
   let command: string | undefined;
   let args: string[] | undefined;
   if (Array.isArray(t.command)) { command = String(t.command[0] ?? ''); args = maskArgs(t.command.slice(1)); }
   else if (typeof t.command === 'string') { command = t.command; args = maskArgs(t.args); }
-  else if (typeof c.transport === 'string') { const [cmd, ...rest] = c.transport.split(/\s+/); command = cmd; args = maskArgs(rest); }
-  const url = t.url ?? t.serverUrl ?? t.httpUrl;
-  const transport = String(t.type ?? (url ? 'http' : command ? 'stdio' : 'unknown'));
+  else if (!url && typeof c.transport === 'string') { const [cmd, ...rest] = c.transport.split(/\s+/); command = cmd; args = maskArgs(rest); }
+  const transport = String(
+    t.type ??
+    (url && typeof c.transport === 'string' && !c.transport.includes(' ') ? c.transport : undefined) ??
+    (url ? 'http' : command ? 'stdio' : 'unknown'),
+  );
   const enabled = typeof t.enabled === 'boolean' ? t.enabled : typeof t.disabled === 'boolean' ? !t.disabled : undefined;
   const env = maskMap(t.env ?? t.environment);
   const headers = maskMap(t.headers ?? t.http_headers);
@@ -484,6 +490,28 @@ export function buildNativeEntryCfg(
       if (Object.keys(headers).length > 0) entry.headers = headers;
       cfg = entry;
     }
+  } else if (agentType === 'kimi') {
+    if (row.transport === 'stdio') {
+      const entry: Record<string, unknown> = {
+        command: row.command ?? '',
+        args: row.args ?? [],
+      };
+      if (Object.keys(env).length > 0) entry.env = env;
+      cfg = entry;
+    } else if (row.transport === 'sse') {
+      const entry: Record<string, unknown> = {
+        transport: 'sse',
+        url: row.url ?? '',
+      };
+      if (Object.keys(headers).length > 0) entry.headers = headers;
+      cfg = entry;
+    } else {
+      const entry: Record<string, unknown> = {
+        url: row.url ?? '',
+      };
+      if (Object.keys(headers).length > 0) entry.headers = headers;
+      cfg = entry;
+    }
   } else {
     // antigravity, qwen, kiro, cursor (stdio only)
     const entry: Record<string, unknown> = {
@@ -577,6 +605,10 @@ export const WRITES: Record<
   kilocode: {
     user: (h) => makeMcpTarget(join(h, '.config', 'kilo', 'kilo.json')),
     project: (r) => makeMcpTarget(join(r, 'kilo.json')),
+  },
+  kimi: {
+    user: (h) => makeMcpServersTarget(join(h, '.kimi-code', 'mcp.json')),
+    project: (r) => makeMcpServersTarget(join(r, '.kimi-code', 'mcp.json')),
   },
 };
 

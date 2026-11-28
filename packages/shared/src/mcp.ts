@@ -410,7 +410,7 @@ export type McpNativeWriteScope = 'user' | 'project';
 
 /** Agents whose native MCP config Tierwyn can merge-write (JSON files, plus codex via `config/batchWrite`). */
 export const MCP_NATIVE_WRITABLE_AGENTS: ReadonlySet<string> = new Set([
-  'claude-code', 'codex', 'antigravity', 'qwen', 'kiro', 'cursor', 'opencode', 'kilocode',
+  'claude-code', 'codex', 'antigravity', 'qwen', 'kiro', 'cursor', 'opencode', 'kilocode', 'kimi',
 ]);
 
 /** http/sse native writes are limited to agents with a well-known remote shape. */
@@ -418,7 +418,7 @@ export function nativeWriteSupports(agentType: string, transport: McpTransport):
   if (!MCP_NATIVE_WRITABLE_AGENTS.has(agentType)) return false;
   if (transport === 'stdio') return true;
   if (agentType === 'codex') return transport === 'http';
-  return agentType === 'claude-code' || agentType === 'opencode' || agentType === 'kilocode';
+  return agentType === 'claude-code' || agentType === 'opencode' || agentType === 'kilocode' || agentType === 'kimi';
 }
 
 export interface McpNativeInstallInput {

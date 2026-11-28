@@ -715,5 +715,207 @@ describe('native MCP viewer', () => {
         expect(readFileSync(outside, 'utf8')).toBe('[mcp_servers.keep]\ncommand = "true"\n');
       });
     });
+
+    describe('kimi 2.x native MCP (~/.kimi-code/mcp.json)', () => {
+      it('reads user ~/.kimi-code/mcp.json and project .kimi-code/mcp.json with masked env/headers', async () => {
+        const { h, root } = home();
+        mkdirSync(join(h, '.kimi-code'), { recursive: true });
+        writeFileSync(
+          join(h, '.kimi-code', 'mcp.json'),
+          JSON.stringify({
+            mcpServers: {
+              localTool: {
+                command: 'npx',
+                args: ['-y', 'srv', '--api-key', 'sk-kimi-user'],
+                env: { SECRET_ENV: 'kimi-env-secret' },
+              },
+              remoteSse: {
+                transport: 'sse',
+                url: 'https://example.com/sse?token=sse-secret',
+                headers: { Authorization: 'Bearer kimi-bearer' },
+              },
+            },
+          }),
+        );
+        mkdirSync(join(root, '.kimi-code'), { recursive: true });
+        writeFileSync(
+          join(root, '.kimi-code', 'mcp.json'),
+          JSON.stringify({
+            mcpServers: {
+              projHttp: {
+                url: 'https://proj.example.com/mcp',
+                headers: { 'X-Api-Key': 'proj-header-secret' },
+              },
+            },
+          }),
+        );
+
+        const view = await readNativeMcp('kimi', root, { home: h });
+        expect(view.note).toBeUndefined();
+        expect(view.errors).toBeUndefined();
+        expect(JSON.stringify(view)).not.toMatch(/sk-kimi-user|kimi-env-secret|sse-secret|kimi-bearer|proj-header-secret/);
+        expect(view.entries.map((e) => [e.name, e.scope, e.transport])).toEqual([
+          ['localTool', 'user', 'stdio'],
+          ['remoteSse', 'user', 'sse'],
+          ['projHttp', 'project', 'http'],
+        ]);
+        expect(view.entries[0]).toMatchObject({
+          command: 'npx',
+          args: ['-y', 'srv', '--api-key', '••••'],
+          env: { SECRET_ENV: '••••' },
+        });
+        expect(view.entries[1]).toMatchObject({
+          transport: 'sse',
+          url: 'https://example.com/sse?token=••••',
+          headers: { Authorization: '••••' },
+        });
+        expect(view.entries[1]?.command).toBeUndefined();
+        expect(view.entries[2]).toMatchObject({
+          transport: 'http',
+          url: 'https://proj.example.com/mcp',
+          headers: { 'X-Api-Key': '••••' },
+        });
+      });
+
+      it('installs and reads back kimi stdio, http, and sse entries (user and project scope)', async () => {
+        const { h, root } = home();
+        const stdioRow = {
+          id: 'kimi-stdio',
+          transport: 'stdio' as const,
+          command: 'npx',
+          args: ['-y', 'my-mcp'],
+          env: [{ key: 'PLAIN', secret: false, value: 'yes' }],
+          headers: [],
+          enabled: true,
+          allowInDelegating: false,
+          agentTypes: null,
+          createdAt: 1000,
+          updatedAt: 1000,
+        };
+        const httpRow = {
+          id: 'kimi-http',
+          transport: 'http' as const,
+          url: 'https://api.example.com/mcp',
+          args: [],
+          env: [],
+          headers: [{ key: 'X-Plain', secret: false, value: 'v1' }],
+          enabled: true,
+          allowInDelegating: false,
+          agentTypes: null,
+          createdAt: 1000,
+          updatedAt: 1000,
+        };
+        const sseRow = {
+          id: 'kimi-sse',
+          transport: 'sse' as const,
+          url: 'https://stream.example.com/sse',
+          args: [],
+          env: [],
+          headers: [{ key: 'X-Stream', secret: false, value: 's1' }],
+          enabled: true,
+          allowInDelegating: false,
+          agentTypes: null,
+          createdAt: 1000,
+          updatedAt: 1000,
+        };
+
+        const rStdio = await installNativeMcp('kimi', stdioRow, { env: {}, headers: {} }, { scope: 'user', home: h });
+        const rHttp = await installNativeMcp('kimi', httpRow, { env: {}, headers: {} }, { scope: 'user', home: h });
+        const rSse = await installNativeMcp('kimi', sseRow, { env: {}, headers: {} }, { scope: 'project', root, home: h });
+
+        expect(rStdio.ok).toBe(true);
+        expect(rStdio.entry).toMatchObject({ name: 'kimi-stdio', scope: 'user', transport: 'stdio', command: 'npx', args: ['-y', 'my-mcp'] });
+        expect(rHttp.ok).toBe(true);
+        expect(rHttp.entry).toMatchObject({ name: 'kimi-http', scope: 'user', transport: 'http', url: 'https://api.example.com/mcp' });
+        expect(rSse.ok).toBe(true);
+        expect(rSse.entry).toMatchObject({ name: 'kimi-sse', scope: 'project', transport: 'sse', url: 'https://stream.example.com/sse' });
+        expect(rSse.entry.command).toBeUndefined();
+
+        const userFile = join(h, '.kimi-code', 'mcp.json');
+        const projFile = join(root, '.kimi-code', 'mcp.json');
+        expect(statSync(userFile).mode & 0o777).toBe(0o600);
+        expect(statSync(projFile).mode & 0o777).toBe(0o600);
+
+        expect(JSON.parse(readFileSync(userFile, 'utf8')).mcpServers).toEqual({
+          'kimi-stdio': { command: 'npx', args: ['-y', 'my-mcp'], env: { PLAIN: 'yes' } },
+          'kimi-http': { url: 'https://api.example.com/mcp', headers: { 'X-Plain': 'v1' } },
+        });
+        expect(JSON.parse(readFileSync(projFile, 'utf8')).mcpServers).toEqual({
+          'kimi-sse': { transport: 'sse', url: 'https://stream.example.com/sse', headers: { 'X-Stream': 's1' } },
+        });
+
+        const view = await readNativeMcp('kimi', root, { home: h });
+        expect(view.entries.map((e) => [e.name, e.scope, e.transport])).toEqual([
+          ['kimi-stdio', 'user', 'stdio'],
+          ['kimi-http', 'user', 'http'],
+          ['kimi-sse', 'project', 'sse'],
+        ]);
+      });
+
+      it('refuses kimi install with secret vars when copySecrets is false', async () => {
+        const { h } = home();
+        const secretRow = {
+          id: 'kimi-sec',
+          transport: 'sse' as const,
+          url: 'https://secret.example.com/sse',
+          args: [],
+          env: [],
+          headers: [{ key: 'Authorization', secret: true }],
+          enabled: true,
+          allowInDelegating: false,
+          agentTypes: null,
+          createdAt: 1000,
+          updatedAt: 1000,
+        };
+
+        await expect(
+          installNativeMcp(
+            'kimi',
+            secretRow,
+            { env: {}, headers: { Authorization: 'Bearer top-secret' } },
+            { scope: 'user', home: h, copySecrets: false },
+          ),
+        ).rejects.toThrowError(/copySecrets/);
+        expect(existsSync(join(h, '.kimi-code', 'mcp.json'))).toBe(false);
+
+        const ok = await installNativeMcp(
+          'kimi',
+          secretRow,
+          { env: {}, headers: { Authorization: 'Bearer top-secret' } },
+          { scope: 'user', home: h, copySecrets: true },
+        );
+        expect(ok.secrets).toBe('copied');
+        expect(JSON.stringify(ok)).not.toContain('top-secret');
+        expect(ok.entry.headers?.Authorization).toBe('••••');
+      });
+
+      it('removes kimi entry cleanly and creates backup', async () => {
+        const { h } = home();
+        const row = {
+          id: 'kimi-rm',
+          transport: 'http' as const,
+          url: 'https://rm.example.com/mcp',
+          args: [],
+          env: [],
+          headers: [],
+          enabled: true,
+          allowInDelegating: false,
+          agentTypes: null,
+          createdAt: 1000,
+          updatedAt: 1000,
+        };
+        await installNativeMcp('kimi', row, { env: {}, headers: {} }, { scope: 'user', home: h });
+
+        const targetPath = join(h, '.kimi-code', 'mcp.json');
+        expect(JSON.parse(readFileSync(targetPath, 'utf8')).mcpServers['kimi-rm']).toBeDefined();
+
+        const removed = await removeNativeMcp('kimi', 'kimi-rm', { scope: 'user', home: h });
+        expect(removed.ok).toBe(true);
+        expect(removed.file).toBe(targetPath);
+        expect(removed.backup).toMatch(/mcp\.json\.bak-[0-9]+-[0-9a-f]+$/);
+        expect(readFileSync(removed.backup!, 'utf8')).toContain('kimi-rm');
+        expect(JSON.parse(readFileSync(targetPath, 'utf8')).mcpServers['kimi-rm']).toBeUndefined();
+      });
+    });
   });
 });

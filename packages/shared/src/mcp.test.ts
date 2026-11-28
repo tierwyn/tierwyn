@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { MCP_ENV_FALLBACK_RE, MCP_LIVE_STATUS_ADAPTERS, validateMcpServerInput } from './mcp.js';
+import {
+  MCP_ENV_FALLBACK_RE,
+  MCP_LIVE_STATUS_ADAPTERS,
+  MCP_NATIVE_WRITABLE_AGENTS,
+  nativeWriteSupports,
+  validateMcpServerInput,
+} from './mcp.js';
+
+describe('MCP_NATIVE_WRITABLE_AGENTS & nativeWriteSupports', () => {
+  it('supports kimi for stdio, http, and sse', () => {
+    expect(MCP_NATIVE_WRITABLE_AGENTS.has('kimi')).toBe(true);
+    expect(nativeWriteSupports('kimi', 'stdio')).toBe(true);
+    expect(nativeWriteSupports('kimi', 'http')).toBe(true);
+    expect(nativeWriteSupports('kimi', 'sse')).toBe(true);
+  });
+});
 
 describe('MCP_LIVE_STATUS_ADAPTERS', () => {
   it('lists exactly the adapters with a live MCP status query', () => {
