@@ -319,6 +319,15 @@ describe('antigravity hold-open follow-up', () => {
   });
 });
 
+describe('claude-code capability-set membership', () => {
+  it('is live-inject and soft-cancel; composer stays Steer', () => {
+    expect(SOFT_CANCEL_ADAPTERS.has('claude-code')).toBe(true);
+    expect(LIVE_INJECT_ADAPTERS.has('claude-code')).toBe(true);
+    expect(steerClass('claude-code', true)).toBe('live');
+    expect(forceMechanism('claude-code')).toBe('soft');
+  });
+});
+
 describe('grok-bot capability-set membership', () => {
   it('is permission-capable live-inject; not soft-cancel or hard-stop', () => {
     expect(PERMISSION_CAPABLE_ADAPTERS.has('grok-bot')).toBe(true);

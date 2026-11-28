@@ -176,9 +176,9 @@ export function agentTakesBarePrompt(agentType: string | undefined | null): bool
  *  current assistant turn's tool calls, before the next LLM call (mid-run). */
 export const LIVE_INJECT_ADAPTERS = new Set(['claude-code', 'codex', 'grok-bot', 'pi']);
 
-/** Adapters whose "steer" is deferred (post status:done) but that expose a
- *  soft `interruptTurn()` — UI offers Queue vs Interrupt & Send. */
-export const SOFT_CANCEL_ADAPTERS = new Set(['hermes', 'grok-build', 'kiro', 'qwen', 'kimi']);
+/** Adapters that expose a soft `interruptTurn()` — UI offers Queue vs Interrupt
+ *  & Send, or a live-inject adapter that can also soft-cancel. */
+export const SOFT_CANCEL_ADAPTERS = new Set(['hermes', 'grok-build', 'kiro', 'qwen', 'kimi', 'claude-code']);
 
 /**
  * Adapters whose subprocess stays alive after status:done, so the next

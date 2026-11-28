@@ -11,6 +11,11 @@ describe('steerClass', () => {
     expect(steerClass('pi', true)).toBe('live');
   });
 
+  it('claude-code stays live in the composer but forceMechanism is soft', () => {
+    expect(steerClass('claude-code', true)).toBe('live');
+    expect(forceMechanism('claude-code')).toBe('soft');
+  });
+
   it('maps soft-cancel adapters to force when steer is on', () => {
     expect(steerClass('hermes', true)).toBe('force');
     expect(steerClass('grok-build', true)).toBe('force');

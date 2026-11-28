@@ -462,6 +462,19 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     });
   }
 
+  /** Soft-end the live prompt via Query.interrupt. Does not abort, kill, or emit 'end'.
+   *  SDK 0.3.332 d.ts types interrupt() with no arg; runtime JS takes
+   *  `{ cancelQueued: true }` and maps it to wire `cancel_queued`. */
+  interruptTurn(): void {
+    if (!this._query || this._textOnly) return;
+    void Promise.resolve(
+      (this._query as { interrupt: (o?: { cancelQueued?: boolean }) => Promise<unknown> })
+        .interrupt({ cancelQueued: true }),
+    ).catch((err) => {
+      console.warn('[claude-code] interruptTurn rejected:', err);
+    });
+  }
+
   private _emit(event: Omit<NormalisedEvent, 'sessionId' | 'seq' | 'ts'>): void {
     const full: NormalisedEvent = {
       ...event,

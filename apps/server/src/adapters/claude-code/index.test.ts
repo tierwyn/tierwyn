@@ -910,3 +910,108 @@ describe('ClaudeCodeAdapter WP-2.4 live controls', () => {
     expect(msg).toBeDefined();
   });
 });
+
+describe('ClaudeCodeAdapter interruptTurn', () => {
+  it('interruptTurn calls Query.interrupt with cancelQueued', async () => {
+    const adapter = new CCAdapter();
+    await adapter.start({ sessionId: 's', conversationId: 'c-int', cwd: '/tmp', model: 'sonnet' });
+    const fakeQuery = { interrupt: vi.fn().mockResolvedValue(undefined) };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (adapter as any)._query = fakeQuery;
+    adapter.interruptTurn();
+    expect(fakeQuery.interrupt).toHaveBeenCalledWith({ cancelQueued: true });
+  });
+
+  it('interruptTurn does not abort or kill', async () => {
+    const adapter = new CCAdapter();
+    await adapter.start({ sessionId: 's', conversationId: 'c-int2', cwd: '/tmp', model: 'sonnet' });
+    const fakeQuery = { interrupt: vi.fn().mockResolvedValue(undefined) };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (adapter as any)._query = fakeQuery;
+    const child = new EventEmitter() as EventEmitter & {
+      pid: number;
+      exitCode: number | null;
+      signalCode: NodeJS.Signals | null;
+      kill: ReturnType<typeof vi.fn>;
+    };
+    child.pid = 9993;
+    child.exitCode = null;
+    child.signalCode = null;
+    child.kill = vi.fn();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (adapter as any)._subprocess = child;
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
+    let ended = 0;
+    adapter.streamEvents().on('end', () => { ended += 1; });
+    adapter.interruptTurn();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((adapter as any)._abortController.signal.aborted).toBe(false);
+    expect(ended).toBe(0);
+    expect(killSpy).not.toHaveBeenCalled();
+    expect(child.kill).not.toHaveBeenCalled();
+    killSpy.mockRestore();
+  });
+
+  it('interruptTurn after result is a no-op', async () => {
+    const adapter = new CCAdapter();
+    await adapter.start({ sessionId: 's', conversationId: 'c-int3', cwd: '/tmp', model: 'sonnet' });
+    const events: NormalisedEvent[] = [];
+    let ended = 0;
+    adapter.streamEvents().on('event', (e: NormalisedEvent) => events.push(e));
+    adapter.streamEvents().on('end', () => { ended += 1; });
+    expect(() => adapter.interruptTurn()).not.toThrow();
+    expect(events).toHaveLength(0);
+    expect(ended).toBe(0);
+  });
+
+  it('interruptTurn on textOnly session is a no-op', async () => {
+    const adapter = new CCAdapter();
+    await adapter.start({
+      sessionId: 's', conversationId: 'c-int4', cwd: '/tmp', model: 'sonnet', textOnly: true,
+    });
+    const fakeQuery = { interrupt: vi.fn().mockResolvedValue(undefined) };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (adapter as any)._query = fakeQuery;
+    adapter.interruptTurn();
+    expect(fakeQuery.interrupt).not.toHaveBeenCalled();
+  });
+
+  it('interrupt rejection is swallowed', async () => {
+    const adapter = new CCAdapter();
+    await adapter.start({ sessionId: 's', conversationId: 'c-int5', cwd: '/tmp', model: 'sonnet' });
+    const fakeQuery = { interrupt: vi.fn().mockRejectedValue(new Error('interrupt failed')) };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (adapter as any)._query = fakeQuery;
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e: NormalisedEvent) => events.push(e));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    adapter.interruptTurn();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it('interrupted result closes the turn as done', async () => {
+    const adapter = new CCAdapter();
+    await adapter.start({ sessionId: 's', conversationId: 'c-int6', cwd: '/tmp', model: 'sonnet' });
+    const fakeQuery = { interrupt: vi.fn().mockResolvedValue(undefined) };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (adapter as any)._query = fakeQuery;
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e: NormalisedEvent) => events.push(e));
+    adapter.interruptTurn();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (adapter as any)._handleSdkMessage({
+      type: 'result',
+      is_error: true,
+      errors: ['Request interrupted by user'],
+      usage: {},
+      total_cost_usd: 0,
+    });
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+    const done = events.find((e) => e.type === 'status' && e.payload.status === 'done');
+    expect(done).toBeDefined();
+  });
+});
+
