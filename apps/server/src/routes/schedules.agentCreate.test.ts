@@ -14,6 +14,7 @@ import {
 } from '../repositories/conversations.js';
 import { createSession } from '../repositories/sessions.js';
 import { countAgentJobsForConversation, countAgentJobsForProject } from '../repositories/schedules.js';
+import { computeNextFireAt } from '../schedules/nextFire.js';
 import { saveTemplate, updateCompactionSettings, updateGeneralSettings } from '../repositories/settings.js';
 import { issueSpawnToken, revokeSpawnTokensForSession } from '../spawn/tokens.js';
 import {
@@ -338,6 +339,48 @@ describe('POST /projects/:projectId/schedules/agent', () => {
     expect(res.status).toBe(400);
     const body = await res.json() as { error: string };
     expect(body.error).toBe('cron_not_allowed');
+  });
+
+  it('200 when interval scheduleExpr includes timeOfDay', async () => {
+    const res = await postAgent({
+      name: 'daily-clock',
+      promptTemplate: 'daily at 09:00',
+      profileId,
+      scheduleKind: 'interval',
+      scheduleExpr: JSON.stringify({ everyMs: 86_400_000, timeOfDay: '09:00' }),
+    });
+    expect(res.status).toBe(201);
+    const body = await res.json() as {
+      job: {
+        scheduleExpr: string;
+        timezone: string;
+        nextFireAt: number;
+        createdAt: number;
+      };
+    };
+    expect(JSON.parse(body.job.scheduleExpr).timeOfDay).toBe('09:00');
+    expect(body.job.timezone).toBe('UTC');
+    expect(body.job.nextFireAt).toBe(computeNextFireAt({
+      scheduleKind: 'interval',
+      scheduleExpr: body.job.scheduleExpr,
+      timezone: 'UTC',
+      afterMs: body.job.createdAt,
+      createdAtMs: body.job.createdAt,
+    }));
+  });
+
+  it('400 when timeOfDay is invalid on an everyMs expr', async () => {
+    const res = await postAgent({
+      name: 'bad-clock',
+      promptTemplate: 'x',
+      profileId,
+      scheduleKind: 'interval',
+      scheduleExpr: JSON.stringify({ everyMs: 86_400_000, timeOfDay: '9:00' }),
+    });
+    expect(res.status).toBe(400);
+    const body = await res.json() as { error: string };
+    expect(body.error).toMatch(/timeOfDay/);
+    expect(body.error).not.toMatch(/interval \{everyMs\} or once \{atMs\}/);
   });
 
   it('400 when scheduleExpr everyMs < 5 minutes', async () => {
@@ -722,6 +765,8 @@ describe('GET /agent/schedule-help', () => {
     const ct = res.headers.get('content-type') ?? '';
     expect(ct).toMatch(/markdown|text\/plain|text\/md/i);
     const text = await res.text();
+    expect(text).toContain('timeOfDay');
+    expect(text).toContain('"timeOfDay":"09:00"');
     expect(text).toContain('Agent schedule creation');
     expect(text).toContain('/schedules/agent');
     expect(text).toContain('fireInMs');

@@ -201,6 +201,20 @@ describe('GET .../calendar — cron projection', () => {
     }
   });
 
+  it('projects day-aligned timeOfDay at 09:00 local across the window', async () => {
+    const job = makeJob({
+      timezone: 'America/New_York',
+      scheduleExpr: JSON.stringify({ everyMs: 86_400_000, timeOfDay: '09:00' }),
+    });
+    const now = Date.now();
+    const { body } = await calendar(now, now + 5 * DAY);
+    const entry = body.jobs.find((j) => j.jobId === job.id)!;
+    expect(entry.fires.length).toBeGreaterThan(0);
+    for (const t of entry.fires) {
+      expect(formatIsoLocalInTimezone(t, 'America/New_York')).toMatch(/T09:00$/);
+    }
+  });
+
   it('does not 500 the whole month on a corrupt schedule_expr', async () => {
     const good = makeJob({ name: 'good' });
     const bad = makeJob({ name: 'bad', scheduleKind: 'cron', scheduleExpr: 'not a cron' });

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { randomUUID } from 'crypto';
 import express from 'express';
 import type { Server } from 'http';
+import { formatIsoLocalInTimezone } from '@tierwyn/shared';
 import { openDb, setDb, getDb } from '../db/index.js';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
@@ -463,6 +464,23 @@ describe('PATCH once / clock recompute', () => {
     expect(patchRes.status).toBe(400);
     const err = await patchRes.json() as { error: string; code?: string };
     expect(err.code).toBe('grok_bot_requires_resume');
+  });
+
+  it('PATCH timeOfDay recomputes next_fire_at', async () => {
+    const { body: created } = await createJobViaApi({
+      scheduleExpr: JSON.stringify({ everyMs: 86_400_000 }),
+    });
+    const jobId = created.job.id as string;
+    const patchRes = await fetch(`${base}/projects/${projectId}/schedules/${jobId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        scheduleExpr: JSON.stringify({ everyMs: 86_400_000, timeOfDay: '09:00' }),
+      }),
+    });
+    expect(patchRes.status).toBe(200);
+    const job = getJob(getDb(), jobId)!;
+    expect(formatIsoLocalInTimezone(job.nextFireAt, job.timezone)).toMatch(/T09:00$/);
   });
 
   it('PATCH interval→once recomputes next_fire_at to atMs', async () => {

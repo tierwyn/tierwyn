@@ -321,7 +321,7 @@ Either token works at \`POST /projects/:id/schedules/agent\` for **its own proje
 | \`fireInMs\` | optional int, 60000 … 604800000 (1 min–7 days); → one-shot at now+fireInMs |
 | \`fireAtMs\` | optional int, absolute UTC ms; one-shot within 7 days (\`now < atMs ≤ now+7d\`) |
 | \`scheduleKind\` | optional; if set must match the resolved kind from fireIn/fireAt/expr/pack (cron → rejected) |
-| \`scheduleExpr\` | interval JSON (\`everyMs\` ≥ 300000 = 5 min) **or** once JSON (\`{"atMs":N}\` in-horizon); shape decides kind when fireIn/fireAt omitted. Interval jobs start enabled only if operator allows recurring agent schedules. |
+| \`scheduleExpr\` | interval JSON (\`everyMs\` ≥ 300000 = 5 min, optional timeOfDay "HH:MM" 24h, job TZ; agent jobs are UTC) **or** once JSON (\`{"atMs":N}\` in-horizon); shape decides kind when fireIn/fireAt omitted. Interval jobs start enabled only if operator allows recurring agent schedules. |
 | \`profileId\` | optional; defaults to **this conversation's last session profile**. ⚠ A tick created from a **parent** conversation inherits the **parent's** profile — which may not be the model you want driving the tick's job. **Set \`profileId\` explicitly** if the tick needs a specific model. |
 | \`role\` | optional string, ≤ 120 chars |
 | \`steer\` | optional, ≤ 8 KiB |
@@ -376,6 +376,12 @@ curl -s -X POST http://127.0.0.1:8787/projects/PROJECT_ID/schedules/agent \\
     "promptTemplate": "Re-run the verification tests and report pass/fail. If green, complete-job."
   }'
 \`\`\`
+
+## Interval example (\`scheduleExpr\` + optional \`timeOfDay\`)
+
+{"everyMs":604800000,"timeOfDay":"09:00"}
+
+Every 7 days at 09:00 UTC (agent-created jobs are timezone UTC). First fire is the next 09:00, not createdAt+7d. Omit timeOfDay to keep today's createdAt phase.
 
 ## Agent pack apply example (\`packSlug\`)
 
@@ -508,14 +514,36 @@ function parseAgentCreate(
     agentMayComplete = true; // forced for once
   } else {
     const raw = String(obj.scheduleExpr).trim();
+    let parsedJson: unknown;
     try {
-      const parsed = parseIntervalExpr(raw);
-      if (parsed.everyMs < AGENT_MIN_INTERVAL_MS) {
-        return { ok: false, status: 400, error: `scheduleExpr everyMs must be ≥ ${AGENT_MIN_INTERVAL_MS}` };
-      }
-      scheduleKind = 'interval';
-      scheduleExpr = raw;
+      parsedJson = JSON.parse(raw);
     } catch {
+      return {
+        ok: false,
+        status: 400,
+        error: 'scheduleExpr must be interval {everyMs} or once {atMs}',
+      };
+    }
+    const looksInterval =
+      typeof parsedJson === 'object' &&
+      parsedJson !== null &&
+      typeof (parsedJson as { everyMs?: unknown }).everyMs === 'number';
+    if (looksInterval) {
+      try {
+        const parsed = parseIntervalExpr(raw);
+        if (parsed.everyMs < AGENT_MIN_INTERVAL_MS) {
+          return { ok: false, status: 400, error: `scheduleExpr everyMs must be ≥ ${AGENT_MIN_INTERVAL_MS}` };
+        }
+        scheduleKind = 'interval';
+        scheduleExpr = raw;
+      } catch (err) {
+        return {
+          ok: false,
+          status: 400,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    } else {
       try {
         const { atMs } = parseOnceExpr(raw);
         if (!(now < atMs && atMs <= now + AGENT_MAX_HORIZON_MS)) {
