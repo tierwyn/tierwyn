@@ -60,6 +60,8 @@ import { collectHelpers, helpersSignature, latestTodos, runningHelperCount } fro
 import { BARE_PROMPT_ADAPTERS, slashCommandUnsupportedMessage, ttsSummarizeConfigured, DEFAULT_EFFORT, resolveEffortForModel, REMOTE_AGENTS_PROJECT_ID, promptOptionsFor, sanitisePromptOptions, stripCommandIncompatibleOptions, agentSupportsPermissionMode, type InteractionMode, type PromptOptions, type AgentStatus, type Project, type Conversation, type NormalisedEvent, type HandoffMode, type HandoffOverride, type PendingHandoffMode, type Handoff, type SpawnTemplate, type Summary, type TtsRecording, type VoiceTtsSettings, type TtsProvider, type BtwQuery, type BtwUpdatedFrame, type SpawnRequestRow, type SpawnRequestUpdatedFrame, type Checkpoint, type CheckpointsUpdatedFrame, type GitCommitDraftUpdatedFrame, type ScheduleUpdatedFrame, type ConversationsChangedFrame, type Workdir, type EffortLevel, type EffortPreference, type GrokBotLifecycleStatus, type GlobalTasksSettings, type GlobalTaskCounts, type GlobalTaskUpdatedFrame, type RemoteHostView, type SandboxSetting, type SandboxSettings, SANDBOX_SETTINGS_DEFAULTS } from '@tierwyn/shared';
 import { sandboxControlState } from './sandboxControl.js';
 import { loadSticky, saveSticky, clearSticky } from './promptOptionsSticky.js';
+import { pickSeedProfile } from './profileSeed.js';
+import { shouldReloadPromptOptions } from './promptOptionsReload.js';
 import { setTtsConfig } from './speak.js';
 import { readStoredTtsJobId, ttsParkRehydrate } from './ttsParkPlayer.js';
 import { findScheduleTreeConversation, isScheduleConversation } from './scheduleCalendar.js';
@@ -1544,6 +1546,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
   const lastProjectsSelectionRef = useRef<StoredTabSelection | null>(null);
   const lastSchedulesSelectionRef = useRef<StoredTabSelection | null>(null);
 
+  const userPickedRef = useRef(false);
   const onSelectConversation = useCallback(async (
     p: Project,
     c: Conversation,
@@ -1551,6 +1554,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
     opts?: { keepSidebarOpen?: boolean; syncSidebarTab?: boolean; focusQuery?: string },
   ) => {
     const gen = ++selectGenerationRef.current;
+    userPickedRef.current = false;
     const stillCurrent = () => selectGenerationRef.current === gen;
 
     setSelection({ type: 'conversation', project: p, conversation: c });
@@ -1727,12 +1731,16 @@ function Shell({ onDeauthenticate }: ShellProps) {
       const draftRow = await api.getDraft(c.id).catch(() => null);
       if (!stillCurrent()) return;
       const isRemote = isRemoteAgentsProject(c.projectId);
-      const seedProfile = isRemote
-        ? (active.lastSession?.agentModelId ?? (draftRow?.profileId?.startsWith('grok-bot:') ? draftRow.profileId : ''))
-        : (draftRow?.profileId ?? active.lastSession?.agentModelId ?? defaultConversationProfileId ?? '');
-      setSelectedProfileId(seedProfile);
+      const seedProfile = pickSeedProfile({
+        userPicked: userPickedRef.current,
+        isRemote,
+        draft: draftRow?.profileId,
+        lastSession: active.lastSession?.agentModelId,
+        fallback: defaultConversationProfileId ?? undefined,
+      });
+      if (seedProfile !== null) setSelectedProfileId(seedProfile);
       setLastSessionProfileId(active.lastSession?.agentModelId);
-      if (isRemote && (!seedProfile || !profiles.some((p) => p.id === seedProfile))) {
+      if (isRemote && seedProfile !== null && (!seedProfile || !profiles.some((p) => p.id === seedProfile))) {
         refreshProfiles();
       }
     } catch (err) {
@@ -2270,6 +2278,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
   const handleProfileChange = useCallback((profileId: string, opts?: { persist?: boolean }) => {
     const conv = conversationRef.current;
     if (conv?.projectId === REMOTE_AGENTS_PROJECT_ID) return;
+    if (opts?.persist !== false) userPickedRef.current = true;
     setSelectedProfileId(profileId);
     // Write-through: persist the pick on the draft row immediately (text and
     // attachments are preserved server-side when omitted). Without this, the
@@ -2557,8 +2566,16 @@ function Shell({ onDeauthenticate }: ShellProps) {
 
   // Load sticky/one-shot bags when conversation or agent changes. Warn only when
   // unsaved non-sticky staged values are dropped by an agent switch.
+  const loadedOptionsKeyRef = useRef<{ cid?: string; agentType?: string }>({});
+  const profilesRef = useRef(profiles);
+  profilesRef.current = profiles;
+  const selectedLabelRef = useRef(selectedProfile?.label);
+  selectedLabelRef.current = selectedProfile?.label;
   useEffect(() => {
     const agentType = selectedProfile?.agentType;
+    const nextKey = { cid: conversation?.id, agentType };
+    if (!shouldReloadPromptOptions(loadedOptionsKeyRef.current, nextKey)) return;
+    loadedOptionsKeyRef.current = nextKey;
     const prevAgent = prevAgentTypeRef.current;
     const outgoingWasLossy =
       Boolean(prevAgent) &&
@@ -2577,8 +2594,8 @@ function Shell({ onDeauthenticate }: ShellProps) {
     }
 
     if (outgoingWasLossy) {
-      const prevLabel = profiles.find((p) => p.agentType === prevAgent)?.label ?? prevAgent;
-      const nextLabel = selectedProfile?.label ?? agentType;
+      const prevLabel = profilesRef.current.find((p) => p.agentType === prevAgent)?.label ?? prevAgent;
+      const nextLabel = selectedLabelRef.current ?? agentType;
       const msg = `${prevLabel} prompt options were cleared because the agent was changed to ${nextLabel}.`;
       setOptionsClearedBanner(msg);
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
@@ -2595,7 +2612,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
     prevAgentTypeRef.current = agentType;
     prevStickyRef.current = entry.sticky;
     prevOptionsRef.current = entry.options;
-  }, [conversation?.id, selectedProfile?.agentType, selectedProfile?.label, profiles]);
+  }, [conversation?.id, selectedProfile?.agentType]);
 
   // Keep refs in sync so the load effect can detect lossy agent switches.
   useEffect(() => {
@@ -4445,6 +4462,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
           <InputBar
             ref={inputBarRef}
             profiles={chatProfiles}
+            resolvedProfile={selectedProfile}
             profilesLoaded={profilesLoaded}
             unavailable={unavailableProfiles}
             selectedProfileId={selectedProfile?.id ?? ''}

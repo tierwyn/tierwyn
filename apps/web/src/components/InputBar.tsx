@@ -1,7 +1,6 @@
 import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, forwardRef, useImperativeHandle } from 'react';
 import type { AgentProfile, CommandRecord, ConversationTimer, DraftProcessing, DraftUpdatedFrame, EffortLevel, EffortPreference, EnhanceMode, HandoffOverride, InteractionMode, PromptAttachment, PutDraftRequest, QueuedMessage, PromptOptionDescriptor, PromptOptions, SandboxSetting } from '@tierwyn/shared';
-import { agentSupportsSlashCommands, isImageExtension, profileAcceptsImages, steerClass, REMOTE_AGENTS_PROJECT_ID } from '@tierwyn/shared';
-import { resolveConversationProfile } from '../remoteAgentsProfile.js';
+import { permissionModeCaveat, agentSupportsSlashCommands, isImageExtension, profileAcceptsImages, steerClass, REMOTE_AGENTS_PROJECT_ID } from '@tierwyn/shared';
 import type { SandboxControlState } from '../sandboxControl.js';
 import { ModelSelector } from './ModelSelector.js';
 import { EffortPill, type EffortSessionState } from './EffortPill.js';
@@ -249,6 +248,8 @@ interface Props {
   profilesLoaded?: boolean;
   unavailable?: Record<string, string>;
   selectedProfileId: string;
+  /** App-resolved profile (single resolver; avoids drift for Remote Agents). */
+  resolvedProfile?: AgentProfile;
   onProfileChange: (profileId: string, opts?: { persist?: boolean }) => void;
   onSend: (
     text: string,
@@ -384,7 +385,7 @@ export interface InputBarHandle {
   applyRemoteDraft: (frame: DraftUpdatedFrame) => void;
 }
 
-export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ profiles, profilesLoaded = false, unavailable, selectedProfileId, onProfileChange, onSend, disabled, isRunning, onSteer, onEditSteer, steerQueueLength = 0, steerQueue = [], onCancelSteer, onStop, stopDisabled, showStop, wrappingUp = false, conversationId, projectId, isScheduleHome = false, onBtw, btwDisabledReason, onBtwQuestion, onOpenFile, effort, effectiveEffort, effortLevels = [], effortSessionState = 'immediate', onEffortChange, permissionMode, permissionDefaultMode = 'bypass', permissionCapable = true, onPermissionModeChange, sandbox, sandboxState, onSandboxChange, roles, conversationTitle, isSidebarOpen = false, onCloseSidebar, promptOptionDescriptors = [], promptOptions = {}, promptOptionCount = 0, promptOptionsError = null, promptOptionsSticky = false, onPromptOptionsApply, onPromptOptionsClear, lastSessionProfileId, pendingSessionAction = null, onSessionActionChange, sessionActionsDisabled = false, grokBotBanner, onGrokBotAction, grokBotInputDisabled = false, liveAgentType, hasLiveSession, onMcpServersChange, onOpenRules, commandsRev = 0 }, ref) {
+export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ resolvedProfile, profiles, profilesLoaded = false, unavailable, selectedProfileId, onProfileChange, onSend, disabled, isRunning, onSteer, onEditSteer, steerQueueLength = 0, steerQueue = [], onCancelSteer, onStop, stopDisabled, showStop, wrappingUp = false, conversationId, projectId, isScheduleHome = false, onBtw, btwDisabledReason, onBtwQuestion, onOpenFile, effort, effectiveEffort, effortLevels = [], effortSessionState = 'immediate', onEffortChange, permissionMode, permissionDefaultMode = 'bypass', permissionCapable = true, onPermissionModeChange, sandbox, sandboxState, onSandboxChange, roles, conversationTitle, isSidebarOpen = false, onCloseSidebar, promptOptionDescriptors = [], promptOptions = {}, promptOptionCount = 0, promptOptionsError = null, promptOptionsSticky = false, onPromptOptionsApply, onPromptOptionsClear, lastSessionProfileId, pendingSessionAction = null, onSessionActionChange, sessionActionsDisabled = false, grokBotBanner, onGrokBotAction, grokBotInputDisabled = false, liveAgentType, hasLiveSession, onMcpServersChange, onOpenRules, commandsRev = 0 }, ref) {
   const isRemoteAgents = projectId === REMOTE_AGENTS_PROJECT_ID;
   const isRemoteAgentsRef = useRef(isRemoteAgents);
   isRemoteAgentsRef.current = isRemoteAgents;
@@ -1280,10 +1281,9 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ pr
     setMenuOpen(o => !o);
   }, []);
 
-  const selectedProfile = useMemo(
-    () => resolveConversationProfile(profiles, selectedProfileId, projectId, undefined, conversationTitle),
-    [profiles, selectedProfileId, projectId, conversationTitle],
-  );
+  const selectedProfile = resolvedProfile;
+  const permCaveat = permissionModeCaveat(selectedProfile?.agentType);
+  const permWarn = permCaveat && (permissionMode ?? permissionDefaultMode) === 'prompt' ? permCaveat : undefined;
   const botName = (selectedProfile?.agentType === 'grok-bot' && selectedProfile?.label && selectedProfile?.label !== 'Active chat'
     ? selectedProfile.label.replace(/^Grok Bot ·\s*/, '')
     : null)
@@ -2136,7 +2136,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ pr
         <button
           type="button"
           className="attach-menu-item"
-          title={`Permission mode: ${permissionMode ?? 'default'}`}
+          title={permWarn ?? `Permission mode: ${permissionMode ?? 'default'}`}
           onClick={() => {
             setMenuOpen(false);
             setPermissionModeModalOpen(true);
@@ -2146,7 +2146,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ pr
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
           </svg>
-          <span>Permission Mode ({permissionMode ?? 'default'})</span>
+          <span>Permission Mode ({permissionMode ?? 'default'}){permWarn ? ' ⚠' : ''}</span>
         </button>
       )}
       {onOpenRules && (
@@ -3178,6 +3178,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ pr
           value={permissionMode ?? null}
           defaultMode={permissionDefaultMode}
           permissionCapable={permissionCapable}
+          caveat={permCaveat}
           onClose={() => setPermissionModeModalOpen(false)}
           onChange={onPermissionModeChange}
         />

@@ -7,23 +7,25 @@ export interface PermissionModeModalProps {
   permissionCapable: boolean;
   onClose: () => void;
   onChange: (mode: InteractionMode | null) => void;
+  caveat?: string;
 }
 
-export function PermissionModeModal({
-  value,
-  defaultMode,
-  permissionCapable,
-  onClose,
-  onChange,
-}: PermissionModeModalProps) {
-  const options: Array<{
-    id: 'default' | InteractionMode;
-    val: InteractionMode | null;
-    title: string;
-    description: string;
-    disabled?: boolean;
-    disabledReason?: string;
-  }> = [
+export interface PermissionModeOption {
+  id: 'default' | InteractionMode;
+  val: InteractionMode | null;
+  title: string;
+  description: string;
+  disabled?: boolean;
+  disabledReason?: string;
+  caveat?: string;
+}
+
+export function buildPermissionModeOptions({ defaultMode, permissionCapable, caveat }: {
+  defaultMode: InteractionMode;
+  permissionCapable: boolean;
+  caveat?: string;
+}): PermissionModeOption[] {
+  return [
     {
       id: 'default',
       val: null,
@@ -41,6 +43,7 @@ export function PermissionModeModal({
       val: 'questions',
       title: 'Questions only',
       description: 'Auto-approve tool calls, but surface plans and questions to the operator.',
+      caveat,
     },
     {
       id: 'prompt',
@@ -51,8 +54,20 @@ export function PermissionModeModal({
       disabledReason: !permissionCapable
         ? 'This agent cannot surface tool permission prompts — prompt mode is unavailable'
         : undefined,
+      caveat,
     },
   ];
+}
+
+export function PermissionModeModal({
+  value,
+  defaultMode,
+  permissionCapable,
+  onClose,
+  onChange,
+  caveat,
+}: PermissionModeModalProps) {
+  const options = buildPermissionModeOptions({ defaultMode, permissionCapable, caveat });
 
   return (
     <Modal
@@ -97,6 +112,11 @@ export function PermissionModeModal({
                 <div style={{ fontSize: 12, color: 'var(--text-3)', lineHeight: 1.35 }}>
                   {opt.description}
                 </div>
+                {opt.caveat && (
+                  <div style={{ fontSize: 11, color: 'var(--amber, #f59e0b)', marginTop: 4 }}>
+                    ⚠ {opt.caveat}
+                  </div>
+                )}
                 {opt.disabledReason && (
                   <div style={{ fontSize: 11, color: 'var(--amber, #f59e0b)', marginTop: 4 }}>
                     {opt.disabledReason}

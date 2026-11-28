@@ -47,3 +47,24 @@ describe('PiAdapter permission_request handling', () => {
     expect(events.filter((e) => e.type === 'interaction_request')).toHaveLength(1);
   });
 });
+
+describe('PiAdapter prompt-mode caveat notice', () => {
+  async function run(mode: 'bypass' | 'questions' | 'prompt') {
+    const a = new PiAdapter({ interactionMode: mode });
+    (a as any)._rpc = {};
+    (a as any)._readyError = new Error('stop here');
+    const events: any[] = [];
+    a.streamEvents().on('event', (e) => events.push(e));
+    await a.sendPrompt('one').catch(() => {});
+    await a.sendPrompt('two').catch(() => {});
+    return events.filter((e) => e.type === 'message' && /permission_request/.test(e.payload.chunk));
+  }
+
+  it('emits exactly one notice across two prompts in prompt mode', async () => {
+    expect(await run('prompt')).toHaveLength(1);
+  });
+  it('emits none in bypass or questions mode', async () => {
+    expect(await run('bypass')).toHaveLength(0);
+    expect(await run('questions')).toHaveLength(0);
+  });
+});

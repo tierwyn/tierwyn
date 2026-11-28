@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   PERMISSION_CAPABLE_ADAPTERS,
+  permissionModeCaveat,
   IMAGE_CAPABLE_ADAPTERS,
   LIVE_INJECT_ADAPTERS,
   SOFT_CANCEL_ADAPTERS,
@@ -381,5 +382,15 @@ describe('opencode & kilocode capability-set membership', () => {
       expect(steerClass(agent, false)).toBe('force');
       expect(forceMechanism(agent)).toBe('soft');
     }
+  });
+});
+
+describe('permissionModeCaveat', () => {
+  it('warns for pi that prompt mode needs an extension', () => {
+    expect(permissionModeCaveat('pi')).toMatch(/extension/);
+  });
+  it('is undefined for agents with native permission prompts', () => {
+    expect(permissionModeCaveat('claude-code')).toBeUndefined();
+    expect(permissionModeCaveat(undefined)).toBeUndefined();
   });
 });

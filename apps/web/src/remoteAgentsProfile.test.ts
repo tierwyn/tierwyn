@@ -120,4 +120,10 @@ describe('remoteAgentsProfile', () => {
       expect(p?.agentType).toBe('claude-code');
     });
   });
+
+  it('diverges without lastSessionProfileId for a Remote Agents conversation (InputBar must use the App-resolved profile)', () => {
+    const a = resolveConversationProfile(mockProfiles, '', REMOTE_AGENTS_PROJECT_ID, undefined, 'T');
+    const b = resolveConversationProfile(mockProfiles, '', REMOTE_AGENTS_PROJECT_ID, 'grok-bot:bot-123', 'T');
+    expect(a?.id).not.toBe(b?.id);
+  });
 });

@@ -149,6 +149,16 @@ export const PERMISSION_CAPABLE_ADAPTERS = new Set([
   'grok-bot',
 ]);
 
+/** Agents whose prompt/questions permission modes are weaker than the UI implies. */
+export const PERMISSION_MODE_CAVEATS: Partial<Record<string, string>> = {
+  pi: 'Stock pi has no permission prompts. Prompt mode only gates tools if a Pi extension emits permission_request; otherwise pi runs as bypass.',
+};
+
+export function permissionModeCaveat(agentType: string | undefined): string | undefined {
+  return agentType ? PERMISSION_MODE_CAVEATS[agentType] : undefined;
+}
+
+
 /** True when this agentType honours `interactionMode === 'prompt'`. Used by
  *  Phase 4 capability enforcement to hide bypass-only agents in full-permission
  *  mode and to reject incompatible spawn targets. Returns false for unknown
