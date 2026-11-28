@@ -68,9 +68,9 @@ describe('PERMISSION_CAPABLE_ADAPTERS', () => {
   });
 
   it('excludes the bypass-only adapters', () => {
-    // pi, cursor, openclaw, copilot, deepseek — no permission
+    // cursor, openclaw, copilot, deepseek — no permission
     // round-trip; they ignore interactionMode and run bypass-equivalent.
-    for (const agent of ['pi', 'cursor', 'openclaw', 'copilot', 'deepseek']) {
+    for (const agent of ['cursor', 'openclaw', 'copilot', 'deepseek']) {
       expect(PERMISSION_CAPABLE_ADAPTERS.has(agent)).toBe(false);
     }
   });
@@ -99,7 +99,6 @@ describe('agentSupportsPermissionMode', () => {
   });
 
   it('returns false for bypass-only agentTypes', () => {
-    expect(agentSupportsPermissionMode('pi')).toBe(false);
     expect(agentSupportsPermissionMode('cursor')).toBe(false);
     expect(agentSupportsPermissionMode('openclaw')).toBe(false);
     expect(agentSupportsPermissionMode('copilot')).toBe(false);
@@ -210,6 +209,11 @@ describe('effortLevelsFor / clampEffort / resolveEffort', () => {
     expect(effortLevelsFor('grok-build')).toEqual(['low', 'medium', 'high', 'xhigh']);
   });
 
+  it('returns 5 levels for pi and marks it permission-capable', () => {
+    expect(effortLevelsFor('pi')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    expect(PERMISSION_CAPABLE_ADAPTERS.has('pi')).toBe(true);
+  });
+
   it('returns 5 levels for hermes', () => {
     expect(effortLevelsFor('hermes')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
   });
@@ -217,7 +221,6 @@ describe('effortLevelsFor / clampEffort / resolveEffort', () => {
   it('returns empty for no-effort adapters', () => {
     expect(effortLevelsFor('opencode')).toEqual([]);
     expect(effortLevelsFor('cursor')).toEqual([]);
-    expect(effortLevelsFor('pi')).toEqual([]);
     expect(effortLevelsFor(undefined)).toEqual([]);
     expect(effortLevelsFor(null)).toEqual([]);
     expect(effortLevelsFor('qwen')).toEqual([]);

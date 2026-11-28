@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { vi } from 'vitest';
 import { mapPiEvent } from './mapping.js';
+import { PiAdapter } from './index.js';
 
 describe('mapPiEvent permission frame', () => {
   it('maps a Pi permission_request to interaction_request', () => {
@@ -16,5 +18,32 @@ describe('mapPiEvent permission frame', () => {
     expect(p.kind).toBe('permission');
     expect(p.toolName).toBe('shell');
     expect(p.requestId).toBe('pi-perm-1');
+  });
+});
+
+describe('PiAdapter permission_request handling', () => {
+  const frame = { type: 'permission_request', id: 'p1', toolName: 'shell', args: {} };
+  function setup(mode: 'bypass' | 'questions' | 'prompt') {
+    const a = new PiAdapter({ interactionMode: mode });
+    const notify = vi.fn();
+    (a as any)._rpc = { notify };
+    const events: any[] = [];
+    a.streamEvents().on('event', (e) => events.push(e));
+    (a as any)._onPiEvent(frame);
+    return { notify, events };
+  }
+
+  it('auto-allows permission_request without emitting interaction_request in bypass and questions modes', () => {
+    for (const mode of ['bypass', 'questions'] as const) {
+      const { notify, events } = setup(mode);
+      expect(notify).toHaveBeenCalledWith({ type: 'permission_response', id: 'p1', decision: 'allow' });
+      expect(events.filter((e) => e.type === 'interaction_request')).toHaveLength(0);
+    }
+  });
+
+  it('emits interaction_request card in prompt mode', () => {
+    const { notify, events } = setup('prompt');
+    expect(notify).not.toHaveBeenCalled();
+    expect(events.filter((e) => e.type === 'interaction_request')).toHaveLength(1);
   });
 });

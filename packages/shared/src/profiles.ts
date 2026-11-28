@@ -126,9 +126,10 @@ export function slashCommandUnsupportedMessage(agentType: string, text?: string)
  *  - opencode: ACP `session/request_permission`
  *  - kilocode: ACP `session/request_permission`
  *  - antigravity: ACP `session/request_permission` (`agy acp`)
+ *  - copilot: ACP `session/request_permission` (`copilot --acp`)
  *  - grok-bot: desktop Allow once / Deny / Always allow cards via CDP
  *
- *  All other adapters (pi, cursor, openclaw, copilot, deepseek)
+ *  All other adapters (pi, cursor, openclaw, deepseek)
  *  ignore `interactionMode` and run bypass-equivalent regardless of the global
  *  setting — so they MUST be hidden/disabled when the parent conversation is
  *  in full 'prompt' permission mode (not 'questions', which bypasses tool gates). */
@@ -143,6 +144,7 @@ export const PERMISSION_CAPABLE_ADAPTERS = new Set([
   'opencode',
   'kilocode',
   'antigravity',
+  'pi',
   'grok-bot',
 ]);
 
@@ -188,7 +190,7 @@ export const LIVE_INJECT_ADAPTERS = new Set(['claude-code', 'codex', 'grok-bot',
 /** Adapters that expose a soft `interruptTurn()` — UI offers Queue vs Interrupt
  *  & Send, or a live-inject adapter that can also soft-cancel. */
 export const SOFT_CANCEL_ADAPTERS = new Set([
-  'hermes', 'grok-build', 'kiro', 'qwen', 'kimi', 'opencode', 'kilocode', 'antigravity', 'claude-code',
+  'hermes', 'grok-build', 'kiro', 'qwen', 'kimi', 'opencode', 'kilocode', 'antigravity', 'copilot', 'claude-code',
 ]);
 
 /**
@@ -256,6 +258,8 @@ const EFFORT_LEVELS_BY_ADAPTER: Record<string, readonly EffortLevel[]> = {
   'grok-build':  ['low', 'medium', 'high', 'xhigh'],
   'hermes':      ['low', 'medium', 'high', 'xhigh', 'max'],
   'kiro':        ['low', 'medium', 'high', 'xhigh', 'max'],
+  // pi: `--thinking <level>` binds at RPC spawn (respawn on change).
+  'pi':          ['low', 'medium', 'high', 'xhigh', 'max'],
   // agy 1.5.19: native `--effort <low|medium|high|xhigh|max>`. Baked model names
   // (`gemini-3.5-flash-medium`, `Gemini 3.5 Flash (Medium)`) still omit the
   // flag at spawn time via modelNameBakesEffort — this list only drives the

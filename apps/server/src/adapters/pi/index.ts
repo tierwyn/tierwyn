@@ -5,11 +5,12 @@ import { homedir } from 'os';
 import { spawn } from 'child_process';
 import { buildChildEnv } from '../../childEnv.js';
 import type { ChildProcess } from 'child_process';
-import type { AgentAdapter, SessionConfig, Attachment, NormalisedEvent, ModelDescriptor, CommandDescriptor, EffortLevel, OneShotOpts, OneShotResult, OneShotMode, PromptOptions } from '@tierwyn/shared';
+import type { AgentAdapter, SessionConfig, Attachment, NormalisedEvent, ModelDescriptor, CommandDescriptor, EffortLevel, InteractionMode, OneShotOpts, OneShotResult, OneShotMode, PromptOptions } from '@tierwyn/shared';
 import { PiRpc } from './rpc.js';
 import { mapPiEvent } from './mapping.js';
 import { scanSkillDirs } from '../skillScan.js';
 import { safePersistedNativeSessionId } from '../sessionId.js';
+import { clampEffort } from '@tierwyn/shared';
 
 type SpawnFn = (cmd: string, args: string[], opts: { cwd?: string }) => ChildProcess;
 
@@ -64,20 +65,22 @@ function splitModel(model: string): { provider?: string; modelId: string } {
 const PI_THINKING = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 
 /** Append per-spawn Pi prompt-option flags after --model. */
-export function appendPiPromptOptionArgs(args: string[], options?: PromptOptions | null): void {
-  if (!options) return;
-  const thinking = options['thinking'];
+export function appendPiPromptOptionArgs(args: string[], options?: PromptOptions | null, fallbackEffort?: EffortLevel): void {
+  const thinking = options?.['thinking'];
   if (typeof thinking === 'string' && PI_THINKING.has(thinking)) {
     args.push('--thinking', thinking);
+  } else if (fallbackEffort && clampEffort('pi', fallbackEffort)) {
+    args.push('--thinking', fallbackEffort);
   }
+  if (!options) return;
   const toolsProfile = options['toolsProfile'];
   if (toolsProfile === 'readOnly') args.push('--tools', 'read,grep,find,ls');
   else if (toolsProfile === 'none') args.push('--no-tools');
 }
 
-function piOptionsFingerprint(options?: PromptOptions | null): string {
+function piOptionsFingerprint(options?: PromptOptions | null, fallbackEffort?: EffortLevel): string {
   const args: string[] = [];
-  appendPiPromptOptionArgs(args, options);
+  appendPiPromptOptionArgs(args, options, fallbackEffort);
   return args.join('\0');
 }
 
@@ -108,9 +111,12 @@ export class PiAdapter implements AgentAdapter {
   /** Fingerprint of argv option flags the current RPC was spawned with. */
   private _spawnedOptionsFp = '';
   private _steerLoopStarted = false;
+  private _interactionMode: InteractionMode;
+  private _effort: EffortLevel | undefined;
   readonly _spawn: SpawnFn;
 
-  constructor(private opts: { spawn?: SpawnFn; spawnFn?: SpawnFn; bin?: string; sessionDir?: string } = {}) {
+  constructor(private opts: { spawn?: SpawnFn; spawnFn?: SpawnFn; bin?: string; sessionDir?: string; interactionMode?: InteractionMode } = {}) {
+    this._interactionMode = opts.interactionMode ?? 'bypass';
     const inner = opts.spawn ?? opts.spawnFn ?? spawn;
     const defaultSpawn: SpawnFn = (c, a, o) => inner(c, a, { ...o, stdio: ['pipe', 'pipe', 'pipe'], env: buildChildEnv(undefined, undefined, 'pi') });
     this._spawn = defaultSpawn;
@@ -119,6 +125,8 @@ export class PiAdapter implements AgentAdapter {
   }
 
   streamEvents(): EventEmitter { return this._emitter; }
+
+  async setPermissionMode(mode: InteractionMode): Promise<void> { this._interactionMode = mode; }
 
   private _emit(event: Omit<NormalisedEvent, 'sessionId' | 'seq' | 'ts'>): void {
     this._emitter.emit('event', { ...event, sessionId: this._sessionId, seq: ++this._seq, ts: Date.now() } as NormalisedEvent);
@@ -135,8 +143,8 @@ export class PiAdapter implements AgentAdapter {
   /** Spawn (or respawn) Pi RPC. Does not await ready — callers write the ready frame in tests first. */
   private _beginRpc(options?: PromptOptions | null): void {
     const args = this._baseSpawnArgs();
-    appendPiPromptOptionArgs(args, options);
-    this._spawnedOptionsFp = piOptionsFingerprint(options);
+    appendPiPromptOptionArgs(args, options, this._effort);
+    this._spawnedOptionsFp = piOptionsFingerprint(options, this._effort);
 
     const rpc = new PiRpc({ spawnFn: this.opts.spawnFn, bin: this.opts.bin });
     this._rpc = rpc;
@@ -172,6 +180,7 @@ export class PiAdapter implements AgentAdapter {
   async start(config: SessionConfig): Promise<void> {
     this._sessionId = config.sessionId;
     this._model = config.model;
+    this._effort = config.effort;
     this._cwd = config.cwd ?? '';
     this._resumeSessionPath = safePersistedNativeSessionId(config.nativeSessionId) ?? '';
     this._seq = 0;
@@ -231,6 +240,10 @@ export class PiAdapter implements AgentAdapter {
         this._turnErrored = true;
       }
       if (partial.type === 'interaction_request') {
+        if (this._interactionMode !== 'prompt') {
+          this._rpc?.notify({ type: 'permission_response', id: (partial.payload as { requestId: string }).requestId, decision: 'allow' });
+          continue;
+        }
         this._openInteractions.add((partial.payload as { requestId: string }).requestId);
       }
       this._emit(partial);
@@ -246,8 +259,9 @@ export class PiAdapter implements AgentAdapter {
     }
   }
 
-  async sendPrompt(text: string, attachments: Attachment[] = [], model?: string, _effort?: EffortLevel, options?: PromptOptions): Promise<void> {
+  async sendPrompt(text: string, attachments: Attachment[] = [], model?: string, effort?: EffortLevel, options?: PromptOptions): Promise<void> {
     if (!this._rpc) throw new Error('PiAdapter.sendPrompt called before start()');
+    this._effort = effort ?? this._effort;
 
     // Wait for ready + get_state (and optional switch_session) to complete before sending.
     if (this._readyPromise) {
@@ -257,7 +271,7 @@ export class PiAdapter implements AgentAdapter {
     if (this._readyError) throw this._readyError;
 
     // Argv flags bind at RPC spawn. Respawn when this turn's options differ.
-    const fp = piOptionsFingerprint(options);
+    const fp = piOptionsFingerprint(options, this._effort);
     if (fp !== this._spawnedOptionsFp) {
       const old = this._rpc;
       old.removeAllListeners();

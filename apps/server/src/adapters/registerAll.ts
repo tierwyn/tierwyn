@@ -45,7 +45,7 @@ export function registerStdioAdapters(
     interactionMode: opts?.interactionMode ?? defaultMode(),
     ...sb('claude-code', opts),
   }), 'Claude Code');
-  reg.register('pi', (opts) => new PiAdapter({ ...sb('pi', opts) }), 'Pi');
+  reg.register('pi', (opts) => new PiAdapter({ ...sb('pi', opts), interactionMode: opts?.interactionMode ?? defaultMode() }), 'Pi');
   reg.register('antigravity', (opts) => new AntigravityAdapter({
     interactionMode: opts?.interactionMode ?? defaultMode(),
     ...sb('antigravity', opts),
@@ -92,7 +92,11 @@ export function registerStdioAdapters(
     ...sb('qwen', opts),
   }), 'Qwen Code');
   reg.register('openclaw', (opts) => new OpenClawAdapter({ ...sb('openclaw', opts) }), 'OpenClaw');
-  reg.register('copilot', (opts) => new CopilotAdapter({ ...sb('copilot', opts) }), 'GitHub Copilot');
+  reg.register('copilot', (opts) => new CopilotAdapter({
+    transport: process.env.TIERWYN_COPILOT_TRANSPORT === 'jsonl' ? 'jsonl' : 'acp',
+    interactionMode: opts?.interactionMode ?? defaultMode(),
+    ...sb('copilot', opts),
+  }), 'GitHub Copilot');
   reg.register('kimi', (opts) => new KimiAdapter({
     interactionMode: opts?.interactionMode ?? defaultMode(),
     ...sb('kimi', opts),

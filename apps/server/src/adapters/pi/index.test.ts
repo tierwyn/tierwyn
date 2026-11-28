@@ -380,3 +380,48 @@ describe('PiAdapter.deleteNativeSession', () => {
     await expect(adapter.deleteNativeSession!('')).resolves.toBeUndefined();
   });
 });
+
+describe('PiAdapter — conversation effort', () => {
+  async function run(startEffort: any, sends: { effort?: any; options?: any }[]) {
+    const children: ReturnType<typeof scriptedChild>[] = [];
+    const argvs: string[][] = [];
+    const adapter = new PiAdapter({
+      spawnFn: (_cmd, args) => {
+        argvs.push(args);
+        const child = scriptedChild();
+        children.push(child);
+        // auto-ready each spawned child
+        queueMicrotask(() => (child as any).stdout.write('{"type":"ready"}\n'));
+        return child as never;
+      },
+    });
+    await adapter.start({ sessionId: 'sx', conversationId: 'c', cwd: '/tmp', model: 'anthropic/claude-sonnet-4-6', effort: startEffort });
+    for (const s of sends) {
+      const done = adapter.sendPrompt('hi', [], undefined, s.effort, s.options);
+      await new Promise((r) => setTimeout(r, 20));
+      const out = (children[children.length - 1] as any).stdout;
+      out.write('{"type":"agent_start"}\n');
+      out.write(JSON.stringify({ type: 'agent_end', messages: [] }) + '\n');
+      await done;
+    }
+    return argvs;
+  }
+  const thinking = (a: string[]) => a[a.indexOf('--thinking') + 1];
+
+  it('passes conversation effort as --thinking on spawn', async () => {
+    const argvs = await run('high', [{}]);
+    expect(argvs).toHaveLength(1);
+    expect(thinking(argvs[0])).toBe('high');
+  });
+
+  it('per-message options.thinking overrides conversation effort', async () => {
+    const argvs = await run('high', [{ options: { thinking: 'low' } }]);
+    expect(thinking(argvs[argvs.length - 1])).toBe('low');
+  });
+
+  it('respawns RPC when conversation effort changes on sendPrompt', async () => {
+    const argvs = await run('low', [{ effort: 'max' }]);
+    expect(argvs).toHaveLength(2);
+    expect(thinking(argvs[1])).toBe('max');
+  });
+});
