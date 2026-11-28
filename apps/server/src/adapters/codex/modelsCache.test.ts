@@ -46,7 +46,8 @@ describe('readCodexModelsCache', () => {
     });
 
     const result = readCodexModelsCache(codexHome);
-    expect(result.map((m) => m.name)).toEqual(['gpt-5.6-terra', 'gpt-5.5']);
+    // visibility 'hide' models are not in codex's own picker either.
+    expect(result.map((m) => m.name)).toEqual(['gpt-5.6-terra']);
 
     const terra = result[0];
     expect(terra.label).toBe('Codex · GPT-5.6-Terra');
@@ -54,6 +55,20 @@ describe('readCodexModelsCache', () => {
     expect(terra.contextWindow).toBe(272000);
     expect(terra.vision).toBe(true);
     expect(terra.steer).toBe(true);
+  });
+
+  it('hidden models are not listed', () => {
+    writeCache({
+      models: [
+        { slug: 'gpt-5.5', display_name: 'GPT-5.5', visibility: 'hide' },
+        { slug: 'gpt-5.6-terra', display_name: 'GPT-5.6-Terra', visibility: 'list' },
+        // No visibility field at all: listed (older caches omit it).
+        { slug: 'no-visibility-field', display_name: 'No visibility field' },
+      ],
+    });
+
+    const result = readCodexModelsCache(codexHome);
+    expect(result.map((m) => m.name)).toEqual(['gpt-5.6-terra', 'no-visibility-field']);
   });
 
   it('filters out codex-auto-review', () => {

@@ -33,8 +33,8 @@ export function readCodexModelsCache(codexHome: string): ModelDescriptor[] {
       const rec = entry as CodexModelEntry;
       const slug = rec.slug;
       if (typeof slug !== 'string' || !slug) continue;
-      // Filter out internal review model
-      if (slug === 'codex-auto-review') continue;
+      // Filter out the internal review model and models codex hides from its own picker.
+      if (slug === 'codex-auto-review' || rec.visibility === 'hide') continue;
 
       const labelName = typeof rec.display_name === 'string' && rec.display_name ? rec.display_name : slug;
       const vision = Array.isArray(rec.input_modalities) ? rec.input_modalities.includes('image') : false;

@@ -51,16 +51,17 @@ export function scanSkillDirs(dirs: string[]): CommandDescriptor[] {
 }
 
 /**
- * Walk `<dir>/.claude/skills` from `startDir` up through ancestors.
+ * Walk `<dir>/<subdir>` (default `.claude/skills`) from `startDir` up through ancestors.
  * Stops after the first dir that contains `.git` (inclusive), at `stopAt`
  * (default `os.homedir()`, exclusive), or at `/`. Nearest dir wins on duplicate names.
+ * Codex reads `.agents/skills` instead of `.claude/skills`.
  */
-export function scanProjectSkillDirs(startDir: string, stopAt: string = homedir()): CommandDescriptor[] {
+export function scanProjectSkillDirs(startDir: string, stopAt: string = homedir(), subdir: string = join('.claude', 'skills')): CommandDescriptor[] {
   const seen = new Set<string>();
   const out: CommandDescriptor[] = [];
   let dir = startDir;
   while (dir && dir !== stopAt) {
-    for (const cmd of scanSkillDir(join(dir, '.claude', 'skills'))) {
+    for (const cmd of scanSkillDir(join(dir, subdir))) {
       if (seen.has(cmd.name)) continue;
       seen.add(cmd.name);
       out.push(cmd);

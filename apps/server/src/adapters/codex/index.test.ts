@@ -14,7 +14,7 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
-import type { NormalisedEvent } from '@tierwyn/shared';
+import type { NormalisedEvent, CommandDescriptor } from '@tierwyn/shared';
 import { CodexAdapter, resolveCodexSandbox } from './index.js';
 
 let tmpHome: string;
@@ -457,7 +457,9 @@ async function liveHarness(mode: 'bypass' | 'questions' | 'prompt' = 'prompt') {
   const events: NormalisedEvent[] = [];
   adapter.streamEvents().on('event', (e) => events.push(e));
   await adapter.start({ sessionId: 's1', model: 'm', cwd: tmpHome } as never);
-  written.length = 0; // drop the initialize handshake frames
+  // Drop only the initialize handshake frames (request + `initialized` notification):
+  // start() also fires skills/list, which the skills tests need to see.
+  written.splice(0, written.length, ...written.filter((f) => f.method !== 'initialize' && f.method !== 'initialized'));
 
   /** Inject a server→client request as if codex had sent it. */
   const request = async (id: number, method: string, params: unknown = {}) => {
@@ -926,5 +928,137 @@ describe('CodexAdapter.getLiveContextWindowUsage (live context % mid-turn)', () 
     notify(h, 'thread/tokenUsage/updated', tokenUsage(null));
     await settle();
     expect(h.adapter.getLiveContextWindowUsage()).toEqual({});
+  });
+});
+
+describe('CodexAdapter skills (skills/list + official $name invoke)', () => {
+  const settle = () => new Promise((r) => setImmediate(r));
+  const skillPaths = (adapter: CodexAdapter) => (adapter as unknown as { _skillPaths: Map<string, string> })._skillPaths;
+  const skillsListFrames = (h: Awaited<ReturnType<typeof liveHarness>>) => h.written.filter((f) => f.method === 'skills/list');
+  /** Answer the adapter's pending `skills/list` request with a v2 SkillsListResponse. */
+  const answerSkillsList = async (
+    h: Awaited<ReturnType<typeof liveHarness>>,
+    skills: Array<{ name: string; description: string; path: string; enabled: boolean }>,
+  ) => {
+    const req = skillsListFrames(h).at(-1);
+    expect(req, 'adapter sent a skills/list request').toBeDefined();
+    h.proc.stdout.write(JSON.stringify({
+      id: req!.id,
+      result: { data: [{ cwd: tmpHome, skills: skills.map((s) => ({ ...s, scope: 'user', pluginId: null })), errors: [] }] },
+    }) + '\n');
+    await settle();
+  };
+
+  it('listCommands scans ~/.agents/skills and project .agents/skills', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'codex-home-'));
+    const cwd = mkdtempSync(join(tmpdir(), 'codex-cwd-'));
+    writeSkill(join(tmpHome, 'skills'), 'codex-skill', 'From ~/.codex/skills');
+    writeSkill(join(home, '.agents', 'skills'), 'home-skill', 'From ~/.agents/skills');
+    writeSkill(join(cwd, '.agents', 'skills'), 'proj-skill', 'From project .agents/skills');
+    // Codex does not read .claude/skills.
+    writeSkill(join(cwd, '.claude', 'skills'), 'claude-skill', 'Claude only');
+
+    const adapter = new CodexAdapter({ codexHome: tmpHome, homeDir: home });
+    (adapter as unknown as { _cwd: string })._cwd = cwd;
+    const cmds = await adapter.listCommands();
+
+    // First name wins in scan order: codex home, ~/.agents, project .agents.
+    const expected = ['review', 'codex-skill', 'home-skill', 'proj-skill'];
+    expect(cmds.map((c) => c.name).filter((n) => expected.includes(n))).toEqual(expected);
+    expect(cmds.find((c) => c.name === 'proj-skill')).toEqual({
+      name: 'proj-skill', label: 'proj-skill', description: 'From project .agents/skills', sourceDetail: 'skill',
+    });
+    expect(cmds.some((c) => c.name === 'claude-skill')).toBe(false);
+  });
+
+  it('start() fires skills/list with the cwd and does not block on it', async () => {
+    // liveHarness never answers skills/list: start() resolving proves it is not awaited.
+    const h = await liveHarness('bypass');
+    expect(skillsListFrames(h).map((f) => f.params)).toEqual([{ cwds: [tmpHome] }]);
+  });
+
+  it('skills/list result emits commands event with enabled skills only', async () => {
+    const h = await liveHarness('bypass');
+    const lists: CommandDescriptor[][] = [];
+    h.adapter.streamEvents().on('commands', (l: CommandDescriptor[]) => lists.push(l));
+
+    await answerSkillsList(h, [
+      { name: 'live-on', description: 'Enabled skill', path: '/skills/live-on/SKILL.md', enabled: true },
+      { name: 'live-off', description: 'Disabled skill', path: '/skills/live-off/SKILL.md', enabled: false },
+    ]);
+
+    expect(lists).toHaveLength(1);
+    expect(lists[0]).toEqual([
+      { name: 'review', label: 'review', description: 'Run a Codex code review on the current changes.', sourceDetail: 'builtin' },
+      { name: 'live-on', label: 'live-on', description: 'Enabled skill', sourceDetail: 'skill' },
+    ]);
+    // Only enabled skills get a known path (what runCommand turns into a skill item).
+    expect(skillPaths(h.adapter).get('live-on')).toBe('/skills/live-on/SKILL.md');
+    expect(skillPaths(h.adapter).has('live-off')).toBe(false);
+  });
+
+  it('listCommands prefers the live skills/list over the disk scan', async () => {
+    const h = await liveHarness('bypass');
+    writeSkill(join(tmpHome, 'skills'), 'disk-skill', 'From the disk scan');
+    expect((await h.adapter.listCommands()).map((c) => c.name)).toContain('disk-skill');
+
+    await answerSkillsList(h, [{ name: 'live-on', description: 'Enabled skill', path: '/skills/live-on/SKILL.md', enabled: true }]);
+
+    expect((await h.adapter.listCommands()).map((c) => c.name)).toEqual(['review', 'live-on']);
+  });
+
+  it('skills/changed re-runs skills/list with forceReload', async () => {
+    const h = await liveHarness('bypass');
+    expect(skillsListFrames(h)).toHaveLength(1);
+
+    h.proc.stdout.write(JSON.stringify({ method: 'skills/changed', params: {} }) + '\n');
+    await settle();
+
+    expect(skillsListFrames(h).map((f) => f.params)).toEqual([
+      { cwds: [tmpHome] },
+      { cwds: [tmpHome], forceReload: true },
+    ]);
+  });
+
+  it('skills/list error keeps the disk scan and emits nothing', async () => {
+    const h = await liveHarness('bypass');
+    writeSkill(join(tmpHome, 'skills'), 'disk-skill', 'From the disk scan');
+    const lists: CommandDescriptor[][] = [];
+    h.adapter.streamEvents().on('commands', (l: CommandDescriptor[]) => lists.push(l));
+
+    const req = skillsListFrames(h)[0];
+    expect(req, 'adapter sent a skills/list request').toBeDefined();
+    h.proc.stdout.write(JSON.stringify({ id: req!.id, error: { code: -32601, message: 'unknown method' } }) + '\n');
+    await settle();
+
+    expect(lists).toHaveLength(0);
+    expect((await h.adapter.listCommands()).map((c) => c.name)).toContain('disk-skill');
+  });
+
+  it('runCommand skill with known path sends $name text plus skill item', async () => {
+    const { adapter, sent } = rpcHarness();
+    skillPaths(adapter).set('foo', '/home/u/.agents/skills/foo/SKILL.md');
+
+    await adapter.runCommand('foo', 'arg one');
+
+    const start = sent.find((s) => s.method === 'turn/start')!;
+    expect(start.params).toEqual({
+      threadId: expect.any(String),
+      input: [
+        { type: 'text', text: '$foo arg one', text_elements: [] },
+        { type: 'skill', name: 'foo', path: '/home/u/.agents/skills/foo/SKILL.md' },
+      ],
+    });
+  });
+
+  it('runCommand skill without known path sends $name text only', async () => {
+    // Scan-only skill, skills/list not answered yet, or a remote host.
+    const { adapter, sent } = rpcHarness();
+
+    await adapter.runCommand('foo');
+
+    const start = sent.find((s) => s.method === 'turn/start')!;
+    // Never the old "/<skill>" form — codex treats that as plain text.
+    expect(start.params.input).toEqual([{ type: 'text', text: '$foo', text_elements: [] }]);
   });
 });

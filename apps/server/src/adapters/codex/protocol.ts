@@ -173,6 +173,15 @@ export interface TurnStartResult {
   turn: { id: string; status: string };
 }
 
+/** `turn/start` / `turn/steer` input items (v2 UserInput, the variants we send).
+ *  `{type:'skill'}` is codex's official skill invoke; the `{type:'text'}` `$name`
+ *  item alongside it is what the user sees in the transcript. */
+export type UserInput =
+  | { type: 'text'; text: string; text_elements: never[] }
+  | { type: 'localImage'; path: string }
+  | { type: 'image'; url: string }
+  | { type: 'skill'; name: string; path: string };
+
 // Notification param shapes (what we pull from the raw .params)
 
 export interface ThreadStatusChangedParams {
@@ -299,6 +308,35 @@ export interface ReviewStartParams {
 export interface ReviewStartResult {
   turn: { id: string; status: string };
   reviewThreadId: string;
+}
+
+// ── Skills (app-server v2, codex-cli 0.171.0) ───────────────────────────────
+
+export interface SkillsListParams {
+  /** Defaults to the session cwd when empty. */
+  cwds?: string[];
+  /** Bypass the skills cache and re-scan from disk (on `skills/changed`). */
+  forceReload?: boolean;
+}
+
+export interface SkillsListResponse {
+  data: SkillsListEntry[];
+}
+
+export interface SkillsListEntry {
+  cwd: string;
+  skills: SkillMetadata[];
+  errors: unknown[];
+}
+
+export interface SkillMetadata {
+  name: string;
+  description: string;
+  path: string;
+  scope: 'user' | 'repo' | 'system' | 'admin';
+  enabled: boolean;
+  /** Owning plugin id, matching PluginSummary.id, when known. */
+  pluginId: string | null;
 }
 
 // Approval server-request param shapes (app-server v2, codex-cli 0.171.0)

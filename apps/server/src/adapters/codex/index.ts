@@ -12,6 +12,9 @@
  *    error (fail closed), never an implicit accept.
  *  - item/tool/requestUserInput (the AskUserQuestion analogue) is a question card
  *    in EVERY mode; answers go back as ToolRequestUserInputResponse keyed by id.
+ *  - Skills: `skills/list` after initialize (re-run on `skills/changed`) publishes the
+ *    enabled skills on the emitter's 'commands' channel; runCommand invokes one with
+ *    the official `$name` text + `{type:'skill', path}` input items.
  *
  * CRITICAL — `'end'` semantics (§5 of the plan):
  *   `turn/completed` is turn-done, NOT session-done.
@@ -33,10 +36,10 @@ import type { ChildProcess } from 'child_process';
 import type { AgentAdapter, SessionConfig, Attachment, NormalisedEvent, ModelDescriptor, CommandDescriptor, EffortLevel, PromptOptions, InteractionMode } from '@tierwyn/shared';
 import { clampEffort } from '@tierwyn/shared';
 import { readProfiles } from '../../profiles.js';
-import { scanSkillDirs } from '../skillScan.js';
+import { scanSkillDirs, scanProjectSkillDirs } from '../skillScan.js';
 import { readCodexModelsCache } from './modelsCache.js';
 import { CodexRpc } from './protocol.js';
-import type { RequestId, Thread, ThreadListResult, TurnStartResult, ReviewStartResult } from './protocol.js';
+import type { RequestId, Thread, ThreadListResult, TurnStartResult, ReviewStartResult, SkillsListParams, SkillsListResponse, UserInput } from './protocol.js';
 import {
   buildApprovalCard,
   approvalResponse,
@@ -73,6 +76,7 @@ export class CodexAdapter implements AgentAdapter {
   // ── Config ────────────────────────────────────────────────────────────────
   private readonly _bin = 'codex';
   private readonly _codexHome: string;
+  private readonly _homeDir: string;
   private _interactionMode: InteractionMode;
   readonly _spawn: SpawnLike;
   private _sandboxed = false;
@@ -105,6 +109,14 @@ export class CodexAdapter implements AgentAdapter {
   private _activeTurnId: string | null = null;
   private _mappingState: MappingState = {};
 
+  // ── Skills ────────────────────────────────────────────────────────────────
+  /** Command list from the live `skills/list`; null until it answers (or forever,
+ *  on an app-server without it) — then listCommands() falls back to a disk scan. */
+  private _liveSkills: CommandDescriptor[] | null = null;
+  /** skill name → path codex reported in skills/list (enabled skills only). A known
+ *  path is what lets runCommand send the official `{type:'skill'}` item. */
+  private _skillPaths = new Map<string, string>();
+
   // ── Account rate limits (pushed via account/rateLimits/updated) ────────────
   private _lastRateLimits?: ProbedRateLimits;
 
@@ -117,12 +129,15 @@ export class CodexAdapter implements AgentAdapter {
   constructor(opts: {
     interactionMode?: 'bypass' | 'questions' | 'prompt';
     codexHome?: string;
+    homeDir?: string;
     spawn?: SpawnLike;
     sandboxed?: boolean;
   } = {}) {
     this._interactionMode = opts.interactionMode ?? 'bypass';
-    // ponytail: codexHome opt exists only for test isolation; production always uses ~/.codex
+    // ponytail: codexHome / homeDir opts exist only for test isolation; production
+    // always uses ~/.codex and ~ (whose .agents/skills codex also reads).
     this._codexHome = opts.codexHome ?? join(homedir(), '.codex');
+    this._homeDir = opts.homeDir ?? homedir();
     this._spawn = opts.spawn ?? spawn;
     this._sandboxed = opts.sandboxed === true;
   }
@@ -161,6 +176,8 @@ export class CodexAdapter implements AgentAdapter {
     this._steerLoopRunning = false;
     this._endEmitted = false;
     this._lastRateLimits = undefined;
+    this._liveSkills = null;
+    this._skillPaths.clear();
     this._getNextSteer = config.getNextSteer;
 
     // turn/start.effort (0.171) is per-turn and sticky (sendPrompt binds it on
@@ -287,8 +304,18 @@ export class CodexAdapter implements AgentAdapter {
       this._emitEnd();
     });
 
+    // Watched skill files changed on disk: an invalidation signal — re-run
+    // skills/list past codex's cache.
+    rpc.on('skills/changed', () => {
+      void this._refreshLiveSkills(true);
+    });
+
     // Initialize handshake (§2.2)
     await rpc.initialize();
+
+    // Live skill list: best-effort and deliberately not awaited. Until it answers
+    // (or forever, on an older app-server) listCommands() uses the disk scan.
+    void this._refreshLiveSkills();
   }
 
   async sendPrompt(text: string, attachments: Attachment[] = [], model?: string, effort?: EffortLevel, options?: PromptOptions): Promise<void> {
@@ -478,22 +505,11 @@ export class CodexAdapter implements AgentAdapter {
   }
 
   async listCommands(): Promise<CommandDescriptor[]> {
-    const review: CommandDescriptor = {
-      name: 'review',
-      label: 'review',
-      description: 'Run a Codex code review on the current changes.',
-      sourceDetail: 'builtin',
-    };
-    // ponytail: filesystem scan, not RPC — discovery calls this on a bare (un-started)
-    // adapter, so no app-server subprocess exists. Skills live on disk in SKILL.md format.
-    const skills = scanSkillDirs([
-      join(this._codexHome, 'skills'),
-      join(this._codexHome, 'skills', '.system'),
-    ]);
-    const seen = new Set(['review']);
-    const out: CommandDescriptor[] = [review];
-    for (const s of skills) { if (!seen.has(s.name)) { seen.add(s.name); out.push(s); } }
-    return out;
+    // ponytail: discovery calls this on a bare (un-started) adapter, so until
+    // `skills/list` has answered it is a filesystem scan (SKILL.md format, codex's
+    // own skill roots, first name wins). The live list then wins: it is what
+    // codex can actually invoke, plugin and system skills included.
+    return commandList(this._liveSkills ?? this._scanSkills());
   }
 
   async runCommand(name: string, args?: string, options?: PromptOptions): Promise<void> {
@@ -520,10 +536,16 @@ export class CodexAdapter implements AgentAdapter {
       return;
     }
 
-    // Skill (or any other listed command): send as a slash prompt. Mirrors claude-code.
-    // ponytail: unverified that codex app-server honours "/<skill>" in turn input;
-    //           operator smoke test (Task 8) confirms. Fallback = natural-language mention.
-    await this.sendPrompt(args?.trim() ? `/${name} ${args}` : `/${name}`, [], undefined, undefined, options);
+    // Skill: codex's official invoke — `$name` text plus a `{type:'skill'}` item
+    // carrying the path codex reported in skills/list. Without a known path
+    // (scan-only skill, skills/list not answered yet, remote host) the `$name`
+    // text alone still resolves. The old "/<name>" form was plain text to codex.
+    const skillPath = this._skillPaths.get(name);
+    const text = `$${name}${args?.trim() ? ` ${args.trim()}` : ''}`;
+    const input = buildUserInput(text, [], skillPath ? { name, path: skillPath } : undefined);
+    const turnResult = await this._rpc.send('turn/start', { threadId: this._threadId, input }) as TurnStartResult;
+    this._activeTurnId = turnResult.turn.id;
+    void this._runSteerLoop().catch(() => { /* swallow */ });
   }
 
   async listModels(): Promise<ModelDescriptor[]> {
@@ -571,6 +593,59 @@ export class CodexAdapter implements AgentAdapter {
       this._threadStarted = false;
       this._resumeThreadId = '';
       this._threadId = '';
+    }
+  }
+
+  /** Disk fallback for listCommands(): codex's skill roots in its load order
+   *  (first name wins), plus the project's `.agents/skills` up to the repo root
+   *  once a session cwd is known. */
+  private _scanSkills(): CommandDescriptor[] {
+    const skills = scanSkillDirs([
+      join(this._codexHome, 'skills'),
+      join(this._codexHome, 'skills', '.system'),
+      join(this._homeDir, '.agents', 'skills'),
+      '/etc/codex/skills',
+    ]);
+    if (!this._cwd) return skills;
+    return [...skills, ...scanProjectSkillDirs(this._cwd, this._homeDir, join('.agents', 'skills'))];
+  }
+
+  /** Ask codex which skills it can invoke (`skills/list`, stable in 0.171) and
+   *  publish the enabled ones on the emitter's 'commands' channel — sessionManager
+   *  turns that into record.liveCommands + commands_updated. Their paths are what
+   *  runCommand builds the `{type:'skill'}` item from. Best-effort: on any failure
+   *  (older app-server, dead subprocess) the disk scan stays the list. */
+  private async _refreshLiveSkills(forceReload = false): Promise<void> {
+    const rpc = this._rpc;
+    if (!rpc) return;
+    try {
+      const params: SkillsListParams = {
+        ...(this._cwd ? { cwds: [this._cwd] } : {}),
+        ...(forceReload ? { forceReload: true } : {}),
+      };
+      const result = await rpc.send('skills/list', params) as SkillsListResponse;
+      if (this._rpc !== rpc) return; // stopped or restarted while in flight
+      const skills: CommandDescriptor[] = [];
+      const paths = new Map<string, string>();
+      const seen = new Set<string>();
+      for (const entry of result?.data ?? []) {
+        for (const s of entry?.skills ?? []) {
+          if (!s || s.enabled !== true || typeof s.name !== 'string' || !s.name || seen.has(s.name)) continue;
+          seen.add(s.name);
+          skills.push({
+            name: s.name,
+            label: s.name,
+            description: typeof s.description === 'string' ? s.description : '',
+            sourceDetail: 'skill',
+          });
+          if (typeof s.path === 'string' && s.path) paths.set(s.name, s.path);
+        }
+      }
+      this._liveSkills = skills;
+      this._skillPaths = paths;
+      this._emitter.emit('commands', commandList(skills));
+    } catch {
+      // Best-effort: the disk scan remains the list.
     }
   }
 
@@ -773,6 +848,25 @@ type ParkedApproval = { rpcId: RequestId; method: string; params: Record<string,
 
 const USER_INPUT_METHOD = 'item/tool/requestUserInput';
 
+const REVIEW_COMMAND: CommandDescriptor = {
+  name: 'review',
+  label: 'review',
+  description: 'Run a Codex code review on the current changes.',
+  sourceDetail: 'builtin',
+};
+
+/** Builtins first, then skills; first name wins (a skill named `review` loses). */
+function commandList(skills: CommandDescriptor[]): CommandDescriptor[] {
+  const seen = new Set<string>();
+  const out: CommandDescriptor[] = [];
+  for (const cmd of [REVIEW_COMMAND, ...skills]) {
+    if (seen.has(cmd.name)) continue;
+    seen.add(cmd.name);
+    out.push(cmd);
+  }
+  return out;
+}
+
 /** Walk dir tree (depth ≤ 5) looking for a rollout-*-<threadId>.jsonl file. */
 function walkForThread(dir: string, threadId: string): boolean {
   try {
@@ -790,12 +884,14 @@ function walkForThread(dir: string, threadId: string): boolean {
   return false;
 }
 
-/** Build the turn/start input array from text + attachments (§2.8). */
+/** Build the turn/start input array from text + attachments (§2.8), followed by
+ *  the optional `{type:'skill'}` item that is codex's official skill invoke. */
 function buildUserInput(
   text: string,
   attachments: Attachment[],
-): unknown[] {
-  const inputs: unknown[] = [{ type: 'text', text, text_elements: [] }];
+  skill?: { name: string; path: string },
+): UserInput[] {
+  const inputs: UserInput[] = [{ type: 'text', text, text_elements: [] }];
   for (const att of attachments) {
     if (att.tempPath) {
       inputs.push({ type: 'localImage', path: att.tempPath });
@@ -803,5 +899,6 @@ function buildUserInput(
       inputs.push({ type: 'image', url: `data:${att.mediaType};base64,${att.base64}` });
     }
   }
+  if (skill) inputs.push({ type: 'skill', name: skill.name, path: skill.path });
   return inputs;
 }

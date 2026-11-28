@@ -130,4 +130,24 @@ description: in-pkg
     const cmds = scanProjectSkillDirs(pkg, tmp);
     expect(cmds.map((c) => c.name)).toEqual(['pkg-skill']);
   });
+
+  it('scanProjectSkillDirs walks a custom subdir (default stays .claude/skills)', () => {
+    const outer = mkdtempSync(join(tmpdir(), 'tierwyn-proj-agents-'));
+    const root = join(outer, 'root');
+    mkdirSync(join(root, '.claude', 'skills', 'claude-only'), { recursive: true });
+    writeFileSync(join(root, '.claude', 'skills', 'claude-only', 'SKILL.md'), `---
+name: claude-only
+description: claude
+---
+`);
+    mkdirSync(join(root, '.agents', 'skills', 'agents-skill'), { recursive: true });
+    writeFileSync(join(root, '.agents', 'skills', 'agents-skill', 'SKILL.md'), `---
+name: agents-skill
+description: agents
+---
+`);
+
+    expect(scanProjectSkillDirs(root, outer).map((c) => c.name)).toEqual(['claude-only']);
+    expect(scanProjectSkillDirs(root, outer, join('.agents', 'skills')).map((c) => c.name)).toEqual(['agents-skill']);
+  });
 });
