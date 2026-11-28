@@ -4,13 +4,39 @@ import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { PACKAGED } from '../../installSource.js';
 import { resolveOnPath } from '../../discovery.js';
-import { claudeExecutableOpt } from './executable.js';
+import { bundledClaudeCliVersion, claudeExecutableOpt } from './executable.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
 describe('claudeExecutableOpt', () => {
   it('not packaged → {}', () => {
-    expect(claudeExecutableOpt(false, () => '/usr/bin/claude')).toEqual({});
+    // Inject versionOf=undefined so a real PATH claude cannot flip this to PATH.
+    expect(claudeExecutableOpt(false, () => '/usr/bin/claude', () => undefined, undefined, {})).toEqual({});
+  });
+
+  it('unpackaged, PATH newer than bundle → PATH', () => {
+    expect(claudeExecutableOpt(false, () => '/u/claude', () => '2.1.340', '2.1.332', {}))
+      .toEqual({ pathToClaudeCodeExecutable: '/u/claude' });
+  });
+  it('unpackaged, PATH equal to bundle → PATH', () => {
+    expect(claudeExecutableOpt(false, () => '/u/claude', () => '2.1.332', '2.1.332', {}))
+      .toEqual({ pathToClaudeCodeExecutable: '/u/claude' });
+  });
+  it('unpackaged, PATH older than bundle → bundled ({})', () => {
+    expect(claudeExecutableOpt(false, () => '/u/claude', () => '2.1.301', '2.1.332', {})).toEqual({});
+  });
+  it('unpackaged, PATH version unknown → bundled', () => {
+    expect(claudeExecutableOpt(false, () => '/u/claude', () => undefined, '2.1.332', {})).toEqual({});
+  });
+  it('TIERWYN_CLAUDE_CLI=bundled forces bundle even when PATH is newer', () => {
+    expect(claudeExecutableOpt(false, () => '/u/claude', () => '2.1.400', '2.1.332', { TIERWYN_CLAUDE_CLI: 'bundled' })).toEqual({});
+  });
+  it('TIERWYN_CLAUDE_CLI=path forces PATH even when older', () => {
+    expect(claudeExecutableOpt(false, () => '/u/claude', () => '2.1.1', '2.1.332', { TIERWYN_CLAUDE_CLI: 'path' }))
+      .toEqual({ pathToClaudeCodeExecutable: '/u/claude' });
+  });
+  it('bundledClaudeCliVersion tracks the SDK patch', () => {
+    expect(bundledClaudeCliVersion()).toBe('2.1.332');
   });
 
   it('packaged with claude on PATH → absolute path', () => {
