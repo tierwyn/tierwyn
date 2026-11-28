@@ -672,4 +672,148 @@ describe('CodexAdapter server→client requests (fail-closed)', () => {
     expect(h.replies()).toHaveLength(0);
     expect(h.cards()).toHaveLength(1);
   });
+
+  // ── item/tool/requestUserInput → question cards ───────────────────────────
+  const UI = 'item/tool/requestUserInput';
+  // v2 ToolRequestUserInputQuestion fixtures (complete shape).
+  const Q_LANG = {
+    id: 'q-lang', header: 'Language', question: 'Which language?', isOther: false, isSecret: false,
+    options: [{ label: 'TypeScript', description: 'Typed' }, { label: 'Rust', description: 'Fast' }],
+  };
+  const Q_FREE = {
+    id: 'q-free', header: 'Notes', question: 'Anything else?', isOther: true, isSecret: false, options: null,
+  };
+  const Q_SECRET = {
+    id: 'q-secret', header: 'Token', question: 'Paste the token', isOther: false, isSecret: true, options: null,
+  };
+  const uiParams = (...questions: unknown[]) => ({
+    threadId: 'th', turnId: 'tu', itemId: 'it-1', questions, isBlocking: true, autoResolutionMs: null,
+  });
+
+  it('requestUserInput card mirrors a single question and parks it', async () => {
+    const h = await liveHarness('prompt');
+    await h.request(91, UI, uiParams(Q_LANG));
+    expect(h.replies()).toHaveLength(0);
+    const card = h.cards()[0];
+    expect(card.payload.kind).toBe('question');
+    expect(card.payload.prompt).toBe('Which language?');
+    expect(card.payload.choices.map((c) => c.id)).toEqual(['TypeScript', 'Rust']);
+    expect(card.payload.questions).toEqual([{
+      id: 'q-lang',
+      prompt: 'Which language?',
+      header: 'Language',
+      choices: [
+        { id: 'TypeScript', label: 'TypeScript', description: 'Typed' },
+        { id: 'Rust', label: 'Rust', description: 'Fast' },
+      ],
+      allowFreeText: false,
+    }]);
+    expect(h.events.some((e) => e.type === 'status' && e.payload.status === 'waiting')).toBe(true);
+
+    // The web's question prompt answers per question, even when there is only one.
+    h.adapter.respondToInteraction(card.payload.requestId, { selection: [], answers: [{ selection: ['TypeScript'] }] });
+    expect(h.replies()).toEqual([{
+      jsonrpc: '2.0', id: 91, result: { answers: { 'q-lang': { answers: ['TypeScript'] } } },
+    }]);
+    expect(h.resolved()).toEqual([expect.objectContaining({
+      payload: { requestId: card.payload.requestId, selection: [], resolution: 'answered' },
+    })]);
+    expect(h.events.some((e) => e.type === 'status' && e.payload.status === 'running')).toBe(true);
+    // Answered once → no longer parked; a second answer writes nothing.
+    h.adapter.respondToInteraction(card.payload.requestId, { selection: [], answers: [{ selection: ['Rust'] }] });
+    expect(h.replies()).toHaveLength(1);
+  });
+
+  it('requestUserInput with several questions posts an umbrella-empty card and answers by id', async () => {
+    const h = await liveHarness('prompt');
+    await h.request(92, UI, uiParams(Q_LANG, Q_FREE));
+    const card = h.cards()[0];
+    expect(card.payload.kind).toBe('question');
+    expect(card.payload.prompt).toBe('');
+    expect(card.payload.choices).toEqual([]);
+    expect(card.payload.questions?.map((q) => q.id)).toEqual(['q-lang', 'q-free']);
+
+    h.adapter.respondToInteraction(card.payload.requestId, {
+      selection: [],
+      answers: [{ selection: ['Rust'], text: 'nightly' }, { selection: [], text: 'use pnpm' }],
+    });
+    expect(h.replies()).toEqual([{
+      jsonrpc: '2.0',
+      id: 92,
+      result: { answers: { 'q-lang': { answers: ['Rust', 'nightly'] }, 'q-free': { answers: ['use pnpm'] } } },
+    }]);
+  });
+
+  it('requestUserInput accepts the single-question top-level selection/text shape', async () => {
+    // Back-compat for a client that answers with selection / text only (no answers[]).
+    const h = await liveHarness('prompt');
+    await h.request(93, UI, uiParams(Q_FREE));
+    const card = h.cards()[0];
+    h.adapter.respondToInteraction(card.payload.requestId, { selection: [], text: 'because' });
+    expect(h.replies()).toEqual([{
+      jsonrpc: '2.0', id: 93, result: { answers: { 'q-free': { answers: ['because'] } } },
+    }]);
+    // Not a secret question: the typed answer stays visible on the resolved card.
+    expect(h.resolved()[0].payload).toEqual({ requestId: card.payload.requestId, selection: [], text: 'because', resolution: 'answered' });
+  });
+
+  it('secret answer never appears in emitted events', async () => {
+    const SECRET = 'sk-live-HUNTER2';
+    const h = await liveHarness('prompt');
+    await h.request(94, UI, uiParams(Q_LANG, Q_SECRET));
+    const card = h.cards()[0];
+    expect(card.payload.kind).toBe('question');
+
+    // Both answer shapes carry the secret: the web's answers[] and a client that
+    // also fills the top-level selection / text.
+    h.adapter.respondToInteraction(card.payload.requestId, {
+      selection: ['Rust'],
+      text: SECRET,
+      answers: [{ selection: ['Rust'] }, { selection: [], text: SECRET }],
+    });
+
+    // The secret reaches codex — it IS the answer …
+    expect(h.replies()).toEqual([{
+      jsonrpc: '2.0', id: 94, result: { answers: { 'q-lang': { answers: ['Rust'] }, 'q-secret': { answers: [SECRET] } } },
+    }]);
+    // … but no emitted event (transcript, notifications, logs) ever carries it.
+    expect(JSON.stringify(h.events)).not.toContain(SECRET);
+    expect(h.resolved()).toHaveLength(1);
+    expect(h.resolved()[0].payload.selection).toEqual([]);
+    expect(h.resolved()[0].payload).not.toHaveProperty('text');
+    expect(h.resolved()[0].payload.resolution).toBe('answered');
+  });
+
+  it('questions mode surfaces requestUserInput', async () => {
+    const h = await liveHarness('questions');
+    await h.request(95, UI, uiParams(Q_FREE));
+    expect(h.replies()).toHaveLength(0);
+    expect(h.cards()).toHaveLength(1);
+    expect(h.cards()[0].payload.kind).toBe('question');
+    expect(h.events.some((e) => e.type === 'status' && e.payload.status === 'waiting')).toBe(true);
+  });
+
+  it('bypass mode surfaces requestUserInput rather than auto-answering', async () => {
+    // approvalPolicy 'never' means codex should not ask; if it does, never answer empty for the operator.
+    const h = await liveHarness('bypass');
+    await h.request(96, UI, uiParams(Q_FREE));
+    expect(h.replies()).toHaveLength(0);
+    expect(h.cards()).toHaveLength(1);
+    expect(h.cards()[0].payload.kind).toBe('question');
+  });
+
+  it('stop drains a parked requestUserInput with an empty answer for every question', async () => {
+    const h = await liveHarness('prompt');
+    await h.request(97, UI, uiParams(Q_LANG, Q_FREE));
+    await h.request(98, CMD, { command: 'make' });
+    expect(h.cards()).toHaveLength(2);
+
+    await h.adapter.stop();
+
+    expect(h.replies()).toEqual([
+      { jsonrpc: '2.0', id: 97, result: { answers: { 'q-lang': { answers: [] }, 'q-free': { answers: [] } } } },
+      { jsonrpc: '2.0', id: 98, result: { decision: 'decline' } },
+    ]);
+    expect(h.resolved().map((e) => e.payload.resolution)).toEqual(['auto', 'auto']);
+  });
 });

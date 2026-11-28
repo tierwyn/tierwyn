@@ -14,9 +14,12 @@
  * Shapes are hand-copied from codex app-server v2 (codex-cli 0.171.0):
  *   CommandExecutionRequestApprovalResponse, FileChangeRequestApprovalResponse,
  *   PermissionsRequestApprovalResponse, McpServerElicitationRequestResponse.
+ *  - buildUserInputRequest(params) / userInputResponse(params, answers) for
+ *    item/tool/requestUserInput (the AskUserQuestion analogue): question cards
+ *    in, ToolRequestUserInputResponse out, keyed by question id.
  */
 
-import type { InteractionChoice } from '@tierwyn/shared';
+import type { InteractionChoice, InteractionQuestion } from '@tierwyn/shared';
 
 export type ApprovalMethod =
   | 'item/commandExecution/requestApproval'
@@ -155,4 +158,98 @@ export function unsupportedElicitationMessage(params: Record<string, unknown>): 
   return params.mode === 'url'
     ? 'MCP url elicitation is not supported yet; declined'
     : 'MCP form elicitation is not supported yet; declined';
+}
+
+// ── item/tool/requestUserInput ──────────────────────────────────────────────
+// Hand-copied from codex app-server v2 (codex-cli 0.171.0):
+//   ToolRequestUserInputQuestion, ToolRequestUserInputOption,
+//   ToolRequestUserInputParams, ToolRequestUserInputResponse.
+
+export interface ToolRequestUserInputOption {
+  label: string;
+  description: string;
+}
+
+export interface ToolRequestUserInputQuestion {
+  id: string;
+  header: string;
+  question: string;
+  isOther: boolean;
+  isSecret: boolean;
+  options: ToolRequestUserInputOption[] | null;
+}
+
+export interface ToolRequestUserInputParams {
+  threadId: string;
+  turnId: string;
+  itemId: string;
+  questions: ToolRequestUserInputQuestion[];
+  isBlocking: boolean;
+  autoResolutionMs: number | null;
+}
+
+export interface ToolRequestUserInputResponse {
+  answers: Record<string, { answers: string[] }>;
+}
+
+/** One question's operator answer. `answers[i]` aligns positionally with
+ *  `params.questions[i]` (the shape of the web's interaction_response). */
+export interface UserInputAnswer {
+  selection: string[];
+  text?: string;
+}
+
+/** The question list, or empty when the field is missing / not an array. A throw
+ *  here would be swallowed by the rpc line parser and codex would wait forever. */
+function questionsOf(params: ToolRequestUserInputParams): ToolRequestUserInputQuestion[] {
+  return Array.isArray(params.questions) ? params.questions : [];
+}
+
+/** The question card for a requestUserInput request. With exactly one question
+ *  the top-level prompt / choices mirror it (single-question UI); with several
+ *  (or none) the top level is umbrella-empty and the UI renders `questions`. */
+export function buildUserInputRequest(params: ToolRequestUserInputParams): {
+  prompt: string;
+  questions: InteractionQuestion[];
+  choices: InteractionChoice[];
+} {
+  const questions: InteractionQuestion[] = questionsOf(params).map((q) => {
+    const options = Array.isArray(q.options) ? q.options : [];
+    const choices: InteractionChoice[] = options.map((o) => ({ id: o.label, label: o.label, description: o.description }));
+    return {
+      id: q.id,
+      prompt: q.question,
+      header: q.header,
+      choices,
+      allowFreeText: q.isOther || !q.options,
+    };
+  });
+  const single = questions.length === 1 ? questions[0] : undefined;
+  return {
+    prompt: single ? single.prompt : '',
+    choices: single ? single.choices : [],
+    questions,
+  };
+}
+
+/** ToolRequestUserInputResponse: one entry per question, keyed by question id.
+ *  Free text is appended after the selected options. A question with no answer
+ *  (drain, or a partially filled answer sheet) gets `{answers: []}`, so the
+ *  reply always covers every question that was asked. */
+export function userInputResponse(
+  params: ToolRequestUserInputParams,
+  answers: UserInputAnswer[] | undefined,
+): ToolRequestUserInputResponse {
+  const out: ToolRequestUserInputResponse['answers'] = {};
+  questionsOf(params).forEach((q, i) => {
+    const a = answers?.[i];
+    out[q.id] = { answers: a ? (a.text ? [...a.selection, a.text] : [...a.selection]) : [] };
+  });
+  return { answers: out };
+}
+
+/** True when any question is marked isSecret: its answer must reach codex (it IS
+ *  the answer) but must never be echoed into an emitted event. */
+export function hasSecretQuestion(params: Record<string, unknown>): boolean {
+  return Array.isArray(params.questions) && params.questions.some((q) => (q as { isSecret?: unknown } | null)?.isSecret === true);
 }

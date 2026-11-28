@@ -4,6 +4,8 @@
  * Every shape here is pinned against codex app-server v2 (codex-cli 0.171.0):
  *   CommandExecutionRequestApprovalResponse, FileChangeRequestApprovalResponse,
  *   PermissionsRequestApprovalResponse, McpServerElicitationRequestResponse.
+ * Plus the requestUserInput question card / answer builders, pinned against
+ *   ToolRequestUserInputParams / ToolRequestUserInputResponse.
  *
  * Run with:
  *   npx vitest run src/adapters/codex/approvals.test.ts   (from apps/server)
@@ -15,8 +17,11 @@ import {
   approvalResponse,
   isUnsupportedElicitation,
   unsupportedElicitationMessage,
+  buildUserInputRequest,
+  userInputResponse,
   QUESTIONS_MODE_AUTO_ACCEPT,
 } from './approvals.js';
+import type { ToolRequestUserInputQuestion, ToolRequestUserInputParams } from './approvals.js';
 
 const CMD = 'item/commandExecution/requestApproval';
 const FILE = 'item/fileChange/requestApproval';
@@ -169,6 +174,109 @@ describe('approvalResponse', () => {
     expect(approvalResponse(CMD, { command: 'ls' }, 'yes')).toEqual({ decision: 'decline' });
     expect(approvalResponse(PERM, { permissions: PROFILE }, 'always')).toEqual({ permissions: {}, scope: 'turn' });
     expect(approvalResponse(ELIC, EMPTY_FORM, 'ok')).toEqual({ action: 'decline', content: null, _meta: null });
+  });
+});
+
+// ── item/tool/requestUserInput (v2 ToolRequestUserInputParams) ───────────────
+// Options exist and isOther is false → a pick-one question.
+const Q_LANG: ToolRequestUserInputQuestion = {
+  id: 'q-lang', header: 'Language', question: 'Which language?', isOther: false, isSecret: false,
+  options: [{ label: 'TypeScript', description: 'Typed' }, { label: 'Rust', description: 'Fast' }],
+};
+// Options exist AND isOther is true → pick-one plus free text.
+const Q_OTHER: ToolRequestUserInputQuestion = {
+  id: 'q-other', header: 'Scope', question: 'Which scope?', isOther: true, isSecret: false,
+  options: [{ label: 'This file', description: '' }, { label: 'Repo', description: '' }],
+};
+// No options → free text only.
+const Q_FREE: ToolRequestUserInputQuestion = {
+  id: 'q-free', header: 'Notes', question: 'Anything else?', isOther: true, isSecret: false, options: null,
+};
+const Q_SECRET: ToolRequestUserInputQuestion = {
+  id: 'q-secret', header: 'Token', question: 'Paste the token', isOther: false, isSecret: true, options: null,
+};
+
+function uiParams(...questions: ToolRequestUserInputQuestion[]): ToolRequestUserInputParams {
+  return { threadId: 'th', turnId: 'tu', itemId: 'it-1', questions, isBlocking: true, autoResolutionMs: null };
+}
+
+describe('buildUserInputRequest', () => {
+  it('maps single question with options', () => {
+    const typescript = { id: 'TypeScript', label: 'TypeScript', description: 'Typed' };
+    const rust = { id: 'Rust', label: 'Rust', description: 'Fast' };
+    expect(buildUserInputRequest(uiParams(Q_LANG))).toEqual({
+      prompt: 'Which language?',
+      // Exactly one question: the top-level prompt / choices mirror it.
+      choices: [typescript, rust],
+      questions: [{
+        id: 'q-lang',
+        prompt: 'Which language?',
+        header: 'Language',
+        choices: [typescript, rust],
+        allowFreeText: false,
+      }],
+    });
+  });
+
+  it('multi-question prompt is umbrella-empty', () => {
+    const req = buildUserInputRequest(uiParams(Q_LANG, Q_FREE));
+    expect(req.prompt).toBe('');
+    expect(req.choices).toEqual([]);
+    expect(req.questions.map((q) => q.id)).toEqual(['q-lang', 'q-free']);
+    // options: null → no choices, free text allowed.
+    expect(req.questions[1]).toEqual({
+      id: 'q-free', prompt: 'Anything else?', header: 'Notes', choices: [], allowFreeText: true,
+    });
+  });
+
+  it('isOther with options still allows free text', () => {
+    const req = buildUserInputRequest(uiParams(Q_OTHER));
+    expect(req.questions[0].allowFreeText).toBe(true);
+    expect(req.questions[0].choices.map((c) => c.id)).toEqual(['This file', 'Repo']);
+  });
+
+  it('a secret question is rendered like any other', () => {
+    expect(buildUserInputRequest(uiParams(Q_SECRET)).questions).toEqual([
+      { id: 'q-secret', prompt: 'Paste the token', header: 'Token', choices: [], allowFreeText: true },
+    ]);
+  });
+
+  it('a malformed questions field yields an empty card instead of throwing', () => {
+    // A throw inside the rpc handler is swallowed by the line parser and codex
+    // then waits forever; an empty card is at least visible and answerable.
+    const broken = { ...uiParams(Q_LANG), questions: undefined } as unknown as ToolRequestUserInputParams;
+    expect(buildUserInputRequest(broken)).toEqual({ prompt: '', choices: [], questions: [] });
+    expect(userInputResponse(broken, undefined)).toEqual({ answers: {} });
+  });
+});
+
+describe('userInputResponse', () => {
+  it('answers map back by question id', () => {
+    expect(userInputResponse(uiParams(Q_LANG, Q_FREE), [{ selection: ['Rust'] }, { selection: [], text: 'because' }])).toEqual({
+      answers: { 'q-lang': { answers: ['Rust'] }, 'q-free': { answers: ['because'] } },
+    });
+  });
+
+  it('free text appends to answers', () => {
+    expect(userInputResponse(uiParams(Q_LANG), [{ selection: ['Rust'], text: 'nightly' }])).toEqual({
+      answers: { 'q-lang': { answers: ['Rust', 'nightly'] } },
+    });
+  });
+
+  it('drain answers every question with []', () => {
+    expect(userInputResponse(uiParams(Q_LANG, Q_FREE), undefined)).toEqual({
+      answers: { 'q-lang': { answers: [] }, 'q-free': { answers: [] } },
+    });
+    // A partially filled answer sheet: the unanswered question still gets an entry.
+    expect(userInputResponse(uiParams(Q_LANG, Q_FREE), [{ selection: ['Rust'] }])).toEqual({
+      answers: { 'q-lang': { answers: ['Rust'] }, 'q-free': { answers: [] } },
+    });
+  });
+
+  it('secret answer is still delivered on the wire', () => {
+    expect(userInputResponse(uiParams(Q_SECRET), [{ selection: [], text: 'hunter2' }])).toEqual({
+      answers: { 'q-secret': { answers: ['hunter2'] } },
+    });
   });
 });
 

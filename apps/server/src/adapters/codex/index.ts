@@ -10,6 +10,8 @@
  *  - Approvals: server→client requests when interactionMode !== 'bypass'. Cards and
  *    per-method reply shapes live in approvals.ts; unknown methods get a JSON-RPC
  *    error (fail closed), never an implicit accept.
+ *  - item/tool/requestUserInput (the AskUserQuestion analogue) is a question card
+ *    in EVERY mode; answers go back as ToolRequestUserInputResponse keyed by id.
  *
  * CRITICAL — `'end'` semantics (§5 of the plan):
  *   `turn/completed` is turn-done, NOT session-done.
@@ -40,9 +42,12 @@ import {
   approvalResponse,
   isUnsupportedElicitation,
   unsupportedElicitationMessage,
+  buildUserInputRequest,
+  userInputResponse,
+  hasSecretQuestion,
   QUESTIONS_MODE_AUTO_ACCEPT,
 } from './approvals.js';
-import type { ApprovalMethod } from './approvals.js';
+import type { ApprovalMethod, ToolRequestUserInputParams, UserInputAnswer } from './approvals.js';
 import { parseCodexRateLimitsNotification } from './probeUsage.js';
 import type { ProbedRateLimits } from './probeUsage.js';
 import {
@@ -357,7 +362,14 @@ export class CodexAdapter implements AgentAdapter {
     this._pendingApprovals.delete(requestId);
 
     const choiceId = response.selection[0];
-    this._replyParked(parked, choiceId);
+    // Question cards answer per question (answers[i] aligns with questions[i]).
+    // A client that answers a single question with top-level selection / text
+    // only is wrapped as that one answer.
+    const isUserInput = parked.method === USER_INPUT_METHOD;
+    const answers = isUserInput
+      ? (response.answers && response.answers.length > 0 ? response.answers : [response])
+      : undefined;
+    this._replyParked(parked, choiceId, answers);
 
     // An unsupported elicitation was shown as a card (the operator sees the
     // request) but cannot be answered: say so instead of failing silently.
@@ -365,9 +377,18 @@ export class CodexAdapter implements AgentAdapter {
       this._emitE({ type: 'error', payload: { message: unsupportedElicitationMessage(parked.params) } });
     }
 
+    // A secret answer must reach codex — it IS the answer — but must never be
+    // echoed into an event (transcript, notifications, logs): the resolved card
+    // then carries no selection and no text key at all.
+    const secret = isUserInput && hasSecretQuestion(parked.params);
     this._emitE({
       type: 'interaction_resolved',
-      payload: { requestId, selection: response.selection, text: response.text, resolution: 'answered' },
+      payload: {
+        requestId,
+        selection: secret ? [] : response.selection,
+        ...(secret ? {} : { text: response.text }),
+        resolution: 'answered',
+      },
     });
     this._emitE({ type: 'status', payload: { status: 'running' } });
   }
@@ -388,7 +409,7 @@ export class CodexAdapter implements AgentAdapter {
     // its own decline shape: a generic {decision:'decline'} fails deserialization
     // for permissions / elicitation requests and leaves the thread hanging.
     for (const [requestId, parked] of this._pendingApprovals) {
-      this._replyParked(parked, undefined);
+      this._replyParked(parked, undefined, undefined);
       this._emitE({
         type: 'interaction_resolved',
         payload: { requestId, selection: [], resolution: 'auto' },
@@ -649,11 +670,19 @@ export class CodexAdapter implements AgentAdapter {
       ? (params as Record<string, unknown>)
       : {};
 
-    // Task 4: item/tool/requestUserInput becomes question cards (in every mode —
-    // it is the AskUserQuestion analogue, not a gate).
-    if (method === 'item/tool/requestUserInput') {
-      // ponytail: auto-approve in v1 — shape is fiddly and not exercised in spike
-      this._rpc.respond(rpcId, { response: '' });
+    // item/tool/requestUserInput is the AskUserQuestion analogue, not a gate: it
+    // is surfaced as a question card in EVERY mode, 'questions' included. In
+    // 'bypass' the thread runs approvalPolicy 'never' so it should not arrive;
+    // if it does, surface it rather than auto-answer empty for the operator.
+    if (method === USER_INPUT_METHOD) {
+      const card = buildUserInputRequest(p as unknown as ToolRequestUserInputParams);
+      const requestId = randomUUID();
+      this._pendingApprovals.set(requestId, { rpcId, method, params: p });
+      this._emitE({
+        type: 'interaction_request',
+        payload: { requestId, kind: 'question', prompt: card.prompt, choices: card.choices, questions: card.questions },
+      });
+      this._emitE({ type: 'status', payload: { status: 'waiting' } });
       return;
     }
 
@@ -682,10 +711,13 @@ export class CodexAdapter implements AgentAdapter {
   }
 
   /** Answer a parked server request in that method's own wire shape. A choice id
-   *  of undefined is the stop() drain (= decline). */
-  private _replyParked(parked: ParkedApproval, choiceId: string | undefined): void {
-    // Task 4: route item/tool/requestUserInput through userInputResponse(params, answers).
-    this._rpc?.respond(parked.rpcId, approvalResponse(parked.method as ApprovalMethod, parked.params, choiceId));
+   *  of undefined is the stop() drain (= decline); a question card drained that
+   *  way answers every question with `{answers: []}`. */
+  private _replyParked(parked: ParkedApproval, choiceId: string | undefined, answers?: UserInputAnswer[]): void {
+    const result = parked.method === USER_INPUT_METHOD
+      ? userInputResponse(parked.params as unknown as ToolRequestUserInputParams, answers)
+      : approvalResponse(parked.method as ApprovalMethod, parked.params, choiceId);
+    this._rpc?.respond(parked.rpcId, result);
   }
 
   /** Subprocess gone: nothing parked can be answered any more. Close the cards
@@ -723,6 +755,8 @@ export class CodexAdapter implements AgentAdapter {
 
 /** A parked server→client request awaiting the operator (or the stop() drain). */
 type ParkedApproval = { rpcId: RequestId; method: string; params: Record<string, unknown> };
+
+const USER_INPUT_METHOD = 'item/tool/requestUserInput';
 
 /** Walk dir tree (depth ≤ 5) looking for a rollout-*-<threadId>.jsonl file. */
 function walkForThread(dir: string, threadId: string): boolean {
