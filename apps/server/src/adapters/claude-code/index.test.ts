@@ -564,6 +564,68 @@ describe('ClaudeCodeAdapter prompt options', () => {
     expect(opts.strictMcpConfig).toBe(true);
   });
 
+  it('initialize delivery keeps placeholders out of argv', async () => {
+    const queryFn = vi.fn((_args: unknown) => resultIterable({
+      type: 'result',
+      is_error: false,
+      result: 'ok',
+      usage: { output_tokens: 4 },
+    }));
+    const adapter = new CCAdapter({ queryFn: queryFn as never });
+    const secret = 'raw-secret-must-not-appear';
+    await adapter.start({
+      sessionId: 's', conversationId: 'c-mcp-init', cwd: '/tmp', model: 'claude-sonnet-4-6',
+      mcpServers: [{
+        id: 'srv-one',
+        transport: 'stdio',
+        command: 'node',
+        args: ['srv1.js'],
+        cwd: '/tmp',
+        env: { SECRET_KEY: secret, PLAIN: 'abc' },
+        secretEnvKeys: ['SECRET_KEY'],
+        headers: {},
+        secretHeaderKeys: [],
+      }],
+    });
+    await adapter.sendPrompt('hi');
+    const opts = (queryFn.mock.calls[0]![0] as { options: Record<string, unknown> }).options;
+    expect(opts.mcpServersDelivery).toBe('initialize');
+    const serversJson = JSON.stringify(opts.mcpServers);
+    expect(serversJson).toContain('${TIERWYN_MCPV_');
+    expect(serversJson).not.toContain(secret);
+    expect(JSON.stringify(opts.extraArgs ?? {})).not.toMatch(/mcp-config/);
+    expect((opts.env as Record<string, string>).TIERWYN_MCPV_0).toBe(secret);
+  });
+
+  it('textOnly sessions do not set mcpServersDelivery', async () => {
+    const queryFn = vi.fn((_args: unknown) => resultIterable({
+      type: 'result',
+      is_error: false,
+      result: 'ok',
+      usage: { output_tokens: 4 },
+    }));
+    const adapter = new CCAdapter({ queryFn: queryFn as never });
+    await adapter.start({
+      sessionId: 's', conversationId: 'c-textonly-delivery', cwd: '/tmp', model: 'claude-sonnet-4-6',
+      textOnly: true,
+      mcpServers: [{
+        id: 'ignored',
+        transport: 'stdio',
+        command: 'node',
+        args: ['x.js'],
+        cwd: '/tmp',
+        env: { SECRET_KEY: 'should-not-inject' },
+        secretEnvKeys: ['SECRET_KEY'],
+        headers: {},
+        secretHeaderKeys: [],
+      }],
+    });
+    await adapter.sendPrompt('summarise');
+    const opts = (queryFn.mock.calls[0]![0] as { options: Record<string, unknown> }).options;
+    expect(opts.mcpServersDelivery).toBeUndefined();
+    expect(opts.mcpServers).toEqual({});
+  });
+
   it('textOnly CLI fallback args include --strict-mcp-config and --max-turns 1', async () => {
     const adapter = new CCAdapter();
     await adapter.start({

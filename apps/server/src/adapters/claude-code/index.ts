@@ -337,7 +337,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   private _autoFallbackNoticed = false;
   /** Registry MCP servers for the main session (never textOnly). Built once per start. */
   private _mcp: ReturnType<typeof toClaudeSdkMcp> | undefined;
-  /** Spawn-time MCP server configs. Spawn-time servers are unremovable via SDK setMcpServers. */
+  /** Spawn-time MCP server configs. Unremovable via setMcpServers even with initialize delivery (probe c). */
   private _mcpSpawn: Record<string, ClaudeMcpConfig> = {};
   private _disableNativeMcp = false;
   private _disabledNativeMcp: string[] = [];
@@ -587,11 +587,13 @@ export class ClaudeCodeAdapter implements AgentAdapter {
             : {}),
           includePartialMessages: true,
           ...(this._textOnly ? {} : { perTaskStopAffordance: true, agentProgressSummaries: true }),
-          // Registry MCP: additive (no strictMcpConfig). The SDK puts mcpServers on argv as
-          // --mcp-config, so secrets travel as ${TIERWYN_MCPV_n} placeholders expanded by the
-          // CLI from this child env (V1).
+          // Registry MCP: additive (no strictMcpConfig). Deliver mcpServers over initialize
+          // (mcpServersDelivery: 'initialize') so env/headers stay off argv. Secrets stay
+          // ${TIERWYN_MCPV_n} placeholders expanded by the CLI from this child env.
+          // Probe 0.3.332: (a) expanded (b) --mcp-config absent (c) spawn-time servers still
+          // unremovable via setMcpServers. CLI fallback still uses --mcp-config.
           env: buildChildEnv(this._mcp?.env, undefined, 'claude-code'),
-          ...(this._mcp ? { mcpServers: this._mcp.mcpServers } : {}),
+          ...(this._mcp ? { mcpServers: this._mcp.mcpServers, mcpServersDelivery: 'initialize' as const } : {}),
           abortController: this._abortController ?? undefined,
           ...(this._resumeNativeSessionId ? { resume: this._resumeNativeSessionId } : {}),
           managedSettings,
@@ -1388,11 +1390,13 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   }
 
   /** WP-2.4 / B1: live MCP set replacement (SDK Query.setMcpServers).
-   *  Verified SDK 0.3.301 / CLI 2.1.301 semantics:
-   *  1. Placeholders (${TIERWYN_MCPV_n}) do NOT expand over the control channel;
-   *     re-sending any secret-bearing server corrupts it with literal placeholders.
-   *  2. Spawn-time servers (--mcp-config) are outside the SDK dynamic scope and
-   *     cannot be removed or altered via setMcpServers.
+   *  Verified SDK 0.3.332 / CLI 2.1.332 initialize-delivery probe:
+   *  (a) Placeholders (${TIERWYN_MCPV_n}) expand on initialize.
+   *  (b) --mcp-config is absent from CLI argv (--await-initialize instead).
+   *  (c) Spawn-time servers delivered over initialize are still unremovable via
+   *      setMcpServers (empty replace does not list them in `removed`). Same B1.2 as argv.
+   *  Control-channel setMcpServers still does not expand placeholders: re-sending
+   *  any secret-bearing server corrupts it with literal placeholders.
    *  Therefore, live applies only to pure additions of secret-free servers (and
    *  removals of previously live-added servers) with all spawn-time servers intact;
    *  everything else falls back to next-turn reap. */
