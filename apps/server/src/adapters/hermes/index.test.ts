@@ -725,3 +725,94 @@ describe('HermesAdapter MCP injection (WP-2.5)', () => {
   });
 });
 
+describe('HermesAdapter ACP subagents & stopHelper', () => {
+  it('initialize advertises clientCapabilities.subagents', async () => {
+    const child = fakeChild();
+    const writes: Array<Record<string, unknown>> = [];
+    child.stdin.on('data', (d: Buffer) => {
+      for (const line of d.toString().split('\n').filter(Boolean)) writes.push(JSON.parse(line));
+    });
+    const adapter = new HermesAdapter({ spawnFn: () => child as never });
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'zai:glm-5.2' });
+
+    const initReq = writes.find((w) => w.method === 'initialize');
+    expect((initReq?.params as { clientCapabilities?: unknown })?.clientCapabilities).toEqual({
+      fs: { readTextFile: false, writeTextFile: false },
+      terminal: false,
+      subagents: {},
+    });
+  });
+
+  it('subagent_update emits helper event and stopHelper cancels child sessionId', async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    const proc = new EventEmitter() as EventEmitter & {
+      stdin: PassThrough; stdout: PassThrough; stderr: PassThrough; kill: (s?: string) => void;
+    };
+    proc.stdin = stdin; proc.stdout = stdout; proc.stderr = stderr; proc.kill = () => {};
+    const writes: Array<Record<string, unknown>> = [];
+    let promptId: number | null = null;
+    stdin.on('data', (d: Buffer) => {
+      for (const line of d.toString().split('\n').filter(Boolean)) {
+        const msg = JSON.parse(line) as Record<string, unknown>;
+        writes.push(msg);
+        if (msg.id === undefined) continue;
+        if (msg.method === 'initialize') {
+          stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: false } } }) + '\n');
+        } else if (msg.method === 'session/new') {
+          stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'hermes-sess-1' } }) + '\n');
+        } else if (msg.method === 'session/set_model') {
+          stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }) + '\n');
+        } else if (msg.method === 'session/prompt') {
+          promptId = msg.id as number;
+        }
+      }
+    });
+
+    const adapter = new HermesAdapter({ spawnFn: () => proc as never });
+    const events = collect(adapter);
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'zai:glm-5.2' });
+    const promptP = adapter.sendPrompt('delegate something');
+    await new Promise((r) => setImmediate(r));
+
+    stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 'hermes-sess-1',
+        update: {
+          sessionUpdate: 'subagent_update',
+          sessionId: 'child-hermes-1',
+          title: 'Researcher',
+          description: 'Look up docs',
+          status: 'running',
+          capabilities: { cancel: true },
+        },
+      },
+    }) + '\n');
+    await new Promise((r) => setImmediate(r));
+
+    const helperEv = events.find((e) => e.type === 'helper');
+    expect(helperEv).toBeDefined();
+    expect(helperEv?.type === 'helper' && helperEv.payload.taskId).toBe('child-hermes-1');
+
+    await adapter.stopHelper('child-hermes-1');
+    await new Promise((r) => setImmediate(r));
+    const cancelMsg = writes.find((w) => w.method === 'session/cancel');
+    expect(cancelMsg?.params).toEqual({ sessionId: 'child-hermes-1' });
+
+    stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'hermes-sess-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } } } }) + '\n');
+    stdout.write(JSON.stringify({ jsonrpc: '2.0', id: promptId, result: { stopReason: 'Completed' } }) + '\n');
+    await promptP;
+  });
+
+  it('stopHelper throws no_live_query before start() and after stop()', async () => {
+    const adapter = new HermesAdapter({ spawnFn: () => fakeChild() as never });
+    await expect(adapter.stopHelper('child-1')).rejects.toThrow('no_live_query');
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'zai:glm-5.2' });
+    await adapter.stop();
+    await expect(adapter.stopHelper('child-1')).rejects.toThrow('no_live_query');
+  });
+});
+

@@ -57,6 +57,7 @@ import { GrokRpc, humanizeGrokError } from './protocol.js';
 import type { RequestId, GrokPromptResult, GrokSessionNewResult } from './protocol.js';
 import { mapAcpUpdate } from './mapping.js';
 import { GrokHelperTracker } from './helpers.js';
+import { AcpSubagentTracker } from '../acp/subagents.js';
 import { silentSuccessAckFor } from '../silentSuccessCommands.js';
 import { encodeSessionBucket, GROK_SESSIONS_DIR } from './sessionPaths.js';
 import { readGrokModelsCache } from './modelsCache.js';
@@ -132,8 +133,10 @@ export class GrokBuildAdapter implements AgentAdapter {
    *  sendPrompt catch/empty path to soft-end (status:done + steer loop) instead
    *  of hard-error exit — so queued subagent_notify items can drain. */
   private _turnInterrupted = false;
-  /** Native spawn_subagent lifecycle. Path A helper snapshots; no stopHelper. */
+  /** Native spawn_subagent lifecycle fallback (skipped when tracked via ACP subagent_update). */
   private _helpers: GrokHelperTracker | null = null;
+  /** Standard ACP v1 subagent_update lifecycle & child session/cancel. */
+  private _subagents: AcpSubagentTracker | null = null;
 
   // ── Approvals (interaction_request round-trip) ─────────────────────────────
   // Maps Tierwyn requestId → the server's JSON-RPC id for session/request_permission
@@ -200,9 +203,16 @@ export class GrokBuildAdapter implements AgentAdapter {
     this._endEmitted = false;
     this._steerLoopRunning = false;
     this._getNextSteer = config.getNextSteer;
+    this._subagents?.close();
+    this._subagents = new AcpSubagentTracker({
+      emit: (ev) => this._emitE(ev),
+    });
     this._helpers?.close();
     this._helpers = new GrokHelperTracker({
-      emit: (ev) => this._emitE(ev),
+      emit: (ev) => {
+        if (ev.type === 'helper' && this._subagents?.has(ev.payload.taskId)) return;
+        this._emitE(ev);
+      },
       sessionDir: () => this._helperSessionDir(),
     });
 
@@ -258,6 +268,7 @@ export class GrokBuildAdapter implements AgentAdapter {
       // Grok emits no `cost` variant; usage comes via _x.ai/session_notification
       // (turn_completed) AND the session/prompt result _meta. We capture both.
       if (this._accepting) {
+        if (this._subagents?.observe(update)) return;
         for (const partial of mapAcpUpdate(update)) {
           if (partial.type === 'message' && (partial.payload as { chunk?: string }).chunk) {
             this._sawMessageChunk = true;
@@ -459,6 +470,14 @@ export class GrokBuildAdapter implements AgentAdapter {
     if (!this._rpc || !this._nativeSessionId) return;
     this._turnInterrupted = true;
     this._rpc.notify('session/cancel', { sessionId: this._nativeSessionId });
+  }
+
+  async stopHelper(taskId: string): Promise<void> {
+    const rpc = this._rpc;
+    if (!rpc || !this._subagents) throw new Error('no_live_query');
+    this._subagents.cancel(taskId, (childId) => {
+      rpc.notify('session/cancel', { sessionId: childId });
+    });
   }
 
   /**
@@ -816,6 +835,8 @@ export class GrokBuildAdapter implements AgentAdapter {
       });
     }
     this._pendingQuestions.clear();
+    this._subagents?.close();
+    this._subagents = null;
     this._helpers?.close();
     this._helpers = null;
 

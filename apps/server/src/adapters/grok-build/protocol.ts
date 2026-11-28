@@ -46,6 +46,7 @@
 
 import { createInterface } from 'readline';
 import type { Readable, Writable } from 'stream';
+import { ACP_CLIENT_CAPABILITIES } from '../acp/subagents.js';
 
 export type RequestId = number | string;
 
@@ -239,7 +240,7 @@ export class GrokRpc {
   async initialize(): Promise<GrokInitializeResult> {
     return this.send<GrokInitializeResult>('initialize', {
       protocolVersion: 1,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientCapabilities: ACP_CLIENT_CAPABILITIES,
     });
   }
 

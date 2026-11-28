@@ -16,6 +16,7 @@ import { recordAcpMcpCaps } from '../../mcp/resolve.js';
 import { sanitisePromptOptions } from '@tierwyn/shared';
 import { AcpClient, permissionCancelled, permissionSelected } from './acp.js';
 import { contextPctFromUsageUpdate, mapKimiUpdate, type ToolMeta } from './mapping.js';
+import { ACP_CLIENT_CAPABILITIES, AcpSubagentTracker } from '../acp/subagents.js';
 import { listKimiModels, kimiModelsCachePath } from './models.js';
 import { readProfiles } from '../../profiles.js';
 import { withImagePathRefs } from '../../imageHelper.js';
@@ -37,7 +38,7 @@ type StalledError = Error & { stalled?: boolean };
 
 const INIT_PARAMS = {
   protocolVersion: ACP_PROTOCOL_VERSION,
-  clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+  clientCapabilities: ACP_CLIENT_CAPABILITIES,
 };
 
 /** Values read from ~/.kimi-code/config.toml `max_context_size`.
@@ -103,6 +104,7 @@ export class KimiAdapter implements AgentAdapter {
   private _interactionPending = false;
   private _stderrTail = '';
   private _supportedModeIds: string[] = [];
+  private _subagents: AcpSubagentTracker | null = null;
 
   private readonly _bin: string;
   readonly _spawn: SpawnFn;
@@ -192,6 +194,10 @@ export class KimiAdapter implements AgentAdapter {
 
     const acp = this._newAcp();
     this._acp = acp;
+    this._subagents?.close();
+    this._subagents = new AcpSubagentTracker({
+      emit: (ev) => this._emit(ev),
+    });
 
     acp.on('notification', ({ method, params }: { method: string; params: Record<string, unknown> }) => {
       // Any inbound frame (reply or notification) proves the agent is alive.
@@ -209,6 +215,7 @@ export class KimiAdapter implements AgentAdapter {
         return;
       }
       if (this._accepting) {
+        if (this._subagents?.observe(update)) return;
         for (const partial of mapKimiUpdate(update, this._toolMeta)) {
           if (partial.type === 'message' && partial.payload.chunk) this._sawMessageChunk = true;
           this._emit(partial);
@@ -433,6 +440,14 @@ export class KimiAdapter implements AgentAdapter {
     this._acp.notify('session/cancel', { sessionId: this._nativeSessionId });
   }
 
+  async stopHelper(taskId: string): Promise<void> {
+    const acp = this._acp;
+    if (!acp || !this._subagents) throw new Error('no_live_query');
+    this._subagents.cancel(taskId, (childId) => {
+      acp.notify('session/cancel', { sessionId: childId });
+    });
+  }
+
   private _onAcpPermissionRequest(params: Record<string, unknown>, reply: (decision: unknown) => void): void {
     if (this._interactionMode === 'bypass' || this._interactionMode === 'questions') {
       const options = (params.options ?? []) as Array<{ optionId: string; kind?: string }>;
@@ -485,6 +500,8 @@ export class KimiAdapter implements AgentAdapter {
         reply(permissionCancelled());
       }
       this._pendingInteractions.clear();
+      this._subagents?.close();
+      this._subagents = null;
       this._acp?.notify('session/cancel', { sessionId: this._nativeSessionId });
       this._emit({ type: 'status', payload: { status: 'idle' } });
     } finally {

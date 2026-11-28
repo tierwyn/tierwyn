@@ -14,6 +14,7 @@ import { acpMcpCaps, toAcpMcpServers } from '../../mcp/inject.js';
 import { recordAcpMcpCaps } from '../../mcp/resolve.js';
 import { AcpClient } from './acp.js';
 import { mapAcpUpdate } from './mapping.js';
+import { ACP_CLIENT_CAPABILITIES, AcpSubagentTracker } from '../acp/subagents.js';
 import { scanSkillDir } from '../skillScan.js';
 import { readHermesModels } from './modelsCache.js';
 import { readProfiles } from '../../profiles.js';
@@ -68,6 +69,7 @@ export class HermesAdapter implements AgentAdapter {
   private _turnInterrupted = false;
   /** Whether the current ACP child was spawned with top-level --yolo. */
   private _appliedYolo = false;
+  private _subagents: AcpSubagentTracker | null = null;
 
   private readonly _bin: string;
   readonly _spawn: SpawnFn;
@@ -131,6 +133,10 @@ export class HermesAdapter implements AgentAdapter {
     });
     this._acp = acp;
     this._appliedYolo = yolo;
+    this._subagents?.close();
+    this._subagents = new AcpSubagentTracker({
+      emit: (ev) => this._emit(ev),
+    });
 
     acp.on('notification', ({ method, params }: { method: string; params: Record<string, unknown> }) => {
       if (method !== 'session/update') return;
@@ -150,6 +156,7 @@ export class HermesAdapter implements AgentAdapter {
         return;
       }
       if (this._accepting) {
+        if (this._subagents?.observe(update)) return;
         for (const partial of mapAcpUpdate(update)) {
           if (partial.type === 'message' && partial.payload.chunk) this._sawMessageChunk = true;
           this._emit(partial);
@@ -171,7 +178,7 @@ export class HermesAdapter implements AgentAdapter {
 
     const init = await acp.request<{ agentCapabilities?: { loadSession?: boolean } }>('initialize', {
       protocolVersion: ACP_PROTOCOL_VERSION,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientCapabilities: ACP_CLIENT_CAPABILITIES,
     });
 
     const cwd = this._cwd || process.cwd();
@@ -335,6 +342,14 @@ export class HermesAdapter implements AgentAdapter {
     this._acp.notify('session/cancel', { sessionId: this._nativeSessionId });
   }
 
+  async stopHelper(taskId: string): Promise<void> {
+    const acp = this._acp;
+    if (!acp || !this._subagents) throw new Error('no_live_query');
+    this._subagents.cancel(taskId, (childId) => {
+      acp.notify('session/cancel', { sessionId: childId });
+    });
+  }
+
   private _onAcpPermissionRequest(params: Record<string, unknown>, reply: (decision: unknown) => void): void {
     // questions has no AskUserQuestion here — every ACP permission is a tool gate, so auto-allow like bypass
     if (this._interactionMode === 'bypass' || this._interactionMode === 'questions') {
@@ -377,6 +392,8 @@ export class HermesAdapter implements AgentAdapter {
         reply({ outcome: { outcome: 'cancelled' } });
       }
       this._pendingInteractions.clear();
+      this._subagents?.close();
+      this._subagents = null;
       this._acp?.notify('session/cancel', { sessionId: this._nativeSessionId });
       this._emit({ type: 'status', payload: { status: 'idle' } });
     } finally {

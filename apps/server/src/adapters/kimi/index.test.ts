@@ -752,3 +752,60 @@ describe('KimiAdapter turn stall watchdog', () => {
     expect(msg).toContain('quota exceeded');
   }, 5_000);
 });
+
+describe('KimiAdapter ACP subagents & stopHelper', () => {
+  it('initialize advertises clientCapabilities.subagents', async () => {
+    const { writes, spawnFn } = fakeChild();
+    const adapter = new KimiAdapter({ spawnFn });
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'zai-coding-plan/glm-5.3' });
+
+    const initReq = writes.find((w) => w.method === 'initialize');
+    expect((initReq?.params as { clientCapabilities?: unknown })?.clientCapabilities).toEqual({
+      fs: { readTextFile: false, writeTextFile: false },
+      terminal: false,
+      subagents: {},
+    });
+  });
+
+  it('subagent_update emits helper event and stopHelper cancels child sessionId', async () => {
+    const { writes, lastPromptId, resolvePrompt, spawnFn, notify } = fakeChild({ holdPrompt: true });
+    const adapter = new KimiAdapter({ spawnFn });
+    const events = collect(adapter);
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'zai-coding-plan/glm-5.3' });
+
+    const promptP = adapter.sendPrompt('run helper');
+    await new Promise((r) => setImmediate(r));
+
+    notify({
+      sessionUpdate: 'subagent_update',
+      sessionId: 'child-kimi-1',
+      title: 'Explore',
+      description: 'Inspect code',
+      status: 'running',
+      capabilities: { cancel: true },
+    });
+    await new Promise((r) => setImmediate(r));
+
+    const helperEv = events.find((e) => e.type === 'helper');
+    expect(helperEv).toBeDefined();
+    expect(helperEv?.type === 'helper' && helperEv.payload.taskId).toBe('child-kimi-1');
+
+    await adapter.stopHelper('child-kimi-1');
+    await new Promise((r) => setImmediate(r));
+    const cancelMsg = writes.find((w) => w.method === 'session/cancel');
+    expect(cancelMsg?.params).toEqual({ sessionId: 'child-kimi-1' });
+
+    notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done' } });
+    resolvePrompt(lastPromptId.value as number);
+    await promptP;
+  });
+
+  it('stopHelper throws no_live_query before start() and after stop()', async () => {
+    const { spawnFn } = fakeChild();
+    const adapter = new KimiAdapter({ spawnFn });
+    await expect(adapter.stopHelper('child-1')).rejects.toThrow('no_live_query');
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'zai-coding-plan/glm-5.3' });
+    await adapter.stop();
+    await expect(adapter.stopHelper('child-1')).rejects.toThrow('no_live_query');
+  });
+});

@@ -102,7 +102,7 @@ describe('GrokRpc', () => {
     expect(childIn.read()?.toString()).toContain('"id":99');
   });
 
-  it('initialize() sends the no-fs/no-terminal clientCapabilities', async () => {
+  it('initialize() sends the no-fs/no-terminal/subagents clientCapabilities', async () => {
     const { rpc, childIn, childOut } = harness();
     const p = rpc.initialize();
     const written = childIn.read()?.toString();
@@ -110,6 +110,7 @@ describe('GrokRpc', () => {
     expect(written).toContain('"readTextFile":false');
     expect(written).toContain('"writeTextFile":false');
     expect(written).toContain('"terminal":false');
+    expect(written).toContain('"subagents":{}');
     childOut.write(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } }) + '\n');
     await expect(p).resolves.toBeTruthy();
   });

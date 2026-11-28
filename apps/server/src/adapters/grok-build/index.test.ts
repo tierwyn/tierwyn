@@ -34,14 +34,16 @@ function fakeChild(opts: { loadSession?: boolean } = {}) {
   let setModelCallCount = 0;
   let failNextSetModel = false;
   let cancelled = false;
+  const writes: Record<string, unknown>[] = [];
 
   stdin.on('data', (d: Buffer) => {
     for (const line of d.toString().split('\n').filter(Boolean)) {
       const msg = JSON.parse(line);
+      writes.push(msg);
       // session/cancel is a notification (no id) — reject the live prompt so
       // interruptTurn()'s soft-end path can be exercised in tests.
       if (msg.id === undefined) {
-        if (msg.method === 'session/cancel' && lastPromptId !== null) {
+        if (msg.method === 'session/cancel' && lastPromptId !== null && (!msg.params?.sessionId || msg.params.sessionId === 'grok-sess-1')) {
           cancelled = true;
           stdout.write(JSON.stringify({
             jsonrpc: '2.0', id: lastPromptId,
@@ -106,6 +108,7 @@ function fakeChild(opts: { loadSession?: boolean } = {}) {
     },
     isKilled: () => killed,
     wasCancelled: () => cancelled,
+    writes,
   };
 }
 
@@ -975,5 +978,103 @@ describe('GROK_BUILTIN_COMMANDS', () => {
     for (const forbidden of ['usage', 'cost', 'settings', 'privacy', 'dashboard', 'rewind', 'plan', 'imagine']) {
       expect(names).not.toContain(forbidden);
     }
+  });
+});
+
+describe('grok-build ACP subagents & stopHelper', () => {
+  it('initialize advertises clientCapabilities.subagents', async () => {
+    const { child } = await started();
+    const initReq = child.writes.find((w) => w.method === 'initialize');
+    expect((initReq?.params as { clientCapabilities?: unknown })?.clientCapabilities).toEqual({
+      fs: { readTextFile: false, writeTextFile: false },
+      terminal: false,
+      subagents: {},
+    });
+  });
+
+  it('subagent_update emits helper event and stopHelper cancels child sessionId', async () => {
+    const { adapter, events, child } = await started();
+    const promptP = adapter.sendPrompt('run helper');
+    await new Promise((r) => setImmediate(r));
+
+    child.push('session/update', {
+      sessionId: 'grok-sess-1',
+      update: {
+        sessionUpdate: 'subagent_update',
+        sessionId: 'child-grok-1',
+        title: 'Explore',
+        description: 'Inspect code',
+        status: 'running',
+        capabilities: { cancel: true },
+      },
+    });
+    await new Promise((r) => setImmediate(r));
+
+    const helperEv = events.find((e) => e.type === 'helper');
+    expect(helperEv).toBeDefined();
+    expect(helperEv?.type === 'helper' && helperEv.payload.taskId).toBe('child-grok-1');
+
+    await adapter.stopHelper('child-grok-1');
+    await new Promise((r) => setImmediate(r));
+    const cancelMsg = child.writes.find((w) => w.method === 'session/cancel');
+    expect(cancelMsg?.params).toEqual({ sessionId: 'child-grok-1' });
+
+    child.resolvePrompt('done');
+    await promptP;
+  });
+
+  it('stopHelper throws no_live_query before start() and after stop()', async () => {
+    const fresh = new GrokBuildAdapter({
+      grokHome: join(tmpdir(), 'grok-home-does-not-exist'),
+      spawnFn: () => fakeChild().proc as never,
+    });
+    await expect(fresh.stopHelper('child-1')).rejects.toThrow('no_live_query');
+
+    const { adapter } = await started();
+    await adapter.stop();
+    await expect(adapter.stopHelper('child-1')).rejects.toThrow('no_live_query');
+  });
+
+  it('skips GrokHelperTracker emit when AcpSubagentTracker already tracks taskId', async () => {
+    const { adapter, events, child } = await started();
+    const promptP = adapter.sendPrompt('run helper');
+    await new Promise((r) => setImmediate(r));
+
+    const taskId = '11111111-2222-3333-4444-555555555555';
+    child.push('session/update', {
+      sessionId: 'grok-sess-1',
+      update: {
+        sessionUpdate: 'subagent_update',
+        sessionId: taskId,
+        title: 'Explore',
+        description: 'Inspect code',
+        status: 'running',
+      },
+    });
+    child.push('session/update', {
+      sessionId: 'grok-sess-1',
+      update: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-spawn-1',
+        title: 'spawn_subagent',
+        rawInput: { subagent_type: 'Explore', description: 'Inspect code' },
+      },
+    });
+    child.push('session/update', {
+      sessionId: 'grok-sess-1',
+      update: {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'tc-spawn-1',
+        status: 'completed',
+        content: [{ type: 'content', content: { type: 'text', text: `subagent_id: ${taskId}\ntype: Explore` } }],
+      },
+    });
+    await new Promise((r) => setImmediate(r));
+
+    const helperEvents = events.filter((e) => e.type === 'helper' && e.payload.taskId === taskId);
+    expect(helperEvents).toHaveLength(1);
+
+    child.resolvePrompt('done');
+    await promptP;
   });
 });

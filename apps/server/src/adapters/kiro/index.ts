@@ -17,6 +17,7 @@ import { recordAcpMcpCaps } from '../../mcp/resolve.js';
 import { clampEffort, sanitisePromptOptions } from '@tierwyn/shared';
 import { AcpClient, permissionCancelled, permissionSelected } from './acp.js';
 import { mapAcpUpdate, mapKiroVendor } from './mapping.js';
+import { ACP_CLIENT_CAPABILITIES, AcpSubagentTracker } from '../acp/subagents.js';
 import { listKiroModels } from './models.js';
 import { readProfiles } from '../../profiles.js';
 import { withImagePathRefs } from '../../imageHelper.js';
@@ -72,6 +73,7 @@ export class KiroAdapter implements AgentAdapter {
   private _getNextSteer?: () => Promise<{ text: string; attachments?: Attachment[] } | null>;
   /** Soft-yield flag set by interruptTurn(); sendPrompt treats cancel as done + steer. */
   private _turnInterrupted = false;
+  private _subagents: AcpSubagentTracker | null = null;
 
   private readonly _bin: string;
   readonly _spawn: SpawnFn;
@@ -153,6 +155,10 @@ export class KiroAdapter implements AgentAdapter {
     });
     this._acp = acp;
     this._appliedEffort = effort;
+    this._subagents?.close();
+    this._subagents = new AcpSubagentTracker({
+      emit: (ev) => this._emit(ev),
+    });
 
     acp.on('notification', ({ method, params }: { method: string; params: Record<string, unknown> }) => {
       if (method.startsWith('_kiro.dev/')) {
@@ -180,6 +186,7 @@ export class KiroAdapter implements AgentAdapter {
         return;
       }
       if (this._accepting) {
+        if (this._subagents?.observe(update)) return;
         for (const partial of mapAcpUpdate(update)) {
           if (partial.type === 'message' && partial.payload.chunk) this._sawMessageChunk = true;
           this._emit(partial);
@@ -203,7 +210,7 @@ export class KiroAdapter implements AgentAdapter {
 
     const init = await acp.request<{ agentCapabilities?: { loadSession?: boolean } }>('initialize', {
       protocolVersion: ACP_PROTOCOL_VERSION,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientCapabilities: ACP_CLIENT_CAPABILITIES,
     });
     // No `initialized` notification — kiro replies Method not found.
 
@@ -350,6 +357,14 @@ export class KiroAdapter implements AgentAdapter {
     this._acp.notify('session/cancel', { sessionId: this._nativeSessionId });
   }
 
+  async stopHelper(taskId: string): Promise<void> {
+    const acp = this._acp;
+    if (!acp || !this._subagents) throw new Error('no_live_query');
+    this._subagents.cancel(taskId, (childId) => {
+      acp.notify('session/cancel', { sessionId: childId });
+    });
+  }
+
   private _onAcpPermissionRequest(params: Record<string, unknown>, reply: (decision: unknown) => void): void {
     // params._meta.trustOptions (path/command scoping) is richer than hermes;
     // read and ignored for MVP — surfacing it needs a UI change, not an adapter change.
@@ -397,6 +412,8 @@ export class KiroAdapter implements AgentAdapter {
         reply(permissionCancelled());
       }
       this._pendingInteractions.clear();
+      this._subagents?.close();
+      this._subagents = null;
       this._acp?.notify('session/cancel', { sessionId: this._nativeSessionId });
       this._emit({ type: 'status', payload: { status: 'idle' } });
     } finally {

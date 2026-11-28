@@ -583,3 +583,70 @@ describe('KiroAdapter native session files', () => {
     rmSync(home, { recursive: true, force: true });
   });
 });
+
+describe('KiroAdapter ACP subagents & stopHelper', () => {
+  it('initialize advertises clientCapabilities.subagents', async () => {
+    const { proc, writes } = fakeChild();
+    const adapter = new KiroAdapter({ spawnFn: () => proc as never });
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto' });
+
+    const initReq = writes.find((w) => w.method === 'initialize');
+    expect((initReq?.params as { clientCapabilities?: unknown })?.clientCapabilities).toEqual({
+      fs: { readTextFile: false, writeTextFile: false },
+      terminal: false,
+      subagents: {},
+    });
+  });
+
+  it('subagent_update emits helper event and stopHelper cancels child sessionId', async () => {
+    const { proc, writes, lastPromptId, resolvePrompt } = fakeChild({ holdPrompt: true });
+    const adapter = new KiroAdapter({ spawnFn: () => proc as never });
+    const events = collect(adapter);
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto' });
+
+    const promptP = adapter.sendPrompt('run helper');
+    await new Promise((r) => setImmediate(r));
+
+    proc.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 'kiro-sess-1',
+        update: {
+          sessionUpdate: 'subagent_update',
+          sessionId: 'child-kiro-1',
+          title: 'Explore',
+          description: 'Scan files',
+          status: 'running',
+          capabilities: { cancel: true },
+        },
+      },
+    }) + '\n');
+    await new Promise((r) => setImmediate(r));
+
+    const helperEv = events.find((e) => e.type === 'helper');
+    expect(helperEv).toBeDefined();
+    expect(helperEv?.type === 'helper' && helperEv.payload.taskId).toBe('child-kiro-1');
+
+    await adapter.stopHelper('child-kiro-1');
+    await new Promise((r) => setImmediate(r));
+    const cancelMsg = writes.find((w) => w.method === 'session/cancel');
+    expect(cancelMsg?.params).toEqual({ sessionId: 'child-kiro-1' });
+
+    proc.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: { sessionId: 'kiro-sess-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done' } } },
+    }) + '\n');
+    resolvePrompt(lastPromptId.value as number);
+    await promptP;
+  });
+
+  it('stopHelper throws no_live_query before start() and after stop()', async () => {
+    const adapter = new KiroAdapter({ spawnFn: () => fakeChild().proc as never });
+    await expect(adapter.stopHelper('child-1')).rejects.toThrow('no_live_query');
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto' });
+    await adapter.stop();
+    await expect(adapter.stopHelper('child-1')).rejects.toThrow('no_live_query');
+  });
+});

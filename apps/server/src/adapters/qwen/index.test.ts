@@ -766,3 +766,71 @@ describe('QwenAdapter turn stall watchdog', () => {
     expect(promptBlocks?.[0]?.text).toContain('@/tmp/qwen-img-1.png');
   });
 });
+
+describe('QwenAdapter ACP subagents & stopHelper', () => {
+  it('initialize advertises clientCapabilities.subagents', async () => {
+    const { writes, spawnFn } = fakeChild();
+    const adapter = new QwenAdapter({ spawnFn });
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'GLM-5.3-Flash(openai)' });
+
+    const initReq = writes.find((w) => w.method === 'initialize');
+    expect((initReq?.params as { clientCapabilities?: unknown })?.clientCapabilities).toEqual({
+      fs: { readTextFile: false, writeTextFile: false },
+      terminal: false,
+      subagents: {},
+    });
+  });
+
+  it('subagent_update emits helper event and stopHelper cancels child sessionId', async () => {
+    const { proc, writes, lastPromptId, resolvePrompt, spawnFn } = fakeChild({ holdPrompt: true });
+    const adapter = new QwenAdapter({ spawnFn });
+    const events = collect(adapter);
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'GLM-5.3-Flash(openai)' });
+
+    const promptP = adapter.sendPrompt('run helper');
+    await new Promise((r) => setImmediate(r));
+
+    proc.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 'qwen-sess-1',
+        update: {
+          sessionUpdate: 'subagent_update',
+          sessionId: 'child-qwen-1',
+          title: 'Explore',
+          description: 'Inspect code',
+          status: 'running',
+          capabilities: { cancel: true },
+        },
+      },
+    }) + '\n');
+    await new Promise((r) => setImmediate(r));
+
+    const helperEv = events.find((e) => e.type === 'helper');
+    expect(helperEv).toBeDefined();
+    expect(helperEv?.type === 'helper' && helperEv.payload.taskId).toBe('child-qwen-1');
+
+    await adapter.stopHelper('child-qwen-1');
+    await new Promise((r) => setImmediate(r));
+    const cancelMsg = writes.find((w) => w.method === 'session/cancel');
+    expect(cancelMsg?.params).toEqual({ sessionId: 'child-qwen-1' });
+
+    proc.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: { sessionId: 'qwen-sess-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done' } } },
+    }) + '\n');
+    resolvePrompt(lastPromptId.value as number);
+    await promptP;
+  });
+
+  it('stopHelper throws no_live_query before start() and after stop()', async () => {
+    const { spawnFn } = fakeChild();
+    const adapter = new QwenAdapter({ spawnFn });
+    await expect(adapter.stopHelper('child-1')).rejects.toThrow('no_live_query');
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'GLM-5.3-Flash(openai)' });
+    await adapter.stop();
+    await expect(adapter.stopHelper('child-1')).rejects.toThrow('no_live_query');
+  });
+});
