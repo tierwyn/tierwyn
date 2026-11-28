@@ -391,6 +391,27 @@ describe('QwenAdapter turn', () => {
       modeId: 'default',
     });
   });
+
+  it('sendPrompt sends session/set_mode for plan, auto-edit, and auto', async () => {
+    for (const mode of ['plan', 'auto-edit', 'auto'] as const) {
+      const { spawnFn, writes } = fakeChild();
+      const adapter = new QwenAdapter({ spawnFn, interactionMode: 'bypass' });
+      await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'GLM-5.3-Flash' });
+      const setModeAtStart = writes.filter((w) => w.method === 'session/set_mode').length;
+      await adapter.sendPrompt('question', undefined, undefined, undefined, { permissionMode: mode });
+
+      const methods = writes.map((w) => w.method);
+      const promptIdx = methods.lastIndexOf('session/prompt');
+      const lastSetModeIdx = methods.lastIndexOf('session/set_mode');
+      expect(writes.filter((w) => w.method === 'session/set_mode').length).toBe(setModeAtStart + 1);
+      expect(lastSetModeIdx).toBeGreaterThan(-1);
+      expect(lastSetModeIdx).toBeLessThan(promptIdx);
+      expect(writes[lastSetModeIdx]?.params).toMatchObject({
+        sessionId: 'qwen-sess-1',
+        modeId: mode,
+      });
+    }
+  });
 });
 
 describe('QwenAdapter permissions', () => {

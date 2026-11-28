@@ -489,9 +489,9 @@ export class QwenAdapter implements AgentAdapter {
   }
 
   /** Map staged permissionMode to an ACP modeId. Neutral `default` skips set_mode. */
-  private _permissionModeId(options?: PromptOptions): 'default' | 'yolo' | undefined {
+  private _permissionModeId(options?: PromptOptions): 'default' | 'plan' | 'auto-edit' | 'auto' | 'yolo' | undefined {
     const mode = sanitisePromptOptions('qwen', options)?.permissionMode;
-    if (mode === 'yolo') return 'yolo';
+    if (mode === 'yolo' || mode === 'plan' || mode === 'auto-edit' || mode === 'auto') return mode;
     if (mode === 'default-strict') return 'default';
     return undefined;
   }

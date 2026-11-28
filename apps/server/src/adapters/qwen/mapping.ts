@@ -158,9 +158,29 @@ export function mapQwenUpdate(update: Record<string, unknown>): PartialEvent[] {
     case 'user_message_chunk':
     case 'available_commands_update':
     case 'current_mode_update':
-    case 'plan':
     case 'usage_update':
       return [];
+
+    case 'plan': {
+      const entries = update.entries;
+      if (!Array.isArray(entries) || entries.length === 0) return [];
+      const lines = entries
+        .map((entry) => {
+          if (typeof entry === 'string') return `- [ ] ${entry}`;
+          if (!entry || typeof entry !== 'object') return '';
+          const e = entry as Record<string, unknown>;
+          const status = String(e.status ?? '');
+          const box = status === 'completed' ? '[x]' : status === 'in_progress' ? '[~]' : '[ ]';
+          const text = String(e.content ?? e.title ?? e.text ?? '').trim();
+          return text ? `- ${box} ${text}` : '';
+        })
+        .filter(Boolean);
+      const toolUseId = `qwen-plan-${entries.length}`;
+      return [
+        { type: 'tool_call', payload: { toolUseId, name: 'Plan', input: { entries } } },
+        { type: 'tool_result', payload: { toolUseId, content: lines.join('\n'), isError: false } },
+      ];
+    }
 
     case 'tool_call': {
       const id = String(update.toolCallId ?? '');
@@ -174,7 +194,11 @@ export function mapQwenUpdate(update: Record<string, unknown>): PartialEvent[] {
       // keeps one card per tool_call event). So: only emit when input is known;
       // file_change derivation below still runs either way.
       if (Object.keys(rawInput).length > 0) {
-        out.push({ type: 'tool_call', payload: { toolUseId: id, name, input: { ...rawInput } } });
+        const input: Record<string, unknown> = { ...rawInput };
+        if (name.toLowerCase() === 'task' && typeof input.subagent_type !== 'string') {
+          input.subagent_type = 'general-purpose';
+        }
+        out.push({ type: 'tool_call', payload: { toolUseId: id, name, input } });
       }
       const toolKind = String(update.kind ?? '');
       if (WRITE_KINDS.has(toolKind)) {
@@ -197,7 +221,11 @@ export function mapQwenUpdate(update: Record<string, unknown>): PartialEvent[] {
         const rawInput = (update.rawInput ?? {}) as Record<string, unknown>;
         const meta = (update._meta ?? {}) as Record<string, unknown>;
         const name = String(meta.toolName ?? update.title ?? id ?? 'tool');
-        return [{ type: 'tool_call', payload: { toolUseId: id, name, input: { ...rawInput } } }];
+        const input: Record<string, unknown> = { ...rawInput };
+        if (name.toLowerCase() === 'task' && typeof input.subagent_type !== 'string') {
+          input.subagent_type = 'general-purpose';
+        }
+        return [{ type: 'tool_call', payload: { toolUseId: id, name, input } }];
       }
       if (status !== 'completed' && status !== 'failed') return [];
       const content = flattenContent(update.content);

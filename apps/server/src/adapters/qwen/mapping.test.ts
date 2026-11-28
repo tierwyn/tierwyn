@@ -127,6 +127,86 @@ describe('mapQwenUpdate', () => {
     })).toEqual([{ type: 'tool_result', payload: { toolUseId: 'call_fail', content: 'boom', isError: true } }]);
   });
 
+  it('maps sessionUpdate plan entries to Plan tool_call + checklist tool_result', () => {
+    const entries = [
+      { content: 'Inspect adapter', status: 'completed', priority: 'high' },
+      { content: 'Add plan mapping', status: 'in_progress', priority: 'medium' },
+      { content: 'Run tests', status: 'pending', priority: 'low' },
+    ];
+    expect(mapQwenUpdate({ sessionUpdate: 'plan', entries })).toEqual([
+      { type: 'tool_call', payload: { toolUseId: 'qwen-plan-3', name: 'Plan', input: { entries } } },
+      {
+        type: 'tool_result',
+        payload: {
+          toolUseId: 'qwen-plan-3',
+          content: '- [x] Inspect adapter\n- [~] Add plan mapping\n- [ ] Run tests',
+          isError: false,
+        },
+      },
+    ]);
+  });
+
+  it('drops empty plan entries', () => {
+    expect(mapQwenUpdate({ sessionUpdate: 'plan' })).toEqual([]);
+    expect(mapQwenUpdate({ sessionUpdate: 'plan', entries: [] })).toEqual([]);
+  });
+
+  it('injects subagent_type on task tool_call and in_progress tool_call_update', () => {
+    expect(mapQwenUpdate({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'call_task_1',
+      status: 'in_progress',
+      title: 'Task',
+      rawInput: { prompt: 'Search codebase' },
+      _meta: { toolName: 'task' },
+    })).toEqual([
+      {
+        type: 'tool_call',
+        payload: {
+          toolUseId: 'call_task_1',
+          name: 'task',
+          input: { prompt: 'Search codebase', subagent_type: 'general-purpose' },
+        },
+      },
+    ]);
+
+    expect(mapQwenUpdate({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'call_task_2',
+      status: 'in_progress',
+      title: 'Task',
+      rawInput: { description: 'Audit tests' },
+      _meta: { toolName: 'Task' },
+    })).toEqual([
+      {
+        type: 'tool_call',
+        payload: {
+          toolUseId: 'call_task_2',
+          name: 'Task',
+          input: { description: 'Audit tests', subagent_type: 'general-purpose' },
+        },
+      },
+    ]);
+
+    expect(mapQwenUpdate({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'call_task_3',
+      status: 'in_progress',
+      title: 'Task',
+      rawInput: { description: 'Explore files', subagent_type: 'explore' },
+      _meta: { toolName: 'task' },
+    })).toEqual([
+      {
+        type: 'tool_call',
+        payload: {
+          toolUseId: 'call_task_3',
+          name: 'task',
+          input: { description: 'Explore files', subagent_type: 'explore' },
+        },
+      },
+    ]);
+  });
+
   it('returns [] for unknown sessionUpdate without throwing', () => {
     expect(mapQwenUpdate({ sessionUpdate: 'current_mode_update', mode: 'yolo' })).toEqual([]);
     expect(mapQwenUpdate({ sessionUpdate: 'plan' })).toEqual([]);

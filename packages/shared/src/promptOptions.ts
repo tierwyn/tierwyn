@@ -345,6 +345,9 @@ export const PROMPT_OPTIONS_BY_ADAPTER: Record<string, readonly PromptOptionDesc
       choices: [
         { value: 'default', label: 'Use conversation setting' },
         { value: 'default-strict', label: 'Default (prompt for tools)' },
+        { value: 'plan', label: 'Plan first' },
+        { value: 'auto-edit', label: 'Auto-edit' },
+        { value: 'auto', label: 'Auto' },
         { value: 'yolo', label: 'Yolo (auto-approve)' },
       ],
     },

@@ -59,8 +59,13 @@ describe('promptOptionsFor', () => {
     const permissionMode = descs.find((d) => d.key === 'permissionMode');
     expect(permissionMode?.kind).toBe('select');
     if (permissionMode?.kind === 'select') {
-      expect(permissionMode.choices.map((c) => c.value)).toEqual([
-        'default', 'default-strict', 'yolo',
+      expect(permissionMode.choices).toEqual([
+        { value: 'default', label: 'Use conversation setting' },
+        { value: 'default-strict', label: 'Default (prompt for tools)' },
+        { value: 'plan', label: 'Plan first' },
+        { value: 'auto-edit', label: 'Auto-edit' },
+        { value: 'auto', label: 'Auto' },
+        { value: 'yolo', label: 'Yolo (auto-approve)' },
       ]);
     }
     const sandbox = descs.find((d) => d.key === 'sandbox');
