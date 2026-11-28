@@ -1,14 +1,24 @@
 import { Cron } from 'croner';
+import {
+  formatIsoLocalInTimezone,
+  isTimeOfDay,
+  isValidTimezone,
+  parseIsoLocalInTimezone,
+} from '@tierwyn/shared';
 
 export type ScheduleKind = 'interval' | 'cron' | 'once';
 
 /** Far-future sentinel so exhausted once jobs never re-claim (INTEGER NOT NULL). */
 export const ONCE_EXHAUSTED_MS = 8_640_000_000_000_000;
 
+const DAY_MS = 86_400_000;
+
 export interface IntervalExpr {
   everyMs: number;
-  /** UTC ms epoch; when omitted, use createdAtMs */
+  /** UTC ms epoch; when omitted, use createdAtMs. Ignored when timeOfDay is set. */
   anchor?: number;
+  /** 24h local clock in the job timezone. Omitted / empty → arithmetic path. */
+  timeOfDay?: string;
 }
 
 export interface OnceExpr {
@@ -35,17 +45,29 @@ export function parseIntervalExpr(raw: string): IntervalExpr {
     typeof parsed !== 'object' || parsed === null ||
     typeof (parsed as IntervalExpr).everyMs !== 'number'
   ) {
-    throw new Error('interval schedule_expr must be {"everyMs":number,"anchor"?:number}');
+    throw new Error('interval schedule_expr must be {"everyMs":number,"anchor"?:number,"timeOfDay"?:string}');
   }
-  const everyMs = (parsed as IntervalExpr).everyMs;
+  const obj = parsed as Record<string, unknown>;
+  const everyMs = obj.everyMs as number;
   if (!Number.isFinite(everyMs) || everyMs < 1000) {
     throw new Error('interval everyMs must be a finite number >= 1000');
   }
-  const anchor = (parsed as IntervalExpr).anchor;
-  if (anchor !== undefined && (!Number.isFinite(anchor) || anchor < 0)) {
+  const anchor = obj.anchor;
+  if (anchor !== undefined && (typeof anchor !== 'number' || !Number.isFinite(anchor) || anchor < 0)) {
     throw new Error('interval anchor must be a non-negative ms epoch when provided');
   }
-  return { everyMs, anchor };
+  const clock = obj.timeOfDay;
+  let timeOfDay: string | undefined;
+  if (clock !== undefined && clock !== null && clock !== '') {
+    if (typeof clock !== 'string' || !isTimeOfDay(clock)) {
+      throw new Error('interval timeOfDay must be HH:MM (24h)');
+    }
+    timeOfDay = clock;
+  }
+  const out: IntervalExpr = { everyMs };
+  if (typeof anchor === 'number') out.anchor = anchor;
+  if (timeOfDay) out.timeOfDay = timeOfDay;
+  return out;
 }
 
 export function parseOnceExpr(raw: string): OnceExpr {
@@ -68,14 +90,87 @@ export function parseOnceExpr(raw: string): OnceExpr {
   return { atMs };
 }
 
+function addOneCivilDate(ymd: string): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+}
+
+/** Next valid local `HH:MM` strictly after `afterMs`. Skips DST gaps. */
+function nextWallClockAfter(afterMs: number, timeOfDay: string, tz: string): number {
+  let date = formatIsoLocalInTimezone(afterMs, tz).slice(0, 10);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const parsed = parseIsoLocalInTimezone(`${date}T${timeOfDay}`, tz);
+    if (Number.isFinite(parsed) && parsed > afterMs) return parsed;
+    date = addOneCivilDate(date);
+  }
+  throw new Error('interval timeOfDay could not be resolved in timezone');
+}
+
+/**
+ * Shift `ms`'s local calendar date by `days` (may be negative) and parse at
+ * `timeOfDay`. On a DST gap, take one more civil day toward the step direction
+ * (cap 3). Never `ms + days * 86400000`.
+ */
+function addCivilDays(ms: number, days: number, timeOfDay: string, tz: string): number {
+  const local = formatIsoLocalInTimezone(ms, tz);
+  const [y, mo, d] = local.slice(0, 10).split('-').map(Number);
+  const direction = days >= 0 ? 1 : -1;
+  for (let extra = 0; extra < 3; extra++) {
+    const isoDate = new Date(Date.UTC(y, mo - 1, d + days + extra * direction))
+      .toISOString()
+      .slice(0, 10);
+    const parsed = parseIsoLocalInTimezone(`${isoDate}T${timeOfDay}`, tz);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  throw new Error('interval timeOfDay could not be resolved in timezone');
+}
+
+function nextDayAlignedFire(
+  afterMs: number,
+  origin: number,
+  everyMs: number,
+  timeOfDay: string,
+  tz: string,
+): number {
+  if (afterMs < origin) return origin;
+  const n = everyMs / DAY_MS;
+  const approx = Math.floor((afterMs - origin) / everyMs);
+  let candidate = addCivilDays(origin, approx * n, timeOfDay, tz);
+  while (true) {
+    const prev = addCivilDays(candidate, -n, timeOfDay, tz);
+    if (prev < origin || prev <= afterMs) break;
+    candidate = prev;
+  }
+  while (candidate <= afterMs || candidate < origin) {
+    candidate = addCivilDays(candidate, n, timeOfDay, tz);
+  }
+  return candidate;
+}
+
+function nextMsSteppedFire(afterMs: number, origin: number, everyMs: number): number {
+  if (afterMs < origin) return origin;
+  const steps = Math.floor((afterMs - origin) / everyMs) + 1;
+  return origin + steps * everyMs;
+}
+
 export function computeNextFireAt(input: NextFireInput): number {
   if (input.scheduleKind === 'interval') {
-    const { everyMs, anchor } = parseIntervalExpr(input.scheduleExpr);
-    const base = anchor ?? input.createdAtMs;
-    if (input.afterMs < base) return base;
-    const elapsed = input.afterMs - base;
-    const steps = Math.floor(elapsed / everyMs) + 1;
-    return base + steps * everyMs;
+    const { everyMs, anchor, timeOfDay } = parseIntervalExpr(input.scheduleExpr);
+    if (!timeOfDay) {
+      const base = anchor ?? input.createdAtMs;
+      if (input.afterMs < base) return base;
+      const elapsed = input.afterMs - base;
+      const steps = Math.floor(elapsed / everyMs) + 1;
+      return base + steps * everyMs;
+    }
+    if (!isValidTimezone(input.timezone)) {
+      throw new Error('invalid timezone');
+    }
+    const origin = nextWallClockAfter(input.createdAtMs, timeOfDay, input.timezone);
+    if (everyMs % DAY_MS === 0) {
+      return nextDayAlignedFire(input.afterMs, origin, everyMs, timeOfDay, input.timezone);
+    }
+    return nextMsSteppedFire(input.afterMs, origin, everyMs);
   }
 
   if (input.scheduleKind === 'once') {

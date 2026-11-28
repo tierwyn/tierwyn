@@ -49,6 +49,13 @@ export function listAllTimezones(): string[] {
   return [...COMMON_TIMEZONES];
 }
 
+/** 24h `HH:MM` (00:00–23:59). Seconds and unpadded hours are invalid. */
+export const TIME_OF_DAY_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export function isTimeOfDay(s: string): boolean {
+  return typeof s === 'string' && TIME_OF_DAY_RE.test(s);
+}
+
 export function isValidTimezone(tz: string): boolean {
   if (!tz?.trim()) return false;
   try {
@@ -94,14 +101,17 @@ export function parseIsoLocalInTimezone(value: string, timezone: string): number
   const [h, mi] = timePart.split(':').map(Number);
   let lo = Date.UTC(y, mo - 1, d, h - 14, mi);
   let hi = Date.UTC(y, mo - 1, d, h + 14, mi);
+  let found = NaN;
   for (let i = 0; i < 50; i++) {
     const mid = Math.floor((lo + hi) / 2);
     const fmt = formatIsoLocalInTimezone(mid, tz);
-    if (fmt === trimmed) return mid;
-    if (fmt < trimmed) lo = mid + 1;
+    if (fmt === trimmed) {
+      found = mid;
+      hi = mid - 1; // earliest instant in this minute
+    } else if (fmt < trimmed) lo = mid + 1;
     else hi = mid - 1;
   }
-  return NaN;
+  return found;
 }
 
 /** Human-readable date/time in a timezone (schedule lists, sidebar fallback). */
