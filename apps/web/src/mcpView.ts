@@ -36,6 +36,16 @@ export function describeSkipReason(reason: ResolvedMcpSkipReason | string | unde
 }
 
 /**
+ * Explains the host-side login command for MCP servers that need auth.
+ */
+export function mcpAuthHint(name: string): string {
+  const commandName = /^[A-Za-z0-9_./:-]+$/.test(name)
+    ? name
+    : `'${name.replaceAll("'", "'\\''")}'`;
+  return `Needs sign-in. Run \`claude mcp login ${commandName}\` in a terminal on the agent's host as the Tierwyn user, then Reconnect.`;
+}
+
+/**
  * Summarises live MCP statuses into counts and a display label.
  */
 export function summariseStatus(statuses: McpLiveStatus[] | undefined | null): {

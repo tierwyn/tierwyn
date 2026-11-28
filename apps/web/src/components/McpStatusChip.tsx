@@ -20,6 +20,7 @@ import { api } from '../api.js';
 import {
   describeSkipReason,
   getMcpSelectionMode,
+  mcpAuthHint,
   statusSeverity,
   summariseChipLabel,
 } from '../mcpView.js';
@@ -714,6 +715,12 @@ function McpStatusChipInner({
                         </span>
                       </div>
 
+                      {s.status === 'needs-auth' && (
+                        <div className="modal-hint" style={{ fontSize: 11 }}>
+                          {mcpAuthHint(s.name)}
+                        </div>
+                      )}
+
                       <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', alignItems: 'center', marginTop: 2 }}>
                         {s.status === 'disabled' ? (
                           <button
@@ -738,7 +745,7 @@ function McpStatusChipInner({
                         )}
                         <button
                           type="button"
-                          className="modal-btn"
+                          className={`modal-btn${s.status === 'needs-auth' ? ' primary' : ''}`}
                           style={{ fontSize: 11, padding: '2px 8px' }}
                           disabled={isBusy}
                           onClick={() => void handleControl(s.name, 'reconnect')}

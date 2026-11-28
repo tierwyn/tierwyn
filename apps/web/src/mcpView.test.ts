@@ -7,6 +7,7 @@ import {
   statusSeverity,
   getMcpSelectionMode,
   resolveSelectedIds,
+  mcpAuthHint,
 } from './mcpView.js';
 
 describe('mcpView', () => {
@@ -34,6 +35,19 @@ describe('mcpView', () => {
     it('handles undefined or unknown reasons gracefully', () => {
       expect(describeSkipReason(undefined)).toBe('Skipped');
       expect(describeSkipReason('custom_reason' as any)).toBe('Skipped: custom_reason');
+    });
+  });
+
+  describe('mcpAuthHint', () => {
+    it('explains how to sign in to a named MCP server', () => {
+      expect(mcpAuthHint('github')).toBe(
+        'Needs sign-in. Run `claude mcp login github` in a terminal on the agent\'s host as the Tierwyn user, then Reconnect.',
+      );
+    });
+
+    it('quotes MCP names that need shell escaping', () => {
+      expect(mcpAuthHint('my srv')).toContain("`claude mcp login 'my srv'`");
+      expect(mcpAuthHint("my'srv")).toContain("`claude mcp login 'my'\\''srv'`");
     });
   });
 
