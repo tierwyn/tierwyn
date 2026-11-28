@@ -659,6 +659,34 @@ describe('KiroAdapter prompt options', () => {
     resolvePrompt(lastPromptId.value as number);
     await promptP;
   });
+
+  it('switches to bypass mode for per-turn trustAllTools on V3 and restores default mode in finally', async () => {
+    const { proc, writes } = fakeChild({
+      engine: 'v3',
+      availableModes: [{ id: 'default' }, { id: 'bypass' }],
+    });
+    const adapter = new KiroAdapter({
+      spawnFn: () => proc as never,
+      interactionMode: 'prompt',
+    });
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto' });
+
+    await adapter.sendPrompt('run tool', undefined, undefined, undefined, { trustAllTools: true });
+
+    const setModeCalls = writes
+      .filter((w) => w.method === 'session/set_mode')
+      .map((w) => w.params);
+    expect(setModeCalls).toEqual([
+      { sessionId: 'kiro-sess-1', modeId: 'bypass' },
+      { sessionId: 'kiro-sess-1', modeId: 'default' },
+    ]);
+
+    const firstSetModeIdx = writes.findIndex((w) => w.method === 'session/set_mode');
+    const promptIdx = writes.findIndex((w) => w.method === 'session/prompt');
+    const lastSetModeIdx = writes.map((w) => w.method).lastIndexOf('session/set_mode');
+    expect(firstSetModeIdx).toBeLessThan(promptIdx);
+    expect(lastSetModeIdx).toBeGreaterThan(promptIdx);
+  });
 });
 
 describe('KiroAdapter native session files', () => {

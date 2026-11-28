@@ -440,6 +440,7 @@ export class KiroAdapter implements AgentAdapter {
     } finally {
       this._turnInterrupted = false;
       this._turnTrustAllTools = false;
+      await this._syncModeForPermissions().catch(() => {});
     }
 
     if (!errored) {
