@@ -12,7 +12,7 @@ export const MCP_PLACEMENTS: readonly McpPlacement[] = ['auto', 'agent', 'hub'];
 
 /** Adapters that receive registry servers per session. Hermes from 0.22 (earlier versions ignore the field — that was why it was held back). */
 export const MCP_INJECTABLE_ADAPTERS: ReadonlySet<string> = new Set([
-  'claude-code', 'codex', 'qwen', 'kimi', 'kiro', 'grok-build', 'hermes', 'deepseek', 'opencode', 'kilocode',
+  'claude-code', 'codex', 'qwen', 'kimi', 'kiro', 'grok-build', 'hermes', 'deepseek', 'opencode', 'kilocode', 'copilot',
 ]);
 
 /** Injectable adapters that take MCP over ACP `session/new` (transports gated by runtime caps). */
@@ -50,6 +50,7 @@ const MCP_CAPABILITY_NOTES: Record<string, string> = {
   cursor: 'Loads ~/.cursor/mcp.json itself; Tierwyn cannot filter it.',
   opencode: 'ACP: http/sse injection depends on the agent’s advertised capabilities.',
   kilocode: 'ACP: http/sse injection depends on the agent’s advertised capabilities.',
+  copilot: 'Injected via --additional-mcp-config @<0600 file> (stdio, http, sse); built-in MCPs stay disabled.',
 };
 
 export function mcpAgentCapability(agentType: string): McpAgentCapability {

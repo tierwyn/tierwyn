@@ -166,3 +166,33 @@ export function acpMcpCaps(init: unknown): { http?: boolean; sse?: boolean } | u
   const o = c as Record<string, unknown>;
   return { http: o.http === true, sse: o.sse === true };
 }
+
+export type CopilotMcpServerEntry =
+  | { type: 'local'; command: string; args: string[]; env?: Record<string, string>; cwd?: string; tools: ['*'] }
+  | { type: 'http' | 'sse'; url: string; headers?: Record<string, string>; tools: ['*'] };
+
+/**
+ * `copilot --additional-mcp-config @<file>` payload. Values are literal: the file is
+ * written 0600 by the adapter and never put on argv. ponytail: `${VAR}` expansion
+ * in this config is unverified, so no placeholder indirection (`env` stays empty).
+ */
+export function toCopilotMcpConfig(servers: ResolvedMcpServer[]): { json: string; env: Record<string, string> } {
+  const mcpServers: Record<string, CopilotMcpServerEntry> = {};
+  for (const s of servers) {
+    if (s.transport === 'stdio') {
+      mcpServers[s.id] = {
+        type: 'local', command: s.command ?? '', args: s.args,
+        ...(Object.keys(s.env).length ? { env: s.env } : {}),
+        ...(s.cwd ? { cwd: s.cwd } : {}),
+        tools: ['*'],
+      };
+    } else {
+      mcpServers[s.id] = {
+        type: s.transport, url: s.url ?? '',
+        ...(Object.keys(s.headers).length ? { headers: s.headers } : {}),
+        tools: ['*'],
+      };
+    }
+  }
+  return { json: JSON.stringify({ mcpServers }), env: {} };
+}

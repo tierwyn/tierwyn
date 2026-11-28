@@ -16,9 +16,11 @@ import { spawn as nodeSpawn, type ChildProcess } from 'child_process';
 import { homedir } from 'os';
 import { join, isAbsolute } from 'path';
 import { randomUUID } from 'crypto';
+import { mkdirSync, writeFileSync, unlinkSync } from 'fs';
+import { toCopilotMcpConfig } from '../../mcp/inject.js';
 import { openAgentSqliteReadonly } from '../agentSqlite.js';
 import type {
-  AgentAdapter, SessionConfig, Attachment, NormalisedEvent, ModelDescriptor, EffortLevel,
+  AgentAdapter, SessionConfig, ResolvedMcpServer, Attachment, NormalisedEvent, ModelDescriptor, EffortLevel,
   OneShotOpts, OneShotResult, OneShotMode, PromptOptions,
 } from '@tierwyn/shared';
 import { contextWindowOccupancy, computeContextWindowPct } from '@tierwyn/shared';
@@ -148,6 +150,8 @@ export class CopilotAdapter implements AgentAdapter {
   private _turnProducedContent = false;
   private _stopping = false;
   private _effort: EffortLevel | undefined;
+  private _mcpServers: ResolvedMcpServer[] = [];
+  private _mcpFile: string | null = null;
   /** Cumulative `result.filesModified` already surfaced this session. */
   private readonly _resultFilesSeen = new Set<string>();
   private readonly _bin: string;
@@ -192,6 +196,7 @@ export class CopilotAdapter implements AgentAdapter {
     this._cwd = config.cwd ?? '';
     this._seq = 0;
     this._effort = config.effort;
+    this._mcpServers = config.mcpServers ?? [];
     this._stopping = false;
     this._child = null;
     this._sessionEstablished = false;
@@ -256,6 +261,14 @@ export class CopilotAdapter implements AgentAdapter {
     for (const a of attachments) {
       if (a.tempPath) args.push('--attachment', a.tempPath);
     }
+    if (this._mcpServers.length > 0) {
+      // Under _copilotHome so it is visible inside bwrap; 0600 keeps secrets off argv + other users.
+      const dir = join(this._copilotHome, '.tierwyn-mcp');
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      this._mcpFile = join(dir, `mcp-${randomUUID()}.json`);
+      writeFileSync(this._mcpFile, toCopilotMcpConfig(this._mcpServers).json, { mode: 0o600 });
+      args.push('--additional-mcp-config', `@${this._mcpFile}`);
+    }
 
     if (this._sandboxed && !copilotTokenSource()?.trim()) {
       this._fail(COPILOT_SANDBOX_TOKEN_MISSING);
@@ -281,6 +294,7 @@ export class CopilotAdapter implements AgentAdapter {
         if (settled) return;
         settled = true;
         rl?.close();
+        this._cleanupMcpFile();
         this._child = null;
         fn();
         this._emitter.emit('end');
@@ -344,8 +358,15 @@ export class CopilotAdapter implements AgentAdapter {
     });
   }
 
+  private _cleanupMcpFile(): void {
+    if (!this._mcpFile) return;
+    try { unlinkSync(this._mcpFile); } catch { /* ENOENT / already gone */ }
+    this._mcpFile = null;
+  }
+
   async stop(): Promise<void> {
     this._stopping = true;
+    this._cleanupMcpFile();
     try {
       this._child?.kill('SIGTERM');
       this._emit({ type: 'status', payload: { status: 'idle' } });

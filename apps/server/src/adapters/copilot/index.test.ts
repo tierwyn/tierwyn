@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
-import { mkdtempSync, mkdirSync, rmSync } from 'fs';
+import { mkdtempSync, mkdirSync, rmSync, existsSync, statSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { readFileSync } from 'fs';
@@ -489,5 +489,57 @@ describe('CopilotAdapter — stop / native session', () => {
   it('listSessions returns []', async () => {
     const adapter = new CopilotAdapter({ bin: 'copilot', spawnFn: (() => makeChild()) as never });
     expect(await adapter.listSessions()).toEqual([]);
+  });
+});
+
+describe('CopilotAdapter — registry MCP @file', () => {
+  const srv = {
+    id: 'a', transport: 'stdio' as const, command: 'node', args: [], env: { K: 'sekret-value' },
+    headers: {}, secretEnvKeys: ['K'], secretHeaderKeys: [],
+  };
+
+  it('writes 0600 additional-mcp-config file and passes @path alongside --disable-builtin-mcps', async () => {
+    const home = makeCopilotHome();
+    const { adapter, child, capturedArgs } = makeAdapter(undefined, home);
+    await adapter.start({ sessionId: 's1', conversationId: 'c1', cwd: '/tmp/fixture', model: 'm', mcpServers: [srv] });
+    let mode = 0; let path = '';
+    const origEmit = child.emit.bind(child);
+    child.emit = ((ev: string, ...a: unknown[]) => {
+      if (ev === 'close') {
+        const arg = capturedArgs[0][capturedArgs[0].indexOf('--additional-mcp-config') + 1];
+        path = arg.slice(1);
+        mode = statSync(path).mode & 0o777;
+      }
+      return origEmit(ev, ...a);
+    }) as never;
+    await runTurn(adapter, child, { stdout: textTurnJsonl() });
+    const args = capturedArgs[0];
+    const arg = args[args.indexOf('--additional-mcp-config') + 1];
+    expect(arg.startsWith(`@${join(home, '.tierwyn-mcp')}`)).toBe(true);
+    expect(args.join(' ')).not.toContain('sekret-value');
+    expect(args).toContain('--disable-builtin-mcps');
+    for (const d of DENY_TOOLS) expect(args).toContain(`--deny-tool=${d}`);
+    expect(mode).toBe(0o600);
+    expect(existsSync(path)).toBe(false); // unlinked on close
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it('unlinks temp MCP file on stop()', async () => {
+    const home = makeCopilotHome();
+    const { adapter, capturedArgs } = makeAdapter(undefined, home);
+    await adapter.start({ sessionId: 's1', conversationId: 'c1', cwd: '/tmp/fixture', model: 'm', mcpServers: [srv] });
+    void adapter.sendPrompt('ping');
+    const arg = capturedArgs[0][capturedArgs[0].indexOf('--additional-mcp-config') + 1];
+    expect(existsSync(arg.slice(1))).toBe(true);
+    await adapter.stop();
+    expect(existsSync(arg.slice(1))).toBe(false);
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it('omits --additional-mcp-config when no servers are selected', async () => {
+    const { adapter, child, capturedArgs } = makeAdapter();
+    await adapter.start({ sessionId: 's1', conversationId: 'c1', cwd: '/tmp/fixture', model: 'm' });
+    await runTurn(adapter, child, { stdout: textTurnJsonl() });
+    expect(capturedArgs[0]).not.toContain('--additional-mcp-config');
   });
 });

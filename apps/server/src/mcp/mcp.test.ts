@@ -9,7 +9,7 @@ import {
   MCP_VAULT_ID, deleteMcpServer, listMcpServers, mcpSecretStatus, readMcpSecret, setMcpSecret, toPublicDef, upsertMcpServer,
 } from './registry.js';
 import { resolveSessionMcp, recordAcpMcpCaps, _resetAcpMcpCaps } from './resolve.js';
-import { toAcpMcpServers, toClaudeSdkMcp, toCodexArgs } from './inject.js';
+import { toAcpMcpServers, toClaudeSdkMcp, toCodexArgs, toCopilotMcpConfig } from './inject.js';
 import { captureMcpEnv, _resetCapturedMcpEnv } from './envFallback.js';
 import { redactMcpSecrets, refreshMcpRedactSet, _setMcpRedactNeedles } from '../secrets/mcpRedact.js';
 import { buildChildEnv } from '../childEnv.js';
@@ -347,5 +347,22 @@ describe('redaction + child env', () => {
       expect(env.TIERWYN_MCP_LEAK).toBeUndefined();
       expect(env.TIERWYN_MCPV_0).toBe('v');
     } finally { delete process.env.TIERWYN_MCP_LEAK; }
+  });
+});
+
+describe('toCopilotMcpConfig', () => {
+  const base = { args: [], env: {}, headers: {}, secretEnvKeys: [], secretHeaderKeys: [] };
+  it('serializes stdio, http, and sse servers cleanly', () => {
+    const { json, env } = toCopilotMcpConfig([
+      { ...base, id: 'a', transport: 'stdio', command: 'node', args: ['x.js'], cwd: '/w', env: { K: 'v' }, secretEnvKeys: ['K'] },
+      { ...base, id: 'b', transport: 'http', url: 'https://h/mcp', headers: { Authorization: 'Bearer s3cret' }, secretHeaderKeys: ['Authorization'] },
+      { ...base, id: 'c', transport: 'sse', url: 'https://h/sse' },
+    ]);
+    const cfg = JSON.parse(json).mcpServers;
+    expect(cfg.a).toEqual({ type: 'local', command: 'node', args: ['x.js'], env: { K: 'v' }, cwd: '/w', tools: ['*'] });
+    expect(cfg.b).toEqual({ type: 'http', url: 'https://h/mcp', headers: { Authorization: 'Bearer s3cret' }, tools: ['*'] });
+    expect(cfg.c).toEqual({ type: 'sse', url: 'https://h/sse', tools: ['*'] });
+    // secrets live only in the 0600 file, never in a child env / argv channel
+    expect(env).toEqual({});
   });
 });
