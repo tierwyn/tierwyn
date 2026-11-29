@@ -191,7 +191,30 @@ function antigravityLoggedIn(home: string, env: NodeJS.ProcessEnv): boolean {
   const path = join(xdgConfigHome(home, env), 'antigravity', 'credential-user-scope');
   try {
     const s = statSync(path);
-    return s.isFile() && s.size > 0;
+    if (!s.isFile() || s.size === 0) return false;
+  } catch {
+    return false;
+  }
+  return !agyLatestLogSaysLoggedOut(home);
+}
+
+/**
+ * credential-user-scope is only an account marker; the token lives in the
+ * keyring and can expire or become unreadable. agy writes one log per run
+ * and says so plainly, so the newest log is the cheapest truthful signal.
+ * ponytail: log-text heuristic; breaks if agy rewords the message (then we fall back to marker-only).
+ */
+function agyLatestLogSaysLoggedOut(home: string): boolean {
+  const dir = join(home, '.gemini', 'antigravity-cli', 'log');
+  try {
+    let newest: { path: string; m: number } | undefined;
+    for (const f of readdirSync(dir)) {
+      if (!f.endsWith('.log')) continue;
+      const path = join(dir, f);
+      const m = statSync(path).mtimeMs;
+      if (!newest || m > newest.m) newest = { path, m };
+    }
+    return !!newest && readFileSync(newest.path, 'utf8').includes('You are not logged into Antigravity');
   } catch {
     return false;
   }

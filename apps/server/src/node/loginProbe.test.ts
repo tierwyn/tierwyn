@@ -475,6 +475,17 @@ describe('probeLogin antigravity', () => {
     expect(probeLogin('antigravity', home, {}, 'linux')).toBe(true);
   });
 
+  it('false when the newest agy log reports not logged in', () => {
+    const home = tmpHome();
+    const dir = join(home, '.config', 'antigravity');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'credential-user-scope'), 'user@example.com');
+    const log = join(home, '.gemini', 'antigravity-cli', 'log');
+    mkdirSync(log, { recursive: true });
+    writeFileSync(join(log, 'cli-1.log'), 'E error getting token source: You are not logged into Antigravity.');
+    expect(probeLogin('antigravity', home, {}, 'linux')).toBe(false);
+  });
+
   it('false when missing', () => {
     expect(probeLogin('antigravity', tmpHome(), {}, 'linux')).toBe(false);
   });
