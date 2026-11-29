@@ -715,16 +715,23 @@ describe('CursorAdapter.listCommands', () => {
     writeFileSync(join(skillDir, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\n---\n\nbody\n`);
   }
 
+  function mk(cwd?: string, extra: { spawnFn?: () => never } = {}) {
+    return new CursorAdapter({
+      cursorHome: tmpHome,
+      agentsSkillsDir: join(tmpHome, 'agents-skills'),
+      ...(cwd !== undefined ? { cwd } : {}),
+      ...extra,
+    });
+  }
+
   it('returns [] when no skill dirs exist', async () => {
-    const adapter = new CursorAdapter({ cursorHome: tmpHome, cwd: tmpCwd });
-    expect(await adapter.listCommands()).toEqual([]);
+    expect(await mk(tmpCwd).listCommands()).toEqual([]);
   });
 
   it('reads ~/.cursor/skills-cursor and ~/.cursor/skills', async () => {
     writeSkill(join(tmpHome, 'skills-cursor'), 'legacy', 'Legacy root');
     writeSkill(join(tmpHome, 'skills'), 'modern', 'Modern root');
-    const adapter = new CursorAdapter({ cursorHome: tmpHome, cwd: tmpCwd });
-    const names = (await adapter.listCommands()).map((c) => c.name).sort();
+    const names = (await mk(tmpCwd).listCommands()).map((c) => c.name).sort();
     expect(names).toEqual(['legacy', 'modern']);
   });
 
@@ -733,8 +740,7 @@ describe('CursorAdapter.listCommands', () => {
     writeSkill(join(tmpCwd, '.claude', 'skills'), 'proj-claude', 'b');
     writeSkill(join(tmpCwd, '.agents', 'skills'), 'proj-agents', 'c');
     writeSkill(join(tmpCwd, '.codex', 'skills'), 'proj-codex', 'd');
-    const adapter = new CursorAdapter({ cursorHome: tmpHome, cwd: tmpCwd });
-    const names = (await adapter.listCommands()).map((c) => c.name).sort();
+    const names = (await mk(tmpCwd).listCommands()).map((c) => c.name).sort();
     expect(names).toEqual(['proj-agents', 'proj-claude', 'proj-codex', 'proj-cursor']);
   });
 
@@ -742,23 +748,36 @@ describe('CursorAdapter.listCommands', () => {
     writeSkill(join(tmpHome, 'skills-cursor'), 'dupe', 'From skills-cursor');
     writeSkill(join(tmpHome, 'skills'), 'dupe', 'From skills');
     writeSkill(join(tmpCwd, '.cursor', 'skills'), 'dupe', 'From project');
-    const adapter = new CursorAdapter({ cursorHome: tmpHome, cwd: tmpCwd });
-    const out = await adapter.listCommands();
+    const out = await mk(tmpCwd).listCommands();
     expect(out).toHaveLength(1);
     expect(out[0].description).toBe('From skills-cursor');
   });
 
   it('skips project-relative roots when the adapter was never started (no cwd)', async () => {
     writeSkill(join(tmpCwd, '.cursor', 'skills'), 'proj-only', 'x');
-    const adapter = new CursorAdapter({ cursorHome: tmpHome });
-    expect(await adapter.listCommands()).toEqual([]);
+    expect(await mk().listCommands()).toEqual([]);
   });
 
   it('picks up cwd from start() when not injected', async () => {
     writeSkill(join(tmpCwd, '.claude', 'skills'), 'after-start', 'y');
-    const adapter = new CursorAdapter({ cursorHome: tmpHome, spawnFn: () => fakeChild() as never });
+    const adapter = mk(undefined, { spawnFn: () => fakeChild() as never });
     await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: tmpCwd, model: 'composer-2.5', trustRepoConfig: true });
     expect((await adapter.listCommands()).map((c) => c.name)).toEqual(['after-start']);
+  });
+
+  it('reads the cross-agent skills store (~/.agents/skills)', async () => {
+    writeSkill(join(tmpHome, 'agents-skills'), 'store-skill', 'from the agent store');
+    expect((await mk(tmpCwd).listCommands()).map((c) => c.name)).toEqual(['store-skill']);
+  });
+
+  it('reads marketplace plugin skills after user and project roots', async () => {
+    const versionDir = join(tmpHome, 'plugins', 'cache', 'cursor-public', 'superdesign', 'v1');
+    writeSkill(join(versionDir, 'skills'), 'superdesign', 'from plugin');
+    writeFileSync(join(versionDir, '.cache-complete'), '');
+    const out = await mk(tmpCwd).listCommands();
+    expect(out.map((c) => c.name)).toContain('superdesign');
+    writeSkill(join(tmpHome, 'skills'), 'superdesign', 'user copy');
+    expect((await mk(tmpCwd).listCommands()).find((c) => c.name === 'superdesign')!.description).toBe('user copy');
   });
 });
 

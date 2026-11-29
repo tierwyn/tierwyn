@@ -141,36 +141,32 @@ export function scanCursorPluginCache(pluginsCacheDir: string): CommandDescripto
     for (const marketplace of readdirSync(pluginsCacheDir, { withFileTypes: true })) {
       if (!marketplace.isDirectory()) continue;
       const marketplaceDir = join(pluginsCacheDir, marketplace.name);
-      let plugins: ReturnType<typeof readdirSync>;
       try {
-        plugins = readdirSync(marketplaceDir, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      for (const plugin of plugins) {
-        if (!plugin.isDirectory()) continue;
-        const pluginDir = join(marketplaceDir, plugin.name);
-        let versions: ReturnType<typeof readdirSync>;
-        try {
-          versions = readdirSync(pluginDir, { withFileTypes: true });
-        } catch {
-          continue;
-        }
-        let best: { dir: string; mtime: number } | null = null;
-        for (const version of versions) {
-          if (!version.isDirectory()) continue;
-          const versionDir = join(pluginDir, version.name);
-          const marker = join(versionDir, '.cache-complete');
-          if (!existsSync(marker)) continue;
-          let mtime: number;
+        for (const plugin of readdirSync(marketplaceDir, { withFileTypes: true })) {
+          if (!plugin.isDirectory()) continue;
+          const pluginDir = join(marketplaceDir, plugin.name);
           try {
-            mtime = statSync(marker).mtimeMs;
+            let best: { dir: string; mtime: number } | null = null;
+            for (const version of readdirSync(pluginDir, { withFileTypes: true })) {
+              if (!version.isDirectory()) continue;
+              const versionDir = join(pluginDir, version.name);
+              const marker = join(versionDir, '.cache-complete');
+              if (!existsSync(marker)) continue;
+              let mtime: number;
+              try {
+                mtime = statSync(marker).mtimeMs;
+              } catch {
+                continue;
+              }
+              if (!best || mtime > best.mtime) best = { dir: versionDir, mtime };
+            }
+            if (best) collect(join(best.dir, skillsDirFor(best.dir)));
           } catch {
-            continue;
+            // unreadable plugin dir
           }
-          if (!best || mtime > best.mtime) best = { dir: versionDir, mtime };
         }
-        if (best) collect(join(best.dir, skillsDirFor(best.dir)));
+      } catch {
+        // unreadable marketplace dir
       }
     }
   } catch {

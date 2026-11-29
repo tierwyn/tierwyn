@@ -13,7 +13,7 @@ import type {
   OneShotOpts, OneShotResult, OneShotMode, EffortLevel, PromptOptions,
 } from '@tierwyn/shared';
 import { mapCursorEvent, createCursorStreamState, textFromContent } from './mapping.js';
-import { scanSkillDirs } from '../skillScan.js';
+import { scanSkillDirs, scanCursorPluginCache } from '../skillScan.js';
 import { capForArgvSpawn } from '../../compaction/primingCap.js';
 import { withImagePathRefs } from '../../imageHelper.js';
 import { safeNativeSessionId } from '../sessionId.js';
@@ -155,18 +155,20 @@ export class CursorAdapter implements AgentAdapter {
   readonly _spawn: SpawnFn;
   private readonly _spawnFn: SpawnFn;
   private readonly _cursorHome: string;
+  private readonly _agentsSkillsDir: string;
   private readonly _customSpawn: boolean;
   private _modelNames: { at: number; names: Set<string> } | null = null;
 
-  constructor(opts: { spawn?: SpawnFn; spawnFn?: SpawnFn; bin?: string; cursorHome?: string; cwd?: string } = {}) {
+  constructor(opts: { spawn?: SpawnFn; spawnFn?: SpawnFn; bin?: string; cursorHome?: string; cwd?: string; agentsSkillsDir?: string } = {}) {
     this._bin = opts.bin ?? 'cursor-agent';
     this._customSpawn = Boolean(opts.spawn ?? opts.spawnFn);
     const inner = (opts.spawn ?? opts.spawnFn ?? nodeSpawn) as InnerSpawn;
     this._spawnFn = (c, a, o) => defaultSpawn(c, a, o, inner);
     this._spawn = this._spawnFn;
-    // ponytail: cursorHome/cwd opts exist only for test isolation; production
-    // uses ~/.cursor and the cwd handed to start().
+    // ponytail: cursorHome/cwd/agentsSkillsDir opts exist only for test isolation; production
+    // uses ~/.cursor, ~/.agents/skills, and the cwd handed to start().
     this._cursorHome = opts.cursorHome ?? join(homedir(), '.cursor');
+    this._agentsSkillsDir = opts.agentsSkillsDir ?? join(homedir(), '.agents', 'skills');
     this._cwd = opts.cwd ?? '';
   }
 
@@ -426,7 +428,16 @@ export class CursorAdapter implements AgentAdapter {
         join(this._cwd, '.codex', 'skills'),
       );
     }
-    return scanSkillDirs(dirs);
+    dirs.push(this._agentsSkillsDir);
+    const out = scanSkillDirs(dirs);
+    const pluginSkills = scanCursorPluginCache(join(this._cursorHome, 'plugins', 'cache'));
+    const seen = new Set(out.map((c) => c.name));
+    for (const cmd of pluginSkills) {
+      if (seen.has(cmd.name)) continue;
+      seen.add(cmd.name);
+      out.push(cmd);
+    }
+    return out;
   }
 
   async listSessions(): Promise<{ id: string; summary: string; createdAt?: number }[]> {
