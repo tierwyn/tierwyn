@@ -70,6 +70,9 @@ function SinglePrompt(props: {
 
   return (
     <div className="interaction-prompt" data-kind={request.kind}>
+      <div className="interaction-prompt__kind">
+        {request.kind === 'permission' ? 'Approval' : 'Question'}
+      </div>
       <div className="interaction-prompt__prompt">{request.prompt}</div>
       {showToolInput && (
         <div className="interaction-prompt__tool">

@@ -17926,7 +17926,8 @@ html[data-theme="light"] .icon-btn:disabled {
   border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
   border-left: 4px solid var(--accent);
 }
-.interaction-prompt__prompt { font-weight: 500; margin-bottom: 8px; }
+.interaction-prompt__kind { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-3); margin-bottom: 6px; }
+.interaction-prompt__prompt { font-weight: 500; margin-bottom: 8px; overflow-wrap: anywhere; word-break: break-word; }
 .interaction-prompt__tool { font-size: 0.78rem; color: var(--text-3); margin: 4px 0 8px; overflow-x: auto; }
 .interaction-prompt__choices { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
 .interaction-prompt__choices button {
