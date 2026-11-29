@@ -1317,17 +1317,6 @@ export function CatalogueSettings({ onClose, onChanged, embedded = false, catalo
                         Log in
                       </button>
                     )}
-                    {/* ponytail: credential probes see marker files, not token validity (agy keeps tokens in keyring), so always offer a re-login */}
-                    {a.installed && isRemoteLoginAgent(a.type) && a.loggedIn !== false && !a.login?.running && (
-                      <button
-                        type="button"
-                        className="catalogue-pull-btn"
-                        title="Credentials look present; use this if the agent reports you are not logged in"
-                        onClick={() => startLogin(a.type)}
-                      >
-                        Re-login
-                      </button>
-                    )}
                     {a.login?.running && (
                       <span className="rh-chip installing">
                         Waiting for {loginAgentLabel(a.type)} authorization…
