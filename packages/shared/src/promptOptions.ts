@@ -258,6 +258,21 @@ export const PROMPT_OPTIONS_BY_ADAPTER: Record<string, readonly PromptOptionDesc
       description: 'Server classifier auto-runs safe tool calls; prompts for the rest (--auto-review).',
       caveat: 'Tierwyn normally omits this flag because unanswered approval prompts hang non-interactive runs. Enabling may stall the turn.',
     },
+    {
+      kind: 'select',
+      key: 'effort',
+      label: 'Reasoning effort',
+      description: 'Runs this turn on the sibling model variant (gpt-5.3-codex-high → gpt-5.3-codex-xhigh).',
+      caveat: 'Only for models whose name ends in an effort level (-low … -max). Cursor rejects partial bracket overrides such as [effort=high], so Tierwyn switches to the listed variant slug instead.',
+      choices: [
+        { value: 'default', label: 'Profile default' },
+        { value: 'low', label: 'Low' },
+        { value: 'medium', label: 'Medium' },
+        { value: 'high', label: 'High' },
+        { value: 'xhigh', label: 'Extra high' },
+        { value: 'max', label: 'Max' },
+      ],
+    },
   ],
   copilot: [
     {

@@ -17,7 +17,7 @@ describe('promptOptionsFor', () => {
 
   it('returns descriptors for cursor', () => {
     const descs = promptOptionsFor('cursor');
-    expect(descs.map((d) => d.key)).toEqual(['mode', 'sandbox', 'autoReview']);
+    expect(descs.map((d) => d.key)).toEqual(['mode', 'sandbox', 'autoReview', 'effort']);
   });
 
   it('returns descriptors for copilot', () => {
@@ -332,6 +332,12 @@ describe('sanitisePromptOptions', () => {
   it('sanitises cursor autoReview toggle', () => {
     expect(sanitisePromptOptions('cursor', { autoReview: true })).toEqual({ autoReview: true });
     expect(sanitisePromptOptions('cursor', { autoReview: false })).toBeUndefined();
+  });
+
+  it('sanitises the cursor effort select', () => {
+    expect(sanitisePromptOptions('cursor', { effort: 'xhigh' })).toEqual({ effort: 'xhigh' });
+    expect(sanitisePromptOptions('cursor', { effort: 'default' })).toBeUndefined();
+    expect(sanitisePromptOptions('cursor', { effort: 'ultra' })).toBeUndefined();
   });
 
   it('sanitises copilot mode, effort, toolsPolicy, and assistedApproval', () => {
