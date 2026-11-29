@@ -254,8 +254,7 @@ export class GrokBuildAdapter implements AgentAdapter {
       } else if (method === '_x.ai/ask_user_question') {
         this._handleAskUserQuestion(id, (params ?? {}) as Record<string, unknown>);
       } else {
-        // Unknown server→client request — ack with empty result to avoid hanging.
-        rpc.respond(id, {});
+        rpc.respondError(id, -32601, `method not supported: ${method}`);
       }
     });
 
@@ -740,7 +739,7 @@ export class GrokBuildAdapter implements AgentAdapter {
         sessionId: this._nativeSessionId,
         modelId: this._model,
         _meta: this._sessionMeta(),
-      }).catch(() => { /* permission mode change is best-effort */ });
+      });
     }
   }
 

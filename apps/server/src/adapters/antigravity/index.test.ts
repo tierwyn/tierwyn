@@ -2005,6 +2005,8 @@ describe('AntigravityAdapter setPermissionMode spawn-bound prompt dir', () => {
   function boundHarness(opts: {
     interactionMode?: 'prompt' | 'bypass' | 'questions';
     failSetMode?: (modeId: string, nth: number) => boolean;
+    availableModes?: Array<{ id: string }>;
+    omitModes?: boolean;
   } = {}) {
     const child = fakeChild();
     const killed = { value: false };
@@ -2025,10 +2027,14 @@ describe('AntigravityAdapter setPermissionMode spawn-bound prompt dir', () => {
         const fail = (code: number, message: string) => write({ jsonrpc: '2.0', id: msg.id, error: { code, message } });
         if (msg.method === 'initialize') reply({ protocolVersion: 1, agentCapabilities: { loadSession: true } });
         else if (msg.method === 'session/new' || msg.method === 'session/load') {
-          reply({
-            sessionId: SID,
-            modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'accept-edits' }, { id: 'plan' }] },
-          });
+          const result: Record<string, unknown> = { sessionId: SID };
+          if (!opts.omitModes) {
+            result.modes = {
+              currentModeId: 'default',
+              availableModes: opts.availableModes ?? [{ id: 'default' }, { id: 'accept-edits' }, { id: 'plan' }],
+            };
+          }
+          reply(result);
         } else if (msg.method === 'session/set_mode') {
           setModeCount += 1;
           const modeId = (msg.params as { modeId: string }).modeId;
@@ -2107,6 +2113,19 @@ describe('AntigravityAdapter setPermissionMode spawn-bound prompt dir', () => {
     await h.adapter.sendPrompt('elevated', [], undefined, undefined, { mode: 'accept-edits' });
     expect(h.killed.value).toBe(true);
     expect(h.events.some((e) => e.type === 'error' && /could not restore permission mode/.test(String((e.payload as { message?: string }).message)))).toBe(true);
+    await h.adapter.stop();
+  });
+
+  it('does not kill when per-turn mode was never applied', async () => {
+    const h = boundHarness({
+      interactionMode: 'prompt',
+      omitModes: true,
+      failSetMode: () => true,
+    });
+    await h.adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: '' });
+    await h.adapter.sendPrompt('elevated', [], undefined, undefined, { mode: 'accept-edits' });
+    expect(h.killed.value).toBe(false);
+    expect(h.events.some((e) => e.type === 'error' && /could not restore permission mode/.test(String((e.payload as { message?: string }).message)))).toBe(false);
     await h.adapter.stop();
   });
 

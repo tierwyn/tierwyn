@@ -1086,11 +1086,14 @@ export class AntigravityAdapter implements AgentAdapter {
     const acp = this._acp;
     if (!acp) return false;
     let errored = false;
+    let modeOverridden = false;
     this._accepting = true;
     this._turnInterrupted = false;
     this._emit({ type: 'status', payload: { status: 'running' } });
     try {
-      if (perTurnMode && this._acpModes.includes(perTurnMode)) await this._setAcpMode(perTurnMode);
+      if (perTurnMode && this._acpModes.includes(perTurnMode)) {
+        modeOverridden = await this._setAcpMode(perTurnMode);
+      }
       await acp.request('session/prompt', {
         sessionId: this._nativeSessionId,
         prompt: [{ type: 'text', text: withImagePathRefs(text, attachments) }],
@@ -1103,7 +1106,7 @@ export class AntigravityAdapter implements AgentAdapter {
       }
     } finally {
       this._accepting = false;
-      if (perTurnMode && !this._acpExited && !(await this._setAcpMode(this._desiredMode()))) {
+      if (modeOverridden && !this._acpExited && !(await this._setAcpMode(this._desiredMode()))) {
         this._emit({ type: 'error', payload: { message: 'antigravity: could not restore permission mode; restarting agent' } });
         this._acp?.kill();
       }

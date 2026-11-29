@@ -696,6 +696,20 @@ describe('KimiAdapter prompt options', () => {
     await adapter.start(CFG);
     await expect(adapter.setPermissionMode('prompt')).rejects.toThrow(/set_mode failed/);
   });
+
+  it('rejects setPermissionMode when the target mode is not advertised', async () => {
+    const { spawnFn, writes } = fakeChild({
+      availableModes: [
+        { id: 'yolo', name: 'Yolo' },
+        { id: 'auto', name: 'Auto' },
+      ],
+    });
+    const adapter = new KimiAdapter({ spawnFn });
+    await adapter.start(CFG);
+    const before = writes.filter((w) => w.method === 'session/set_mode').length;
+    await expect(adapter.setPermissionMode('prompt')).rejects.toThrow(/not advertised/);
+    expect(writes.filter((w) => w.method === 'session/set_mode')).toHaveLength(before);
+  });
 });
 
 describe('KimiAdapter models', () => {

@@ -572,9 +572,11 @@ export class KimiAdapter implements AgentAdapter {
   }
 
   async setPermissionMode(mode: InteractionMode): Promise<void> {
-    this._interactionMode = mode;
     const modeId = this._conversationModeId(mode);
-    if (!modeId) return;
+    if (!modeId) {
+      throw new Error(`kimi permission mode '${mode}' is not advertised`);
+    }
+    this._interactionMode = mode;
     if (this._acp && this._nativeSessionId) {
       await this._acp.request('session/set_mode', {
         sessionId: this._nativeSessionId,

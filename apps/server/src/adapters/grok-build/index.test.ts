@@ -468,6 +468,24 @@ describe('GrokBuildAdapter — mid-turn steering', () => {
 });
 
 describe('GrokBuildAdapter — permission round-trip', () => {
+  it('replies JSON-RPC -32601 for unknown inbound server requests', async () => {
+    const { child } = await started({ interactionMode: 'bypass' });
+    child.proc.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: 42,
+      method: 'fs/write_text_file',
+      params: { path: '/tmp/x' },
+    }) + '\n');
+    await new Promise((r) => setImmediate(r));
+    const reply = child.writes.find((w) => w.id === 42);
+    expect(reply).toMatchObject({
+      jsonrpc: '2.0',
+      id: 42,
+      error: { code: -32601, message: 'method not supported: fs/write_text_file' },
+    });
+    expect(reply).not.toHaveProperty('result');
+  });
+
   it('bypass mode auto-allows without surfacing to UI', async () => {
     const { adapter, events, child } = await started({ interactionMode: 'bypass' });
     const promptP = adapter.sendPrompt('edit file');
@@ -959,6 +977,12 @@ describe('grok-build yoloMode', () => {
   it('session/load carries the same yoloMode on resume', async () => {
     const { child } = await started({ interactionMode: 'prompt', nativeSessionId: 'grok-sess-1' });
     expect((child.lastLoadParams()?._meta as Record<string, unknown> | undefined)?.yoloMode).toBe(false);
+  });
+
+  it('rejects setPermissionMode when live session/set_model fails', async () => {
+    const { adapter, child } = await started();
+    child.failNextSetModel();
+    await expect(adapter.setPermissionMode('prompt')).rejects.toThrow(/set_model failed/);
   });
 });
 

@@ -102,6 +102,18 @@ describe('GrokRpc', () => {
     expect(childIn.read()?.toString()).toContain('"id":99');
   });
 
+  it('respondError writes a JSON-RPC error frame with no result', () => {
+    const { rpc, childIn } = harness();
+    rpc.respondError(7, -32601, 'method not supported: fs/write_text_file');
+    const frame = JSON.parse(childIn.read()?.toString().trim() ?? 'null') as Record<string, unknown>;
+    expect(frame).toEqual({
+      jsonrpc: '2.0',
+      id: 7,
+      error: { code: -32601, message: 'method not supported: fs/write_text_file' },
+    });
+    expect(frame).not.toHaveProperty('result');
+  });
+
   it('initialize() sends the no-fs/no-terminal/subagents clientCapabilities', async () => {
     const { rpc, childIn, childOut } = harness();
     const p = rpc.initialize();

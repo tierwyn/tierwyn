@@ -231,6 +231,11 @@ export class GrokRpc {
     this._write({ jsonrpc: '2.0', id, result });
   }
 
+  /** Reply to a server→client request with a JSON-RPC error (no result). */
+  respondError(id: RequestId, code: number, message: string): void {
+    this._write({ jsonrpc: '2.0', id, error: { code, message } });
+  }
+
   /**
    * Run the ACP initialize handshake. Grok's expected clientCapabilities
    * (CONFIRMED acp-init.jsonl line 2 — same as Hermes): no fs, no terminal.
