@@ -60,6 +60,7 @@ function fakeChild(opts: {
   omitConfigOptions?: boolean;
   sessions?: unknown[];
   availableModes?: unknown;
+  failSetMode?: (modeId: string) => boolean;
 } = {}): {
   proc: FakeProc;
   writes: Record<string, unknown>[];
@@ -125,12 +126,12 @@ function fakeChild(opts: {
           result.configOptions = opts.configOptions !== undefined ? opts.configOptions : DEFAULT_CONFIG_OPTIONS;
         }
         reply(msg.id, result);
-      } else if (
-        msg.method === 'session/load'
-        || msg.method === 'session/set_model'
-        || msg.method === 'session/set_mode'
-      ) {
+      } else if (msg.method === 'session/load' || msg.method === 'session/set_model') {
         reply(msg.id, {});
+      } else if (msg.method === 'session/set_mode') {
+        const modeId = (msg.params as { modeId?: string }).modeId ?? '';
+        if (opts.failSetMode?.(modeId)) fail(msg.id, { code: -32000, message: 'set_mode failed' });
+        else reply(msg.id, {});
       } else if (msg.method === 'session/list') {
         reply(msg.id, { sessions: opts.sessions ?? [] });
       } else if (msg.method === 'session/prompt') {
@@ -659,6 +660,41 @@ describe('KimiAdapter prompt options', () => {
       sessionId: 'session_kimi-1',
       modeId: 'yolo',
     });
+  });
+
+  it('kills ACP when a yolo turn stalls and does not send restore set_mode after the stall', async () => {
+    const { spawnFn, writes, killed } = fakeChild({ holdPrompt: true });
+    const adapter = new KimiAdapter({ spawnFn, stallTimeoutMs: 200 });
+    const events = collect(adapter);
+    await adapter.start(CFG);
+    await adapter.sendPrompt('go', undefined, undefined, undefined, { permissionMode: 'yolo' });
+
+    expect(killed.value).toBe(true);
+    expect(events.some((e) => e.type === 'error' && /could not restore permission mode/.test(String((e as { payload: { message?: string } }).payload.message)))).toBe(true);
+    const setModes = writes.filter((w) => w.method === 'session/set_mode');
+    expect(setModes.map((w) => (w.params as { modeId: string }).modeId)).toEqual(['yolo']);
+    const promptIdx = writes.findIndex((w) => w.method === 'session/prompt');
+    const lastSetModeIdx = writes.map((w) => w.method).lastIndexOf('session/set_mode');
+    expect(lastSetModeIdx).toBeLessThan(promptIdx);
+  }, 5_000);
+
+  it('kills ACP when restore set_mode rejects after a per-turn yolo override', async () => {
+    const { spawnFn, writes, killed } = fakeChild({ failSetMode: (modeId) => modeId === 'auto' });
+    const adapter = new KimiAdapter({ spawnFn });
+    const events = collect(adapter);
+    await adapter.start(CFG);
+    await adapter.sendPrompt('go', undefined, undefined, undefined, { permissionMode: 'yolo' });
+
+    expect(killed.value).toBe(true);
+    expect(writes.filter((w) => w.method === 'session/set_mode').map((w) => (w.params as { modeId: string }).modeId)).toEqual(['yolo', 'auto']);
+    expect(events.some((e) => e.type === 'error' && /could not restore permission mode/.test(String((e as { payload: { message?: string } }).payload.message)))).toBe(true);
+  });
+
+  it('rejects setPermissionMode when live set_mode fails', async () => {
+    const { spawnFn } = fakeChild({ failSetMode: () => true });
+    const adapter = new KimiAdapter({ spawnFn });
+    await adapter.start(CFG);
+    await expect(adapter.setPermissionMode('prompt')).rejects.toThrow(/set_mode failed/);
   });
 });
 

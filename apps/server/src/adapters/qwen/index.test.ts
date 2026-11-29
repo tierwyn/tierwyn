@@ -26,6 +26,7 @@ function fakeChild(opts: {
   loadSession?: boolean;
   /** If true, session/prompt is left open until the test resolves it. */
   holdPrompt?: boolean;
+  failSetMode?: (modeId: string) => boolean;
 } = {}): {
   proc: FakeProc;
   writes: Record<string, unknown>[];
@@ -86,10 +87,13 @@ function fakeChild(opts: {
       } else if (
         msg.method === 'session/load'
         || msg.method === 'session/set_model'
-        || msg.method === 'session/set_mode'
         || msg.method === 'session/list'
       ) {
         reply(msg.id, msg.method === 'session/list' ? { sessions: [] } : {});
+      } else if (msg.method === 'session/set_mode') {
+        const modeId = (msg.params as { modeId?: string }).modeId ?? '';
+        if (opts.failSetMode?.(modeId)) fail(msg.id, { code: -32000, message: 'set_mode failed' });
+        else reply(msg.id, {});
       } else if (msg.method === 'session/prompt') {
         lastPromptId.value = msg.id as number;
         if (opts.holdPrompt) return;
@@ -453,6 +457,49 @@ describe('QwenAdapter turn', () => {
 
     const failSetModes = writesFail.filter((w) => w.method === 'session/set_mode');
     expect(failSetModes.map((w) => (w.params as { modeId: string }).modeId)).toEqual(['yolo', 'plan', 'yolo']);
+  });
+
+  it('kills ACP when a yolo turn stalls and does not send restore set_mode after the stall', async () => {
+    const { spawnFn, writes, killed } = fakeChild({ holdPrompt: true });
+    const adapter = new QwenAdapter({ spawnFn, stallTimeoutMs: 200 });
+    const events = collect(adapter);
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'GLM-5.3-Flash' });
+    const setModesAtStart = writes.filter((w) => w.method === 'session/set_mode').length;
+    await adapter.sendPrompt('go', undefined, undefined, undefined, { permissionMode: 'yolo' });
+
+    expect(killed.value).toBe(true);
+    expect(events.some((e) => e.type === 'error' && /could not restore permission mode/.test(String((e as { payload: { message?: string } }).payload.message)))).toBe(true);
+    const setModes = writes.filter((w) => w.method === 'session/set_mode');
+    // start() already sent conversation yolo; the turn override sends yolo again; stall skips restore.
+    expect(setModes.length).toBe(setModesAtStart + 1);
+    const promptIdx = writes.findIndex((w) => w.method === 'session/prompt');
+    const lastSetModeIdx = writes.map((w) => w.method).lastIndexOf('session/set_mode');
+    expect(lastSetModeIdx).toBeLessThan(promptIdx);
+  }, 5_000);
+
+  it('kills ACP when restore set_mode rejects after a per-turn plan override', async () => {
+    let sawPlan = false;
+    const { spawnFn, writes, killed } = fakeChild({
+      failSetMode: (modeId) => {
+        if (modeId === 'plan') { sawPlan = true; return false; }
+        return sawPlan && modeId === 'yolo';
+      },
+    });
+    const adapter = new QwenAdapter({ spawnFn, interactionMode: 'bypass' });
+    const events = collect(adapter);
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'GLM-5.3-Flash' });
+    await adapter.sendPrompt('plan this', undefined, undefined, undefined, { permissionMode: 'plan' });
+
+    expect(killed.value).toBe(true);
+    expect(writes.filter((w) => w.method === 'session/set_mode').map((w) => (w.params as { modeId: string }).modeId)).toEqual(['yolo', 'plan', 'yolo']);
+    expect(events.some((e) => e.type === 'error' && /could not restore permission mode/.test(String((e as { payload: { message?: string } }).payload.message)))).toBe(true);
+  });
+
+  it('rejects setPermissionMode when live set_mode fails', async () => {
+    const { spawnFn } = fakeChild({ failSetMode: (modeId) => modeId === 'default' });
+    const adapter = new QwenAdapter({ spawnFn });
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'GLM-5.3-Flash' });
+    await expect(adapter.setPermissionMode('prompt')).rejects.toThrow(/set_mode failed/);
   });
 });
 

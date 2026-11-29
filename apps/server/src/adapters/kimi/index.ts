@@ -230,6 +230,10 @@ export class KimiAdapter implements AgentAdapter {
       this._emit({ type: 'status', payload: { status: 'error' } });
       this._emitter.emit('end');
     });
+    acp.on('exit', () => {
+      this._acp = null;
+      this._emitter.emit('end');
+    });
 
     acp.on('stderr', (chunk: string) => {
       this._stderrTail = (this._stderrTail + chunk).slice(-STDERR_TAIL_CHARS);
@@ -344,15 +348,23 @@ export class KimiAdapter implements AgentAdapter {
       stall.dispose();
       this._turnInterrupted = false;
       this._accepting = false;
-      if (modeOverridden && !stalled && this._acp && this._nativeSessionId) {
-        const restoreModeId = this._conversationModeId();
-        if (restoreModeId) {
-          try {
-            await this._acp.request('session/set_mode', {
-              sessionId: this._nativeSessionId,
-              modeId: restoreModeId,
-            });
-          } catch { /* best-effort restore */ }
+      if (modeOverridden && this._acp && this._nativeSessionId) {
+        let restored = false;
+        if (!stalled) {
+          const restoreModeId = this._conversationModeId();
+          if (restoreModeId) {
+            try {
+              await this._acp.request('session/set_mode', {
+                sessionId: this._nativeSessionId,
+                modeId: restoreModeId,
+              });
+              restored = true;
+            } catch { /* fall through to kill */ }
+          }
+        }
+        if (!restored) {
+          this._emit({ type: 'error', payload: { message: 'kimi: could not restore permission mode; restarting agent' } });
+          this._acp.kill();
         }
       }
     }
@@ -564,12 +576,10 @@ export class KimiAdapter implements AgentAdapter {
     const modeId = this._conversationModeId(mode);
     if (!modeId) return;
     if (this._acp && this._nativeSessionId) {
-      try {
-        await this._acp.request('session/set_mode', {
-          sessionId: this._nativeSessionId,
-          modeId,
-        });
-      } catch { /* degrade to default */ }
+      await this._acp.request('session/set_mode', {
+        sessionId: this._nativeSessionId,
+        modeId,
+      });
     }
   }
 

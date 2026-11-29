@@ -194,6 +194,10 @@ export class QwenAdapter implements AgentAdapter {
       this._emit({ type: 'status', payload: { status: 'error' } });
       this._emitter.emit('end');
     });
+    acp.on('exit', () => {
+      this._acp = null;
+      this._emitter.emit('end');
+    });
 
     acp.on('stderr', (chunk: string) => {
       this._stderrTail = (this._stderrTail + chunk).slice(-STDERR_TAIL_CHARS);
@@ -249,12 +253,10 @@ export class QwenAdapter implements AgentAdapter {
   async setPermissionMode(mode: InteractionMode): Promise<void> {
     this._interactionMode = mode;
     if (this._acp && this._nativeSessionId) {
-      try {
-        await this._acp.request('session/set_mode', {
-          sessionId: this._nativeSessionId,
-          modeId: this._conversationModeId(mode),
-        });
-      } catch { /* degrade to default */ }
+      await this._acp.request('session/set_mode', {
+        sessionId: this._nativeSessionId,
+        modeId: this._conversationModeId(mode),
+      });
     }
   }
 
@@ -316,13 +318,21 @@ export class QwenAdapter implements AgentAdapter {
       stall.dispose();
       this._turnInterrupted = false;
       this._accepting = false;
-      if (modeOverridden && !stalled && this._acp && this._nativeSessionId) {
-        try {
-          await this._acp.request('session/set_mode', {
-            sessionId: this._nativeSessionId,
-            modeId: this._conversationModeId(),
-          });
-        } catch { /* best-effort restore */ }
+      if (modeOverridden && this._acp && this._nativeSessionId) {
+        let restored = false;
+        if (!stalled) {
+          try {
+            await this._acp.request('session/set_mode', {
+              sessionId: this._nativeSessionId,
+              modeId: this._conversationModeId(),
+            });
+            restored = true;
+          } catch { /* fall through to kill */ }
+        }
+        if (!restored) {
+          this._emit({ type: 'error', payload: { message: 'qwen: could not restore permission mode; restarting agent' } });
+          this._acp.kill();
+        }
       }
     }
 

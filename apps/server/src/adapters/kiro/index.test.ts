@@ -26,6 +26,7 @@ function fakeChild(opts: {
   configOptions?: Array<{ id: string; category?: string; currentValue?: string }>;
   availableModes?: Array<{ id: string; name?: string }>;
   setConfigOptionNotFound?: boolean;
+  failSetMode?: (modeId: string) => boolean;
 } = {}): {
   proc: FakeProc;
   writes: Record<string, unknown>[];
@@ -92,8 +93,12 @@ function fakeChild(opts: {
         } else {
           reply(msg.id, {});
         }
-      } else if (msg.method === 'session/set_model' || msg.method === 'session/set_mode') {
+      } else if (msg.method === 'session/set_model') {
         reply(msg.id, {});
+      } else if (msg.method === 'session/set_mode') {
+        const modeId = (msg.params as { modeId?: string }).modeId ?? '';
+        if (opts.failSetMode?.(modeId)) fail(msg.id, { code: -32000, message: 'set_mode failed' });
+        else reply(msg.id, {});
       } else if (msg.method === 'session/prompt') {
         lastPromptId.value = msg.id as number;
         if (opts.holdPrompt) return;
@@ -707,6 +712,39 @@ describe('KiroAdapter prompt options', () => {
     const lastSetModeIdx = writes.map((w) => w.method).lastIndexOf('session/set_mode');
     expect(firstSetModeIdx).toBeLessThan(promptIdx);
     expect(lastSetModeIdx).toBeGreaterThan(promptIdx);
+  });
+
+  it('kills ACP when trustAllTools restore set_mode rejects', async () => {
+    const { proc, writes, killed } = fakeChild({
+      engine: 'v3',
+      availableModes: [{ id: 'default' }, { id: 'bypass' }],
+      failSetMode: (modeId) => modeId === 'default',
+    });
+    const adapter = new KiroAdapter({
+      spawnFn: () => proc as never,
+      interactionMode: 'prompt',
+    });
+    const events = collect(adapter);
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto' });
+    await adapter.sendPrompt('run tool', undefined, undefined, undefined, { trustAllTools: true });
+
+    expect(killed.value).toBe(true);
+    expect(writes.filter((w) => w.method === 'session/set_mode').map((w) => (w.params as { modeId: string }).modeId)).toEqual(['bypass', 'default']);
+    expect(events.some((e) => e.type === 'error' && /could not restore permission mode/.test(String((e as { payload: { message?: string } }).payload.message)))).toBe(true);
+  });
+
+  it('rejects setPermissionMode when live set_mode fails', async () => {
+    const { proc } = fakeChild({
+      engine: 'v3',
+      availableModes: [{ id: 'default' }, { id: 'bypass' }],
+      failSetMode: (modeId) => modeId === 'bypass',
+    });
+    const adapter = new KiroAdapter({
+      spawnFn: () => proc as never,
+      interactionMode: 'prompt',
+    });
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto' });
+    await expect(adapter.setPermissionMode('bypass')).rejects.toThrow(/set_mode failed/);
   });
 
   it('does not persist trustAllTools from start() so finally restores default mode and follow-ups prompt', async () => {

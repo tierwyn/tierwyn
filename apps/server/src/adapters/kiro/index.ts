@@ -109,8 +109,6 @@ export class KiroAdapter implements AgentAdapter {
   private _effort?: EffortLevel;
   /** Effort currently applied to the live ACP session. */
   private _appliedEffort?: EffortLevel;
-  /** Session-level trustAllTools option (auto-approves in _onAcpPermissionRequest). */
-  private _trustAllTools = false;
   /** Per-turn trustAllTools override from sendPrompt options. */
   private _turnTrustAllTools = false;
   private _engine: 'v2' | 'v3' = 'v3';
@@ -187,7 +185,6 @@ export class KiroAdapter implements AgentAdapter {
     const shouldTrust =
       this._interactionMode === 'bypass' ||
       this._interactionMode === 'questions' ||
-      this._trustAllTools ||
       this._turnTrustAllTools;
 
     let targetMode: string | undefined;
@@ -198,15 +195,11 @@ export class KiroAdapter implements AgentAdapter {
     }
 
     if (!targetMode || targetMode === this._activeModeId) return;
-    try {
-      await this._acp.request('session/set_mode', {
-        sessionId: this._nativeSessionId,
-        modeId: targetMode,
-      });
-      this._activeModeId = targetMode;
-    } catch {
-      // Non-fatal: _onAcpPermissionRequest still enforces trustAllTools / interactionMode.
-    }
+    await this._acp.request('session/set_mode', {
+      sessionId: this._nativeSessionId,
+      modeId: targetMode,
+    });
+    this._activeModeId = targetMode;
   }
 
   streamEvents(): EventEmitter { return this._emitter; }
@@ -248,7 +241,6 @@ export class KiroAdapter implements AgentAdapter {
     this._effort = clampEffort('kiro', config.effort);
     // trustAllTools is per-turn only (applied in sendPrompt and cleared in finally);
     // never persist it from start() or it leaks into queued follow-ups / subagent_notify.
-    this._trustAllTools = false;
     this._turnTrustAllTools = false;
     this._engine = 'v3';
     this._modelConfigId = 'model';
@@ -327,6 +319,10 @@ export class KiroAdapter implements AgentAdapter {
     acp.on('error', (err: Error) => {
       this._emit({ type: 'error', payload: { message: err.message } });
       this._emit({ type: 'status', payload: { status: 'error' } });
+      this._emitter.emit('end');
+    });
+    acp.on('exit', () => {
+      this._acp = null;
       this._emitter.emit('end');
     });
 
@@ -458,7 +454,15 @@ export class KiroAdapter implements AgentAdapter {
     const turnOpts = sanitisePromptOptions('kiro', options);
     this._turnTrustAllTools = turnOpts?.trustAllTools === true;
     await this._ensureEffort(options);
-    await this._syncModeForPermissions();
+    try {
+      await this._syncModeForPermissions();
+    } catch {
+      this._emit({ type: 'error', payload: { message: 'kiro: could not apply permission mode; restarting agent' } });
+      this._emit({ type: 'status', payload: { status: 'error' } });
+      this._acp?.kill();
+      this._emitter.emit('end');
+      return;
+    }
     const acp = this._acp;
     if (!acp) throw new Error('KiroAdapter.sendPrompt called before start()');
 
@@ -489,7 +493,12 @@ export class KiroAdapter implements AgentAdapter {
     } finally {
       this._turnInterrupted = false;
       this._turnTrustAllTools = false;
-      await this._syncModeForPermissions().catch(() => {});
+      try {
+        await this._syncModeForPermissions();
+      } catch {
+        this._emit({ type: 'error', payload: { message: 'kiro: could not restore permission mode; restarting agent' } });
+        this._acp?.kill();
+      }
     }
 
     if (!errored) {
@@ -580,11 +589,10 @@ export class KiroAdapter implements AgentAdapter {
     const options = (params.options ?? []) as KiroPermissionOption[];
 
     // questions has no AskUserQuestion here — every ACP permission is a tool gate, so auto-allow like bypass.
-    // trustAllTools (session-level or per-turn) also auto-approves without respawning.
+    // Per-turn trustAllTools also auto-approves without respawning.
     if (
       this._interactionMode === 'bypass' ||
       this._interactionMode === 'questions' ||
-      this._trustAllTools ||
       this._turnTrustAllTools
     ) {
       const allow = pickAcpAutoAllow(options);
