@@ -1998,3 +1998,141 @@ describe('AntigravityAdapter ACP transport (agy acp)', () => {
     expect(methods(h.received)).toContain('session/prompt');
   });
 });
+
+describe('AntigravityAdapter setPermissionMode spawn-bound prompt dir', () => {
+  const SID = '44444444-4444-4444-4444-444444444444';
+
+  function boundHarness(opts: {
+    interactionMode?: 'prompt' | 'bypass' | 'questions';
+    failSetMode?: (modeId: string, nth: number) => boolean;
+  } = {}) {
+    const child = fakeChild();
+    const killed = { value: false };
+    child.kill = () => { killed.value = true; };
+    const received: Record<string, unknown>[] = [];
+    const write = (o: unknown) => child.stdout.write(JSON.stringify(o) + '\n');
+    let buf = '';
+    let setModeCount = 0;
+    child.stdin.on('data', (d: Buffer) => {
+      buf += d.toString();
+      let i: number;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 1);
+        if (!line.trim()) continue;
+        const msg = JSON.parse(line) as Record<string, unknown>;
+        received.push(msg);
+        const reply = (result: unknown) => write({ jsonrpc: '2.0', id: msg.id, result });
+        const fail = (code: number, message: string) => write({ jsonrpc: '2.0', id: msg.id, error: { code, message } });
+        if (msg.method === 'initialize') reply({ protocolVersion: 1, agentCapabilities: { loadSession: true } });
+        else if (msg.method === 'session/new' || msg.method === 'session/load') {
+          reply({
+            sessionId: SID,
+            modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'accept-edits' }, { id: 'plan' }] },
+          });
+        } else if (msg.method === 'session/set_mode') {
+          setModeCount += 1;
+          const modeId = (msg.params as { modeId: string }).modeId;
+          if (opts.failSetMode?.(modeId, setModeCount)) fail(-32000, 'set_mode failed');
+          else reply({});
+        } else if (msg.method === 'session/set_model' || msg.method === 'session/set_config_option') reply({});
+        else if (msg.method === 'session/prompt') reply({ stopReason: 'end_turn' });
+      }
+    });
+    const adapter = new AntigravityAdapter({
+      spawn: (() => child) as never,
+      probeRateLimits: async () => ({}),
+      settingsPath: null,
+      projectsCachePath: pathNode.join(EMPTY_CONVERSATIONS_DIR, 'x.json'),
+      ...(opts.interactionMode ? { interactionMode: opts.interactionMode } : {}),
+    });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e: NormalisedEvent) => events.push(e));
+    return { adapter, received, killed, events, child };
+  }
+
+  it('rejects connected bypass→prompt', async () => {
+    const h = boundHarness({ interactionMode: 'bypass' });
+    await h.adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: '' });
+    await h.adapter.sendPrompt('hi');
+    await expect(h.adapter.setPermissionMode('prompt')).rejects.toThrow(/bound at spawn/);
+    await h.adapter.stop();
+  });
+
+  it('rejects connected prompt→bypass', async () => {
+    const h = boundHarness({ interactionMode: 'prompt' });
+    await h.adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: '' });
+    await h.adapter.sendPrompt('hi');
+    await expect(h.adapter.setPermissionMode('bypass')).rejects.toThrow(/bound at spawn/);
+    await h.adapter.stop();
+  });
+
+  it('resolves bypass→questions and sends set_mode accept-edits', async () => {
+    const h = boundHarness({ interactionMode: 'bypass' });
+    await h.adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: '' });
+    await h.adapter.sendPrompt('hi');
+    await expect(h.adapter.setPermissionMode('questions')).resolves.toBeUndefined();
+    const modes = h.received.filter((m) => m.method === 'session/set_mode').map((m) => (m.params as { modeId: string }).modeId);
+    expect(modes).toContain('accept-edits');
+    await h.adapter.stop();
+  });
+
+  it('rejects setPermissionMode when set_mode errors', async () => {
+    const h = boundHarness({
+      interactionMode: 'bypass',
+      failSetMode: (modeId) => modeId === 'plan',
+    });
+    await h.adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: '' });
+    await h.adapter.sendPrompt('hi');
+    // questions stays within the spawn-bound (non-prompt) dir; set_mode to a missing/failing id
+    // is simulated by forcing the next desired mode's set_mode to fail via a spy on _desiredMode
+    // after switching to a mode that still needs a live set_mode. Connect already set accept-edits.
+    (h.adapter as unknown as { _desiredMode: () => string })._desiredMode = () => 'plan';
+    await expect(h.adapter.setPermissionMode('questions')).rejects.toThrow(/session\/set_mode failed/);
+    await h.adapter.stop();
+  });
+
+  it('kills ACP and emits an error when per-turn restore set_mode rejects', async () => {
+    let restoreAttempts = 0;
+    const h = boundHarness({
+      interactionMode: 'prompt',
+      failSetMode: (modeId) => {
+        if (modeId === 'default') {
+          restoreAttempts += 1;
+          return restoreAttempts === 1;
+        }
+        return false;
+      },
+    });
+    await h.adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: '' });
+    await h.adapter.sendPrompt('elevated', [], undefined, undefined, { mode: 'accept-edits' });
+    expect(h.killed.value).toBe(true);
+    expect(h.events.some((e) => e.type === 'error' && /could not restore permission mode/.test(String((e.payload as { message?: string }).message)))).toBe(true);
+    await h.adapter.stop();
+  });
+
+  it('second-turn restore targets _desiredMode default, not the elevated accept-edits', async () => {
+    let defaultFailsLeft = 1;
+    const h = boundHarness({
+      interactionMode: 'prompt',
+      failSetMode: (modeId) => {
+        if (modeId === 'default' && defaultFailsLeft > 0) {
+          defaultFailsLeft -= 1;
+          return true;
+        }
+        return false;
+      },
+    });
+    await h.adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: '' });
+    await h.adapter.sendPrompt('connect', []);
+    // Leave the ACP transport alive after a failed restore so we can observe the next turn's restore target.
+    const acp = (h.adapter as unknown as { _acp: { kill: () => void } })._acp;
+    acp.kill = () => {};
+    await h.adapter.sendPrompt('turn 1', [], undefined, undefined, { mode: 'accept-edits' });
+    await h.adapter.sendPrompt('turn 2', [], undefined, undefined, { mode: 'accept-edits' });
+    const modes = h.received.filter((m) => m.method === 'session/set_mode').map((m) => (m.params as { modeId: string }).modeId);
+    const afterFirstElevation = modes.slice(modes.indexOf('accept-edits'));
+    expect(afterFirstElevation.filter((id) => id === 'default').length).toBeGreaterThanOrEqual(2);
+    expect(afterFirstElevation[afterFirstElevation.lastIndexOf('accept-edits') + 1]).toBe('default');
+    await h.adapter.stop();
+  });
+});

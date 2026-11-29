@@ -249,7 +249,9 @@ export class AntigravityAdapter implements AgentAdapter {
   private _turnInterrupted = false;
   private _acpUsage: AgyAcpUsage = {};
   private _acpModes: string[] = [];
-  private _conversationMode = '';
+  private _currentMode = '';
+  /** True when the live ACP child was spawned with --cli_dir_name request-review. */
+  private _acpPromptDirBound = false;
   private _acpExited = false;
   private _pendingInteractions = new Map<string, (decision: unknown) => void>();
   private _acpGetNextSteer?: SessionConfig['getNextSteer'];
@@ -342,7 +344,7 @@ export class AntigravityAdapter implements AgentAdapter {
     this._turnInterrupted = false;
     this._acpUsage = {};
     this._acpExited = false;
-    this._conversationMode = '';
+    this._currentMode = '';
     this._pendingInteractions.clear();
     this._acpGetNextSteer = config.getNextSteer;
   }
@@ -958,6 +960,7 @@ export class AntigravityAdapter implements AgentAdapter {
       await ensureAgyRequestReview(this._cliBase, this._promptCliDirName);
       args.push('--cli_dir_name', this._promptCliDirName);
     }
+    this._acpPromptDirBound = this._interactionMode === 'prompt';
     const acp = new AcpStdioClient({
       bin: this._bin,
       subcommandArgs: ['acp'],
@@ -1048,7 +1051,7 @@ export class AntigravityAdapter implements AgentAdapter {
     this._acpEffortConfigId = opt?.id ?? '';
     this._acpEffortApplied = undefined;
     const desired = this._desiredMode();
-    this._conversationMode = res.modes?.currentModeId ?? '';
+    this._currentMode = res.modes?.currentModeId ?? '';
     await this._setAcpMode(desired);
 
     if (this._model && this._nativeSessionId) {
@@ -1068,18 +1071,20 @@ export class AntigravityAdapter implements AgentAdapter {
     } catch { /* best-effort, like set_model */ }
   }
 
-  private async _setAcpMode(modeId: string): Promise<void> {
-    if (!this._acp || !this._nativeSessionId || modeId === this._conversationMode) return;
+  private async _setAcpMode(modeId: string): Promise<boolean> {
+    if (!this._acp || !this._nativeSessionId || modeId === this._currentMode) return true;
     try {
       await this._acp.request('session/set_mode', { sessionId: this._nativeSessionId, modeId });
-      this._conversationMode = modeId;
-    } catch { /* mode not supported by this agy build: keep going */ }
+      this._currentMode = modeId;
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private async _acpTurn(text: string, attachments: Attachment[] | undefined, perTurnMode?: string): Promise<boolean> {
     const acp = this._acp;
     if (!acp) return false;
-    const restore = this._conversationMode;
     let errored = false;
     this._accepting = true;
     this._turnInterrupted = false;
@@ -1098,7 +1103,10 @@ export class AntigravityAdapter implements AgentAdapter {
       }
     } finally {
       this._accepting = false;
-      if (perTurnMode && !this._acpExited) await this._setAcpMode(restore);
+      if (perTurnMode && !this._acpExited && !(await this._setAcpMode(this._desiredMode()))) {
+        this._emit({ type: 'error', payload: { message: 'antigravity: could not restore permission mode; restarting agent' } });
+        this._acp?.kill();
+      }
     }
     if (!errored) {
       this._emit({ type: 'message', payload: { chunk: '', final: true } });
@@ -1202,8 +1210,13 @@ export class AntigravityAdapter implements AgentAdapter {
   }
 
   async setPermissionMode(mode: InteractionMode): Promise<void> {
+    if (this._acp && (mode === 'prompt') !== this._acpPromptDirBound) {
+      throw new Error('antigravity request-review dir is bound at spawn');
+    }
     this._interactionMode = mode;
-    if (this._acp) await this._setAcpMode(this._desiredMode());
+    if (this._acp && !(await this._setAcpMode(this._desiredMode()))) {
+      throw new Error('antigravity session/set_mode failed');
+    }
   }
 
   /**

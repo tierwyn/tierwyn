@@ -136,6 +136,8 @@ export class OpenCodeAdapter implements AgentAdapter {
   private _mcpCaps: { http?: boolean; sse?: boolean } | undefined;
   private _getNextSteer?: () => Promise<{ text: string; attachments?: Attachment[] } | null>;
   private _interactionMode: InteractionMode;
+  /** True when the live ACP child was spawned with OPENCODE_PERMISSION/KILO_PERMISSION=ask. */
+  private _acpAskBound = false;
 
   private readonly _bin: string;
   private readonly _agentType: string;
@@ -191,6 +193,9 @@ export class OpenCodeAdapter implements AgentAdapter {
   }
 
   async setPermissionMode(mode: InteractionMode): Promise<void> {
+    if (this._acp && (mode === 'prompt') !== this._acpAskBound) {
+      throw new Error('opencode permission policy is bound at spawn');
+    }
     this._interactionMode = mode;
   }
 
@@ -230,6 +235,7 @@ export class OpenCodeAdapter implements AgentAdapter {
       extraEnv.OPENCODE_PERMISSION = ask;
       extraEnv.KILO_PERMISSION = ask;
     }
+    this._acpAskBound = this._interactionMode === 'prompt';
 
     const acp = new AcpStdioClient({
       bin: this._bin,

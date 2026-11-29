@@ -214,3 +214,48 @@ describe('opencode ACP permission env', () => {
     expect(env?.OPENCODE_PERMISSION).toBeUndefined();
   });
 });
+
+describe('OpenCodeAdapter setPermissionMode spawn-bound ask policy', () => {
+  async function connected(mode: 'bypass' | 'prompt' | 'questions', extra?: { bin?: string }) {
+    const child = fakeAcpChild();
+    const adapter = new OpenCodeAdapter({
+      interactionMode: mode,
+      spawn: () => child as never,
+      ...(extra?.bin ? { bin: extra.bin } : {}),
+    });
+    await adapter.start({ sessionId: 's1', conversationId: 'c1', cwd: '/tmp', model: 'opencode/big-pickle' });
+    return adapter;
+  }
+
+  it('rejects bypass→prompt while connected and leaves _interactionMode as bypass', async () => {
+    const adapter = await connected('bypass');
+    await expect(adapter.setPermissionMode('prompt')).rejects.toThrow(/bound at spawn/);
+    expect((adapter as unknown as { _interactionMode: string })._interactionMode).toBe('bypass');
+    await adapter.stop();
+  });
+
+  it('rejects prompt→bypass while connected', async () => {
+    const adapter = await connected('prompt');
+    await expect(adapter.setPermissionMode('bypass')).rejects.toThrow(/bound at spawn/);
+    await adapter.stop();
+  });
+
+  it('resolves bypass→questions while connected', async () => {
+    const adapter = await connected('bypass');
+    await expect(adapter.setPermissionMode('questions')).resolves.toBeUndefined();
+    expect((adapter as unknown as { _interactionMode: string })._interactionMode).toBe('questions');
+    await adapter.stop();
+  });
+
+  it('stores any mode when not connected', async () => {
+    const adapter = new OpenCodeAdapter({ interactionMode: 'bypass' });
+    await expect(adapter.setPermissionMode('prompt')).resolves.toBeUndefined();
+    expect((adapter as unknown as { _interactionMode: string })._interactionMode).toBe('prompt');
+  });
+
+  it('kilo (same class) rejects bypass→prompt while connected', async () => {
+    const adapter = await connected('bypass', { bin: 'kilo' });
+    await expect(adapter.setPermissionMode('prompt')).rejects.toThrow(/bound at spawn/);
+    await adapter.stop();
+  });
+});
