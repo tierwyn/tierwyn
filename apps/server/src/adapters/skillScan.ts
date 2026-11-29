@@ -1,6 +1,6 @@
-import { readFileSync, readdirSync, existsSync } from 'fs';
+import { readFileSync, readdirSync, existsSync, statSync } from 'fs';
 import { homedir } from 'os';
-import { dirname, join } from 'path';
+import { dirname, join, isAbsolute } from 'path';
 import type { CommandDescriptor } from '@tierwyn/shared';
 
 export function parseSkillFrontmatter(content: string): { name?: string; description?: string } {
@@ -97,6 +97,80 @@ export function walkPluginSkillCache(pluginsCacheDir: string): CommandDescriptor
           if (!version.isDirectory()) continue;
           walk(join(pluginDir, version.name, 'skills'));
         }
+      }
+    }
+  } catch {
+    // best-effort — malformed cache layout
+  }
+  return out;
+}
+
+/** Skills dir for a cursor plugin version: `.cursor-plugin/plugin.json` `skills` when it is a relative path without `..`; otherwise `skills`. */
+function skillsDirFor(versionDir: string): string {
+  try {
+    const raw = readFileSync(join(versionDir, '.cursor-plugin', 'plugin.json'), 'utf-8');
+    const skills = JSON.parse(raw)?.skills;
+    if (typeof skills === 'string' && skills && !skills.includes('..') && !isAbsolute(skills)) {
+      return skills;
+    }
+  } catch {
+    // missing or invalid manifest — default layout
+  }
+  return 'skills';
+}
+
+/**
+ * Walk cursor plugin cache: plugins/cache/<marketplace>/<plugin>/<version>/.
+ * Only versions with a `.cache-complete` marker count; the newest complete
+ * version per plugin wins (marker mtime; first wins on a tie). Skills live
+ * under the version's `skills` dir, or a relative `skills` path from
+ * `.cursor-plugin/plugin.json`. Missing directory → []; never throws.
+ */
+export function scanCursorPluginCache(pluginsCacheDir: string): CommandDescriptor[] {
+  if (!existsSync(pluginsCacheDir)) return [];
+  const out: CommandDescriptor[] = [];
+  const seen = new Set<string>();
+  const collect = (dir: string) => {
+    for (const cmd of scanSkillDir(dir)) {
+      if (seen.has(cmd.name)) continue;
+      seen.add(cmd.name);
+      out.push(cmd);
+    }
+  };
+  try {
+    for (const marketplace of readdirSync(pluginsCacheDir, { withFileTypes: true })) {
+      if (!marketplace.isDirectory()) continue;
+      const marketplaceDir = join(pluginsCacheDir, marketplace.name);
+      let plugins: ReturnType<typeof readdirSync>;
+      try {
+        plugins = readdirSync(marketplaceDir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const plugin of plugins) {
+        if (!plugin.isDirectory()) continue;
+        const pluginDir = join(marketplaceDir, plugin.name);
+        let versions: ReturnType<typeof readdirSync>;
+        try {
+          versions = readdirSync(pluginDir, { withFileTypes: true });
+        } catch {
+          continue;
+        }
+        let best: { dir: string; mtime: number } | null = null;
+        for (const version of versions) {
+          if (!version.isDirectory()) continue;
+          const versionDir = join(pluginDir, version.name);
+          const marker = join(versionDir, '.cache-complete');
+          if (!existsSync(marker)) continue;
+          let mtime: number;
+          try {
+            mtime = statSync(marker).mtimeMs;
+          } catch {
+            continue;
+          }
+          if (!best || mtime > best.mtime) best = { dir: versionDir, mtime };
+        }
+        if (best) collect(join(best.dir, skillsDirFor(best.dir)));
       }
     }
   } catch {
