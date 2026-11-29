@@ -55,6 +55,8 @@ panels never show a rate-limit bar.
 
 **antigravity** reports context % (`usageCapabilities.ts`: `supportsContextWindow: true`). `agy`'s `result.usage` is cumulative tool-loop turnover, not the context occupied right now, so the adapter takes occupancy from the last `agent_response` step's `usage` (`input + cache_read`) and computes the % against the model's window. The last positive snapshot is kept across turns; until one arrives, no % is shown. Rate limits come from `agy --print /usage`.
 
+**cursor** reports context % (`usageCapabilities.ts`: `supportsContextWindow: true`). `result.usage` is cumulative over the turn's model calls, so the adapter reads the CLI's own per-request snapshot from `~/.cursor/chats/<hash>/<id>/store.db` (`adapters/cursor/contextUsage.ts`): CLI-estimated tokens and the variant's window, written once per model call and read when the turn's process exits. Until a snapshot exists no % is shown; a failed read keeps the last one. `GET /conversations/:id/context-usage` returns the category breakdown. Rate limits come from the `cursor-usage` plugin (User API Key), not the CLI.
+
 A card only appears with built-in data when `discoverInstalledAgents()`
 reports the agent's binary installed; otherwise the card shows the install
 hint (unless a plugin usage-provider fills it).

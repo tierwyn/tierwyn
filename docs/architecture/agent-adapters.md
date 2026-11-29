@@ -73,11 +73,13 @@ Handshake: `initialize` (advertising `clientCapabilities.subagents: {}`) → `se
 
 | Adapter | Per-turn argv (abridged) | Resume |
 |---|---|---|
-| `cursor` | `cursor-agent -p --output-format stream-json --force --stream-partial-output --trust --approve-mcps [--mode] [--sandbox] [--auto-review] [--model] [--image <p>] [--add-dir <d>] <text>` | `--resume <chatId>` |
+| `cursor` | `cursor-agent -p --output-format stream-json --force --stream-partial-output --trust --approve-mcps [--mode] [--sandbox] [--auto-review] [--plugin-dir <p>] [--model <slug-or-variant>] [--image <p>] [--add-dir <d>] <text>` | `--resume <chatId>` |
 | `copilot` | `copilot -p … --output-format json --stream on -C <cwd> [--model] [--effort] (--allow-all-tools \| read-only tool list) --deny-tool … --no-ask-user --no-remote-export --no-auto-update --disable-builtin-mcps --log-level none [--attachment <p>]` | turn 1 `--session-id <uuid>`, later `--resume=<uuid>` |
 | `opencode` / `kilocode` | Fallback only (`transport: 'json'`): `opencode run --format json [--variant] [--thinking] [--pure] [--agent] …` (`kilo` for KiloCode) | `--session <id>` |
 | `openclaw` | `openclaw agent --local --json --session-id <id> -m <text> [--thinking] [--timeout]` | same `--session-id` every turn |
 
+- **Cursor model variants.** `--model` takes a baked variant slug (`grok-4.6-high`), a parameterized base name (`gpt-5.3-codex`), or a *complete* backend variant string (`grok-4.6[effort=high,fast=false]` — every parameter spelled, family-specific ids). Partial strings such as `x[effort=high]` exit 1 before any request with `Cannot use this model: …`, which the adapter surfaces as an error. Verified 2026-11-29 on 2026.11.22-e9042b2.
+- **Cursor skills.** `listCommands()` scans user and project Cursor skill dirs, `~/.agents/skills`, and completed marketplace plugin versions under `~/.cursor/plugins/cache/` (newest `.cache-complete` version per plugin). Per-turn `--plugin-dir` loads one extra local plugin for that turn.
 - **OpenClaw thinking:** `--thinking` accepts `xhigh`, `adaptive` and `ultra` in addition to the existing levels. `adaptive`/`ultra` live in `PROMPT_OPTIONS_BY_ADAPTER.openclaw` (`options.thinking`), not in the shared `EffortLevel` union; the conversation composer effort is the fallback when no per-message option is set.
 - **Copilot MCP injection:** registry servers are written to a `0600` file under `<copilotHome>/.tierwyn-mcp/` and passed as `--additional-mcp-config @<file>` (never inline JSON on argv). `--disable-builtin-mcps` and `DENY_TOOLS` stay; the file is unlinked at turn end and in `stop()`. Copilot stays out of `EFFORT_LEVELS_BY_ADAPTER` (`auto` rejects `--effort`).
 
@@ -160,7 +162,7 @@ The "+ options" menu is driven by `PROMPT_OPTIONS_BY_ADAPTER`. Values are saniti
 |---|---|---|
 | `claude-code` | `jsonSchema` (`--json-schema`), `disableSlashCommands`, `maxTurns` (1/3/5/10), `permissionMode` (manual/acceptEdits/plan/dontAsk/auto), `restricted` (`--restricted`), `safeMode` (`--safe-mode`) | Per SDK query; `restricted`/`safeMode` use SDK `extraArgs` (`--restricted` / `--safe-mode`) |
 | `antigravity` | `mode` (`plan` / `accept-edits`), `sandbox` (`--sandbox`), `jsonSchema`, `disableSlashCommands` | ACP: `session/set_mode` for this turn, restored after. Print fallback: new agy process, context preserved. `plan` is a bias, **not a hard gate** |
-| `cursor` | `mode` (`plan` / `ask`, both read-only), `sandbox` (`enabled` / `disabled`), `autoReview` (`--auto-review`) | This turn only |
+| `cursor` | `mode` (`plan` / `ask`, both read-only), `sandbox` (`enabled` / `disabled`), `autoReview` (`--auto-review`), `effort` (sibling variant slug, validated against `cursor-agent models`), `pluginDir` (`--plugin-dir`, absolute dir) | This turn only |
 | `copilot` | `mode` (`plan` / `autopilot`), `effort` (needs a pinned model, not `auto`), `toolsPolicy` (`readOnly` → view/grep/glob), `assistedApproval` | This turn only |
 | `opencode` / `kilocode` | `variant`, `thinking`, `pure` (no plugins), `agent` | This turn only |
 | `openclaw` | `thinking` (`low`…`xhigh`, `adaptive`, `ultra`), `timeout` (120–1800 s) | This turn only |
