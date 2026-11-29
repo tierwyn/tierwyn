@@ -3,6 +3,7 @@ import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
 import { mkdtempSync, writeFileSync, rmSync, utimesSync as fs_utimeSync, mkdirSync } from 'fs';
 import * as osNode from 'os';
+import * as fsNode from 'fs/promises';
 import * as pathNode from 'path';
 import type { NormalisedEvent } from '@tierwyn/shared';
 import { AntigravityAdapter, SpawnFn, modelNameBakesEffort, detectAgyFatalStderr } from './index.js';
@@ -1864,7 +1865,7 @@ describe('AntigravityAdapter permission block handling', () => {
 
 describe('AntigravityAdapter ACP transport (agy acp)', () => {
   const SID = '33333333-3333-3333-3333-333333333333';
-  function acpHarness(opts: { promptDelayMs?: number } = {}) {
+  function acpHarness(opts: { promptDelayMs?: number; interactionMode?: 'prompt' | 'bypass'; promptCliDir?: string } = {}) {
     const configOptions = [{ id: 'effort', category: 'thought_level' }];
     const child = fakeChild();
     const received: Record<string, unknown>[] = [];
@@ -1892,6 +1893,8 @@ describe('AntigravityAdapter ACP transport (agy acp)', () => {
       probeRateLimits: async () => ({}),
       settingsPath: null,
       projectsCachePath: pathNode.join(EMPTY_CONVERSATIONS_DIR, 'x.json'),
+      ...(opts.interactionMode ? { interactionMode: opts.interactionMode } : {}),
+      ...(opts.promptCliDir ? { promptCliDir: opts.promptCliDir } : {}),
     });
     return { adapter, received, spawnCalls, write };
   }
@@ -1903,6 +1906,26 @@ describe('AntigravityAdapter ACP transport (agy acp)', () => {
     await h.adapter.sendPrompt('hi');
     expect(h.spawnCalls[0]).toEqual(['acp']);
     expect(h.spawnCalls[0]).not.toContain('--dangerously-skip-permissions');
+    await h.adapter.stop();
+  });
+
+  it('prompt mode launches agy acp with a dedicated request-review cli dir', async () => {
+    const dir = pathNode.join(osNode.tmpdir(), `agy-prompt-${process.pid}-${Date.now()}`);
+    const h = acpHarness({ interactionMode: 'prompt', promptCliDir: dir });
+    await h.adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: '' });
+    await h.adapter.sendPrompt('hi');
+    expect(h.spawnCalls[0]).toEqual(['acp', '--cli_dir_name', dir]);
+    const cfg = JSON.parse(await fsNode.readFile(pathNode.join(dir, 'settings.json'), 'utf8'));
+    expect(cfg.toolPermission).toBe('request-review');
+    await h.adapter.stop();
+    await fsNode.rm(dir, { recursive: true, force: true });
+  });
+
+  it('bypass mode does not pass --cli_dir_name', async () => {
+    const h = acpHarness({ interactionMode: 'bypass', promptCliDir: '/nonexistent/x' });
+    await h.adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: '' });
+    await h.adapter.sendPrompt('hi');
+    expect(h.spawnCalls[0]).toEqual(['acp']);
     await h.adapter.stop();
   });
 

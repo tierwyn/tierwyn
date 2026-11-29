@@ -167,3 +167,24 @@ describe('OpenCodeAdapter ACP permission interactions', () => {
     await adapter.stop();
   });
 });
+
+describe('opencode ACP permission env', () => {
+  async function envFor(mode: 'prompt' | 'bypass') {
+    const child = fakeAcpChild();
+    let env: NodeJS.ProcessEnv | undefined;
+    const adapter = new OpenCodeAdapter({
+      interactionMode: mode,
+      spawn: ((_b: string, _a: string[], o: { env?: NodeJS.ProcessEnv }) => { env = o.env; return child; }) as never,
+    });
+    await adapter.start({ sessionId: 's1', conversationId: 'c1', cwd: '/tmp', model: 'opencode/big-pickle' });
+    return env;
+  }
+  it('sets OPENCODE_PERMISSION to ask in prompt mode', async () => {
+    const env = await envFor('prompt');
+    expect(JSON.parse(env?.OPENCODE_PERMISSION ?? 'null')).toEqual({ edit: 'ask', bash: 'ask', webfetch: 'ask' });
+  });
+  it('omits OPENCODE_PERMISSION in bypass mode', async () => {
+    const env = await envFor('bypass');
+    expect(env?.OPENCODE_PERMISSION).toBeUndefined();
+  });
+});

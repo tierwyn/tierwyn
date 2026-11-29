@@ -152,6 +152,8 @@ export const PERMISSION_CAPABLE_ADAPTERS = new Set([
 /** Agents whose prompt/questions permission modes are weaker than the UI implies. */
 export const PERMISSION_MODE_CAVEATS: Partial<Record<string, string>> = {
   pi: 'Stock pi has no permission prompts. Prompt mode only gates tools if a Pi extension emits permission_request; otherwise pi runs as bypass.',
+  hermes: 'Hermes only asks for commands matching its dangerous-command patterns; ordinary file writes and commands run without a card.',
+  codex: 'Codex on-request asks only when a tool needs to leave the workspace sandbox; edits and commands inside the workspace run without a card.',
 };
 
 export function permissionModeCaveat(agentType: string | undefined): string | undefined {

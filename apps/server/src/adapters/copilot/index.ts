@@ -3,9 +3,11 @@
  *
  * Lifecycle follows OpenClaw (one child per sendPrompt, stable native session
  * id). Streaming shape follows Cursor (createInterface over stdout, pure
- * mapping.ts). Copilot is a bypass-mode agent: no steer, no interruptTurn,
- * no respondToInteraction, no slash commands, no native session surgery.
- * Permissions are static spawn-time flags (--allow-all + DENY_TOOLS).
+ * mapping.ts). Default transport is ACP (`copilot --acp`): tool approvals
+ * arrive as session/request_permission and surface as interaction cards in
+ * prompt mode. The legacy JSONL transport is bypass-only: no steer, no
+ * interruptTurn, no respondToInteraction; its permissions are static
+ * spawn-time flags (--allow-all + DENY_TOOLS).
  *
  * Tested against @github/copilot@1.0.82. The JSONL schema is unversioned;
  * --no-auto-update + COPILOT_AUTO_UPDATE=false pin the binary for the run.

@@ -389,6 +389,10 @@ describe('permissionModeCaveat', () => {
   it('warns for pi that prompt mode needs an extension', () => {
     expect(permissionModeCaveat('pi')).toMatch(/extension/);
   });
+  it('warns that hermes and codex only ask in limited cases', () => {
+    expect(permissionModeCaveat('hermes')).toMatch(/dangerous/);
+    expect(permissionModeCaveat('codex')).toMatch(/sandbox|workspace/);
+  });
   it('is undefined for agents with native permission prompts', () => {
     expect(permissionModeCaveat('claude-code')).toBeUndefined();
     expect(permissionModeCaveat(undefined)).toBeUndefined();

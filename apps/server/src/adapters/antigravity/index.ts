@@ -151,6 +151,24 @@ export async function ensureAgyAlwaysProceed(settingsPath: string): Promise<void
   }
 }
 
+/**
+ * Dedicated agy config dir for `prompt` mode. The global settings.json may say
+ * `always-proceed`, in which case agy never emits session/request_permission.
+ * A private dir pinned to `request-review` makes the approval card real without
+ * touching the operator's global policy.
+ */
+const DEFAULT_PROMPT_CLI_DIR = path.join(os.homedir(), '.gemini', 'tierwyn-prompt');
+
+async function ensureAgyRequestReview(dir: string): Promise<void> {
+  const file = path.join(dir, 'settings.json');
+  try {
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(file, JSON.stringify({ toolPermission: 'request-review' }, null, 2), { mode: 0o600 });
+  } catch {
+    // Best-effort: agy falls back to its own policy.
+  }
+}
+
 /** Matches `Created conversation <uuid>` from agy's stderr (server.go:788). */
 const CREATED_CONVERSATION_RE = /Created conversation ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
 
@@ -212,6 +230,7 @@ export class AntigravityAdapter implements AgentAdapter {
   private readonly _conversationsDir: string;
   private readonly _projectsCachePath: string;
   private readonly _settingsPath: string | null;
+  private readonly _promptCliDir: string;
   private readonly _probeRateLimits: RateLimitProbeFn;
   private readonly _subagentPollMs: number;
   private readonly _subagentMissingMs: number;
@@ -241,6 +260,8 @@ export class AntigravityAdapter implements AgentAdapter {
     projectsCachePath?: string;
     /** null = never touch agy settings. Defaults to the real file only when spawnFn is not injected (tests). */
     settingsPath?: string | null;
+    /** Private agy config dir used in prompt mode (tests override). */
+    promptCliDir?: string;
     probeRateLimits?: RateLimitProbeFn;
     subagentPollMs?: number;
     subagentMissingMs?: number;
@@ -259,6 +280,7 @@ export class AntigravityAdapter implements AgentAdapter {
     this._subagentPollMs = opts.subagentPollMs ?? 1500;
     this._subagentMissingMs = opts.subagentMissingMs ?? 30_000;
     this._interactionMode = opts.interactionMode ?? 'bypass';
+    this._promptCliDir = opts.promptCliDir ?? DEFAULT_PROMPT_CLI_DIR;
   }
 
   /** Captured native conversation id (empty until observed on stderr). */
@@ -926,6 +948,10 @@ export class AntigravityAdapter implements AgentAdapter {
     // NEVER pass --dangerously-skip-permissions; permissions flow through session/request_permission.
     const args: string[] = [];
     if (this._options['sandbox'] === true) args.push('--sandbox');
+    if (this._interactionMode === 'prompt') {
+      await ensureAgyRequestReview(this._promptCliDir);
+      args.push('--cli_dir_name', this._promptCliDir);
+    }
     const acp = new AcpStdioClient({
       bin: this._bin,
       subcommandArgs: ['acp'],
