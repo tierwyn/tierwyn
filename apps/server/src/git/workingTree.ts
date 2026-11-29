@@ -759,6 +759,17 @@ export function listGitWorktrees(projectRoot: string): GitWorktreeEntry[] {
 }
 
 /**
+ * A server-side refusal — never a raw git failure. Routes map it to `status` and add `code` to the JSON
+ * body when set, so the UI can branch on it (`unmerged` / `dirty` → offer the force checkbox).
+ */
+export class GitGuardError extends Error {
+  constructor(message: string, readonly status: number, readonly code?: string) {
+    super(message);
+    this.name = 'GitGuardError';
+  }
+}
+
+/**
  * The branch a deletion is considered "merged into": refs/heads/main, else refs/heads/master, else HEAD.
  * Refuse-to-delete rules never reach git, so a repo whose default branch is `trunk` simply falls back to HEAD.
  */
@@ -770,9 +781,8 @@ export function mergeTarget(cwd: string): 'main' | 'master' | 'HEAD' {
 
 /** `HEAD` names the current branch, never refs/heads/HEAD — git itself rejects it as a branch name. */
 function assertDeletableBranchName(name: string): string {
-  assertBranchName(name);
-  if (name === 'HEAD') throw new Error('invalid branch name');
-  return name;
+  if (name === 'HEAD') throw new GitGuardError('invalid branch name', 400);
+  return assertBranchName(name);
 }
 
 function realPathOrSelf(p: string): string {
@@ -789,7 +799,7 @@ function realPathOrSelf(p: string): string {
  */
 export function inspectBranchDelete(cwd: string, branch: string): GitBranchDeleteInspect {
   assertDeletableBranchName(branch);
-  if (!refExists(cwd, `refs/heads/${branch}`)) throw new Error('branch not found');
+  if (!refExists(cwd, `refs/heads/${branch}`)) throw new GitGuardError('branch not found', 404);
   const target = mergeTarget(cwd);
   let isMerged = false;
   try {
@@ -826,11 +836,13 @@ export function inspectBranchDelete(cwd: string, branch: string): GitBranchDelet
  */
 export function deleteLocalBranch(cwd: string, branch: string, opts: { force?: boolean } = {}): void {
   assertDeletableBranchName(branch);
-  if (isDefaultBranchName(branch, false)) throw new Error(`refusing to delete default branch '${branch}'`);
+  if (isDefaultBranchName(branch, false)) {
+    throw new GitGuardError(`refusing to delete default branch '${branch}'`, 400);
+  }
   const info = inspectBranchDelete(cwd, branch);
-  if (info.isCurrent) throw new Error('branch is checked out here');
-  if (info.checkedOutIn) throw new Error(`branch is checked out at ${info.checkedOutIn}`);
-  if (!opts.force && !info.isMerged) throw new Error('branch has unmerged commits');
+  if (info.isCurrent) throw new GitGuardError('branch is checked out here', 409);
+  if (info.checkedOutIn) throw new GitGuardError(`branch is checked out at ${info.checkedOutIn}`, 409);
+  if (!opts.force && !info.isMerged) throw new GitGuardError('branch has unmerged commits', 409, 'unmerged');
   gitExec(cwd, ['branch', opts.force ? '-D' : '-d', '--', branch]);
 }
 
@@ -844,10 +856,10 @@ export function inspectWorktreeRemove(projectRoot: string, cwd: string): Omit<Gi
   try {
     realCwd = realpathSync(cwd);
   } catch {
-    throw new Error('not a worktree of this repository');
+    throw new GitGuardError('not a worktree of this repository', 400);
   }
   const entry = listGitWorktrees(projectRoot).find((e) => realPathOrSelf(e.cwd) === realCwd);
-  if (!entry) throw new Error('not a worktree of this repository');
+  if (!entry) throw new GitGuardError('not a worktree of this repository', 400);
   const info: Omit<GitWorktreeRemoveInspect, 'liveAgents'> = {
     cwd: entry.cwd,
     isMain: entry.isMain,
@@ -868,10 +880,16 @@ export function inspectWorktreeRemove(projectRoot: string, cwd: string): Omit<Gi
  */
 export function removeGitWorktree(projectRoot: string, cwd: string, opts: { force?: boolean } = {}): void {
   const info = inspectWorktreeRemove(projectRoot, cwd);
-  if (info.isMain) throw new Error('cannot remove the main worktree');
-  if (realPathOrSelf(info.cwd) === realPathOrSelf(projectRoot)) throw new Error('cannot remove the project root');
-  if (info.isLocked) throw new Error(info.lockReason ? `worktree is locked (${info.lockReason})` : 'worktree is locked');
-  if (!opts.force && info.isDirty) throw new Error('worktree has uncommitted or untracked files');
+  if (info.isMain) throw new GitGuardError('cannot remove the main worktree', 400);
+  if (realPathOrSelf(info.cwd) === realPathOrSelf(projectRoot)) {
+    throw new GitGuardError('cannot remove the project root', 400);
+  }
+  if (info.isLocked) {
+    throw new GitGuardError(info.lockReason ? `worktree is locked (${info.lockReason})` : 'worktree is locked', 409);
+  }
+  if (!opts.force && info.isDirty) {
+    throw new GitGuardError('worktree has uncommitted or untracked files', 409, 'dirty');
+  }
   gitExec(projectRoot, ['worktree', 'remove', ...(opts.force ? ['--force'] : []), '--', info.cwd]);
 }
 

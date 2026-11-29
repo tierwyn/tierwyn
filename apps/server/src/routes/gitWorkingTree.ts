@@ -5,13 +5,13 @@ import type { ServerFrame } from '@tierwyn/shared';
 import { hostHasFeature, isSidecarAgentBackend } from '@tierwyn/shared';
 import type { SessionRecord } from '../sessionManager.js';
 import {
-  GitCommandError, isIndexLockError, readWorkingTree,
+  GitCommandError, GitGuardError, isIndexLockError, readWorkingTree,
   addOperatorWorktree, isNonFastForwardError,
   type WorkingTreeReadResult,
 } from '../git/workingTree.js';
 import {
   WorkingTreeContextError, resolveWorkingTreeRequest,
-  healWorkingTreesForRequest, resolveGitRequest, buildGitWorkingTreeStatus,
+  healProjectWorkingTrees, healWorkingTreesForRequest, resolveGitRequest, buildGitWorkingTreeStatus,
   liveAgentsFor, commitDraftKey,
   type ResolvedGitRequest,
 } from '../git/workingTreeContext.js';
@@ -109,6 +109,11 @@ async function guardMutation(
 function mutationCatch(res: Response, err: unknown, opts: { isNetworkOp?: boolean } = {}): void {
   if (err instanceof WorkingTreeContextError) {
     res.status(err.status).json({ error: err.message });
+    return;
+  }
+  // Branch-delete / worktree-remove refusals carry their own status (+ `code` for the UI's force checkbox).
+  if (err instanceof GitGuardError) {
+    res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
     return;
   }
   if (err instanceof GitCommandError) {
@@ -802,6 +807,92 @@ export function registerGitWorkingTreeRoutes(app: Express, deps: GitWorkingTreeR
         folder: body.folder,
       });
       res.status(201).json({ ok: true, cwd: result.cwd, branch: result.branch });
+    } catch (err) {
+      mutationCatch(res, err);
+    }
+  });
+
+  // ---- branch delete + worktree remove (inspect is read-only; every guard is re-run by the mutation) ----
+
+  app.get('/files/git-branches/inspect', async (req: Request, res: Response) => {
+    try {
+      const ctx = historyCtx(req);
+      const branch = typeof req.query.branch === 'string' ? req.query.branch : '';
+      if (!ctx.cwd || !branch) {
+        return res.status(400).json({ error: 'cwd and branch required' });
+      }
+      const db = getDb();
+      const resolved = await resolveRepo(db, ctx, nodeHub, { isMutation: true });
+      res.json(await resolved.ops.inspectBranchDelete(resolved.cwd, branch));
+    } catch (err) {
+      mutationCatch(res, err);
+    }
+  });
+
+  app.post('/files/working-tree/delete-branch', async (req: Request, res: Response) => {
+    try {
+      const body = req.body as { cwd?: unknown; branch?: unknown; force?: unknown; conversationId?: string; projectId?: string };
+      if (typeof body.cwd !== 'string' || !body.cwd || typeof body.branch !== 'string' || !body.branch) {
+        return res.status(400).json({ error: 'cwd and branch required' });
+      }
+      const db = getDb();
+      const resolved = await resolveRepo(db, {
+        conversationId: body.conversationId,
+        projectId: body.projectId,
+        cwd: body.cwd,
+      }, nodeHub, { isMutation: true });
+      await resolved.ops.deleteLocalBranch(resolved.cwd, body.branch, { force: body.force === true });
+      res.json({ ok: true, branch: body.branch });
+    } catch (err) {
+      mutationCatch(res, err);
+    }
+  });
+
+  app.get('/files/git-worktrees/inspect', async (req: Request, res: Response) => {
+    try {
+      const ctx = historyCtx(req);
+      if (!ctx.cwd) {
+        return res.status(400).json({ error: 'cwd required' });
+      }
+      const db = getDb();
+      const resolved = await resolveRepo(db, ctx, nodeHub, { isMutation: true });
+      const info = await resolved.ops.inspectWorktreeRemove(resolved.project.rootPath, ctx.cwd);
+      res.json({ ...info, liveAgents: await liveAgentsFor(db, resolved, getActiveSessions()) });
+    } catch (err) {
+      mutationCatch(res, err);
+    }
+  });
+
+  app.post('/files/working-tree/remove-worktree', async (req: Request, res: Response) => {
+    try {
+      const body = req.body as { cwd?: unknown; force?: unknown; conversationId?: string; projectId?: string };
+      if (typeof body.cwd !== 'string' || !body.cwd) {
+        return res.status(400).json({ error: 'cwd required' });
+      }
+      const db = getDb();
+      const ctx = { conversationId: body.conversationId, projectId: body.projectId, cwd: body.cwd };
+      const remoteHostId = remoteHostIdFor(db, ctx);
+      if (remoteHostId) {
+        const host = getRemoteHost(db, remoteHostId);
+        if (!host || !hostHasFeature(host.hello, 'git.worktree')) {
+          return res.status(501).json({ error: 'remote host needs update', code: 'node_update_required' });
+        }
+      }
+      const resolved = await resolveRepo(db, ctx, nodeHub, { isMutation: true });
+      // Local and remote alike: an agent parked in this checkout would lose its cwd.
+      await assertNoLiveAgents(db, resolved, getActiveSessions(), 'remove worktree');
+      // The operator's cwd, not the resolver's toplevel: resolveRepo has proven it belongs to this project, and the
+      // pure guard only accepts an exact `git worktree list` entry — a subdirectory of a worktree must not remove it.
+      await resolved.ops.removeGitWorktree(resolved.project.rootPath, body.cwd, { force: body.force === true });
+      if (!resolved.remoteHostId) {
+        try {
+          // Conversations pinned to the removed checkout are un-pinned now, not on the next panel GET.
+          healProjectWorkingTrees(db, resolved.project);
+        } catch (err) {
+          console.warn('[git] heal after worktree remove failed:', err instanceof Error ? err.message : err);
+        }
+      }
+      res.json({ ok: true, cwd: resolved.cwd });
     } catch (err) {
       mutationCatch(res, err);
     }
