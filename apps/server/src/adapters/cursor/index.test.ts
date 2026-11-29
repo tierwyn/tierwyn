@@ -1013,4 +1013,27 @@ describe('CursorAdapter context %', () => {
     await done;
     expect(events.filter((e) => e.type === 'status' && e.payload.status === 'done')).toHaveLength(1);
   });
+
+  it('getContextUsage rejects with no_live_query before the first snapshot', async () => {
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'cursor-grok-4.6-high', trustRepoConfig: true });
+    await expect(adapter.getContextUsage!()).rejects.toThrow('no_live_query');
+  });
+
+  it('getContextUsage returns the CLI breakdown, largest category first', async () => {
+    writeChatStore(tmpHome, 'chat_ctx', [fixtureBlob()]);
+    await turn();
+    expect(await adapter.getContextUsage!()).toEqual({
+      categories: [
+        { name: 'Skills', tokens: 5218 },
+        { name: 'Tool definitions', tokens: 3867 },
+        { name: 'Rules', tokens: 1985 },
+        { name: 'MCP & dynamic tools', tokens: 1485 },
+        { name: 'Conversation', tokens: 1460 },
+        { name: 'System prompt', tokens: 1082 },
+        { name: 'Subagent definitions', tokens: 1033 },
+      ],
+      totalTokens: 16130,
+      contextWindow: 256000,
+    });
+  });
 });

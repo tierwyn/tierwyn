@@ -10,7 +10,7 @@ import { escalateKill } from '../escalateKill.js';
 import type { ChildProcess } from 'child_process';
 import type {
   AgentAdapter, SessionConfig, Attachment, NormalisedEvent, ModelDescriptor, CommandDescriptor,
-  OneShotOpts, OneShotResult, OneShotMode, EffortLevel, PromptOptions,
+  OneShotOpts, OneShotResult, OneShotMode, EffortLevel, PromptOptions, ContextUsageBreakdown,
 } from '@tierwyn/shared';
 import { computeContextWindowPct } from '@tierwyn/shared';
 import { mapCursorEvent, createCursorStreamState, textFromContent, type PartialEvent } from './mapping.js';
@@ -549,6 +549,20 @@ export class CursorAdapter implements AgentAdapter {
     return contextWindowPct === undefined
       ? {}
       : { contextWindowPct, contextWindowSize: snap.contextWindowSize };
+  }
+
+  async getContextUsage(): Promise<ContextUsageBreakdown> {
+    const snap = this._contextSnapshot;
+    if (!snap) throw new Error('no_live_query');
+    const categories = snap.categories
+      .filter((c) => c.tokens > 0)
+      .map((c) => ({ name: c.label.trim() || c.id, tokens: c.tokens }))
+      .sort((a, b) => b.tokens - a.tokens);
+    return {
+      categories,
+      totalTokens: snap.totalTokens,
+      ...(snap.contextWindowSize > 0 ? { contextWindow: snap.contextWindowSize } : {}),
+    };
   }
 
   async oneShot(prompt: string, opts: OneShotOpts = {}): Promise<OneShotResult> {
