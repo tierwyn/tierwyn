@@ -972,6 +972,8 @@ export class AntigravityAdapter implements AgentAdapter {
     this._acpSubagents?.close();
     this._acpSubagents = new AcpSubagentTracker({ emit: (ev) => this._emit(ev) });
 
+    // ponytail: grows per ACP process lifetime; tiny (one entry per edit).
+    const seenFileChanges = new Set<string>();
     acp.on('notification', ({ method, params }: { method: string; params: Record<string, unknown> }) => {
       if (method !== 'session/update') return;
       const update = (params.update ?? {}) as Record<string, unknown>;
@@ -979,7 +981,16 @@ export class AntigravityAdapter implements AgentAdapter {
       if (mapped.usage) this._acpUsage = { ...this._acpUsage, ...mapped.usage };
       if (!this._accepting) return; // drops session/load history replay
       if (this._acpSubagents?.observe(update)) return;
-      for (const partial of mapped.events) this._emit(partial);
+      for (const partial of mapped.events) {
+        // agy reports the same edit on tool_call (locations/diff) and again on completion.
+        if (partial.type === 'file_change') {
+          const p = partial.payload as { toolUseId?: string; path: string };
+          const key = `${p.toolUseId ?? ''}\0${p.path}`;
+          if (seenFileChanges.has(key)) continue;
+          seenFileChanges.add(key);
+        }
+        this._emit(partial);
+      }
     });
     acp.on('stderr', (chunk: string) => {
       if (this._stopped) return;
