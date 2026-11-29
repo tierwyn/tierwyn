@@ -3167,6 +3167,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
           descriptors={promptOptionDescriptors}
           stagedOptions={promptOptions}
           stagedSticky={promptOptionsSticky}
+          turnInFlight={Boolean(isRunning)}
           composerText={text}
           onClose={() => setPromptOptionsModalOpen(false)}
           onApply={(opts, sticky) => onPromptOptionsApply(opts, sticky)}

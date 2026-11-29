@@ -14,6 +14,10 @@ export type PromptOptionDescriptor =
       label: string;
       description?: string;
       caveat?: string;
+      /** Binds when the agent process spawns: cannot change mid-turn, and a one-shot
+       *  ("next message only") value is carried over so the next turn does not respawn
+       *  the process without it. */
+      sessionBound?: boolean;
     }
   | {
       kind: 'select';
@@ -209,6 +213,8 @@ export const PROMPT_OPTIONS_BY_ADAPTER: Record<string, readonly PromptOptionDesc
       key: 'sandbox',
       label: 'Terminal sandbox',
       description: 'Run shell tools inside the OS sandbox (agy --sandbox).',
+      caveat: 'Binds when the agy process starts; it stays on for later messages until you turn it off.',
+      sessionBound: true,
     },
     {
       kind: 'text',
@@ -589,6 +595,17 @@ export function promptOptionsFootnote(agentType: string | undefined | null): str
     return 'reasoningEffort binds at dsh initialize; changing it restarts the process.';
   }
   return 'Options apply strictly to the next submission, then reset automatically.';
+}
+
+export const SESSION_BOUND_DISABLED_REASON = 'Applies on next new session — cannot change while session is active';
+
+/** Subset of `options` whose descriptors are `sessionBound` (kept after a one-shot send). */
+export function sessionBoundOptions(agentType: string | undefined | null, options: PromptOptions): PromptOptions {
+  const out: PromptOptions = {};
+  for (const d of promptOptionsFor(agentType)) {
+    if (d.kind === 'toggle' && d.sessionBound && options[d.key] !== undefined) out[d.key] = options[d.key]!;
+  }
+  return out;
 }
 
 export function promptOptionsFor(agentType: string | undefined | null): readonly PromptOptionDescriptor[] {

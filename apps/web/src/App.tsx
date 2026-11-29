@@ -57,7 +57,7 @@ import { FileModal } from './components/FileModal.js';
 import { Modal } from './components/Modal.js';
 import { ConfirmDialog } from './components/ConfirmDialog.js';
 import { collectHelpers, helpersSignature, latestTodos, runningHelperCount } from './subagents';
-import { BARE_PROMPT_ADAPTERS, slashCommandUnsupportedMessage, ttsSummarizeConfigured, DEFAULT_EFFORT, resolveEffortForModel, REMOTE_AGENTS_PROJECT_ID, promptOptionsFor, sanitisePromptOptions, stripCommandIncompatibleOptions, agentSupportsPermissionMode, type InteractionMode, type PromptOptions, type AgentStatus, type Project, type Conversation, type NormalisedEvent, type HandoffMode, type HandoffOverride, type PendingHandoffMode, type Handoff, type SpawnTemplate, type Summary, type TtsRecording, type VoiceTtsSettings, type TtsProvider, type BtwQuery, type BtwUpdatedFrame, type SpawnRequestRow, type SpawnRequestUpdatedFrame, type Checkpoint, type CheckpointsUpdatedFrame, type GitCommitDraftUpdatedFrame, type ScheduleUpdatedFrame, type ConversationsChangedFrame, type Workdir, type EffortLevel, type EffortPreference, type GrokBotLifecycleStatus, type GlobalTasksSettings, type GlobalTaskCounts, type GlobalTaskUpdatedFrame, type RemoteHostView, type SandboxSetting, type SandboxSettings, SANDBOX_SETTINGS_DEFAULTS } from '@tierwyn/shared';
+import { BARE_PROMPT_ADAPTERS, slashCommandUnsupportedMessage, ttsSummarizeConfigured, DEFAULT_EFFORT, resolveEffortForModel, REMOTE_AGENTS_PROJECT_ID, promptOptionsFor, sanitisePromptOptions, sessionBoundOptions, stripCommandIncompatibleOptions, agentSupportsPermissionMode, type InteractionMode, type PromptOptions, type AgentStatus, type Project, type Conversation, type NormalisedEvent, type HandoffMode, type HandoffOverride, type PendingHandoffMode, type Handoff, type SpawnTemplate, type Summary, type TtsRecording, type VoiceTtsSettings, type TtsProvider, type BtwQuery, type BtwUpdatedFrame, type SpawnRequestRow, type SpawnRequestUpdatedFrame, type Checkpoint, type CheckpointsUpdatedFrame, type GitCommitDraftUpdatedFrame, type ScheduleUpdatedFrame, type ConversationsChangedFrame, type Workdir, type EffortLevel, type EffortPreference, type GrokBotLifecycleStatus, type GlobalTasksSettings, type GlobalTaskCounts, type GlobalTaskUpdatedFrame, type RemoteHostView, type SandboxSetting, type SandboxSettings, SANDBOX_SETTINGS_DEFAULTS } from '@tierwyn/shared';
 import { sandboxControlState } from './sandboxControl.js';
 import { loadSticky, saveSticky, clearSticky } from './promptOptionsSticky.js';
 import { pickSeedProfile } from './profileSeed.js';
@@ -2356,7 +2356,11 @@ function Shell({ onDeauthenticate }: ShellProps) {
       return false;
     }
     if (!promptOptionsSticky) {
-      setPromptOptions({});
+      // Session-bound flags (agy --sandbox) bind at spawn: dropping them would
+      // respawn the next turn without them, so they outlive "next message only".
+      const kept = sessionBoundOptions(agent, sentOptions ?? {});
+      setPromptOptions(kept);
+      saveSticky(conversation.id, agent, { sticky: false, options: kept });
     }
     setOptionsClearedBanner(null);
     return true;
@@ -2407,7 +2411,9 @@ function Shell({ onDeauthenticate }: ShellProps) {
       return false;
     }
     if (!promptOptionsSticky) {
-      setPromptOptions({});
+      const kept = sessionBoundOptions(agent, sentOptions ?? {});
+      setPromptOptions(kept);
+      saveSticky(conversation.id, agent, { sticky: false, options: kept });
     }
     setOptionsClearedBanner(null);
     return true;

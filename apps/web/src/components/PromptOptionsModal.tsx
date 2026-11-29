@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from 'react';
 import type { PromptOptionDescriptor, PromptOptions } from '@tierwyn/shared';
-import { promptOptionsFootnote } from '@tierwyn/shared';
+import { promptOptionsFootnote, sessionBoundOptions, SESSION_BOUND_DISABLED_REASON } from '@tierwyn/shared';
 import { Modal } from './Modal.js';
 import { SelectDropdown } from './SelectDropdown.js';
 import { JsonSchemaField } from './JsonSchemaField.js';
@@ -12,6 +12,8 @@ export interface PromptOptionsModalProps {
   stagedOptions: PromptOptions;
   stagedSticky?: boolean;
   composerText?: string;
+  /** A turn is in flight: session-bound options cannot change until it ends. */
+  turnInFlight?: boolean;
   onClose: () => void;
   onApply: (options: PromptOptions, sticky: boolean) => void;
 }
@@ -23,6 +25,7 @@ export function PromptOptionsModal({
   stagedOptions,
   stagedSticky = false,
   composerText = '',
+  turnInFlight = false,
   onClose,
   onApply,
 }: PromptOptionsModalProps) {
@@ -58,7 +61,8 @@ export function PromptOptionsModal({
   const isApplyDisabled = !isSchemaValid;
 
   const handleClearAll = () => {
-    setDraft({});
+    // Mid-turn, locked session-bound toggles keep their value.
+    setDraft(turnInFlight ? sessionBoundOptions(agentType, draft) : {});
     setSticky(false);
   };
 
@@ -186,6 +190,7 @@ export function PromptOptionsModal({
 
           if (desc.kind === 'toggle') {
             const isChecked = Boolean(draft[desc.key]);
+            const lockReason = desc.sessionBound && turnInFlight ? SESSION_BOUND_DISABLED_REASON : undefined;
 
             return (
               <div key={desc.key} className="prompt-option-group prompt-option-group--toggle">
@@ -200,6 +205,7 @@ export function PromptOptionsModal({
                       <span>{desc.caveat}</span>
                     </div>
                   )}
+                  {lockReason && <div className="prompt-option-desc">{lockReason}</div>}
                 </div>
 
                 <div className="prompt-option-toggle-right">
@@ -208,6 +214,9 @@ export function PromptOptionsModal({
                     role="switch"
                     aria-checked={isChecked}
                     className={`toggle-switch${isChecked ? ' on' : ''}`}
+                    disabled={Boolean(lockReason)}
+                    title={lockReason}
+                    aria-label={desc.label}
                     onClick={() => setDraft((prev) => ({ ...prev, [desc.key]: !isChecked }))}
                   >
                     <span className="toggle-knob" />
