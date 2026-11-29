@@ -1,7 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { PromptOptionsModal } from './PromptOptionsModal.js';
+import { PromptOptionsModal, pruneDefaultPromptOptions } from './PromptOptionsModal.js';
 import { promptOptionsFor, sessionBoundOptions, SESSION_BOUND_DISABLED_REASON } from '@tierwyn/shared';
 
 if (typeof globalThis.document === 'undefined') {
@@ -82,5 +82,37 @@ describe('sessionBoundOptions', () => {
     expect(sessionBoundOptions('antigravity', { sandbox: true, mode: 'plan', jsonSchema: '{}' })).toEqual({ sandbox: true });
     expect(sessionBoundOptions('antigravity', { mode: 'plan' })).toEqual({});
     expect(sessionBoundOptions('cursor', { sandbox: 'enabled' })).toEqual({});
+  });
+});
+
+describe('pruneDefaultPromptOptions', () => {
+  const agyDescriptors = promptOptionsFor('antigravity');
+
+  it('strips default select choices, false toggles, and blank text fields', () => {
+    const defaultSelect = agyDescriptors.find((d) => d.kind === 'select');
+    const defaultVal = defaultSelect?.kind === 'select' ? defaultSelect.choices[0]?.value : 'default';
+    expect(
+      pruneDefaultPromptOptions(agyDescriptors, {
+        ...(defaultSelect ? { [defaultSelect.key]: defaultVal } : {}),
+        sandbox: false,
+        disableSlashCommands: false,
+        jsonSchema: '   ',
+      }),
+    ).toEqual({});
+  });
+
+  it('preserves active non-default overrides', () => {
+    expect(
+      pruneDefaultPromptOptions(agyDescriptors, {
+        mode: 'plan',
+        sandbox: true,
+        disableSlashCommands: false,
+        jsonSchema: '{"type":"object"}',
+      }),
+    ).toEqual({
+      mode: 'plan',
+      sandbox: true,
+      jsonSchema: '{"type":"object"}',
+    });
   });
 });

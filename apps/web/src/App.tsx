@@ -2632,11 +2632,19 @@ function Shell({ onDeauthenticate }: ShellProps) {
   }, []);
 
   const handlePromptOptionsApply = useCallback((options: PromptOptions, sticky: boolean) => {
-    setPromptOptions(options);
-    setPromptOptionsSticky(sticky);
     const agentType = selectedProfile?.agentType;
+    let nextOptions = options;
+    if (agentType) {
+      try {
+        nextOptions = sanitisePromptOptions(agentType, options) ?? {};
+      } catch {
+        // Keep raw draft so stagedPromptOptionsError surfaces validation errors.
+      }
+    }
+    setPromptOptions(nextOptions);
+    setPromptOptionsSticky(sticky);
     if (conversation?.id && agentType) {
-      saveSticky(conversation.id, agentType, { sticky, options });
+      saveSticky(conversation.id, agentType, { sticky, options: nextOptions });
     }
   }, [conversation?.id, selectedProfile?.agentType]);
 

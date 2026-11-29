@@ -18,6 +18,43 @@ export interface PromptOptionsModalProps {
   onApply: (options: PromptOptions, sticky: boolean) => void;
 }
 
+/**
+ * Strip keys whose values equal the descriptor's default (first select choice,
+ * false toggle, blank text) so resetting options back to defaults yields `{}`.
+ */
+export function pruneDefaultPromptOptions(
+  descriptors: readonly PromptOptionDescriptor[],
+  options: PromptOptions,
+): PromptOptions {
+  const byKey = new Map(descriptors.map((d) => [d.key, d]));
+  const cleaned: PromptOptions = {};
+  for (const [key, val] of Object.entries(options)) {
+    if (val === undefined || val === null) continue;
+    const desc = byKey.get(key);
+    if (!desc) {
+      if (val === true || (typeof val === 'string' && val.trim().length > 0)) {
+        cleaned[key] = val;
+      }
+      continue;
+    }
+    if (desc.kind === 'select') {
+      const defaultVal = desc.choices[0]?.value ?? 'default';
+      if (typeof val === 'string' && val !== defaultVal) {
+        cleaned[key] = val;
+      }
+    } else if (desc.kind === 'toggle') {
+      if (val === true) {
+        cleaned[key] = true;
+      }
+    } else if (desc.kind === 'text') {
+      if (typeof val === 'string' && val.trim().length > 0) {
+        cleaned[key] = val;
+      }
+    }
+  }
+  return cleaned;
+}
+
 export function PromptOptionsModal({
   agentLabel,
   agentType,
@@ -68,7 +105,7 @@ export function PromptOptionsModal({
 
   const handleApply = () => {
     if (isApplyDisabled) return;
-    onApply(draft, sticky);
+    onApply(pruneDefaultPromptOptions(descriptors, draft), sticky);
     onClose();
   };
 
@@ -181,7 +218,14 @@ export function PromptOptionsModal({
                   <SelectDropdown
                     options={dropdownOptions}
                     value={currentValue}
-                    onChange={(val) => setDraft((prev) => ({ ...prev, [desc.key]: val }))}
+                    onChange={(val) => setDraft((prev) => {
+                      const defaultVal = desc.choices[0]?.value ?? 'default';
+                      if (val === defaultVal) {
+                        const { [desc.key]: _removed, ...rest } = prev;
+                        return rest;
+                      }
+                      return { ...prev, [desc.key]: val };
+                    })}
                   />
                 </div>
               </div>
@@ -217,7 +261,13 @@ export function PromptOptionsModal({
                     disabled={Boolean(lockReason)}
                     title={lockReason}
                     aria-label={desc.label}
-                    onClick={() => setDraft((prev) => ({ ...prev, [desc.key]: !isChecked }))}
+                    onClick={() => setDraft((prev) => {
+                      if (isChecked) {
+                        const { [desc.key]: _removed, ...rest } = prev;
+                        return rest;
+                      }
+                      return { ...prev, [desc.key]: true };
+                    })}
                   >
                     <span className="toggle-knob" />
                   </button>
@@ -248,7 +298,13 @@ export function PromptOptionsModal({
                 {desc.validate === 'json' ? (
                   <JsonSchemaField
                     value={textVal}
-                    onChange={(val) => setDraft((prev) => ({ ...prev, [desc.key]: val }))}
+                    onChange={(val) => setDraft((prev) => {
+                      if (!val.trim()) {
+                        const { [desc.key]: _removed, ...rest } = prev;
+                        return rest;
+                      }
+                      return { ...prev, [desc.key]: val };
+                    })}
                     placeholder={desc.placeholder}
                     maxLength={desc.maxLength}
                   />
@@ -259,7 +315,16 @@ export function PromptOptionsModal({
                     value={textVal}
                     placeholder={desc.placeholder}
                     maxLength={desc.maxLength}
-                    onChange={(e) => setDraft((prev) => ({ ...prev, [desc.key]: e.target.value }))}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDraft((prev) => {
+                        if (!val.trim()) {
+                          const { [desc.key]: _removed, ...rest } = prev;
+                          return rest;
+                        }
+                        return { ...prev, [desc.key]: val };
+                      });
+                    }}
                   />
                 )}
               </div>

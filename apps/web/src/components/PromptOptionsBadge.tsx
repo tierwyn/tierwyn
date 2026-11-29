@@ -161,25 +161,29 @@ export function PromptOptionsBadge({
           onKeyDown={handleKeyDown}
           aria-label={`Prompt options error: ${error}`}
         >
-          <WarningIcon />
-          <span className="prompt-options-menu-label">{menuLabel}</span>
-          <span className="prompt-options-menu-badge prompt-options-menu-badge-error">
-            <span className="prompt-options-armed-icon" aria-hidden="true">⚠️</span>
-            <span className="prompt-options-menu-badge-text">{summaryLabel || 'Invalid'}</span>
-          </span>
-          <button
-            type="button"
-            className="prompt-options-unstage-btn"
-            aria-label="Clear staged prompt options"
-            title="Clear invalid options"
-            disabled={disabled}
-            onClick={(e) => {
-              e.stopPropagation();
-              onClear();
-            }}
-          >
-            ✕
-          </button>
+          <div className="prompt-options-menu-header">
+            <WarningIcon />
+            <span className="prompt-options-menu-label">{menuLabel}</span>
+            <button
+              type="button"
+              className="prompt-options-unstage-btn"
+              aria-label="Clear staged prompt options"
+              title="Clear invalid options"
+              disabled={disabled}
+              onClick={(e) => {
+                e.stopPropagation();
+                onClear();
+              }}
+            >
+              ✕
+            </button>
+          </div>
+          <div className="prompt-options-menu-badges">
+            <span className="prompt-options-menu-badge prompt-options-menu-badge-error">
+              <span className="prompt-options-armed-icon" aria-hidden="true">⚠️</span>
+              <span className="prompt-options-menu-badge-text">{summaryLabel || 'Invalid'}</span>
+            </span>
+          </div>
         </div>
       );
     }
@@ -211,25 +215,35 @@ export function PromptOptionsBadge({
         onKeyDown={handleKeyDown}
         aria-label={`Prompt options: ${tags.join(', ')}`}
       >
-        <SlidersIcon />
-        <span className="prompt-options-menu-label">{menuLabel}</span>
-        <span className="prompt-options-menu-badge">
-          <span className="prompt-options-armed-icon" aria-hidden="true">{sticky ? '📌' : '⚡'}</span>
-          <span className="prompt-options-menu-badge-text">{summaryLabel}</span>
-        </span>
-        <button
-          type="button"
-          className="prompt-options-unstage-btn"
-          aria-label="Clear staged prompt options"
-          title="Clear staged options"
-          disabled={disabled}
-          onClick={(e) => {
-            e.stopPropagation();
-            onClear();
-          }}
-        >
-          ✕
-        </button>
+        <div className="prompt-options-menu-header">
+          <SlidersIcon />
+          <span className="prompt-options-menu-label">{menuLabel}</span>
+          <button
+            type="button"
+            className="prompt-options-unstage-btn"
+            aria-label="Clear staged prompt options"
+            title="Clear staged options"
+            disabled={disabled}
+            onClick={(e) => {
+              e.stopPropagation();
+              onClear();
+            }}
+          >
+            ✕
+          </button>
+        </div>
+        {tags.length > 0 && (
+          <div className="prompt-options-menu-badges">
+            {tags.map((tag, idx) => (
+              <span key={tag} className="prompt-options-menu-badge">
+                {idx === 0 && (
+                  <span className="prompt-options-armed-icon" aria-hidden="true">{sticky ? '📌' : '⚡'}</span>
+                )}
+                <span className="prompt-options-menu-badge-text">{tag}</span>
+              </span>
+            ))}
+          </div>
+        )}
       </div>
     );
   }

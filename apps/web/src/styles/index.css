@@ -5696,6 +5696,8 @@ html[data-theme="light"] .ms-list mark {
   bottom: calc(100% + 6px);
   right: 0;
   min-width: 160px;
+  max-width: min(260px, calc(100vw - 24px));
+  box-sizing: border-box;
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -5708,6 +5710,7 @@ html[data-theme="light"] .ms-list mark {
   align-items: center;
   gap: 8px;
   width: 100%;
+  box-sizing: border-box;
   padding: 8px 10px;
   border: none;
   border-radius: 4px;
@@ -5729,9 +5732,32 @@ html[data-theme="light"] .ms-list mark {
 .prompt-options-menu-item {
   position: relative;
 }
+.prompt-options-menu-item.is-armed,
+.prompt-options-menu-item.is-error {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+}
+.prompt-options-menu-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
 .prompt-options-menu-item .prompt-options-menu-label {
   flex: 1;
+  min-width: 0;
   text-align: left;
+}
+.prompt-options-menu-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding-left: 23px;
+  width: 100%;
+  box-sizing: border-box;
 }
 .prompt-options-menu-badge {
   display: inline-flex;
@@ -5741,12 +5767,12 @@ html[data-theme="light"] .ms-list mark {
   border-radius: 999px;
   font-size: 10px;
   font-weight: 500;
-  line-height: 1.2;
+  line-height: 1.25;
   background: rgba(245, 158, 11, 0.15);
   border: 1px solid rgba(245, 158, 11, 0.4);
   color: var(--amber, #f59e0b);
-  max-width: 90px;
-  flex-shrink: 0;
+  max-width: 100%;
+  min-width: 0;
 }
 .prompt-options-menu-badge-text {
   overflow: hidden;

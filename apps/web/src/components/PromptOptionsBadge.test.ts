@@ -216,6 +216,26 @@ describe('PromptOptionsBadge', () => {
       expect(html).toContain('prompt-options-unstage-btn');
     });
 
+    it('renders every active option as an individual wrapping badge inside the menu item', () => {
+      const html = renderToStaticMarkup(
+        React.createElement(PromptOptionsBadge, {
+          descriptors: agyDescriptors,
+          options: { mode: 'plan', sandbox: true, disableSlashCommands: true, jsonSchema: '{"type":"object"}' },
+          count: 4,
+          asMenuItem: true,
+          onOpenModal: () => {},
+          onClear: () => {},
+        })
+      );
+      expect(html).toContain('prompt-options-menu-header');
+      expect(html).toContain('prompt-options-menu-badges');
+      expect(html).toContain('>plan<');
+      expect(html).toContain('>sandbox<');
+      expect(html).toContain('>no-slash<');
+      expect(html).toContain('>schema<');
+      expect(html).not.toContain('+2');
+    });
+
     it('mutates to popover item with error badge when error present', () => {
       const html = renderToStaticMarkup(
         React.createElement(PromptOptionsBadge, {

@@ -385,7 +385,7 @@ export interface InputBarHandle {
   applyRemoteDraft: (frame: DraftUpdatedFrame) => void;
 }
 
-export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ resolvedProfile, profiles, profilesLoaded = false, unavailable, selectedProfileId, onProfileChange, onSend, disabled, isRunning, onSteer, onEditSteer, steerQueueLength = 0, steerQueue = [], onCancelSteer, onStop, stopDisabled, showStop, wrappingUp = false, conversationId, projectId, isScheduleHome = false, onBtw, btwDisabledReason, onBtwQuestion, onOpenFile, effort, effectiveEffort, effortLevels = [], effortSessionState = 'immediate', onEffortChange, permissionMode, permissionDefaultMode = 'bypass', permissionCapable = true, onPermissionModeChange, sandbox, sandboxState, onSandboxChange, roles, conversationTitle, isSidebarOpen = false, onCloseSidebar, promptOptionDescriptors = [], promptOptions = {}, promptOptionCount = 0, promptOptionsError = null, promptOptionsSticky = false, onPromptOptionsApply, onPromptOptionsClear, lastSessionProfileId, pendingSessionAction = null, onSessionActionChange, sessionActionsDisabled = false, grokBotBanner, onGrokBotAction, grokBotInputDisabled = false, liveAgentType, hasLiveSession, onMcpServersChange, onOpenRules, commandsRev = 0 }, ref) {
+export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ resolvedProfile, profiles, profilesLoaded = false, unavailable, selectedProfileId, onProfileChange, onSend, disabled, isRunning, onSteer, onEditSteer, steerQueueLength = 0, steerQueue = [], onCancelSteer, onStop, stopDisabled, showStop, wrappingUp = false, conversationId, projectId, isScheduleHome = false, onBtw, btwDisabledReason, onBtwQuestion, onOpenFile, effort, effectiveEffort, effortLevels = [], effortSessionState = 'immediate', onEffortChange, permissionMode, permissionDefaultMode = 'bypass', permissionCapable = true, onPermissionModeChange, sandbox, sandboxState, onSandboxChange, roles, conversationTitle, isSidebarOpen = false, onCloseSidebar, promptOptionDescriptors = [], promptOptions = {}, promptOptionCount, promptOptionsError = null, promptOptionsSticky = false, onPromptOptionsApply, onPromptOptionsClear, lastSessionProfileId, pendingSessionAction = null, onSessionActionChange, sessionActionsDisabled = false, grokBotBanner, onGrokBotAction, grokBotInputDisabled = false, liveAgentType, hasLiveSession, onMcpServersChange, onOpenRules, commandsRev = 0 }, ref) {
   const isRemoteAgents = projectId === REMOTE_AGENTS_PROJECT_ID;
   const isRemoteAgentsRef = useRef(isRemoteAgents);
   isRemoteAgentsRef.current = isRemoteAgents;
@@ -2063,12 +2063,14 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
     : undefined;
 
   const promptOptionsKeyCount = promptOptions ? Object.keys(promptOptions).length : 0;
-  const activePromptOptionsCount = promptOptionCount > 0 ? promptOptionCount : promptOptionsKeyCount;
-  const hasMoreOverrides = Boolean(permissionMode) || promptOptionsKeyCount > 0;
+  const activePromptOptionsCount = promptOptionCount ?? promptOptionsKeyCount;
+  const hasMoreOverrides = Boolean(permissionMode) || activePromptOptionsCount > 0 || Boolean(promptOptionsError);
   const moreOverrideParts: string[] = [];
   if (permissionMode) moreOverrideParts.push(`Permission: ${permissionMode}`);
-  if (promptOptionsKeyCount > 0) {
-    moreOverrideParts.push(`Options: ${promptOptionsKeyCount} active`);
+  if (activePromptOptionsCount > 0) {
+    moreOverrideParts.push(`Options: ${activePromptOptionsCount} active`);
+  } else if (promptOptionsError) {
+    moreOverrideParts.push('Options: invalid');
   }
   const moreOverrideSuffix = moreOverrideParts.length > 0 ? ` — Active: ${moreOverrideParts.join(', ')}` : '';
   const desktopMoreTitle = `${micSupported ? 'Tap to add, swipe up for mic' : 'Add'}${moreOverrideSuffix}`;
@@ -2153,7 +2155,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
         <PromptOptionsBadge
           descriptors={promptOptionDescriptors}
           options={promptOptions}
-          count={promptOptionCount}
+          count={activePromptOptionsCount}
           error={promptOptionsError}
           sticky={promptOptionsSticky}
           asMenuItem
