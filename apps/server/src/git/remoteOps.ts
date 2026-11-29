@@ -1,6 +1,7 @@
 import { existsSync } from 'fs';
 import { isAbsolute, resolve } from 'path';
 import type {
+  GitBranchDeleteInspect,
   GitBranchDiffResponse,
   GitBranchesResponse,
   GitCallResult,
@@ -9,6 +10,7 @@ import type {
   GitCommitFileResponse,
   GitCommitSummary,
   GitMethod,
+  GitWorktreeRemoveInspect,
 } from '@tierwyn/shared';
 import { RpcError } from '../node/rpc.js';
 import {
@@ -21,11 +23,14 @@ import {
   commitFileDiff,
   commitStaged,
   createBranch,
+  deleteLocalBranch,
   deleteUntrackedPath,
   discardWorktreePath,
   fetchRemotes,
   fileHeadDiff as fileHeadDiffAbs,
   headRef,
+  inspectBranchDelete,
+  inspectWorktreeRemove,
   listBranches,
   listCommits,
   listGitWorktrees,
@@ -35,6 +40,7 @@ import {
   readWorkingTree,
   recentSubjects,
   refExists,
+  removeGitWorktree,
   restoreFileToHead,
   stagePath,
   stagedDiff,
@@ -98,6 +104,14 @@ export interface GitOps {
   restoreFileToHead(cwd: string, path: string): Promise<{ action: 'restored' | 'deleted'; path: string }>;
   addOperatorWorktree(cwd: string, branch: string, opts?: { newBranch?: boolean; folder?: string }): Promise<{ cwd: string; branch: string }>;
   createSpawnWorktree(cwd: string, conversationId: string): Promise<{ path: string; branch: string }>;
+  /** Why a local branch can / cannot be deleted (never throws for a refusable state). */
+  inspectBranchDelete(cwd: string, branch: string): Promise<GitBranchDeleteInspect>;
+  /** Guards, then `git branch -d` (or `-D` with force). Throws the guard message. */
+  deleteLocalBranch(cwd: string, branch: string, opts?: { force?: boolean }): Promise<void>;
+  /** Why the linked worktree `cwd` can / cannot be removed from the repo at `root` (no liveAgents — the hub merges those). */
+  inspectWorktreeRemove(root: string, cwd: string): Promise<Omit<GitWorktreeRemoveInspect, 'liveAgents'>>;
+  /** Guards, then `git worktree remove [--force] -- <cwd>` from `root`. Throws the guard message. */
+  removeGitWorktree(root: string, cwd: string, opts?: { force?: boolean }): Promise<void>;
   /** local: the real validatePathspec. remote: lexical pre-check only (node is authoritative). */
   validatePathspec(cwd: string, relPath: string): Promise<string>;
   /** local: existsSync. remote: fs.statPath → exists. */
@@ -150,6 +164,10 @@ export const localGitOps: GitOps = {
   restoreFileToHead: async (cwd, path) => restoreFileToHead(resolve(cwd, path)),
   addOperatorWorktree: async (cwd, branch, opts) => addOperatorWorktree(cwd, branch, opts),
   createSpawnWorktree: async (cwd, conversationId) => createWorktree(cwd, conversationId),
+  inspectBranchDelete: async (cwd, branch) => inspectBranchDelete(cwd, branch),
+  deleteLocalBranch: async (cwd, branch, opts) => deleteLocalBranch(cwd, branch, opts),
+  inspectWorktreeRemove: async (root, cwd) => inspectWorktreeRemove(root, cwd),
+  removeGitWorktree: async (root, cwd, opts) => removeGitWorktree(root, cwd, opts),
   validatePathspec: (cwd, relPath) => validatePathspecLocal(cwd, relPath),
   exists: async (path) => existsSync(path),
 };
@@ -233,6 +251,18 @@ export class RemoteGitOps implements GitOps {
   }
   createSpawnWorktree(cwd: string, conversationId: string) {
     return this.call<{ path: string; branch: string }>('createSpawnWorktree', cwd, [conversationId]);
+  }
+  inspectBranchDelete(cwd: string, branch: string) {
+    return this.call<GitBranchDeleteInspect>('inspectBranchDelete', cwd, [branch]);
+  }
+  deleteLocalBranch(cwd: string, branch: string, opts?: { force?: boolean }) {
+    return this.call<void>('deleteLocalBranch', cwd, opts ? [branch, opts] : [branch]);
+  }
+  inspectWorktreeRemove(root: string, cwd: string) {
+    return this.call<Omit<GitWorktreeRemoveInspect, 'liveAgents'>>('inspectWorktreeRemove', root, [cwd]);
+  }
+  removeGitWorktree(root: string, cwd: string, opts?: { force?: boolean }) {
+    return this.call<void>('removeGitWorktree', root, opts ? [cwd, opts] : [cwd]);
   }
 
   async validatePathspec(_cwd: string, relPath: string): Promise<string> {

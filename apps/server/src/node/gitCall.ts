@@ -22,12 +22,15 @@ import {
   commitFileDiff,
   commitStaged,
   createBranch,
+  deleteLocalBranch,
   deleteUntrackedPath,
   discardWorktreePath,
   fetchRemotes,
   fileHeadDiff,
   gitExec,
   headRef,
+  inspectBranchDelete,
+  inspectWorktreeRemove,
   listBranches,
   listCommits,
   listGitWorktrees,
@@ -37,6 +40,7 @@ import {
   readWorkingTree,
   recentSubjects,
   refExists,
+  removeGitWorktree,
   restoreFileToHead,
   stagePath,
   stagedDiff,
@@ -129,6 +133,10 @@ const ARITY: Record<GitMethod, number> = {
   restoreFileToHead: 1,
   addOperatorWorktree: 2,
   createSpawnWorktree: 1,
+  inspectBranchDelete: 1,
+  deleteLocalBranch: 2,
+  inspectWorktreeRemove: 1,
+  removeGitWorktree: 2,
   isGitRepo: 0,
   isWorkingTreeClean: 0,
   currentHead: 0,
@@ -170,6 +178,16 @@ function asRemote(v: unknown): string | undefined {
   if (v === undefined) return undefined;
   if (typeof v !== 'string' || !v || v.startsWith('-')) throw new Error('invalid remote');
   return v;
+}
+
+/** `{ force?: boolean }` off the wire: absent, or an object whose `force` (if present) is a boolean. */
+function asForce(v: unknown): { force?: boolean } {
+  if (v === undefined) return {};
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) throw new Error('invalid args');
+  const force = (v as Record<string, unknown>).force;
+  if (force === undefined) return {};
+  if (typeof force !== 'boolean') throw new Error('invalid args');
+  return { force };
 }
 
 async function jailFile(path: unknown, realCwd: string, roots: string[]): Promise<string> {
@@ -292,6 +310,19 @@ async function dispatch(method: GitMethod, realCwd: string, args: unknown[], roo
       const baseRef = args[1] !== undefined ? assertRef(asString(args[1], 'ref')) : undefined;
       return createBranch(realCwd, name, baseRef);
     }
+    case 'inspectBranchDelete':
+      return inspectBranchDelete(realCwd, assertBranchName(asString(args[0], 'branch')));
+    case 'deleteLocalBranch':
+      return deleteLocalBranch(
+        realCwd,
+        assertBranchName(asString(args[0], 'branch')),
+        asForce(args[1]),
+      );
+    // `cwd` is the project root; args[0] the worktree, jailed to a real path under roots.
+    case 'inspectWorktreeRemove':
+      return inspectWorktreeRemove(realCwd, await jailFile(args[0], realCwd, roots));
+    case 'removeGitWorktree':
+      return removeGitWorktree(realCwd, await jailFile(args[0], realCwd, roots), asForce(args[1]));
     case 'pushRemote':
       return pushRemote(realCwd, asRemote(args[0]));
     case 'restoreFileToHead':

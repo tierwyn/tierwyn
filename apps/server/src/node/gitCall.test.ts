@@ -64,6 +64,47 @@ describe('gitCall', () => {
       });
       expect(existsSync(join(root, 'repo-spawn-12345678', 'a.txt'))).toBe(true);
     });
+
+    it('removeGitWorktree removes a listed worktree under roots', async () => {
+      const wt = join(root, 'wt-rm');
+      execFileSync('git', ['worktree', 'add', '-q', wt, '-b', 'rm-me'], { cwd: repo });
+      const i = await call('inspectWorktreeRemove', [wt]);
+      expect(i).toEqual({
+        ok: true,
+        r: { cwd: realpathSync(wt), isMain: false, isLocked: false, lockReason: null, isDirty: false, branch: 'rm-me', detached: false },
+      });
+      const r = await call('removeGitWorktree', [wt, { force: false }]);
+      expect(r.ok).toBe(true);
+      expect(existsSync(wt)).toBe(false);
+    });
+
+    it('removeGitWorktree refuses main; path outside roots rejects; missing path → not_found', async () => {
+      expect(await call('removeGitWorktree', [repo, { force: true }]))
+        .toEqual({ ok: false, kind: 'error', message: 'cannot remove the main worktree' });
+      expect(existsSync(join(repo, 'a.txt'))).toBe(true);
+      await expect(call('removeGitWorktree', [outside])).rejects.toMatchObject({ code: 'path_outside_roots' });
+      expect(existsSync(outside)).toBe(true);
+      await expect(call('inspectWorktreeRemove', [join(root, 'nope')])).rejects.toMatchObject({ code: 'not_found' });
+    });
+
+    it('inspectBranchDelete + deleteLocalBranch round-trip', async () => {
+      execFileSync('git', ['branch', 'gone'], { cwd: repo });
+      const i = await call('inspectBranchDelete', ['gone']);
+      expect(i).toEqual({
+        ok: true,
+        r: { branch: 'gone', isCurrent: false, isDefault: false, isMerged: true, mergedInto: 'main', checkedOutIn: null },
+      });
+      expect(await call('deleteLocalBranch', ['main', { force: true }]))
+        .toEqual({ ok: false, kind: 'error', message: "refusing to delete default branch 'main'" });
+      expect((await call('deleteLocalBranch', ['gone'])).ok).toBe(true);
+      expect(execFileSync('git', ['branch', '--list', 'gone'], { cwd: repo, encoding: 'utf8' }).trim()).toBe('');
+    });
+
+    it('deleteLocalBranch / removeGitWorktree reject malformed args (force must be a boolean, arity capped)', async () => {
+      expect(await call('deleteLocalBranch', ['gone', { force: 'yes' }])).toEqual({ ok: false, kind: 'error', message: 'invalid args' });
+      expect(await call('deleteLocalBranch', ['gone', { force: true }, 1])).toEqual({ ok: false, kind: 'error', message: 'invalid args' });
+      expect(await call('removeGitWorktree', [repo, 'x'])).toEqual({ ok: false, kind: 'error', message: 'invalid args' });
+    });
   });
   it('stagePath + commitStaged round-trip; returns short sha', async () => {
     writeFileSync(join(repo, 'a.txt'), 'x\n');
