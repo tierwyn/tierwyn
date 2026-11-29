@@ -273,6 +273,15 @@ export const PROMPT_OPTIONS_BY_ADAPTER: Record<string, readonly PromptOptionDesc
         { value: 'max', label: 'Max' },
       ],
     },
+    {
+      kind: 'text',
+      key: 'pluginDir',
+      label: 'Local plugin directory',
+      description: 'Load a local plugin for this turn (--plugin-dir). Its skills join this turn.',
+      placeholder: '/home/you/plugins/my-plugin',
+      maxLength: 4096,
+      caveat: 'Absolute path to a directory with .cursor-plugin/plugin.json. Tierwyn runs Cursor with --approve-mcps, so the plugin’s MCP servers and hooks run unchallenged — only load plugins you trust.',
+    },
   ],
   copilot: [
     {

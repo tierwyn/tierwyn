@@ -17,7 +17,7 @@ describe('promptOptionsFor', () => {
 
   it('returns descriptors for cursor', () => {
     const descs = promptOptionsFor('cursor');
-    expect(descs.map((d) => d.key)).toEqual(['mode', 'sandbox', 'autoReview', 'effort']);
+    expect(descs.map((d) => d.key)).toEqual(['mode', 'sandbox', 'autoReview', 'effort', 'pluginDir']);
   });
 
   it('returns descriptors for copilot', () => {
@@ -338,6 +338,14 @@ describe('sanitisePromptOptions', () => {
     expect(sanitisePromptOptions('cursor', { effort: 'xhigh' })).toEqual({ effort: 'xhigh' });
     expect(sanitisePromptOptions('cursor', { effort: 'default' })).toBeUndefined();
     expect(sanitisePromptOptions('cursor', { effort: 'ultra' })).toBeUndefined();
+  });
+
+  it('sanitises the cursor pluginDir text option', () => {
+    // sanitise keeps the raw string (the adapter trims); blank and oversized values never reach it
+    expect(sanitisePromptOptions('cursor', { pluginDir: ' /tmp/plugins/p ' })).toEqual({ pluginDir: ' /tmp/plugins/p ' });
+    expect(sanitisePromptOptions('cursor', { pluginDir: '   ' })).toBeUndefined();
+    expect(() => sanitisePromptOptions('cursor', { pluginDir: '-rf' })).toThrow(PromptOptionError);
+    expect(() => sanitisePromptOptions('cursor', { pluginDir: 'a'.repeat(4097) })).toThrow(PromptOptionError);
   });
 
   it('sanitises copilot mode, effort, toolsPolicy, and assistedApproval', () => {
