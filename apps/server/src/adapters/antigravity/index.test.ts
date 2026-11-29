@@ -1865,7 +1865,7 @@ describe('AntigravityAdapter permission block handling', () => {
 
 describe('AntigravityAdapter ACP transport (agy acp)', () => {
   const SID = '33333333-3333-3333-3333-333333333333';
-  function acpHarness(opts: { promptDelayMs?: number; interactionMode?: 'prompt' | 'bypass'; promptCliDir?: string } = {}) {
+  function acpHarness(opts: { promptDelayMs?: number; interactionMode?: 'prompt' | 'bypass'; promptCliDirName?: string; cliBase?: string } = {}) {
     const configOptions = [{ id: 'effort', category: 'thought_level' }];
     const child = fakeChild();
     const received: Record<string, unknown>[] = [];
@@ -1894,7 +1894,8 @@ describe('AntigravityAdapter ACP transport (agy acp)', () => {
       settingsPath: null,
       projectsCachePath: pathNode.join(EMPTY_CONVERSATIONS_DIR, 'x.json'),
       ...(opts.interactionMode ? { interactionMode: opts.interactionMode } : {}),
-      ...(opts.promptCliDir ? { promptCliDir: opts.promptCliDir } : {}),
+      ...(opts.promptCliDirName ? { promptCliDirName: opts.promptCliDirName } : {}),
+      ...(opts.cliBase ? { cliBase: opts.cliBase } : {}),
     });
     return { adapter, received, spawnCalls, write };
   }
@@ -1910,19 +1911,20 @@ describe('AntigravityAdapter ACP transport (agy acp)', () => {
   });
 
   it('prompt mode launches agy acp with a dedicated request-review cli dir', async () => {
-    const dir = pathNode.join(osNode.tmpdir(), `agy-prompt-${process.pid}-${Date.now()}`);
-    const h = acpHarness({ interactionMode: 'prompt', promptCliDir: dir });
+    const base = pathNode.join(osNode.tmpdir(), `agy-cli-${process.pid}-${Date.now()}`);
+    const dir = pathNode.join(base, 'tierwyn-prompt');
+    const h = acpHarness({ interactionMode: 'prompt', cliBase: base });
     await h.adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: '' });
     await h.adapter.sendPrompt('hi');
-    expect(h.spawnCalls[0]).toEqual(['acp', '--cli_dir_name', dir]);
+    expect(h.spawnCalls[0]).toEqual(['acp', '--cli_dir_name', 'tierwyn-prompt']);
     const cfg = JSON.parse(await fsNode.readFile(pathNode.join(dir, 'settings.json'), 'utf8'));
     expect(cfg.toolPermission).toBe('request-review');
     await h.adapter.stop();
-    await fsNode.rm(dir, { recursive: true, force: true });
+    await fsNode.rm(base, { recursive: true, force: true });
   });
 
   it('bypass mode does not pass --cli_dir_name', async () => {
-    const h = acpHarness({ interactionMode: 'bypass', promptCliDir: '/nonexistent/x' });
+    const h = acpHarness({ interactionMode: 'bypass', cliBase: '/nonexistent/x' });
     await h.adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: '' });
     await h.adapter.sendPrompt('hi');
     expect(h.spawnCalls[0]).toEqual(['acp']);

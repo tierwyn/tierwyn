@@ -226,7 +226,9 @@ export class OpenCodeAdapter implements AgentAdapter {
     }
     // Default permission is `allow`, so ACP never asks unless told to.
     if (this._interactionMode === 'prompt') {
-      extraEnv.OPENCODE_PERMISSION = JSON.stringify({ edit: 'ask', bash: 'ask', webfetch: 'ask' });
+      const ask = JSON.stringify({ edit: 'ask', bash: 'ask', webfetch: 'ask' });
+      extraEnv.OPENCODE_PERMISSION = ask;
+      extraEnv.KILO_PERMISSION = ask;
     }
 
     const acp = new AcpStdioClient({

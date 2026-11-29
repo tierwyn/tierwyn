@@ -157,9 +157,12 @@ export async function ensureAgyAlwaysProceed(settingsPath: string): Promise<void
  * A private dir pinned to `request-review` makes the approval card real without
  * touching the operator's global policy.
  */
-const DEFAULT_PROMPT_CLI_DIR = path.join(os.homedir(), '.gemini', 'tierwyn-prompt');
+const DEFAULT_PROMPT_CLI_DIR_NAME = 'tierwyn-prompt';
+const DEFAULT_CLI_BASE = path.join(os.homedir(), '.gemini', 'antigravity-cli');
 
-async function ensureAgyRequestReview(dir: string): Promise<void> {
+/** `--cli_dir_name` takes a plain subdirectory name under `cliBase`, not a path. */
+async function ensureAgyRequestReview(cliBase: string, name: string): Promise<void> {
+  const dir = path.join(cliBase, name);
   const file = path.join(dir, 'settings.json');
   try {
     await fs.mkdir(dir, { recursive: true });
@@ -230,7 +233,8 @@ export class AntigravityAdapter implements AgentAdapter {
   private readonly _conversationsDir: string;
   private readonly _projectsCachePath: string;
   private readonly _settingsPath: string | null;
-  private readonly _promptCliDir: string;
+  private readonly _promptCliDirName: string;
+  private readonly _cliBase: string;
   private readonly _probeRateLimits: RateLimitProbeFn;
   private readonly _subagentPollMs: number;
   private readonly _subagentMissingMs: number;
@@ -261,7 +265,8 @@ export class AntigravityAdapter implements AgentAdapter {
     /** null = never touch agy settings. Defaults to the real file only when spawnFn is not injected (tests). */
     settingsPath?: string | null;
     /** Private agy config dir used in prompt mode (tests override). */
-    promptCliDir?: string;
+    promptCliDirName?: string;
+    cliBase?: string;
     probeRateLimits?: RateLimitProbeFn;
     subagentPollMs?: number;
     subagentMissingMs?: number;
@@ -280,7 +285,8 @@ export class AntigravityAdapter implements AgentAdapter {
     this._subagentPollMs = opts.subagentPollMs ?? 1500;
     this._subagentMissingMs = opts.subagentMissingMs ?? 30_000;
     this._interactionMode = opts.interactionMode ?? 'bypass';
-    this._promptCliDir = opts.promptCliDir ?? DEFAULT_PROMPT_CLI_DIR;
+    this._promptCliDirName = opts.promptCliDirName ?? DEFAULT_PROMPT_CLI_DIR_NAME;
+    this._cliBase = opts.cliBase ?? DEFAULT_CLI_BASE;
   }
 
   /** Captured native conversation id (empty until observed on stderr). */
@@ -949,8 +955,8 @@ export class AntigravityAdapter implements AgentAdapter {
     const args: string[] = [];
     if (this._options['sandbox'] === true) args.push('--sandbox');
     if (this._interactionMode === 'prompt') {
-      await ensureAgyRequestReview(this._promptCliDir);
-      args.push('--cli_dir_name', this._promptCliDir);
+      await ensureAgyRequestReview(this._cliBase, this._promptCliDirName);
+      args.push('--cli_dir_name', this._promptCliDirName);
     }
     const acp = new AcpStdioClient({
       bin: this._bin,
