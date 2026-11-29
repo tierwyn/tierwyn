@@ -5,7 +5,7 @@ Operator guide for reviewing a git working tree, staging paths, inspecting diffs
 | | |
 |---|---|
 | **UI** | Command palette **Git working tree** or conversation ⋯ **Git working tree…** |
-| **Code** | `apps/server/src/routes/gitWorkingTree.ts`, `apps/server/src/git/workingTree.ts`, `apps/web/src/components/GitWorkingTreeModal.tsx` |
+| **Code** | `apps/server/src/routes/gitWorkingTree.ts`, `apps/server/src/git/workingTree.ts`, `apps/web/src/components/GitWorkingTreeModal.tsx`; branch / worktree management in `GitBranchListModal.tsx` and `GitWorktreeListModal.tsx` |
 | **Types** | `@tierwyn/shared` → `gitWorkingTree.ts` |
 | **Server ops** | [Git Server Operations](./git-server-ops.md): `/files/working-tree*`, `/files/git-*` route architecture and live-agent 409s |
 
@@ -71,3 +71,31 @@ FileModal's diff is `git diff HEAD -- <file>`: **combined staged + unstaged vs H
 ## Additional features
 
 Pull, branches, stash, and worktree management are available via separate server routes documented in [git-server-ops.md](./git-server-ops.md).
+
+### Managing branches and worktrees
+
+Two entries at the bottom of the panel's dropdowns open list modals; every
+button in them is re-checked by the server on click, so the panel only decides
+what to *show*.
+
+- **Branch dropdown → `Manage branches…`**: one row per local branch (name,
+short sha, upstream, state: `current` / `merged into <target>` / `unmerged`).
+  **Delete** is disabled, with the reason as tooltip, for the current branch,
+  `main` / `master` ("main/master is protected"), and a branch checked out in
+  another worktree ("checked out at <path>"). The confirm dialog lists
+  `Merged into <target>`; for an **unmerged** branch it warns that the commits
+  become unreachable and requires the **Delete anyway (force)** checkbox before
+  **Delete branch** enables. If the branch moved since the list was inspected,
+  the server answers `409 code: unmerged` and the dialog re-opens with the
+  checkbox required. Remote branch deletion is not offered.
+- **Tree dropdown → `Manage worktrees…`**: one row per linked worktree or
+  conversation-pinned tree (label, branch — `HEAD` when detached — shortened
+  path, state: `clean` / `dirty` / `locked` / `detached` / `N agent(s)`). The
+  project root has no row. **Remove** is disabled for the main worktree, a
+  **locked** worktree (`force` does not override; unlock from a terminal), and
+  a checkout with live agents. A **dirty** worktree needs the **Remove anyway
+  (force)** checkbox (its uncommitted and untracked files are discarded
+  permanently); a detached HEAD is called out because its commits live on no
+  branch. Removing the tree that was selected in the switcher falls back to the
+  project root, and conversations pinned to the removed checkout are un-pinned
+  straight away.

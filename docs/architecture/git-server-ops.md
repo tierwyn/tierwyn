@@ -2,7 +2,8 @@
 
 The server-side git layer that backs the operator's working-tree panel, history,
 branch, and worktree views. It covers the `/files/working-tree*`,
-`/files/git-history*`, `/files/git-branches`, and `/files/git-branch-diff*`
+`/files/git-history*`, `/files/git-branches*`, `/files/git-worktrees/inspect`, and
+`/files/git-branch-diff*`
 routes, and the shared `GitOps` abstraction that lets the same routes run on the
 hub or on a [remote host](./remote-hosts.md). For the UI, see
 [git-working-tree-panel.md](./git-working-tree-panel.md).
@@ -75,7 +76,7 @@ directories are gone and runs `git worktree prune` on the root.
 | Input | Rule (`git/workingTree.ts`) |
 |---|---|
 | Path | `validatePathspec`: non-empty, no NUL, relative, no `..` or `.git` segment, resolves inside the tree, realpath (symlinks included) stays inside the tree, not a directory. A symlink is staged as the link itself. Errors map to `403`. |
-| Branch name | `assertBranchName`: letters/digits/`._/+-`, ≤ 200 chars, no leading `-`/`.`/`/`, no `..`, `//`, `@{`, trailing `/`, `.`, or `.lock`. New branches also pass `git check-ref-format --branch`. |
+| Branch name | `assertBranchName`: letters/digits/`._/+-`, ≤ 200 chars, no leading `-`/`.`/`/`, no `..`, `//`, `@{`, trailing `/`, `.`, or `.lock`. New branches also pass `git check-ref-format --branch`. Branch **deletion** additionally refuses `HEAD` (400 `invalid branch name`): it names the current branch, never `refs/heads/HEAD`. |
 | Ref | `assertRef`: `HEAD`, a hex sha (4–64), or a valid branch name. |
 | Sha | `assertSha`: hex only, so `HEAD@{1}` or `--upload-pack=…` can't pass. |
 | Worktree folder | `assertFolderName`: `[A-Za-z0-9._-]{1,100}`, no leading `.`/`-`. |
@@ -94,12 +95,22 @@ the session cwd's top level on the same host.
 | create-branch, pull, stash, stash-pop | **409** | Unmerged paths → 409 |
 | stage, unstage, commit, discard, delete | **409 on remote hosts only.** Locally the panel just shows a warning. | Commit: unmerged → 400, nothing staged → 400 |
 | fetch, push, create-worktree | Not checked | Push: detached HEAD → 400 |
+| delete-branch | Not checked (it changes no file in any checkout) | `main` / `master` → 400, `force` cannot override; checked out here or in another worktree → 409; unmerged without `force` → 409 `code: unmerged`; missing → 404. |
+| remove-worktree | **409**, local and remote alike | Not a listed worktree, the main worktree, or the project root itself → 400; locked → 409 and `force` does **not** override (unlock from a terminal); dirty without `force` → 409 `code: dirty`. |
 
 The 409 for branch/stash/pull operations exists because those change files
 under a running agent. Staging and committing only touch the index and history,
-so they are allowed next to a live local agent.
+so they are allowed next to a live local agent. Removing a worktree deletes the
+directory a parked agent would return to, so it is blocked everywhere.
 
 Git failures are mapped to HTTP codes in `mutationCatch()` / `historyCatch()`:
+
+- `GitGuardError` (thrown by `inspectBranchDelete`, `deleteLocalBranch`,
+  `inspectWorktreeRemove`, `removeGitWorktree` in `git/workingTree.ts`) carries
+  its own status and an optional machine-readable `code` (`unmerged`, `dirty`)
+  that the UI uses to offer the force checkbox. The same messages arrive from a
+  remote node as `kind: 'error'` and are rebuilt into a `GitGuardError` on the
+  hub (`guardErrorFromMessage`).
 
 - `409`: `index.lock` busy, "local changes would be overwritten", branch/worktree
   already exists or already checked out, stash-pop conflict (the stash entry is
@@ -145,9 +156,20 @@ The draft is stored per tree (`git_commit_drafts`; keyed by cwd, prefixed with
 | `GET /files/git-branches` | Local branches (current first) and remote-tracking branches, excluding `*/HEAD`. |
 | `POST /files/working-tree/switch-branch` | Local branch → `git switch`. A remote ref like `origin/x`: switch to local `x` if it exists, otherwise `git switch --track`. |
 | `POST /files/working-tree/create-branch` | `git switch -c name [baseRef]`. A name whose first segment matches a remote name (e.g. `origin/foo`) is rejected (409), because it would shadow that remote's refs. |
+| `GET /files/git-branches/inspect?cwd&branch` | Why a **local** branch can / cannot be deleted: `isCurrent`, `isDefault`, `isMerged`, `mergedInto`, `checkedOutIn` (real path of another worktree holding it). Never throws for a refusable state; only context errors (400 / 403 / 404). |
+| `POST /files/working-tree/delete-branch` `{ cwd, branch, force? }` | `git branch -d` when merged into the merge target, `git branch -D` with `force` → `{ ok, branch }`. Guards are re-run server-side on every call (table above). |
 | `POST /files/working-tree/fetch` | `git fetch --all --prune`. No remotes → 400. Returns fresh upstream/ahead/behind. |
 | `POST /files/working-tree/pull` | `git pull --ff-only --no-rebase`. Detached HEAD or no upstream → 400. Diverged → 409; rebase or merge in a terminal or through an agent. |
 | `POST /files/working-tree/stash` · `/stash-pop` | `git stash push -u [-m msg]` (includes untracked files) · `git stash pop`. Nothing to stash / no entries → 400. |
+
+The **merge target** for "is this branch merged?" is `refs/heads/main` if it
+exists, else `refs/heads/master`, else `HEAD` (`mergeTarget()`), tested with
+`git merge-base --is-ancestor`. A repo whose default branch is `trunk` therefore
+falls back to `HEAD`, and `isDefault` is false for `trunk`.
+
+Deleting **remote** branches (`git push --delete`) is deliberately not offered:
+it is a network operation with no undo. Use a terminal or an agent. Stale
+remote-tracking refs are already cleaned up by `fetch --prune`.
 
 ### Worktrees
 
@@ -162,6 +184,31 @@ The draft is stored per tree (`git_commit_drafts`; keyed by cwd, prefixed with
 - Not blocked by live agents, since it doesn't touch the existing checkout.
   New worktrees show up in the tree switcher because they appear in
   `git worktree list`.
+
+`GET /files/git-worktrees/inspect?cwd` → `{ cwd, isMain, isLocked, lockReason,
+isDirty, branch, detached, liveAgents }` and
+`POST /files/working-tree/remove-worktree` `{ cwd, force? }` → `{ ok, cwd }`.
+
+- The request's `cwd` **is** the worktree; the project comes from
+  `conversationId` / `projectId`, and the resolver's allow-list has already
+  proved the path belongs to that project. The guard then matches the
+  operator's cwd by **realpath** against `git worktree list` — a symlink to the
+  worktree is accepted, while a subdirectory of a worktree, a plain directory,
+  or a nested repo answers `400 not a worktree of this repository` and git
+  never runs.
+- Only the **listed worktree root** is removable: the main worktree (first
+  `worktree list` block) and the project root itself are refused with 400 even
+  with `force`, and a **locked** worktree is refused with 409 (`force` does not
+  override; unlock from a terminal).
+- Dirty means `git status --porcelain=v1` is non-empty (untracked included). It
+  needs `force`, which discards those files permanently; the panel only sends
+  `force` after the dirty warning and a second confirmation.
+- Spawn worktrees (`<repo>-spawn-<id>`, branch `tierwyn/spawn-<id>`) are removed
+  the same way once their agents are parked or finished — the main cleanup path.
+- After a **local** removal the route runs `healProjectWorkingTrees()` so
+  conversations whose `workdir_path` pointed at the removed checkout are
+  un-pinned immediately (and `git worktree prune` runs), not on the next panel
+  GET. Remote projects skip the heal (see below).
 
 ### History and diffs (read-only)
 
@@ -189,7 +236,11 @@ For a project bound to a `tierwyn node` host, `resolveGitRequest()` returns a
   `assertRef`, `assertSha`, message checks) on the node side, so the hub's
   lexical path check isn't the real boundary;
 - jails `fileHeadDiff` / `restoreFileToHead` paths to the roots, and refuses
-  secret paths and `.git`;
+  secret paths and `.git`; `inspectWorktreeRemove` / `removeGitWorktree` jail
+  the worktree path the same way (`realpath` under roots);
+- flattens a thrown `GitGuardError` to `{ ok: false, kind: 'error', message }`;
+  the hub rebuilds status + `code` from the message, so a remote refusal reads
+  exactly like a local one;
 - for `addOperatorWorktree` / `createSpawnWorktree`, requires the repo's
   **parent** directory to be under the roots (the worktree is a sibling). If it
   isn't → `400`, with a hint to add the parent directory to `roots` in
@@ -199,10 +250,13 @@ For a project bound to a `tierwyn node` host, `resolveGitRequest()` returns a
   returns.
 
 RPC errors map to HTTP: outside roots / not allowed → 403, host disconnected or
-timed out → 503, unknown method → 501 `remote host needs update`.
-`create-worktree` also requires the node to advertise the `git.worktree`
-feature (`501 node_update_required` otherwise). The working-tree heal step and
-`git worktree prune` run only for local projects.
+timed out → 503, unknown method → 501 `remote host needs update`
+(`code: node_update_required`). `create-worktree` and `remove-worktree` also
+require the node to advertise the `git.worktree` feature (`501
+node_update_required` otherwise, before any `git.call`). The working-tree heal
+step and `git worktree prune` run only for local projects. Remote hosts need a
+node build that knows `inspectBranchDelete`, `deleteLocalBranch`,
+`inspectWorktreeRemove`, and `removeGitWorktree`; older nodes get the 501.
 
 ## Gotchas
 
@@ -215,6 +269,16 @@ feature (`501 node_update_required` otherwise). The working-tree heal step and
   true.
 - **Fetch and push don't check for live agents.** Push only sends committed
   history; fetch only updates remote-tracking refs.
+- **Delete-branch and remove-worktree never delete `main` / `master` or the
+  main worktree, even with `force`.** The server is the authoritative guard;
+  the panel only decides what to show. `force` means "unmerged is acceptable"
+  (branch) or "discard uncommitted files" (worktree) — nothing more.
+- **`git branch -d` is used when our merge-target check says merged.** Git's own
+  `-d` rule (fully merged into the upstream, else `HEAD`) can still refuse in
+  edge cases (e.g. a stale upstream); that surfaces as a regular git error.
+- **A worktree whose directory is already gone** (prunable) is not removable
+  through the route: its realpath fails, so it answers `400 not a worktree of
+  this repository`. Prune it from a terminal.
 - **The commit-draft WS frame carries only `cwd`.** A local panel open on the
   same path as a remote one will also apply that remote draft
   (`commitDraftKey()` comment).
