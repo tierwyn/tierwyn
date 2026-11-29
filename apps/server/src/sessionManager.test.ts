@@ -2337,18 +2337,27 @@ describe('SessionManager promptOptions mid-turn and live model switch guards', (
     });
     expect(sid2).toBe(sid);
 
-    // Different options bag mid-turn must still reject
+    // Different non-empty options bag mid-turn must still reject
     await expect(mgr.handlePrompt({
       projectId, conversationId, agent: 'antigravity',
       model: 'm1', profileId: 'antigravity:m1', text: 'change mode',
       options: { sandbox: true, mode: 'plan' },
     })).rejects.toThrow(/Prompt options cannot be applied while a turn is in flight/);
 
-    // Dropping sandbox mid-turn (undefined !== { sandbox: true }) must also reject
-    await expect(mgr.handlePrompt({
+    // Empty or omitted promptOptions mid-turn (e.g. subagent_notify, parent_message,
+    // queued follow-ups) must adopt the live session rather than rejecting
+    const sid3 = await mgr.handlePrompt({
       projectId, conversationId, agent: 'antigravity',
-      model: 'm1', profileId: 'antigravity:m1', text: 'drop sandbox',
-    })).rejects.toThrow(/Prompt options cannot be applied while a turn is in flight/);
+      model: 'm1', profileId: 'antigravity:m1', text: 'omitted options follow-up',
+    });
+    expect(sid3).toBe(sid);
+
+    const sid4 = await mgr.handlePrompt({
+      projectId, conversationId, agent: 'antigravity',
+      model: 'm1', profileId: 'antigravity:m1', text: 'empty options follow-up',
+      options: {},
+    });
+    expect(sid4).toBe(sid);
 
     await mgr.stopSession(sid);
   });

@@ -913,7 +913,7 @@ export class SessionManager {
     db: Database,
     promptOptions?: PromptOptions,
   ): Promise<boolean> {
-    if (!promptOptionsEqual(promptOptions, live.appliedOptions)) return false;
+    if (promptOptions && Object.keys(promptOptions).length > 0 && !promptOptionsEqual(promptOptions, live.appliedOptions)) return false;
     if (
       live.agentType === input.agent &&
       live.profileId !== input.profileId &&
@@ -1015,7 +1015,7 @@ export class SessionManager {
         live = undefined;
       }
     }
-    if (live && !promptOptionsEqual(promptOptions, live.appliedOptions)) {
+    if (live && promptOptions && Object.keys(promptOptions).length > 0 && !promptOptionsEqual(promptOptions, live.appliedOptions)) {
       throw new PromptOptionError('Prompt options cannot be applied while a turn is in flight');
     }
     const parked = live ? undefined : this.parkedHoldOpenSession(input.conversationId);
@@ -1827,7 +1827,7 @@ export class SessionManager {
         live = undefined;
       }
     }
-    if (live && !promptOptionsEqual(promptOptions, live.appliedOptions)) {
+    if (live && promptOptions && Object.keys(promptOptions).length > 0 && !promptOptionsEqual(promptOptions, live.appliedOptions)) {
       throw new PromptOptionError('Prompt options cannot be applied while a turn is in flight');
     }
     const parked = live ? undefined : this.parkedHoldOpenSession(input.conversationId);
