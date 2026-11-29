@@ -629,6 +629,40 @@ describe('CursorAdapter.sendPrompt', () => {
     expect(spawns.map((a) => a[0])).toEqual(['models', '-p']);
     expect(spawns[1]![spawns[1]!.indexOf('--model') + 1]).toBe('cursor-grok-4.6-xhigh');
   });
+
+  it('passes --plugin-dir for the pluginDir option, before --model', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cursor-plugin-'));
+    try {
+      const child = fakeChild();
+      let capturedArgs: string[] = [];
+      const adapter = new CursorAdapter({ spawnFn: (_c, a) => { capturedArgs = a; return child as never; } });
+      await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'cursor-grok-4.6-high', trustRepoConfig: true });
+      const done = adapter.sendPrompt('x', [], undefined, undefined, { pluginDir: dir });
+      child.stdout.end(); child.emit('close', 0);
+      await done;
+      expect(capturedArgs[capturedArgs.indexOf('--plugin-dir') + 1]).toBe(dir);
+      expect(capturedArgs.indexOf('--approve-mcps')).toBeLessThan(capturedArgs.indexOf('--plugin-dir'));
+      expect(capturedArgs.indexOf('--plugin-dir')).toBeLessThan(capturedArgs.indexOf('--model'));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a relative or missing pluginDir before spawning', async () => {
+    let spawned = 0;
+    const adapter = new CursorAdapter({ spawnFn: () => { spawned++; return fakeChild() as never; } });
+    const events = collect(adapter);
+    let ended = false;
+    adapter.streamEvents().once('end', () => { ended = true; });
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'cursor-grok-4.6-high', trustRepoConfig: true });
+    await adapter.sendPrompt('x', [], undefined, undefined, { pluginDir: 'relative/plugin' });
+    await adapter.sendPrompt('y', [], undefined, undefined, { pluginDir: '/no/such/dir' });
+    expect(spawned).toBe(0);
+    const errors = events.filter((e) => e.type === 'error');
+    expect(errors).toHaveLength(2);
+    expect(errors.every((e) => e.type === 'error' && e.payload.message?.includes('pluginDir'))).toBe(true);
+    expect(ended).toBe(true);
+  });
 });
 
 describe('CursorAdapter.runCommand', () => {

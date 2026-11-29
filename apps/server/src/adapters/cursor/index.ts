@@ -1,7 +1,7 @@
 // apps/server/src/adapters/cursor/index.ts
 import { EventEmitter } from 'events';
 import { createInterface } from 'readline';
-import { existsSync, readdirSync } from 'fs';
+import { existsSync, readdirSync, statSync } from 'fs';
 import { homedir } from 'os';
 import { dirname, join, isAbsolute } from 'path';
 import { spawn as nodeSpawn } from 'child_process';
@@ -211,6 +211,19 @@ export class CursorAdapter implements AgentAdapter {
       this._emitter.emit('end');
       return;
     }
+    let pluginDirArg: string[] = [];
+    const pluginDir = options?.['pluginDir'];
+    if (typeof pluginDir === 'string' && pluginDir.trim()) {
+      const dir = pluginDir.trim();
+      const isDir = isAbsolute(dir) && (() => { try { return statSync(dir).isDirectory(); } catch { return false; } })();
+      if (!isDir) {
+        this._emit({ type: 'error', payload: { message: `Cursor pluginDir must be an absolute path to an existing directory (got "${dir}").` } });
+        this._emit({ type: 'status', payload: { status: 'error' } });
+        this._emitter.emit('end');
+        return;
+      }
+      pluginDirArg = ['--plugin-dir', dir];
+    }
     let effectiveModel = model ?? this._model;
     const effort = options?.['effort'];
     if (typeof effort === 'string' && effort !== 'default') {
@@ -232,6 +245,7 @@ export class CursorAdapter implements AgentAdapter {
       '--trust', '--approve-mcps',
     ];
     appendCursorPromptOptionArgs(args, options);
+    args.push(...pluginDirArg);
     if (effectiveModel) args.push('--model', effectiveModel);
     if (this._resumeSessionId) args.push('--resume', this._resumeSessionId);
     // Native attachment flag (hidden, repeatable). The @<tempPath> suffix from
