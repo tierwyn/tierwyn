@@ -14,7 +14,9 @@ const CAPABILITIES: Record<string, UsageCapabilities> = {
   pi: { supportsContextWindow: true, supportsRateLimits: false },
   // grok-build: ACP occupancy % plus account weekly credits via `_x.ai/billing`.
   'grok-build': { supportsContextWindow: true, supportsRateLimits: true },
-  cursor: { supportsContextWindow: false, supportsRateLimits: false },
+  // cursor: per-model-call snapshot in ~/.cursor/chats/<hash>/<id>/store.db
+  // (see adapters/cursor/contextUsage.ts); result.usage is turn-cumulative and is not used for this.
+  cursor: { supportsContextWindow: true, supportsRateLimits: false },
   // opencode / kilocode: context % from ACP usage_update { used, size }.
   opencode: { supportsContextWindow: true, supportsRateLimits: false },
   kilocode: { supportsContextWindow: true, supportsRateLimits: false },

@@ -4,9 +4,11 @@ import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
 import type { NormalisedEvent } from '@tierwyn/shared';
 import { CursorAdapter, parseCursorModels, cursorWorkspaceSlug, cursorTranscriptPath, appendCursorPromptOptionArgs, cursorEffortSiblingSlug } from './index.js';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { dirname, join } from 'path';
+import { fileURLToPath } from 'url';
+import Database from 'better-sqlite3';
 
 function fakeChild() {
   const stdin = new PassThrough();
@@ -875,5 +877,140 @@ describe('CursorAdapter.isNativeSessionAvailable', () => {
   it('returns false when the projects root does not exist', async () => {
     const adapter = new CursorAdapter({ cursorHome: join(tmpHome, 'nope') });
     expect(await adapter.isNativeSessionAvailable('sess-3')).toBe(false);
+  });
+});
+
+function varint(n: number): Buffer {
+  const out: number[] = [];
+  let x = n;
+  while (x >= 0x80) { out.push((x & 0x7f) | 0x80); x = Math.floor(x / 128); }
+  out.push(x);
+  return Buffer.from(out);
+}
+function vField(no: number, n: number): Buffer { return Buffer.concat([varint((no << 3) | 0), varint(n)]); }
+function bField(no: number, bytes: Buffer): Buffer { return Buffer.concat([varint((no << 3) | 2), varint(bytes.length), bytes]); }
+function category(id: string, label: string, tokens: number): Buffer {
+  return Buffer.concat([bField(1, Buffer.from(id)), bField(2, Buffer.from(label)), vField(3, tokens)]);
+}
+function snapshot(total: number, max: number, ...cats: Buffer[]): Buffer {
+  return Buffer.concat([vField(1, total), vField(2, max), ...cats.map((c) => bField(3, c))]);
+}
+function record(snap: Buffer): Buffer { return bField(5, bField(3, snap)); }
+
+function fixtureBlob(): Buffer {
+  const text = readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'context-snapshot-2026.11.22.b64'),
+    'utf-8',
+  );
+  return Buffer.from(text.replace(/\s+/g, ''), 'base64');
+}
+
+function writeChatStore(home: string, sessionId: string, blobs: Buffer[]): string {
+  const dir = join(home, 'chats', 'h', sessionId);
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, 'store.db');
+  const db = new Database(path);
+  db.exec('CREATE TABLE blobs (id TEXT PRIMARY KEY, data BLOB)');
+  const insert = db.prepare('INSERT INTO blobs (id, data) VALUES (?, ?)');
+  blobs.forEach((data, i) => insert.run(String(i + 1), data));
+  db.close();
+  return path;
+}
+
+describe('CursorAdapter context %', () => {
+  const initFrame = JSON.stringify({ type: 'system', subtype: 'init', session_id: 'chat_ctx' }) + '\n';
+  const resultFrame = JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }) + '\n';
+
+  let tmpHome = '';
+  let lastChild: ReturnType<typeof fakeChild>;
+  let adapter: CursorAdapter;
+  let events: NormalisedEvent[];
+  let started = false;
+
+  beforeEach(() => {
+    tmpHome = mkdtempSync(join(tmpdir(), 'cursor-ctx-'));
+    started = false;
+    lastChild = fakeChild();
+    adapter = new CursorAdapter({
+      spawnFn: () => {
+        lastChild = fakeChild();
+        return lastChild as never;
+      },
+      cursorHome: tmpHome,
+    });
+    events = collect(adapter);
+  });
+  afterEach(() => { rmSync(tmpHome, { recursive: true, force: true }); });
+
+  async function turn() {
+    if (!started) {
+      await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'cursor-grok-4.6-high', trustRepoConfig: true });
+      started = true;
+    }
+    const done = adapter.sendPrompt('x');
+    lastChild.stdout.write(initFrame);
+    lastChild.stdout.write(resultFrame);
+    lastChild.stdout.end();
+    lastChild.emit('close', 0);
+    await done;
+  }
+
+  it('attaches contextWindowPct from the chat-store snapshot to the done status', async () => {
+    writeChatStore(tmpHome, 'chat_ctx', [fixtureBlob()]);
+    await turn();
+    expect(lastStatus(events)).toBe('done');
+    expect(lastStatusPayload(events).contextWindowPct).toBe(6);          // 16130 / 256000
+    expect(adapter.getLiveContextWindowUsage()).toEqual({ contextWindowPct: 6, contextWindowSize: 256000 });
+  });
+
+  it('omits contextWindowPct when no snapshot exists', async () => {
+    await turn();
+    expect('contextWindowPct' in lastStatusPayload(events)).toBe(false);
+    expect(adapter.getLiveContextWindowUsage()).toEqual({});
+  });
+
+  it('omits contextWindowPct when the CLI reported no window', async () => {
+    writeChatStore(tmpHome, 'chat_ctx', [record(snapshot(16130, 0, category('a', 'A', 10)))]);
+    await turn();
+    expect('contextWindowPct' in lastStatusPayload(events)).toBe(false);
+    expect(adapter.getLiveContextWindowUsage()).toEqual({});
+  });
+
+  it('keeps the last snapshot when the store cannot be read on a later turn', async () => {
+    const store = writeChatStore(tmpHome, 'chat_ctx', [fixtureBlob()]);
+    await turn();
+    writeFileSync(store, 'not a database');
+    await turn();                                                            // second sendPrompt on the same adapter
+    expect(lastStatusPayload(events).contextWindowPct).toBe(6);
+    expect(events.filter((e) => e.type === 'error')).toHaveLength(0);
+  });
+
+  it('emits the result-frame status exactly once, at process exit', async () => {
+    writeChatStore(tmpHome, 'chat_ctx', [fixtureBlob()]);
+    await turn();
+    expect(events.filter((e) => e.type === 'status' && e.payload.status === 'done')).toHaveLength(1);
+  });
+
+  it('flushes the stashed result status when the CLI lingers after result', async () => {
+    writeChatStore(tmpHome, 'chat_ctx', [fixtureBlob()]);
+    lastChild = fakeChild();
+    adapter = new CursorAdapter({
+      spawnFn: () => lastChild as never,
+      cursorHome: tmpHome,
+      terminalGraceMs: 20,
+    });
+    events = collect(adapter);
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'cursor-grok-4.6-high', trustRepoConfig: true });
+    const done = adapter.sendPrompt('x');
+    lastChild.stdout.write(initFrame + resultFrame);
+    await new Promise<void>((resolve) => {
+      adapter.streamEvents().on('event', function flush(e: NormalisedEvent) {
+        if (e.type === 'status' && e.payload.status === 'done') { adapter.streamEvents().off('event', flush); resolve(); }
+      });
+    });
+    expect(lastStatusPayload(events).contextWindowPct).toBe(6);
+    lastChild.stdout.end(); lastChild.emit('close', 0);
+    await done;
+    expect(events.filter((e) => e.type === 'status' && e.payload.status === 'done')).toHaveLength(1);
   });
 });

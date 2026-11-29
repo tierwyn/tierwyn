@@ -12,7 +12,9 @@ import type {
   AgentAdapter, SessionConfig, Attachment, NormalisedEvent, ModelDescriptor, CommandDescriptor,
   OneShotOpts, OneShotResult, OneShotMode, EffortLevel, PromptOptions,
 } from '@tierwyn/shared';
-import { mapCursorEvent, createCursorStreamState, textFromContent } from './mapping.js';
+import { computeContextWindowPct } from '@tierwyn/shared';
+import { mapCursorEvent, createCursorStreamState, textFromContent, type PartialEvent } from './mapping.js';
+import { cursorChatStorePath, readCursorContextUsage, type CursorContextSnapshot } from './contextUsage.js';
 import { scanSkillDirs, scanCursorPluginCache } from '../skillScan.js';
 import { capForArgvSpawn } from '../../compaction/primingCap.js';
 import { withImagePathRefs } from '../../imageHelper.js';
@@ -157,9 +159,13 @@ export class CursorAdapter implements AgentAdapter {
   private readonly _cursorHome: string;
   private readonly _agentsSkillsDir: string;
   private readonly _customSpawn: boolean;
+  private readonly _terminalGraceMs: number;
   private _modelNames: { at: number; names: Set<string> } | null = null;
+  private _contextSnapshot: CursorContextSnapshot | null = null;
+  private _pendingResultStatus: Extract<PartialEvent, { type: 'status' }> | null = null;
+  private _terminalTimer: NodeJS.Timeout | null = null;
 
-  constructor(opts: { spawn?: SpawnFn; spawnFn?: SpawnFn; bin?: string; cursorHome?: string; cwd?: string; agentsSkillsDir?: string } = {}) {
+  constructor(opts: { spawn?: SpawnFn; spawnFn?: SpawnFn; bin?: string; cursorHome?: string; cwd?: string; agentsSkillsDir?: string; terminalGraceMs?: number } = {}) {
     this._bin = opts.bin ?? 'cursor-agent';
     this._customSpawn = Boolean(opts.spawn ?? opts.spawnFn);
     const inner = (opts.spawn ?? opts.spawnFn ?? nodeSpawn) as InnerSpawn;
@@ -170,6 +176,7 @@ export class CursorAdapter implements AgentAdapter {
     this._cursorHome = opts.cursorHome ?? join(homedir(), '.cursor');
     this._agentsSkillsDir = opts.agentsSkillsDir ?? join(homedir(), '.agents', 'skills');
     this._cwd = opts.cwd ?? '';
+    this._terminalGraceMs = opts.terminalGraceMs ?? 1500;
   }
 
   streamEvents(): EventEmitter { return this._emitter; }
@@ -190,6 +197,12 @@ export class CursorAdapter implements AgentAdapter {
     this._child = null;
     this._explicitFinish = false;
     this._trustRepoConfig = config.trustRepoConfig === true;
+    if (this._terminalTimer) {
+      clearTimeout(this._terminalTimer);
+      this._terminalTimer = null;
+    }
+    this._contextSnapshot = null;
+    this._pendingResultStatus = null;
   }
 
   async sendPrompt(
@@ -372,8 +385,14 @@ export class CursorAdapter implements AgentAdapter {
           this._nativeSessionId = '';
           this._resumeSessionId = '';
         }
-        this._emit(partial);
-        if (partial.type === 'status') this._explicitFinish = true;
+        if (partial.type === 'status') {
+          this._pendingResultStatus = partial;
+          this._explicitFinish = true;
+          this._terminalTimer = setTimeout(() => this._flushTerminalStatus(), this._terminalGraceMs);
+          this._terminalTimer.unref();
+        } else {
+          this._emit(partial);
+        }
       }
     });
 
@@ -387,9 +406,11 @@ export class CursorAdapter implements AgentAdapter {
       child.on('close', () => {
         rl.close();
         stderrRl?.close();
+        this._flushTerminalStatus();                  // normal path: CLI exited, store flushed
         if (!this._explicitFinish) {
+          const contextWindowPct = this._refreshContextUsage();
           this._emit({ type: 'message', payload: { chunk: '', final: true } });
-          this._emit({ type: 'status', payload: { status: 'done' } });
+          this._emit({ type: 'status', payload: { status: 'done', ...(contextWindowPct !== undefined ? { contextWindowPct } : {}) } });
         }
         this._emitter.emit('end');
         this._child = null;
@@ -489,6 +510,46 @@ export class CursorAdapter implements AgentAdapter {
   }
 
   get nativeSessionId(): string { return this._nativeSessionId; }
+
+  private _flushTerminalStatus(): void {
+    if (!this._pendingResultStatus) return;
+    if (this._terminalTimer) {
+      clearTimeout(this._terminalTimer);
+      this._terminalTimer = null;
+    }
+    const contextWindowPct = this._refreshContextUsage();
+    const pending = this._pendingResultStatus;
+    this._pendingResultStatus = null;
+    this._emit({
+      type: 'status',
+      payload: {
+        ...pending.payload,
+        ...(contextWindowPct !== undefined ? { contextWindowPct } : {}),
+      },
+    });
+  }
+
+  private _refreshContextUsage(): number | undefined {
+    if (this._nativeSessionId) {
+      const store = cursorChatStorePath(this._cursorHome, this._nativeSessionId);
+      if (store) {
+        const snap = readCursorContextUsage(store);
+        if (snap) this._contextSnapshot = snap;
+      }
+    }
+    const snapshot = this._contextSnapshot;
+    if (!snapshot) return undefined;
+    return computeContextWindowPct(snapshot.totalTokens, snapshot.contextWindowSize || undefined);
+  }
+
+  getLiveContextWindowUsage(): { contextWindowPct?: number; contextWindowSize?: number } {
+    const snap = this._contextSnapshot;
+    if (!snap || snap.contextWindowSize <= 0) return {};
+    const contextWindowPct = computeContextWindowPct(snap.totalTokens, snap.contextWindowSize);
+    return contextWindowPct === undefined
+      ? {}
+      : { contextWindowPct, contextWindowSize: snap.contextWindowSize };
+  }
 
   async oneShot(prompt: string, opts: OneShotOpts = {}): Promise<OneShotResult> {
     const mode: OneShotMode = opts.mode ?? 'none';
