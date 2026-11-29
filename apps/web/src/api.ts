@@ -70,6 +70,11 @@ import type {
   GitCreateWorktreeRequest,
   GitCreateWorktreeResponse,
   GitBranchDiffResponse,
+  GitBranchDeleteInspect,
+  GitDeleteBranchRequest,
+  GitWorktreeRemoveInspect,
+  GitRemoveWorktreeRequest,
+  GitWorktreeRemoveResponse,
   SystemResources,
   GrokBotLifecycleStatus,
   GlobalTasksResponse,
@@ -118,6 +123,18 @@ export const apiBase = base;
 /** Thrown when the server returns 401 (session expired / not authenticated). */
 export class UnauthorizedError extends Error {
   constructor(path: string) { super(`GET ${path} -> 401`); this.name = 'UnauthorizedError'; }
+}
+
+/**
+ * A non-2xx answer from the git working-tree helpers. `message` is the server's `error` text (or
+ * `path -> status` when it sent none); `status` and the optional machine-readable `code` let callers
+ * branch (`unmerged` / `dirty` → show the force checkbox, `node_update_required` → upgrade hint).
+ */
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number, readonly code?: string) {
+    super(message);
+    this.name = 'ApiError';
+  }
 }
 
 export class PackFileConflictError extends Error {
@@ -1704,6 +1721,16 @@ export async function fetchWorkingTree(ctx: WorkingTreeContext): Promise<GitWork
   return r.json() as Promise<GitWorkingTreeStatus>;
 }
 
+/** The `{ error, code? }` body of a failed git response; `{}` when it is not JSON. */
+async function gitErrorBody(r: Response): Promise<{ error?: string; code?: string }> {
+  try {
+    const body = (await r.json()) as unknown;
+    return body && typeof body === 'object' ? (body as { error?: string; code?: string }) : {};
+  } catch {
+    return {};
+  }
+}
+
 async function postGitJson<T = unknown>(
   path: string,
   body: unknown,
@@ -1716,9 +1743,8 @@ async function postGitJson<T = unknown>(
   });
   if (r.status === 401) throw new UnauthorizedError(path);
   if (!r.ok) {
-    let detail = '';
-    try { detail = (await r.json()).error ?? ''; } catch { /* ignore */ }
-    throw new Error(detail || `${path} -> ${r.status}`);
+    const errBody = await gitErrorBody(r);
+    throw new ApiError(errBody.error || `${path} -> ${r.status}`, r.status, errBody.code);
   }
   return r.json() as Promise<T>;
 }
@@ -1780,9 +1806,8 @@ async function fetchGitJson<T>(url: string): Promise<T> {
   const r = await fetch(`${base}${url}`, { credentials: 'include' });
   if (r.status === 401) throw new UnauthorizedError(url);
   if (!r.ok) {
-    let detail = '';
-    try { detail = (await r.json()).error ?? ''; } catch { /* ignore */ }
-    throw new Error(detail || `${url} -> ${r.status}`);
+    const errBody = await gitErrorBody(r);
+    throw new ApiError(errBody.error || `${url} -> ${r.status}`, r.status, errBody.code);
   }
   return r.json() as Promise<T>;
 }
@@ -1912,6 +1937,28 @@ export async function switchWorkingTreeBranch(b: GitSwitchBranchRequest): Promis
 
 export async function createWorkingTreeBranch(b: GitCreateBranchRequest): Promise<GitBranchOpResponse> {
   return postGitJson<GitBranchOpResponse>('/files/working-tree/create-branch', b);
+}
+
+/** Why a local branch can / cannot be deleted — drives the confirm dialog (never throws for a refusable state). */
+export async function fetchGitBranchDeleteInspect(ctx: WorkingTreeContext & { branch: string }): Promise<GitBranchDeleteInspect> {
+  const params = new URLSearchParams(workingTreeQuery(ctx));
+  params.set('branch', ctx.branch);
+  return fetchGitJson<GitBranchDeleteInspect>(`/files/git-branches/inspect?${params.toString()}`);
+}
+
+/** Server-guarded `git branch -d` (or `-D` with force). Rejects with ApiError (409 + code `unmerged` without force). */
+export async function deleteWorkingTreeBranch(b: GitDeleteBranchRequest): Promise<GitBranchOpResponse> {
+  return postGitJson<GitBranchOpResponse>('/files/working-tree/delete-branch', b);
+}
+
+/** Why the linked worktree `cwd` can / cannot be removed — drives the confirm dialog. */
+export async function fetchGitWorktreeRemoveInspect(ctx: WorkingTreeContext): Promise<GitWorktreeRemoveInspect> {
+  return fetchGitJson<GitWorktreeRemoveInspect>(`/files/git-worktrees/inspect?${workingTreeQuery(ctx)}`);
+}
+
+/** Server-guarded `git worktree remove` (force discards uncommitted / untracked files). Rejects with ApiError (409 + code `dirty` without force). */
+export async function removeGitWorktree(b: GitRemoveWorktreeRequest): Promise<GitWorktreeRemoveResponse> {
+  return postGitJson<GitWorktreeRemoveResponse>('/files/working-tree/remove-worktree', b);
 }
 
 export async function fetchWorkingTreeRemotes(b: GitWorkingTreeCtxRequest): Promise<GitSyncResponse> {

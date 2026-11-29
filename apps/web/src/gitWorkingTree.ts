@@ -1,4 +1,4 @@
-import type { Conversation, Project, GitLiveAgent } from '@tierwyn/shared';
+import type { Conversation, Project, GitLiveAgent, GitBranchDeleteInspect, GitWorktreeRemoveInspect } from '@tierwyn/shared';
 import { isDefaultBranchName } from '@tierwyn/shared';
 
 export type GitPanelOpen =
@@ -329,4 +329,53 @@ export function gitDiffReturnTo(opts: {
   if (opts.closeOnExit) return 'close';
   if (opts.mode === 'edit' || opts.prevReturnTo === 'edit') return 'edit';
   return 'view';
+}
+
+// ---- branch delete / worktree remove (confirm dialogs; every guard is enforced server-side) ----
+
+/** Why the Delete button is disabled for a branch, or null when it can be deleted. */
+export function branchDeleteDisabledReason(i: GitBranchDeleteInspect): string | null {
+  if (i.isCurrent) return `"${i.branch}" is checked out here`;
+  if (i.isDefault) return 'main/master is protected';
+  if (i.checkedOutIn) return `checked out at ${i.checkedOutIn}`;
+  return null;
+}
+
+/** Lines for the delete confirm dialog. An unmerged branch needs the force checkbox (`needsForce`). */
+export function branchDeleteWarnings(i: GitBranchDeleteInspect): string[] {
+  const target = i.mergedInto ?? 'HEAD';
+  if (i.isMerged) return [`Merged into ${target}`];
+  return [
+    `Not merged into ${target} — its commits will be unreachable unless force is used`,
+    'Force-delete loses these commits unless they live on another branch',
+  ];
+}
+
+export function canDeleteBranch(i: GitBranchDeleteInspect): boolean {
+  return branchDeleteDisabledReason(i) === null;
+}
+
+/** Why the Remove button is disabled for a worktree, or null when it can be removed. */
+export function worktreeRemoveDisabledReason(i: GitWorktreeRemoveInspect): string | null {
+  if (i.isMain) return 'main worktree';
+  if (i.isLocked) return `locked${i.lockReason ? `: ${i.lockReason}` : ''}`;
+  if (i.liveAgents.length > 0) return `${i.liveAgents.length} agent(s) active`;
+  return null;
+}
+
+/** Lines for the remove confirm dialog. A dirty worktree needs the force checkbox (`needsForce`). */
+export function worktreeRemoveWarnings(i: GitWorktreeRemoveInspect): string[] {
+  const out: string[] = [];
+  if (i.isDirty) out.push('Has uncommitted or untracked files — removing with force discards them permanently');
+  if (i.detached) out.push('Detached HEAD — commits here exist on no branch and will be unreachable');
+  return out;
+}
+
+export function canRemoveWorktree(i: GitWorktreeRemoveInspect): boolean {
+  return worktreeRemoveDisabledReason(i) === null;
+}
+
+/** The confirm button is gated behind the "delete anyway (force)" checkbox when this is true. */
+export function needsForce(i: { isDirty?: boolean; isMerged?: boolean }): boolean {
+  return i.isDirty === true || i.isMerged === false;
 }

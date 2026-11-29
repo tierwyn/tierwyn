@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { Conversation, Project } from '@tierwyn/shared';
+import type { Conversation, Project, GitBranchDeleteInspect, GitWorktreeRemoveInspect } from '@tierwyn/shared';
 import {
   gitDiffReturnTo,
   chooseDefaultTree, isCommitEnabled, commitConfirmWarnings, commitDisabledHint,
@@ -9,6 +9,8 @@ import {
   shortenCwd, canDiscardUnstaged, shouldCloseWorkingTreeModal,
   switchDisabledHint, isPullEnabled, pullDisabledHint, canStash, canPopStash,
   switchConfirmWarning, defaultWorktreeFolder,
+  branchDeleteDisabledReason, branchDeleteWarnings, canDeleteBranch,
+  worktreeRemoveDisabledReason, worktreeRemoveWarnings, canRemoveWorktree, needsForce,
 } from './gitWorkingTree.js';
 
 const convA = { id: 'a', projectId: 'p1', title: 'A', workdirPath: '/wt/a' } as Conversation;
@@ -498,5 +500,52 @@ describe('gitDiffReturnTo', () => {
   it('returns to the file view otherwise', () => {
     expect(gitDiffReturnTo({ closeOnExit: false, mode: 'view' })).toBe('view');
     expect(gitDiffReturnTo({ closeOnExit: false, mode: 'git-diff', prevReturnTo: 'close' })).toBe('view');
+  });
+});
+
+describe('branch delete / worktree remove helpers', () => {
+  const base: GitBranchDeleteInspect = { branch: 'feat', isCurrent: false, isDefault: false, isMerged: true, mergedInto: 'main', checkedOutIn: null };
+  const tree: GitWorktreeRemoveInspect = { cwd: '/x/wt', isMain: false, isLocked: false, lockReason: null, isDirty: false, branch: 'b', detached: false, liveAgents: [] };
+
+  it('branchDeleteDisabledReason covers current, default, elsewhere, none', () => {
+    expect(branchDeleteDisabledReason({ ...base, isCurrent: true })).toBe('"feat" is checked out here');
+    expect(branchDeleteDisabledReason({ ...base, isDefault: true })).toBe('main/master is protected');
+    expect(branchDeleteDisabledReason({ ...base, checkedOutIn: '/x/wt' })).toBe('checked out at /x/wt');
+    expect(branchDeleteDisabledReason(base)).toBeNull();
+    expect(canDeleteBranch(base)).toBe(true);
+    expect(canDeleteBranch({ ...base, isDefault: true })).toBe(false);
+    // current wins over the others when several apply
+    expect(branchDeleteDisabledReason({ ...base, isCurrent: true, isDefault: true, checkedOutIn: '/x/wt' })).toBe('"feat" is checked out here');
+  });
+
+  it('branchDeleteWarnings mentions merged target or unmerged loss', () => {
+    expect(branchDeleteWarnings(base)).toEqual(['Merged into main']);
+    expect(branchDeleteWarnings({ ...base, isMerged: false, mergedInto: null })).toEqual([
+      'Not merged into HEAD — its commits will be unreachable unless force is used',
+      'Force-delete loses these commits unless they live on another branch',
+    ]);
+    expect(branchDeleteWarnings({ ...base, isMerged: false, mergedInto: null })[0]).toMatch(/Not merged into HEAD/);
+    expect(needsForce({ isMerged: false })).toBe(true);
+    expect(needsForce({ isMerged: true })).toBe(false);
+    expect(needsForce({})).toBe(false);
+  });
+
+  it('worktreeRemoveDisabledReason / warnings', () => {
+    expect(canRemoveWorktree(tree)).toBe(true);
+    expect(worktreeRemoveWarnings(tree)).toEqual([]);
+    expect(worktreeRemoveDisabledReason(tree)).toBeNull();
+    expect(worktreeRemoveDisabledReason({ ...tree, isMain: true })).toBe('main worktree');
+    expect(worktreeRemoveDisabledReason({ ...tree, isLocked: true, lockReason: 'hold' })).toBe('locked: hold');
+    expect(worktreeRemoveDisabledReason({ ...tree, isLocked: true, lockReason: null })).toBe('locked');
+    expect(worktreeRemoveDisabledReason({ ...tree, liveAgents: [{ conversationId: 'c', title: 'T' }] })).toBe('1 agent(s) active');
+    expect(worktreeRemoveDisabledReason({ ...tree, liveAgents: [{ conversationId: 'c', title: 'T' }, { conversationId: 'd', title: 'U' }] })).toBe('2 agent(s) active');
+    expect(worktreeRemoveWarnings({ ...tree, isDirty: true, detached: true })).toEqual([
+      'Has uncommitted or untracked files — removing with force discards them permanently',
+      'Detached HEAD — commits here exist on no branch and will be unreachable',
+    ]);
+    expect(worktreeRemoveWarnings({ ...tree, isDirty: true, detached: true })).toHaveLength(2);
+    expect(needsForce({ isDirty: true })).toBe(true);
+    expect(needsForce({ isDirty: false })).toBe(false);
+    expect(canRemoveWorktree({ ...tree, isMain: true })).toBe(false);
   });
 });

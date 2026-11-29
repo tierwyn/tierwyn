@@ -3,6 +3,8 @@ import {
   fetchWorkingTree, stageWorkingTreePath, unstageWorkingTreePath, commitWorkingTree,
   generateWorkingTreeCommitMessage, putWorkingTreeCommitMessage,
   discardWorkingTreePath,
+  deleteWorkingTreeBranch, fetchGitBranchDeleteInspect, fetchGitWorktreeRemoveInspect, removeGitWorktree,
+  ApiError,
 } from './api.js';
 import { UnauthorizedError } from './api.js';
 
@@ -122,5 +124,57 @@ describe('git working tree API', () => {
         body: JSON.stringify({ cwd: '/r', path: 'a.ts', projectId: 'p1' }),
       }),
     );
+  });
+
+  const mockJson = (status: number, body: unknown) =>
+    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: status < 400, status, json: async () => body });
+
+  it('deleteWorkingTreeBranch POSTs the request to /files/working-tree/delete-branch', async () => {
+    mockJson(200, { ok: true, branch: 'feat' });
+    await expect(deleteWorkingTreeBranch({ cwd: '/r', branch: 'feat', force: true, projectId: 'p1' })).resolves.toEqual({ ok: true, branch: 'feat' });
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/files/working-tree/delete-branch',
+      expect.objectContaining({
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cwd: '/r', branch: 'feat', force: true, projectId: 'p1' }),
+      }),
+    );
+  });
+
+  it('a 409 { error, code } surfaces as ApiError with status and code, message unchanged', async () => {
+    mockJson(409, { error: 'branch has unmerged commits', code: 'unmerged' });
+    const err = await deleteWorkingTreeBranch({ cwd: '/r', branch: 'feat', projectId: 'p1' }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as ApiError).message).toBe('branch has unmerged commits');
+    expect((err as ApiError).status).toBe(409);
+    expect((err as ApiError).code).toBe('unmerged');
+    mockJson(409, { error: 'worktree has uncommitted or untracked files', code: 'dirty' });
+    await expect(removeGitWorktree({ cwd: '/r/wt', projectId: 'p1' })).rejects.toMatchObject({ status: 409, code: 'dirty' });
+  });
+
+  it('ApiError without a code keeps the old message shape (error text, or path -> status)', async () => {
+    mockJson(404, { error: 'branch not found' });
+    const err = await deleteWorkingTreeBranch({ cwd: '/r', branch: 'x', projectId: 'p1' }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ name: 'ApiError', message: 'branch not found', status: 404 });
+    expect((err as ApiError).code).toBeUndefined();
+    mockJson(500, {});
+    await expect(removeGitWorktree({ cwd: '/r/wt', projectId: 'p1' })).rejects.toThrow('/files/working-tree/remove-worktree -> 500');
+    mockJson(401, {});
+    await expect(removeGitWorktree({ cwd: '/r/wt', projectId: 'p1' })).rejects.toBeInstanceOf(UnauthorizedError);
+  });
+
+  it('fetchGitBranchDeleteInspect / fetchGitWorktreeRemoveInspect GET the inspect routes with the context query', async () => {
+    mockJson(200, { branch: 'feat', isMerged: true });
+    await expect(fetchGitBranchDeleteInspect({ projectId: 'p1', cwd: '/r', branch: 'feat' })).resolves.toMatchObject({ isMerged: true });
+    expect(global.fetch).toHaveBeenLastCalledWith('/files/git-branches/inspect?projectId=p1&cwd=%2Fr&branch=feat', { credentials: 'include' });
+    mockJson(200, { isMain: false, liveAgents: [] });
+    await expect(fetchGitWorktreeRemoveInspect({ projectId: 'p1', cwd: '/r/wt' })).resolves.toMatchObject({ isMain: false });
+    expect(global.fetch).toHaveBeenLastCalledWith('/files/git-worktrees/inspect?projectId=p1&cwd=%2Fr%2Fwt', { credentials: 'include' });
+    // inspect refusals are reportable, not fatal: the status travels on the error
+    mockJson(404, { error: 'working tree directory does not exist: /r/gone' });
+    await expect(fetchGitWorktreeRemoveInspect({ projectId: 'p1', cwd: '/r/gone' })).rejects.toMatchObject({ status: 404 });
   });
 });
