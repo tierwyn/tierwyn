@@ -14,6 +14,7 @@ describe('adapters setPermissionMode', () => {
     const adapter = new ClaudeCodeAdapter({} as any, { interactionMode: 'bypass' });
     const mockSetMode = vi.fn();
     (adapter as any)._query = { setPermissionMode: mockSetMode };
+    (adapter as any)._canUseToolAttached = true;
 
     await adapter.setPermissionMode('prompt');
     expect((adapter as any)._interactionMode).toBe('prompt');

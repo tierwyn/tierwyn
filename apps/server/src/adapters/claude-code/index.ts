@@ -334,8 +334,10 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   private _getNextSteer?: () => Promise<{ text: string; attachments?: Attachment[] } | null>;
   private _textOnly = false;
   private _trustRepoConfig = false;
-  /** Last options passed to sendPrompt; live setPermissionMode keeps the turn override. */
+  /** Last options passed to sendPrompt. A conversation PATCH drops permissionMode (operator's latest word) but keeps restricted/safeMode (spawn-bound extraArgs). */
   private _turnOptions: PromptOptions | undefined;
+  /** Whether the live query was created with a canUseTool callback. Bound at query creation. */
+  private _canUseToolAttached = false;
   /** Once-per-turn flag for the auto→default permission fallback notice. */
   private _autoFallbackNoticed = false;
   /** Registry MCP servers for the main session (never textOnly). Built once per start. */
@@ -573,6 +575,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       };
       const activeEffort = clampEffort('claude-code', this._effort);
       const perm = buildClaudeCodeSdkPermissionOptions(this._interactionMode, options);
+      this._canUseToolAttached = perm.attachCanUseTool;
       const execOpt = claudeExecutableOpt();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const result = this._queryFn({
@@ -655,6 +658,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
         this._handleSdkMessage(msg as unknown as Record<string, unknown>);
       }
       this._query = undefined;
+      this._canUseToolAttached = false;
 
       // The SDK for-await loop exits when promptStream() returns (queue closed).
       this._closeHelpers();
@@ -1410,13 +1414,19 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   }
 
   async setPermissionMode(mode: InteractionMode): Promise<void> {
+    // Conversation PATCH replaces a per-turn permissionMode override (including a
+    // restrictive one such as plan → bypass). Keep restricted/safeMode (spawn-bound extraArgs).
+    if (this._turnOptions?.['permissionMode'] !== undefined) {
+      const { permissionMode: _drop, ...rest } = this._turnOptions;
+      this._turnOptions = rest;
+    }
+    const perm = buildClaudeCodeSdkPermissionOptions(mode, this._turnOptions);
+    if (this._query && !this._textOnly && perm.attachCanUseTool && !this._canUseToolAttached) {
+      throw new Error('claude-code canUseTool is bound at query creation');
+    }
     this._interactionMode = mode;
-    // Live query switch (SDK 0.3.332 Query.setPermissionMode). Honours the last
-    // turn's permissionMode override via buildClaudeCodeSdkPermissionOptions;
-    // record the resolved `{ mode }`, not the request (auto may fall back).
     if (this._query && !this._textOnly) {
-      const sdkMode = buildClaudeCodeSdkPermissionOptions(mode, this._turnOptions).permissionMode;
-      const result = await this._query.setPermissionMode(sdkMode);
+      const result = await this._query.setPermissionMode(perm.permissionMode);
       this._maybeEmitAutoFallback(result?.mode);
     }
   }

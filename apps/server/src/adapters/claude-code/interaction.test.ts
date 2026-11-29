@@ -116,24 +116,63 @@ async function startedWithQuery(interactionMode: 'bypass' | 'questions' | 'promp
   return adapter;
 }
 
-describe('ClaudeCodeAdapter live setPermissionMode keeps the turn override', () => {
-  it('calls query.setPermissionMode with the last turn override, not the conversation baseline', async () => {
-    const adapter = await startedWithQuery('bypass');
+function liveQuery(
+  adapter: ClaudeCodeAdapter,
+  mockSet: ReturnType<typeof vi.fn>,
+  attached: boolean,
+): void {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  (adapter as any)._query = { setPermissionMode: mockSet };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  (adapter as any)._canUseToolAttached = attached;
+}
+
+describe('ClaudeCodeAdapter live setPermissionMode replaces the turn override', () => {
+  it('after a plan override, setPermissionMode(prompt) calls SDK default', async () => {
+    const adapter = await startedWithQuery('prompt');
     await adapter.sendPrompt('hi', [], undefined, undefined, { permissionMode: 'plan' });
     const mockSet = vi.fn().mockResolvedValue(undefined);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (adapter as any)._query = { setPermissionMode: mockSet };
+    liveQuery(adapter, mockSet, true);
 
     await adapter.setPermissionMode('prompt');
-    expect(mockSet).toHaveBeenCalledWith('plan');
+    expect(mockSet).toHaveBeenCalledWith('default');
   });
 
-  it('with no override, prompt maps to default and bypass maps to bypassPermissions', async () => {
+  it('after dontAsk on a prompt-started conversation, setPermissionMode(prompt) calls SDK default', async () => {
+    const adapter = await startedWithQuery('prompt');
+    await adapter.sendPrompt('hi', [], undefined, undefined, { permissionMode: 'dontAsk' });
+    const mockSet = vi.fn().mockResolvedValue(undefined);
+    liveQuery(adapter, mockSet, true);
+
+    await adapter.setPermissionMode('prompt');
+    expect(mockSet).toHaveBeenCalledWith('default');
+  });
+
+  it('rejects prompt when the live query was created in bypass without canUseTool', async () => {
     const adapter = await startedWithQuery('bypass');
     await adapter.sendPrompt('hi');
     const mockSet = vi.fn().mockResolvedValue(undefined);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (adapter as any)._query = { setPermissionMode: mockSet };
+    liveQuery(adapter, mockSet, false);
+
+    await expect(adapter.setPermissionMode('prompt')).rejects.toThrow(/canUseTool is bound at query creation/);
+    expect(mockSet).not.toHaveBeenCalled();
+  });
+
+  it('resolves prompt after a bypass conversation that attached canUseTool via a plan override', async () => {
+    const adapter = await startedWithQuery('bypass');
+    await adapter.sendPrompt('hi', [], undefined, undefined, { permissionMode: 'plan' });
+    const mockSet = vi.fn().mockResolvedValue(undefined);
+    liveQuery(adapter, mockSet, true);
+
+    await adapter.setPermissionMode('prompt');
+    expect(mockSet).toHaveBeenCalledWith('default');
+  });
+
+  it('with no override, prompt maps to default and bypass maps to bypassPermissions', async () => {
+    const adapter = await startedWithQuery('prompt');
+    await adapter.sendPrompt('hi');
+    const mockSet = vi.fn().mockResolvedValue(undefined);
+    liveQuery(adapter, mockSet, true);
 
     await adapter.setPermissionMode('prompt');
     expect(mockSet).toHaveBeenCalledWith('default');
@@ -141,6 +180,16 @@ describe('ClaudeCodeAdapter live setPermissionMode keeps the turn override', () 
     mockSet.mockClear();
     await adapter.setPermissionMode('bypass');
     expect(mockSet).toHaveBeenCalledWith('bypassPermissions');
+  });
+
+  it('restricted extraArg survives after dropping a plan override', async () => {
+    const adapter = await startedWithQuery('prompt');
+    await adapter.sendPrompt('hi', [], undefined, undefined, { restricted: true, permissionMode: 'plan' });
+    const mockSet = vi.fn().mockResolvedValue(undefined);
+    liveQuery(adapter, mockSet, true);
+
+    await adapter.setPermissionMode('bypass');
+    expect(mockSet).toHaveBeenCalledWith('acceptEdits');
   });
 });
 
@@ -159,16 +208,15 @@ describe('ClaudeCodeAdapter auto permissionMode fallback notice', () => {
     expect(permissionNotices(events)).toEqual([AUTO_FALLBACK_NOTICE]);
   });
 
-  it('live setPermissionMode resolving default after requesting auto emits the same notice', async () => {
+  it('live setPermissionMode drops an auto override and calls SDK default without a fallback notice', async () => {
     const adapter = await startedWithQuery('prompt');
     await adapter.sendPrompt('hi', [], undefined, undefined, { permissionMode: 'auto' });
     const mockSet = vi.fn().mockResolvedValue({ mode: 'default' });
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (adapter as any)._query = { setPermissionMode: mockSet };
+    liveQuery(adapter, mockSet, true);
     const events = capture(adapter);
 
     await adapter.setPermissionMode('prompt');
-    expect(mockSet).toHaveBeenCalledWith('auto');
-    expect(permissionNotices(events)).toEqual([AUTO_FALLBACK_NOTICE]);
+    expect(mockSet).toHaveBeenCalledWith('default');
+    expect(permissionNotices(events)).toEqual([]);
   });
 });
