@@ -1,4 +1,4 @@
-import type { McpLiveStatus, ResolvedMcpSkipReason } from '@tierwyn/shared';
+import type { McpLiveStatus, McpServerDef, ResolvedMcpSkipReason } from '@tierwyn/shared';
 import { mcpAgentCapability } from '@tierwyn/shared';
 
 export type McpSelectionMode = 'inherit' | 'custom' | 'none';
@@ -141,4 +141,35 @@ export function summariseChipLabel(
 export function describeMcpCapability(agentType: string): string {
   const c = mcpAgentCapability(agentType);
   return `Registry injection: ${c.registryInjection === 'supported' ? 'supported' : 'not supported'} · Native overrides: ${c.nativeOverrides === 'enforced' ? 'enforced' : 'not enforced'}`;
+}
+
+/**
+ * Case-insensitive client-side filter for the MCP Server Registry list.
+ * Splits whitespace-separated terms and requires every term to appear in at least
+ * one searchable field (id, description, transport, command, args, url, or adapters).
+ */
+export function mcpServerMatchesQuery(
+  server: Pick<
+    McpServerDef,
+    'id' | 'description' | 'transport' | 'command' | 'args' | 'url' | 'agentTypes'
+  >,
+  rawQuery: string,
+): boolean {
+  const trimmed = rawQuery.trim().toLowerCase();
+  if (!trimmed) return true;
+  const tokens = trimmed.split(/\s+/);
+  const haystack = [
+    server.id,
+    server.description,
+    server.transport,
+    server.command,
+    ...(server.args ?? []),
+    server.url,
+    ...(server.agentTypes && server.agentTypes.length > 0 ? server.agentTypes : ['all injectable']),
+  ]
+    .filter((v): v is string => Boolean(v))
+    .join(' ')
+    .toLowerCase();
+
+  return tokens.every((token) => haystack.includes(token));
 }

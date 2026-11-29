@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   McpNativeEntry,
   McpNativeInstallResult,
@@ -24,7 +24,7 @@ import {
   effectiveMcpPlacement,
   validateMcpServerInput,
 } from '@tierwyn/shared';
-import { describeMcpCapability } from '../mcpView.js';
+import { describeMcpCapability, mcpServerMatchesQuery } from '../mcpView.js';
 import { api } from '../api.js';
 import { SelectDropdown, type SelectDropdownOption } from './SelectDropdown.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
@@ -121,6 +121,7 @@ function draftFromDef(def: McpServerDef): ServerDraft {
 
 export function McpServerSettings() {
   const [servers, setServers] = useState<McpServerDef[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
   const [vaultAvailable, setVaultAvailable] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -485,6 +486,10 @@ export function McpServerSettings() {
   };
 
   const serversMap = new Map<string, McpServerDef>(servers.map((s) => [s.id, s]));
+  const filteredServers = useMemo(
+    () => servers.filter((s) => mcpServerMatchesQuery(s, searchQuery)),
+    [servers, searchQuery],
+  );
 
   return (
     <div className="mcp-server-settings" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -527,7 +532,44 @@ export function McpServerSettings() {
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {servers.map((s) => (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <input
+              type="search"
+              className="settings-tabs-search-input"
+              placeholder="Search MCP servers…"
+              aria-label="Search MCP servers"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && searchQuery) {
+                  e.stopPropagation();
+                  setSearchQuery('');
+                }
+              }}
+              style={{ width: '100%', maxWidth: 360 }}
+            />
+            {searchQuery.trim() && (
+              <>
+                <span className="modal-hint" style={{ margin: 0 }}>
+                  {filteredServers.length} of {servers.length}
+                </span>
+                <button
+                  type="button"
+                  className="modal-btn"
+                  onClick={() => setSearchQuery('')}
+                  style={{ padding: '4px 8px', fontSize: 11 }}
+                >
+                  Clear
+                </button>
+              </>
+            )}
+          </div>
+          {filteredServers.length === 0 ? (
+            <div className="modal-hint" style={{ padding: '24px 0', textAlign: 'center' }}>
+              No servers match &ldquo;{searchQuery.trim()}&rdquo;
+            </div>
+          ) : (
+            filteredServers.map((s) => (
             <div key={s.id} className="settings-card active">
               <div className="settings-card-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 8 }}>
@@ -654,7 +696,8 @@ export function McpServerSettings() {
                 </div>
               </div>
             </div>
-          ))}
+          ))
+          )}
         </div>
       )}
 

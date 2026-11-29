@@ -8,6 +8,7 @@ import {
   getMcpSelectionMode,
   resolveSelectedIds,
   mcpAuthHint,
+  mcpServerMatchesQuery,
 } from './mcpView.js';
 
 describe('mcpView', () => {
@@ -149,5 +150,54 @@ describe('mcp capability', () => {
     expect(mcpAgentCapability('antigravity').notes).toContain('mcp_config.json');
     expect(mcpAgentCapability('codex').notes).toMatch(/sse servers are skipped/);
     expect(mcpAgentCapability('unknown-agent')).toEqual({ registryInjection: 'unsupported', nativeOverrides: 'ignored' });
+  });
+});
+
+describe('mcpServerMatchesQuery', () => {
+  const stdioServer = {
+    id: 'blender',
+    description: 'MCP for Blender — drive live Blender via bpy',
+    transport: 'stdio' as const,
+    command: '/home/user/.local/bin/uvx',
+    args: ['blender-mcp', '--port', '9876'],
+    url: undefined,
+    agentTypes: null,
+  };
+
+  const httpServer = {
+    id: 'docs-remote',
+    description: 'Internal docs search',
+    transport: 'http' as const,
+    command: undefined,
+    args: [],
+    url: 'https://mcp.example.internal/v1',
+    agentTypes: ['claude-code', 'codex'],
+  };
+
+  it('matches all servers when query is empty or whitespace', () => {
+    expect(mcpServerMatchesQuery(stdioServer, '')).toBe(true);
+    expect(mcpServerMatchesQuery(stdioServer, '   ')).toBe(true);
+    expect(mcpServerMatchesQuery(httpServer, '')).toBe(true);
+  });
+
+  it('matches case-insensitively by id, description, transport, command, args, url, and adapters', () => {
+    expect(mcpServerMatchesQuery(stdioServer, 'BLENDER')).toBe(true);
+    expect(mcpServerMatchesQuery(stdioServer, 'bpy')).toBe(true);
+    expect(mcpServerMatchesQuery(stdioServer, 'STDIO')).toBe(true);
+    expect(mcpServerMatchesQuery(stdioServer, 'uvx')).toBe(true);
+    expect(mcpServerMatchesQuery(stdioServer, '9876')).toBe(true);
+    expect(mcpServerMatchesQuery(stdioServer, 'all injectable')).toBe(true);
+
+    expect(mcpServerMatchesQuery(httpServer, 'mcp.example.internal')).toBe(true);
+    expect(mcpServerMatchesQuery(httpServer, 'http')).toBe(true);
+    expect(mcpServerMatchesQuery(httpServer, 'codex')).toBe(true);
+  });
+
+  it('supports multi-term queries across fields and rejects non-matches', () => {
+    expect(mcpServerMatchesQuery(stdioServer, 'stdio uvx')).toBe(true);
+    expect(mcpServerMatchesQuery(httpServer, 'http claude-code')).toBe(true);
+    expect(mcpServerMatchesQuery(stdioServer, 'blender http')).toBe(false);
+    expect(mcpServerMatchesQuery(httpServer, 'uvx')).toBe(false);
+    expect(mcpServerMatchesQuery(httpServer, 'all injectable')).toBe(false);
   });
 });
