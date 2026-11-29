@@ -2072,7 +2072,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
         <button
           type="button"
           className="attach-menu-item"
-          style={permissionMode ? { color: 'var(--warn)', fontWeight: 600 } : undefined}
+          style={permissionMode ? { color: 'var(--amber)', fontWeight: 600 } : undefined}
           title={permWarn ?? `Permission mode: ${permissionMode ?? 'default'}`}
           onClick={() => {
             setMenuOpen(false);
