@@ -9,6 +9,8 @@ import {
   stagedDiff, stagedDiffStat, recentSubjects, listNestedGitRepos,
   discardWorktreePath, assertSha, parseCommitLog, parseNameStatusZ, parseNumstatZ,
   headRef, refExists, fileHeadDiff, restoreFileToHead,
+  listGitWorktrees, mergeTarget, inspectBranchDelete, deleteLocalBranch,
+  inspectWorktreeRemove, removeGitWorktree,
 } from './workingTree.js';
 
 describe('parsePorcelainStatus', () => {
@@ -699,4 +701,225 @@ describe('restoreFileToHead', () => {
   });
 });
 
+describe('branch delete + worktree remove', () => {
+  let base: string; // mkdtemp dir; repo = <base>/repo, worktrees are siblings under <base> so afterEach removes everything
+  let repo: string;
+  const git = (args: string[], cwd = repo) => execFileSync('git', args, { cwd, encoding: 'utf8' });
+  const hasBranch = (name: string, cwd = repo) => {
+    try { git(['show-ref', '--verify', '--quiet', `refs/heads/${name}`], cwd); return true; } catch { return false; }
+  };
+  const commit = (file: string, content: string) => {
+    writeFileSync(join(repo, file), content);
+    git(['add', file]);
+    git(['commit', '-qm', file]);
+  };
 
+  beforeEach(() => {
+    base = mkdtempSync(join(tmpdir(), 'tierwyn-wt-del-'));
+    repo = join(base, 'repo');
+    mkdirSync(repo);
+    git(['init', '-q', '-b', 'main']);
+    git(['config', 'user.name', 'test']);
+    git(['config', 'user.email', 't@test.com']);
+    writeFileSync(join(repo, 'a.txt'), 'a\n');
+    git(['add', 'a.txt']);
+    git(['commit', '-qm', 'init']);
+  });
+
+  afterEach(() => {
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  it('mergeTarget prefers main, then master, then HEAD', () => {
+    expect(mergeTarget(repo)).toBe('main'); // fixture default branch
+    const trunk = join(base, 'trunk-repo');
+    mkdirSync(trunk);
+    git(['init', '-q', '-b', 'trunk'], trunk);
+    git(['commit', '-q', '--allow-empty', '-m', 'init'], trunk);
+    expect(mergeTarget(trunk)).toBe('HEAD');
+    git(['branch', 'master'], trunk);
+    expect(mergeTarget(trunk)).toBe('master');
+    git(['branch', 'main'], trunk);
+    expect(mergeTarget(trunk)).toBe('main');
+  });
+
+  it('inspectBranchDelete reports current / default / merged / checked-out-elsewhere', () => {
+    git(['checkout', '-q', '-b', 'feat']);
+    commit('f.txt', 'f');
+    const wt = join(base, 'wt-feat');
+    git(['worktree', 'add', '-q', wt, 'main']);
+    expect(inspectBranchDelete(repo, 'main')).toEqual({
+      branch: 'main', isCurrent: false, isDefault: true, isMerged: true, mergedInto: 'main', checkedOutIn: realpathSync(wt),
+    });
+    expect(inspectBranchDelete(repo, 'feat')).toEqual({
+      branch: 'feat', isCurrent: true, isDefault: false, isMerged: false, mergedInto: null, checkedOutIn: null,
+    });
+    expect(() => inspectBranchDelete(repo, 'nope')).toThrow('branch not found');
+    expect(() => inspectBranchDelete(repo, '-bad')).toThrow('invalid branch name');
+  });
+
+  it('deleteLocalBranch -d removes a merged branch and refuses unmerged without force', () => {
+    git(['checkout', '-q', '-b', 'merged-branch']);
+    git(['checkout', '-q', 'main']);
+    deleteLocalBranch(repo, 'merged-branch');
+    expect(hasBranch('merged-branch')).toBe(false);
+    git(['checkout', '-q', '-b', 'unmerged']);
+    commit('u.txt', 'u');
+    git(['checkout', '-q', 'main']);
+    expect(() => deleteLocalBranch(repo, 'unmerged')).toThrow('branch has unmerged commits');
+    expect(hasBranch('unmerged')).toBe(true);
+    deleteLocalBranch(repo, 'unmerged', { force: true });
+    expect(hasBranch('unmerged')).toBe(false);
+  });
+
+  it('deleteLocalBranch targets exactly refs/heads/<name> under an ambiguous refname', () => {
+    // `feat` and `feat/x` cannot coexist in git (D/F ref conflict, files and reftable alike), so the real
+    // ambiguity is a branch, a tag and a remote-tracking ref that all spell `feat`.
+    git(['branch', 'feat']);
+    git(['tag', 'feat', 'main']);
+    git(['update-ref', 'refs/remotes/origin/feat', 'main']);
+    deleteLocalBranch(repo, 'feat');
+    expect(hasBranch('feat')).toBe(false);
+    expect(git(['for-each-ref', '--format=%(refname)', 'refs/tags/feat', 'refs/remotes/origin/feat']).trim().split('\n'))
+      .toEqual(['refs/remotes/origin/feat', 'refs/tags/feat']);
+  });
+
+  it('repo whose default branch is trunk: isDefault is false, merged check falls back to HEAD', () => {
+    const trunk = join(base, 'trunk-repo');
+    mkdirSync(trunk);
+    git(['init', '-q', '-b', 'trunk'], trunk);
+    git(['commit', '-q', '--allow-empty', '-m', 'init'], trunk);
+    git(['branch', 'side'], trunk);
+    expect(inspectBranchDelete(trunk, 'side')).toEqual({
+      branch: 'side', isCurrent: false, isDefault: false, isMerged: true, mergedInto: 'HEAD', checkedOutIn: null,
+    });
+    expect(inspectBranchDelete(trunk, 'trunk')).toMatchObject({ isDefault: false, isCurrent: true });
+    deleteLocalBranch(trunk, 'side');
+    expect(hasBranch('side', trunk)).toBe(false);
+    expect(() => deleteLocalBranch(trunk, 'trunk', { force: true })).toThrow('branch is checked out here');
+  });
+
+  it('from inside a linked worktree, a branch checked out in the main worktree is "checked out elsewhere"', () => {
+    const wt = join(base, 'wt-a');
+    git(['worktree', 'add', '-q', wt, '-b', 'in-wt']);
+    git(['checkout', '-q', '-b', 'dev']);
+    expect(inspectBranchDelete(wt, 'dev')).toMatchObject({ isCurrent: false, isDefault: false, checkedOutIn: realpathSync(repo) });
+    expect(() => deleteLocalBranch(wt, 'dev', { force: true })).toThrow(/branch is checked out at/);
+    expect(hasBranch('dev')).toBe(true);
+    expect(inspectBranchDelete(wt, 'in-wt')).toMatchObject({ isCurrent: true, checkedOutIn: null });
+    expect(inspectBranchDelete(wt, 'main')).toMatchObject({ isDefault: true, isMerged: true, mergedInto: 'main', checkedOutIn: null });
+  });
+
+  it('deleteLocalBranch refuses default, current, checked-out-elsewhere, HEAD, bad name, missing', () => {
+    expect(() => deleteLocalBranch(repo, 'main', { force: true })).toThrow("refusing to delete default branch 'main'");
+    expect(() => deleteLocalBranch(repo, 'master', { force: true })).toThrow(/refusing to delete default branch/);
+    git(['checkout', '-q', '-b', 'here']);
+    expect(() => deleteLocalBranch(repo, 'here', { force: true })).toThrow('branch is checked out here');
+    git(['worktree', 'add', '-q', join(base, 'wt-x'), '-b', 'x']);
+    expect(() => deleteLocalBranch(repo, 'x', { force: true })).toThrow(/branch is checked out at/);
+    expect(() => deleteLocalBranch(repo, 'HEAD')).toThrow('invalid branch name');
+    expect(() => deleteLocalBranch(repo, '-bad')).toThrow('invalid branch name');
+    expect(() => deleteLocalBranch(repo, 'nope')).toThrow('branch not found');
+    expect(hasBranch('main')).toBe(true);
+    expect(hasBranch('x')).toBe(true);
+  });
+
+  it('listGitWorktrees flags the main entry and lock state', () => {
+    const wt = join(base, 'wt-lock');
+    const wtNoReason = join(base, 'wt-lock2');
+    const detached = join(base, 'wt-det');
+    git(['worktree', 'add', '-q', wt, '-b', 'lock-me']);
+    git(['worktree', 'lock', '--reason', 'hold', wt]);
+    git(['worktree', 'add', '-q', wtNoReason, '-b', 'lock-me2']);
+    git(['worktree', 'lock', wtNoReason]);
+    git(['worktree', 'add', '-q', '--detach', detached]);
+    const list = listGitWorktrees(repo);
+    expect([...list.map((e) => e.cwd)].sort()).toEqual([realpathSync(repo), realpathSync(wt), realpathSync(wtNoReason), realpathSync(detached)].sort());
+    expect(list[0]).toEqual({ cwd: realpathSync(repo), branch: 'main', detached: false, headSha: git(['rev-parse', '--short', 'HEAD']).trim().slice(0, 7), isMain: true, locked: false, lockReason: null });
+    expect(list.find((e) => e.cwd === realpathSync(wt))).toMatchObject({ isMain: false, locked: true, lockReason: 'hold' });
+    expect(list.find((e) => e.cwd === realpathSync(wtNoReason))).toMatchObject({ isMain: false, locked: true, lockReason: null });
+    expect(list.find((e) => e.cwd === realpathSync(detached))).toMatchObject({ isMain: false, detached: true, locked: false });
+  });
+
+  it('inspectWorktreeRemove reports main / dirty / clean / detached / not-a-worktree', () => {
+    const wt = join(base, 'wt-dirty');
+    const detached = join(base, 'wt-det');
+    git(['worktree', 'add', '-q', wt, '-b', 'dirty']);
+    git(['worktree', 'add', '-q', '--detach', detached]);
+    expect(inspectWorktreeRemove(repo, wt)).toEqual({ cwd: realpathSync(wt), isMain: false, isDirty: false, isLocked: false, lockReason: null, branch: 'dirty', detached: false });
+    writeFileSync(join(wt, 'new.txt'), 'x');
+    expect(inspectWorktreeRemove(repo, wt)).toMatchObject({ isDirty: true });
+    expect(inspectWorktreeRemove(repo, detached)).toMatchObject({ detached: true, branch: null, isDirty: false });
+    expect(inspectWorktreeRemove(repo, repo)).toMatchObject({ isMain: true, isDirty: false });
+    // tracked edit counts as dirty; subdirectory of a worktree is not a worktree
+    writeFileSync(join(wt, 'a.txt'), 'changed');
+    expect(inspectWorktreeRemove(repo, wt)).toMatchObject({ isDirty: true });
+    mkdirSync(join(wt, 'sub'));
+    expect(() => inspectWorktreeRemove(repo, join(wt, 'sub'))).toThrow('not a worktree of this repository');
+    const plain = join(base, 'plain-dir');
+    mkdirSync(plain);
+    expect(() => inspectWorktreeRemove(repo, plain)).toThrow('not a worktree of this repository');
+  });
+
+  it('removeGitWorktree removes clean, refuses dirty without force, removes with force, never removes main', () => {
+    const clean = join(base, 'wt-clean');
+    git(['worktree', 'add', '-q', clean, '-b', 'clean']);
+    const cleanReal = realpathSync(clean);
+    removeGitWorktree(repo, clean);
+    expect(existsSync(clean)).toBe(false);
+    expect(listGitWorktrees(repo).some((e) => e.cwd === cleanReal)).toBe(false);
+
+    const dirty = join(base, 'wt-dirty2');
+    git(['worktree', 'add', '-q', dirty, '-b', 'dirty2']);
+    writeFileSync(join(dirty, 'n.txt'), 'x');
+    expect(() => removeGitWorktree(repo, dirty)).toThrow('worktree has uncommitted or untracked files');
+    expect(existsSync(dirty)).toBe(true);
+    removeGitWorktree(repo, dirty, { force: true });
+    expect(existsSync(dirty)).toBe(false);
+
+    expect(() => removeGitWorktree(repo, repo, { force: true })).toThrow('cannot remove the main worktree');
+    expect(existsSync(join(repo, 'a.txt'))).toBe(true);
+  });
+
+  it('removeGitWorktree accepts a symlinked path and rejects a non-worktree directory', () => {
+    const wt = join(base, 'wt-sym');
+    git(['worktree', 'add', '-q', wt, '-b', 'sym']);
+    const link = join(base, 'wt-sym-link');
+    symlinkSync(wt, link);
+    expect(inspectWorktreeRemove(repo, link)).toMatchObject({ cwd: realpathSync(wt), branch: 'sym' });
+    removeGitWorktree(repo, link);
+    expect(existsSync(wt)).toBe(false);
+
+    const plain = join(base, 'plain-dir');
+    mkdirSync(plain);
+    expect(() => removeGitWorktree(repo, plain, { force: true })).toThrow('not a worktree of this repository');
+    expect(existsSync(plain)).toBe(true);
+    expect(() => removeGitWorktree(repo, join(repo, 'nonexistent'), { force: true })).toThrow('not a worktree of this repository');
+  });
+
+  it('removeGitWorktree refuses a locked worktree even with force', () => {
+    const wt = join(base, 'wt-lk');
+    const wtNoReason = join(base, 'wt-lk2');
+    git(['worktree', 'add', '-q', wt, '-b', 'lk']);
+    git(['worktree', 'lock', '--reason', 'keep', wt]);
+    git(['worktree', 'add', '-q', wtNoReason, '-b', 'lk2']);
+    git(['worktree', 'lock', wtNoReason]);
+    expect(inspectWorktreeRemove(repo, wt)).toMatchObject({ isLocked: true, lockReason: 'keep' });
+    expect(() => removeGitWorktree(repo, wt, { force: true })).toThrow('worktree is locked (keep)');
+    expect(existsSync(wt)).toBe(true);
+    expect(() => removeGitWorktree(repo, wtNoReason, { force: true })).toThrow('worktree is locked');
+    expect(existsSync(wtNoReason)).toBe(true);
+  });
+
+  it('removeGitWorktree never removes the project root, even when it is a linked worktree', () => {
+    const outer = join(base, 'outer');
+    mkdirSync(outer);
+    git(['init', '-q', '-b', 'main'], outer);
+    git(['commit', '-q', '--allow-empty', '-m', 'init'], outer);
+    const linkedRoot = join(base, 'linked-root');
+    git(['worktree', 'add', '-q', linkedRoot, '-b', 'proj'], outer);
+    expect(inspectWorktreeRemove(linkedRoot, linkedRoot)).toMatchObject({ isMain: false });
+    expect(() => removeGitWorktree(linkedRoot, linkedRoot, { force: true })).toThrow('cannot remove the project root');
+    expect(existsSync(join(linkedRoot, '.git'))).toBe(true);
+  });
+});

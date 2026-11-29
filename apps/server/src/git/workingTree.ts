@@ -6,7 +6,9 @@ import type {
   GitCommitSummary, GitCommitDetail, GitCommitFileChange, GitCommitFileStatus,
   GitCommitDiffResponse, GitCommitFileResponse,
   GitBranchRef, GitBranchesResponse, GitBranchDiffResponse,
+  GitBranchDeleteInspect, GitWorktreeRemoveInspect,
 } from '@tierwyn/shared';
+import { isDefaultBranchName } from '@tierwyn/shared';
 import { realpathWithinRoots } from '../files/listing.js';
 import { isGitRepo } from '../worktree.js';
 import { gitAsync, gitSync, profileFor, GitCommandError } from './gitExec.js';
@@ -715,6 +717,11 @@ export interface GitWorktreeEntry {
   branch: string;
   detached: boolean;
   headSha: string;
+  /** First `git worktree list` block — the repository's own checkout (the project root in the normal layout). */
+  isMain: boolean;
+  locked: boolean;
+  /** The `locked <reason>` text; null when locked without a reason, or not locked. */
+  lockReason: string | null;
 }
 
 export function listGitWorktrees(projectRoot: string): GitWorktreeEntry[] {
@@ -728,6 +735,8 @@ export function listGitWorktrees(projectRoot: string): GitWorktreeEntry[] {
     let branch = '';
     let detached = false;
     let headSha = '';
+    let locked = false;
+    let lockReason: string | null = null;
     for (const line of lines) {
       if (line.startsWith('worktree ')) wtCwd = line.slice('worktree '.length);
       else if (line.startsWith('HEAD ')) headSha = line.slice('HEAD '.length).slice(0, 7);
@@ -736,12 +745,134 @@ export function listGitWorktrees(projectRoot: string): GitWorktreeEntry[] {
         branch = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : ref;
       }
       else if (line === 'detached') detached = true;
+      else if (line === 'locked') locked = true;
+      else if (line.startsWith('locked ')) {
+        locked = true;
+        lockReason = line.slice('locked '.length);
+      }
     }
     if (!wtCwd) continue;
     if (detached) branch = 'HEAD';
-    entries.push({ cwd: wtCwd, branch, detached, headSha });
+    entries.push({ cwd: wtCwd, branch, detached, headSha, isMain: entries.length === 0, locked, lockReason });
   }
   return entries;
+}
+
+/**
+ * The branch a deletion is considered "merged into": refs/heads/main, else refs/heads/master, else HEAD.
+ * Refuse-to-delete rules never reach git, so a repo whose default branch is `trunk` simply falls back to HEAD.
+ */
+export function mergeTarget(cwd: string): 'main' | 'master' | 'HEAD' {
+  if (refExists(cwd, 'refs/heads/main')) return 'main';
+  if (refExists(cwd, 'refs/heads/master')) return 'master';
+  return 'HEAD';
+}
+
+/** `HEAD` names the current branch, never refs/heads/HEAD — git itself rejects it as a branch name. */
+function assertDeletableBranchName(name: string): string {
+  assertBranchName(name);
+  if (name === 'HEAD') throw new Error('invalid branch name');
+  return name;
+}
+
+function realPathOrSelf(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+}
+
+/**
+ * Why a local branch can or cannot be deleted from `cwd`. Reports every refusable state instead of throwing;
+ * throws only `invalid branch name` / `branch not found` (nothing to report without the ref).
+ */
+export function inspectBranchDelete(cwd: string, branch: string): GitBranchDeleteInspect {
+  assertDeletableBranchName(branch);
+  if (!refExists(cwd, `refs/heads/${branch}`)) throw new Error('branch not found');
+  const target = mergeTarget(cwd);
+  let isMerged = false;
+  try {
+    gitExec(cwd, ['merge-base', '--is-ancestor', `refs/heads/${branch}`, target === 'HEAD' ? 'HEAD' : `refs/heads/${target}`]);
+    isMerged = true;
+  } catch {
+    isMerged = false;
+  }
+  // Checked out in any OTHER worktree of this repo — the main worktree included when `cwd` is a linked one.
+  const toplevel = headRef(cwd).toplevel || realPathOrSelf(cwd);
+  const elsewhere = listGitWorktrees(cwd).find(
+    (e) => !e.detached && e.branch === branch && realPathOrSelf(e.cwd) !== toplevel,
+  );
+  let isCurrent = false;
+  try {
+    isCurrent = gitExec(cwd, ['rev-parse', '--abbrev-ref', 'HEAD']).trim() === branch;
+  } catch {
+    isCurrent = false;
+  }
+  return {
+    branch,
+    isCurrent,
+    isDefault: isDefaultBranchName(branch, false),
+    isMerged,
+    mergedInto: isMerged ? target : null,
+    checkedOutIn: elsewhere ? realPathOrSelf(elsewhere.cwd) : null,
+  };
+}
+
+/**
+ * Delete a local branch. Guards, in order (each a distinct message the route maps to its own status):
+ * invalid name · default branch (main/master, force cannot override) · not found · checked out here ·
+ * checked out in another worktree · unmerged without force. Only then `git branch -d` / `-D`.
+ */
+export function deleteLocalBranch(cwd: string, branch: string, opts: { force?: boolean } = {}): void {
+  assertDeletableBranchName(branch);
+  if (isDefaultBranchName(branch, false)) throw new Error(`refusing to delete default branch '${branch}'`);
+  const info = inspectBranchDelete(cwd, branch);
+  if (info.isCurrent) throw new Error('branch is checked out here');
+  if (info.checkedOutIn) throw new Error(`branch is checked out at ${info.checkedOutIn}`);
+  if (!opts.force && !info.isMerged) throw new Error('branch has unmerged commits');
+  gitExec(cwd, ['branch', opts.force ? '-D' : '-d', '--', branch]);
+}
+
+/**
+ * Why the worktree at `cwd` can or cannot be removed from the repo rooted at `projectRoot`.
+ * `cwd` is matched by real path against `git worktree list`; anything else — a plain directory, a
+ * subdirectory of a worktree, a missing path — is `not a worktree of this repository` and git never runs in it.
+ */
+export function inspectWorktreeRemove(projectRoot: string, cwd: string): Omit<GitWorktreeRemoveInspect, 'liveAgents'> {
+  let realCwd: string;
+  try {
+    realCwd = realpathSync(cwd);
+  } catch {
+    throw new Error('not a worktree of this repository');
+  }
+  const entry = listGitWorktrees(projectRoot).find((e) => realPathOrSelf(e.cwd) === realCwd);
+  if (!entry) throw new Error('not a worktree of this repository');
+  const info: Omit<GitWorktreeRemoveInspect, 'liveAgents'> = {
+    cwd: entry.cwd,
+    isMain: entry.isMain,
+    isLocked: entry.locked,
+    lockReason: entry.lockReason,
+    isDirty: false,
+    branch: entry.detached ? null : entry.branch,
+    detached: entry.detached,
+  };
+  if (!entry.isMain) info.isDirty = gitExec(entry.cwd, ['status', '--porcelain=v1']).trim().length > 0;
+  return info;
+}
+
+/**
+ * Remove a linked worktree. Guards, in order: not a listed worktree · the main worktree · the project
+ * root itself (even when it is a linked worktree) · locked (force does NOT override — unlock first) ·
+ * dirty without force. Only then `git worktree remove [--force] -- <path>` from the project root.
+ */
+export function removeGitWorktree(projectRoot: string, cwd: string, opts: { force?: boolean } = {}): void {
+  const info = inspectWorktreeRemove(projectRoot, cwd);
+  if (info.isMain) throw new Error('cannot remove the main worktree');
+  if (realPathOrSelf(info.cwd) === realPathOrSelf(projectRoot)) throw new Error('cannot remove the project root');
+  if (info.isLocked) throw new Error(info.lockReason ? `worktree is locked (${info.lockReason})` : 'worktree is locked');
+  if (!opts.force && info.isDirty) throw new Error('worktree has uncommitted or untracked files');
+  gitExec(projectRoot, ['worktree', 'remove', ...(opts.force ? ['--force'] : []), '--', info.cwd]);
 }
 
 export function headRef(cwd: string): { branch: string; detached: boolean; headSha: string; toplevel: string } {
