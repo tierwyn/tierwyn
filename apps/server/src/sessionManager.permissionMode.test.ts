@@ -171,6 +171,41 @@ describe('applyConversationPermissionMode live switching', () => {
   });
 });
 
+describe('handlePrompt permission-capable filter', () => {
+  it('rejects a Pi profile when conversation mode is prompt', async () => {
+    const db = new Database(':memory:');
+    runMigrations(db, migrations);
+    seedDefaultSettings(db);
+    seedCatalogue(db);
+    enableAllAgents(db);
+    const now = Date.now();
+    db.prepare(
+      `INSERT OR IGNORE INTO agents (id, type, label, description, executable_path, env_vars, enabled_flag, created_at)
+       VALUES ('pi', 'pi', 'Pi', '', NULL, '{}', 1, ?)`,
+    ).run(now);
+    db.prepare(
+      `INSERT OR REPLACE INTO agent_models
+         (id, agent_id, model_name, label, provider, vision_flag, steer_flag, enabled_flag, description, source, created_at)
+       VALUES ('pi:test', 'pi', 'test', 'Pi · test', NULL, 0, 0, 1, '', 'user', ?)`,
+    ).run(now);
+    setDb(db);
+    catalogue.load(db);
+
+    const project = createProject(db, { name: 'p', rootPath: '/tmp' });
+    const conv = createConversation(db, { projectId: project.id, title: 'c', permissionMode: 'prompt' });
+    const sm = new SessionManager({ broadcast: () => {}, getDb: () => db } as any);
+
+    await expect(sm.handlePrompt({
+      projectId: project.id,
+      conversationId: conv.id,
+      agent: 'pi',
+      model: 'test',
+      profileId: 'pi:test',
+      text: 'hello',
+    })).rejects.toThrow(/does not support permission mode 'prompt'/);
+  });
+});
+
 describe('parked session adoption guard', () => {
   it('does not adopt parked session when conversation permission mode changes from questions to bypass', async () => {
     const db = new Database(':memory:');

@@ -69,9 +69,9 @@ describe('PERMISSION_CAPABLE_ADAPTERS', () => {
   });
 
   it('excludes the bypass-only adapters', () => {
-    // cursor, openclaw, deepseek — no permission
+    // pi, cursor, openclaw, deepseek — no permission
     // round-trip; they ignore interactionMode and run bypass-equivalent.
-    for (const agent of ['cursor', 'openclaw', 'deepseek']) {
+    for (const agent of ['pi', 'cursor', 'openclaw', 'deepseek']) {
       expect(PERMISSION_CAPABLE_ADAPTERS.has(agent)).toBe(false);
     }
   });
@@ -214,9 +214,9 @@ describe('effortLevelsFor / clampEffort / resolveEffort', () => {
     expect(effortLevelsFor('grok-build')).toEqual(['low', 'medium', 'high', 'xhigh']);
   });
 
-  it('returns 5 levels for pi and marks it permission-capable', () => {
+  it('returns 5 levels for pi and marks it bypass-only', () => {
     expect(effortLevelsFor('pi')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
-    expect(PERMISSION_CAPABLE_ADAPTERS.has('pi')).toBe(true);
+    expect(PERMISSION_CAPABLE_ADAPTERS.has('pi')).toBe(false);
   });
 
   it('returns 5 levels for hermes', () => {
@@ -386,8 +386,8 @@ describe('opencode & kilocode capability-set membership', () => {
 });
 
 describe('permissionModeCaveat', () => {
-  it('warns for pi that prompt mode needs an extension', () => {
-    expect(permissionModeCaveat('pi')).toMatch(/extension/);
+  it('has no caveat for pi (bypass-only, not a gated prompt-mode agent)', () => {
+    expect(permissionModeCaveat('pi')).toBeUndefined();
   });
   it('warns that hermes and codex only ask in limited cases', () => {
     expect(permissionModeCaveat('hermes')).toMatch(/dangerous/);

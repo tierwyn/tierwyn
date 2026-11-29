@@ -8,7 +8,6 @@ import { GrokBuildAdapter } from './grok-build/index.js';
 import { CodexAdapter } from './codex/index.js';
 import { AntigravityAdapter } from './antigravity/index.js';
 import { OpenCodeAdapter } from './opencode/index.js';
-import { PiAdapter } from './pi/index.js';
 
 describe('adapters setPermissionMode', () => {
   it('claude-code setPermissionMode updates mode and forwards to live query', async () => {
@@ -95,12 +94,6 @@ describe('adapters setPermissionMode', () => {
 
   it('opencode setPermissionMode updates mode', async () => {
     const adapter = new OpenCodeAdapter({ interactionMode: 'bypass' });
-    await adapter.setPermissionMode('prompt');
-    expect((adapter as any)._interactionMode).toBe('prompt');
-  });
-
-  it('pi setPermissionMode updates _interactionMode', async () => {
-    const adapter = new PiAdapter({ interactionMode: 'bypass' });
     await adapter.setPermissionMode('prompt');
     expect((adapter as any)._interactionMode).toBe('prompt');
   });

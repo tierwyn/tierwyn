@@ -10,7 +10,7 @@ import { PiRpc } from './rpc.js';
 import { mapPiEvent } from './mapping.js';
 import { scanSkillDirs } from '../skillScan.js';
 import { safePersistedNativeSessionId } from '../sessionId.js';
-import { clampEffort, PERMISSION_MODE_CAVEATS } from '@tierwyn/shared';
+import { clampEffort } from '@tierwyn/shared';
 
 type SpawnFn = (cmd: string, args: string[], opts: { cwd?: string }) => ChildProcess;
 
@@ -112,7 +112,6 @@ export class PiAdapter implements AgentAdapter {
   private _spawnedOptionsFp = '';
   private _steerLoopStarted = false;
   private _interactionMode: InteractionMode;
-  private _promptCaveatSent = false;
   private _effort: EffortLevel | undefined;
   readonly _spawn: SpawnFn;
 
@@ -126,8 +125,6 @@ export class PiAdapter implements AgentAdapter {
   }
 
   streamEvents(): EventEmitter { return this._emitter; }
-
-  async setPermissionMode(mode: InteractionMode): Promise<void> { this._interactionMode = mode; }
 
   private _emit(event: Omit<NormalisedEvent, 'sessionId' | 'seq' | 'ts'>): void {
     this._emitter.emit('event', { ...event, sessionId: this._sessionId, seq: ++this._seq, ts: Date.now() } as NormalisedEvent);
@@ -180,7 +177,6 @@ export class PiAdapter implements AgentAdapter {
 
   async start(config: SessionConfig): Promise<void> {
     this._sessionId = config.sessionId;
-    this._promptCaveatSent = false;
     this._model = config.model;
     this._effort = config.effort;
     this._cwd = config.cwd ?? '';
@@ -264,11 +260,6 @@ export class PiAdapter implements AgentAdapter {
   async sendPrompt(text: string, attachments: Attachment[] = [], model?: string, effort?: EffortLevel, options?: PromptOptions): Promise<void> {
     if (!this._rpc) throw new Error('PiAdapter.sendPrompt called before start()');
     this._effort = effort ?? this._effort;
-
-    if (this._interactionMode === 'prompt' && !this._promptCaveatSent) {
-      this._promptCaveatSent = true;
-      this._emit({ type: 'message', payload: { chunk: `> [!WARNING]\n> ${PERMISSION_MODE_CAVEATS.pi}\n\n` } });
-    }
 
     // Wait for ready + get_state (and optional switch_session) to complete before sending.
     if (this._readyPromise) {
