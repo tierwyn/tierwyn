@@ -100,6 +100,7 @@ export function buildClaudeCodeSdkOptionOverrides(options?: PromptOptions | null
   maxTurns?: number;
   outputFormat?: { type: 'json_schema'; schema: Record<string, unknown> };
   skills?: [];
+  extraArgs?: Record<string, string | null>;
   permissionMode?: 'default' | 'acceptEdits' | 'plan' | 'dontAsk' | 'auto';
 } {
   if (!options) return {};
@@ -107,6 +108,7 @@ export function buildClaudeCodeSdkOptionOverrides(options?: PromptOptions | null
     maxTurns?: number;
     outputFormat?: { type: 'json_schema'; schema: Record<string, unknown> };
     skills?: [];
+    extraArgs?: Record<string, string | null>;
     permissionMode?: 'default' | 'acceptEdits' | 'plan' | 'dontAsk' | 'auto';
   } = {};
   const maxTurns = options['maxTurns'];
@@ -115,6 +117,7 @@ export function buildClaudeCodeSdkOptionOverrides(options?: PromptOptions | null
   }
   if (options['disableSlashCommands'] === true) {
     out.skills = [];
+    out.extraArgs = { 'disable-slash-commands': null };
   }
   const schema = options['jsonSchema'];
   if (typeof schema === 'string' && schema) {
@@ -606,9 +609,17 @@ export class ClaudeCodeAdapter implements AgentAdapter {
           ...(this._resumeNativeSessionId ? { resume: this._resumeNativeSessionId } : {}),
           managedSettings,
           ...(activeEffort ? { effort: activeEffort } : {}),
-          ...buildClaudeCodeSdkOptionOverrides(options),
-          permissionMode: perm.permissionMode,
-          ...(perm.extraArgs ? { extraArgs: perm.extraArgs } : {}),
+          ...(() => {
+            const sdkOverrides = buildClaudeCodeSdkOptionOverrides(options);
+            const mergedExtraArgs = (sdkOverrides.extraArgs || perm.extraArgs)
+              ? { ...sdkOverrides.extraArgs, ...perm.extraArgs }
+              : undefined;
+            return {
+              ...sdkOverrides,
+              permissionMode: perm.permissionMode,
+              ...(mergedExtraArgs ? { extraArgs: mergedExtraArgs } : {}),
+            };
+          })(),
           ...(this._disableNativeMcp ? { strictMcpConfig: true } : {}),
           ...this._sdkSpawnProcessOpt(),
           ...execOpt,

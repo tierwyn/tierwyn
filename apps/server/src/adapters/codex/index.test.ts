@@ -380,14 +380,17 @@ describe('CodexAdapter prompt-option sandbox', () => {
     expect(sent.find((s) => s.method === 'thread/start')!.params.sandbox).toBe('workspace-write');
   });
 
-  it('starts a fresh thread when staged sandbox differs from the current thread', async () => {
+  it('re-binds the existing thread via thread/resume when staged sandbox differs from the current thread', async () => {
     const { adapter, sent } = rpcHarness();
     await adapter.sendPrompt('first');
     await adapter.sendPrompt('second', [], undefined, undefined, { sandbox: 'danger-full-access' });
     const starts = sent.filter((s) => s.method === 'thread/start');
-    expect(starts).toHaveLength(2);
+    const resumes = sent.filter((s) => s.method === 'thread/resume');
+    expect(starts).toHaveLength(1);
     expect(starts[0].params.sandbox).toBe('workspace-write');
-    expect(starts[1].params.sandbox).toBe('danger-full-access');
+    expect(resumes).toHaveLength(1);
+    expect(resumes[0].params.threadId).toBe('thread-1');
+    expect(resumes[0].params.sandbox).toBe('danger-full-access');
   });
 
   it('passes sandbox to thread/resume on the first turn of a resumed session', async () => {

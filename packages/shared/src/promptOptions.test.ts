@@ -249,6 +249,34 @@ describe('promptOptionsFootnote', () => {
     expect(promptOptionsFootnote('deepseek')).toMatch(/initialize/i);
     expect(promptOptionsFootnote('deepseek')).toMatch(/restart/i);
   });
+
+  it('documents legacy-transport-only caveats for options ignored on default ACP', () => {
+    for (const agent of ['opencode', 'kilocode'] as const) {
+      for (const key of ['variant', 'thinking', 'pure', 'agent']) {
+        const desc = promptOptionsFor(agent).find((d) => d.key === key);
+        expect(desc?.caveat).toMatch(/json/i);
+        expect(desc?.caveat).toMatch(/ACP/i);
+      }
+      expect(promptOptionsFootnote(agent)).toMatch(/ACP/i);
+    }
+
+    for (const key of ['mode', 'effort', 'assistedApproval']) {
+      const desc = promptOptionsFor('copilot').find((d) => d.key === key);
+      expect(desc?.caveat).toMatch(/jsonl/i);
+      expect(desc?.caveat).toMatch(/ACP/i);
+    }
+    expect(promptOptionsFootnote('copilot')).toMatch(/ACP/i);
+
+    for (const key of ['jsonSchema', 'disableSlashCommands']) {
+      const desc = promptOptionsFor('antigravity').find((d) => d.key === key);
+      expect(desc?.caveat).toMatch(/print/i);
+      expect(desc?.caveat).toMatch(/ACP/i);
+    }
+    expect(promptOptionsFootnote('antigravity')).toMatch(/ACP/i);
+
+    const codexSandbox = promptOptionsFor('codex').find((d) => d.key === 'sandbox');
+    expect(codexSandbox?.caveat).toMatch(/thread\/resume/i);
+  });
 });
 
 describe('sanitisePromptOptions', () => {

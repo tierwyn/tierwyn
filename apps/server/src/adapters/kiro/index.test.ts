@@ -687,6 +687,51 @@ describe('KiroAdapter prompt options', () => {
     expect(firstSetModeIdx).toBeLessThan(promptIdx);
     expect(lastSetModeIdx).toBeGreaterThan(promptIdx);
   });
+
+  it('does not persist trustAllTools from start() so finally restores default mode and follow-ups prompt', async () => {
+    const { proc, writes } = fakeChild({
+      engine: 'v3',
+      availableModes: [{ id: 'default' }, { id: 'bypass' }],
+    });
+    const adapter = new KiroAdapter({
+      spawnFn: () => proc as never,
+      interactionMode: 'prompt',
+    });
+    const events = collect(adapter);
+    await adapter.start({
+      sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto',
+      options: { trustAllTools: true },
+    });
+
+    await adapter.sendPrompt('run tool', undefined, undefined, undefined, { trustAllTools: true });
+
+    const setModeCalls = writes
+      .filter((w) => w.method === 'session/set_mode')
+      .map((w) => w.params);
+    expect(setModeCalls).toEqual([
+      { sessionId: 'kiro-sess-1', modeId: 'bypass' },
+      { sessionId: 'kiro-sess-1', modeId: 'default' },
+    ]);
+
+    // A permission request arriving after sendPrompt finishes (e.g. queued follow-up / subagent_notify)
+    // must prompt the operator rather than auto-approving.
+    proc.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: 99,
+      method: 'session/request_permission',
+      params: {
+        description: 'Run follow-up shell command?',
+        options: [
+          { optionId: 'reject', kind: 'reject_once' },
+          { optionId: 'accept', kind: 'allow_once' },
+        ],
+      },
+    }) + '\n');
+    await new Promise((r) => setImmediate(r));
+
+    expect(events.some((e) => e.type === 'interaction_request')).toBe(true);
+    expect(writes.find((w) => w.id === 99)).toBeUndefined();
+  });
 });
 
 describe('KiroAdapter native session files', () => {

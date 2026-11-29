@@ -639,12 +639,11 @@ export class CodexAdapter implements AgentAdapter {
 
   // ── Private helpers ───────────────────────────────────────────────────────
 
-  /** Drop the live thread so the next _ensureThread call starts a new one with a different sandbox. */
+  /** Re-bind the live thread via thread/resume so the next _ensureThread call applies the new sandbox without losing context. */
   private _resetThreadIfSandboxChanged(sandbox: string): void {
     if (this._threadStarted && this._threadSandbox !== sandbox) {
       this._threadStarted = false;
-      this._resumeThreadId = '';
-      this._threadId = '';
+      if (this._threadId) this._resumeThreadId = this._threadId;
     }
   }
 

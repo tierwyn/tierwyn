@@ -254,7 +254,9 @@ export class KiroAdapter implements AgentAdapter {
     this._pendingInteractions.clear();
     this._getNextSteer = config.getNextSteer;
     this._effort = clampEffort('kiro', config.effort);
-    this._trustAllTools = config.options?.['trustAllTools'] === true;
+    // trustAllTools is per-turn only (applied in sendPrompt and cleared in finally);
+    // never persist it from start() or it leaks into queued follow-ups / subagent_notify.
+    this._trustAllTools = false;
     this._turnTrustAllTools = false;
     this._engine = 'v3';
     this._modelConfigId = 'model';

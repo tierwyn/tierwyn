@@ -158,12 +158,15 @@ const CLAUDE_CODE_PROMPT_OPTIONS: readonly PromptOptionDescriptor[] = [
   CLAUDE_CODE_SAFE_MODE,
 ];
 
+const OPENCODE_LEGACY_JSON_CAVEAT = 'Only applies on the legacy json transport; ignored on default ACP.';
+
 const OPENCODE_PROMPT_OPTIONS: readonly PromptOptionDescriptor[] = [
   {
     kind: 'select',
     key: 'variant',
     label: 'Reasoning variant',
     description: 'Provider-specific reasoning effort (--variant).',
+    caveat: OPENCODE_LEGACY_JSON_CAVEAT,
     choices: [
       { value: 'default', label: 'Default' },
       { value: 'minimal', label: 'Minimal' },
@@ -177,18 +180,21 @@ const OPENCODE_PROMPT_OPTIONS: readonly PromptOptionDescriptor[] = [
     key: 'thinking',
     label: 'Show thinking',
     description: 'Include thinking blocks in the JSON stream (--thinking).',
+    caveat: OPENCODE_LEGACY_JSON_CAVEAT,
   },
   {
     kind: 'toggle',
     key: 'pure',
     label: 'Pure mode',
     description: 'Disable external plugins for this turn (--pure).',
+    caveat: OPENCODE_LEGACY_JSON_CAVEAT,
   },
   {
     kind: 'text',
     key: 'agent',
     label: 'Agent profile',
     description: 'Override the agent profile (--agent).',
+    caveat: OPENCODE_LEGACY_JSON_CAVEAT,
     placeholder: 'build',
     maxLength: 64,
   },
@@ -221,6 +227,7 @@ export const PROMPT_OPTIONS_BY_ADAPTER: Record<string, readonly PromptOptionDesc
       key: 'jsonSchema',
       label: 'JSON schema',
       description: 'Constrain the final answer to a JSON schema (agy --json-schema). Paste an inline JSON schema object.',
+      caveat: 'Only applies on the legacy print transport; ignored on default ACP.',
       placeholder: '{"type":"object","properties":{…}}',
       maxLength: 8192,
       validate: 'json',
@@ -231,6 +238,7 @@ export const PROMPT_OPTIONS_BY_ADAPTER: Record<string, readonly PromptOptionDesc
       key: 'disableSlashCommands',
       label: 'Disable slash commands',
       description: 'Suppresses slash/skill expansion (agy --disable-slash-commands).',
+      caveat: 'Only applies on the legacy print transport; ignored on default ACP.',
     },
   ],
   cursor: [
@@ -295,6 +303,7 @@ export const PROMPT_OPTIONS_BY_ADAPTER: Record<string, readonly PromptOptionDesc
       key: 'mode',
       label: 'Agent mode',
       description: 'Maps to copilot --mode.',
+      caveat: 'Only applies on the legacy jsonl transport; ignored on default ACP.',
       choices: [
         { value: 'default', label: 'Default' },
         { value: 'plan', label: 'Plan' },
@@ -306,7 +315,7 @@ export const PROMPT_OPTIONS_BY_ADAPTER: Record<string, readonly PromptOptionDesc
       key: 'effort',
       label: 'Reasoning effort',
       description: 'Maps to --effort. Requires a pinned model (not auto).',
-      caveat: 'Ignored when the profile model is "auto". Use the model picker to pin a concrete model first.',
+      caveat: 'Only applies on the legacy jsonl transport; ignored on default ACP. Also ignored when the profile model is "auto" — pin a concrete model first.',
       choices: [
         { value: 'default', label: 'Profile default' },
         { value: 'low', label: 'Low' },
@@ -329,7 +338,7 @@ export const PROMPT_OPTIONS_BY_ADAPTER: Record<string, readonly PromptOptionDesc
       key: 'assistedApproval',
       label: 'Assisted approval',
       description: 'Route permission requests through the safety judge (--assisted-approval).',
-      caveat: 'Requires experimental feature flag on the Copilot side; may conflict with --allow-all-tools.',
+      caveat: 'Only applies on the legacy jsonl transport; ignored on default ACP. Requires experimental feature flag on the Copilot side; may conflict with --allow-all-tools.',
     },
   ],
   opencode: OPENCODE_PROMPT_OPTIONS,
@@ -399,7 +408,7 @@ export const PROMPT_OPTIONS_BY_ADAPTER: Record<string, readonly PromptOptionDesc
       key: 'sandbox',
       label: 'Sandbox policy',
       description: 'thread/start and thread/resume sandbox parameter.',
-      caveat: 'sandbox binds at thread creation; changing it starts a new Codex thread for this turn.',
+      caveat: 'sandbox binds at thread/start or thread/resume; changing it re-binds the current Codex thread via thread/resume (context is preserved).',
       choices: [
         { value: 'default', label: 'Workspace write (default)' },
         { value: 'read-only', label: 'Read-only' },
@@ -556,16 +565,16 @@ export const PROMPT_OPTIONS_BY_ADAPTER: Record<string, readonly PromptOptionDesc
 /** Modal footnote explaining how staged options bind for this adapter. */
 export function promptOptionsFootnote(agentType: string | undefined | null): string {
   if (agentType === 'antigravity') {
-    return 'Changing options starts a new agy process; conversation context is preserved.';
+    return 'Changing options starts a new agy process; conversation context is preserved. JSON schema and disable slash commands only apply on the legacy print transport (ignored on default ACP).';
   }
   if (agentType === 'cursor') {
     return 'Cursor spawns a fresh process per message; options apply to this turn only.';
   }
   if (agentType === 'copilot') {
-    return 'Copilot spawns a fresh process per message; options apply to this turn only.';
+    return 'On the legacy jsonl transport, Copilot spawns a fresh process per message and options apply to this turn only. On default ACP, only tool policy applies (mode, effort, and assisted approval are ignored).';
   }
   if (agentType === 'opencode' || agentType === 'kilocode') {
-    return 'OpenCode and KiloCode spawn a fresh process per message; options apply to this turn only.';
+    return 'On the legacy json transport, OpenCode and KiloCode spawn a fresh process per message and options apply to this turn only. On default ACP, these options are ignored.';
   }
   if (agentType === 'openclaw') {
     return 'OpenClaw spawns a fresh process per message; options apply to this turn only.';
@@ -583,7 +592,7 @@ export function promptOptionsFootnote(agentType: string | undefined | null): str
     return 'Sandbox binds at process spawn; effort/yolo apply via session/set_model and permission mode via session/set_mode / permission gating. Changing sandbox restarts the grok subprocess.';
   }
   if (agentType === 'codex') {
-    return 'sandbox binds at thread creation; changing it starts a new Codex thread for this turn.';
+    return 'sandbox binds at thread/start or thread/resume; changing it re-binds the current Codex thread while preserving context.';
   }
   if (agentType === 'pi') {
     return 'Changing options restarts the Pi process; session resumes via native session path.';

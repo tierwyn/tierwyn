@@ -356,8 +356,11 @@ describe('buildClaudeCodeSdkOptionOverrides', () => {
     });
   });
 
-  it('maps disableSlashCommands to empty skills (SDK analogue of --disable-slash-commands)', () => {
-    expect(buildClaudeCodeSdkOptionOverrides({ disableSlashCommands: true })).toEqual({ skills: [] });
+  it('maps disableSlashCommands to empty skills and --disable-slash-commands extraArg', () => {
+    expect(buildClaudeCodeSdkOptionOverrides({ disableSlashCommands: true })).toEqual({
+      skills: [],
+      extraArgs: { 'disable-slash-commands': null },
+    });
   });
 
   it('omits unrecognized or default values', () => {
@@ -410,6 +413,22 @@ describe('ClaudeCodeAdapter prompt options', () => {
     expect(opts.maxTurns).toBe(3);
     expect(opts.outputFormat).toEqual({ type: 'json_schema', schema });
     expect(opts.skills).toEqual([]);
+    expect(opts.extraArgs).toEqual({ 'disable-slash-commands': null });
+  });
+
+  it('merges disableSlashCommands extraArg with restricted/safeMode extraArgs on the SDK path', async () => {
+    const queryFn = vi.fn((_args: unknown) => resultIterable({
+      type: 'result', is_error: false, result: 'ok', usage: { output_tokens: 4 },
+    }));
+    const adapter = new CCAdapter({ queryFn: queryFn as never });
+    await adapter.start({ sessionId: 's', conversationId: 'c-merge-ea', cwd: '/tmp', model: 'claude-sonnet-4-6' });
+    await adapter.sendPrompt('hi', [], undefined, undefined, {
+      disableSlashCommands: true,
+      restricted: true,
+    });
+    const opts = (queryFn.mock.calls[0]![0] as { options: Record<string, unknown> }).options;
+    expect(opts.skills).toEqual([]);
+    expect(opts.extraArgs).toEqual({ 'disable-slash-commands': null, restricted: null });
   });
 
   it('threads options into subprocess fallback argv via appendClaudePromptOptionArgs', async () => {

@@ -2300,5 +2300,135 @@ describe('SessionManager live command list', () => {
   });
 });
 
+describe('SessionManager promptOptions mid-turn and live model switch guards', () => {
+  class LiveSwitchFakeAdapter extends InjectableFakeAdapter {
+    public liveModelSwitches: string[] = [];
+    public stopped = 0;
+    async setModelLive(model: string) {
+      this.liveModelSwitches.push(model);
+    }
+    async runCommand(_name: string, _args?: string) {}
+    override async stop() {
+      this.stopped += 1;
+      this.emitter.emit('event', { type: 'status', payload: { status: 'idle' }, sessionId: '', seq: 9, ts: Date.now() });
+      this.emitter.emit('end');
+    }
+  }
+
+  it('allows identical session-bound promptOptions mid-turn on handlePrompt and rejects changed options', async () => {
+    const { db, projectId, conversationId } = boot();
+    insertProfile(db, 'antigravity:m1', 'antigravity', 'm1');
+    catalogue.load(db);
+    const adapter = new LiveSwitchFakeAdapter();
+    registry.register('antigravity', () => adapter);
+    const mgr = new SessionManager({ broadcast: () => {} });
+
+    const sid = await mgr.handlePrompt({
+      projectId, conversationId, agent: 'antigravity',
+      model: 'm1', profileId: 'antigravity:m1', text: 'first',
+      options: { sandbox: true },
+    });
+
+    // Identical options bag mid-turn must not throw PromptOptionError
+    const sid2 = await mgr.handlePrompt({
+      projectId, conversationId, agent: 'antigravity',
+      model: 'm1', profileId: 'antigravity:m1', text: 'follow-up',
+      options: { sandbox: true },
+    });
+    expect(sid2).toBe(sid);
+
+    // Different options bag mid-turn must still reject
+    await expect(mgr.handlePrompt({
+      projectId, conversationId, agent: 'antigravity',
+      model: 'm1', profileId: 'antigravity:m1', text: 'change mode',
+      options: { sandbox: true, mode: 'plan' },
+    })).rejects.toThrow(/Prompt options cannot be applied while a turn is in flight/);
+
+    // Dropping sandbox mid-turn (undefined !== { sandbox: true }) must also reject
+    await expect(mgr.handlePrompt({
+      projectId, conversationId, agent: 'antigravity',
+      model: 'm1', profileId: 'antigravity:m1', text: 'drop sandbox',
+    })).rejects.toThrow(/Prompt options cannot be applied while a turn is in flight/);
+
+    await mgr.stopSession(sid);
+  });
+
+  it('allows identical session-bound promptOptions mid-turn on handleCommand and rejects changed options', async () => {
+    const { db, projectId, conversationId } = boot();
+    insertProfile(db, 'antigravity:m1', 'antigravity', 'm1');
+    catalogue.load(db);
+    const adapter = new LiveSwitchFakeAdapter();
+    registry.register('antigravity', () => adapter);
+    const mgr = new SessionManager({ broadcast: () => {} });
+
+    const sid = await mgr.handlePrompt({
+      projectId, conversationId, agent: 'antigravity',
+      model: 'm1', profileId: 'antigravity:m1', text: 'first',
+      options: { sandbox: true },
+    });
+
+    // Identical options bag on command mid-turn must not throw
+    const sid2 = await mgr.handleCommand({
+      projectId, conversationId, agent: 'antigravity',
+      model: 'm1', profileId: 'antigravity:m1', name: 'help',
+      options: { sandbox: true },
+    });
+    expect(sid2).toBe(sid);
+
+    // Different options bag on command mid-turn must reject
+    await expect(mgr.handleCommand({
+      projectId, conversationId, agent: 'antigravity',
+      model: 'm1', profileId: 'antigravity:m1', name: 'help',
+      options: { sandbox: true, mode: 'plan' },
+    })).rejects.toThrow(/Prompt options cannot be applied while a turn is in flight/);
+
+    await mgr.stopSession(sid);
+  });
+
+  it('permits setModelLive when promptOptions match live.appliedOptions and respawns when they differ', async () => {
+    const { db, projectId, conversationId } = boot();
+    insertProfile(db, 'antigravity:m1', 'antigravity', 'm1');
+    insertProfile(db, 'antigravity:m2', 'antigravity', 'm2');
+    catalogue.load(db);
+    const adapters: LiveSwitchFakeAdapter[] = [];
+    registry.register('antigravity', () => {
+      const a = new LiveSwitchFakeAdapter();
+      adapters.push(a);
+      return a;
+    });
+    const mgr = new SessionManager({ broadcast: () => {} });
+
+    const sid = await mgr.handlePrompt({
+      projectId, conversationId, agent: 'antigravity',
+      model: 'm1', profileId: 'antigravity:m1', text: 'first',
+      options: { sandbox: true },
+    });
+    expect(adapters).toHaveLength(1);
+
+    // Switching model with identical { sandbox: true } should switch in-place via setModelLive
+    const sid2 = await mgr.handlePrompt({
+      projectId, conversationId, agent: 'antigravity',
+      model: 'm2', profileId: 'antigravity:m2', text: 'second',
+      options: { sandbox: true },
+    });
+    expect(sid2).toBe(sid);
+    expect(adapters).toHaveLength(1);
+    expect(adapters[0]!.liveModelSwitches).toEqual(['m2']);
+    expect(adapters[0]!.stopped).toBe(0);
+
+    // Switching model with changed options must fall back to stop + respawn
+    const sid3 = await mgr.handlePrompt({
+      projectId, conversationId, agent: 'antigravity',
+      model: 'm1', profileId: 'antigravity:m1', text: 'third',
+      options: { sandbox: true, mode: 'plan' },
+    });
+    expect(sid3).not.toBe(sid);
+    expect(adapters).toHaveLength(2);
+    expect(adapters[0]!.stopped).toBe(1);
+
+    await mgr.stopSession(sid3);
+  });
+});
+
 
 
