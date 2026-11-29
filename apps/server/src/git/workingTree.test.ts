@@ -10,7 +10,7 @@ import {
   discardWorktreePath, assertSha, parseCommitLog, parseNameStatusZ, parseNumstatZ,
   headRef, refExists, fileHeadDiff, restoreFileToHead,
   listGitWorktrees, mergeTarget, inspectBranchDelete, deleteLocalBranch,
-  inspectWorktreeRemove, removeGitWorktree,
+  inspectWorktreeRemove, removeGitWorktree, GitGuardError, guardErrorFromMessage,
 } from './workingTree.js';
 
 describe('parsePorcelainStatus', () => {
@@ -909,6 +909,67 @@ describe('branch delete + worktree remove', () => {
     expect(existsSync(wt)).toBe(true);
     expect(() => removeGitWorktree(repo, wtNoReason, { force: true })).toThrow('worktree is locked');
     expect(existsSync(wtNoReason)).toBe(true);
+  });
+
+  it('every guard thrown locally maps back to an equal GitGuardError from its message alone (git.call round-trip)', () => {
+    const outer = join(base, 'outer');
+    mkdirSync(outer);
+    git(['init', '-q', '-b', 'main'], outer);
+    git(['commit', '-q', '--allow-empty', '-m', 'init'], outer);
+    const linkedRoot = join(base, 'linked-root');
+    git(['worktree', 'add', '-q', linkedRoot, '-b', 'proj'], outer);
+    const guards: Array<[label: string, run: () => void]> = [
+      ['HEAD', () => deleteLocalBranch(repo, 'HEAD')],
+      ['bad name', () => deleteLocalBranch(repo, '-bad')],
+      ['default', () => deleteLocalBranch(repo, 'main', { force: true })],
+      ['not found', () => deleteLocalBranch(repo, 'nope')],
+      ['not found (inspect)', () => inspectBranchDelete(repo, 'nope')],
+      ['checked out here', () => { git(['checkout', '-q', '-b', 'here']); deleteLocalBranch(repo, 'here'); }],
+      ['checked out elsewhere', () => { git(['worktree', 'add', '-q', join(base, 'wt-g'), '-b', 'g']); deleteLocalBranch(repo, 'g'); }],
+      ['unmerged', () => {
+        git(['checkout', '-q', '-b', 'un']);
+        commit('u.txt', 'u');
+        git(['checkout', '-q', 'main']);
+        deleteLocalBranch(repo, 'un');
+      }],
+      ['main worktree', () => removeGitWorktree(repo, repo, { force: true })],
+      ['project root', () => removeGitWorktree(linkedRoot, linkedRoot, { force: true })],
+      ['not a worktree', () => removeGitWorktree(repo, join(base, 'nope-dir'), { force: true })],
+      ['dirty', () => {
+        const d = join(base, 'wt-gd');
+        git(['worktree', 'add', '-q', d, '-b', 'gd']);
+        writeFileSync(join(d, 'n.txt'), 'x');
+        removeGitWorktree(repo, d);
+      }],
+      ['locked (reason)', () => {
+        const d = join(base, 'wt-gl');
+        git(['worktree', 'add', '-q', d, '-b', 'gl']);
+        git(['worktree', 'lock', '--reason', 'why', d]);
+        removeGitWorktree(repo, d, { force: true });
+      }],
+      ['locked', () => {
+        const d = join(base, 'wt-gl2');
+        git(['worktree', 'add', '-q', d, '-b', 'gl2']);
+        git(['worktree', 'lock', d]);
+        removeGitWorktree(repo, d, { force: true });
+      }],
+    ];
+    const messages = new Set<string>();
+    for (const [label, run] of guards) {
+      let thrown: unknown;
+      try { run(); } catch (e) { thrown = e; }
+      expect(thrown, label).toBeInstanceOf(GitGuardError);
+      const err = thrown as GitGuardError;
+      messages.add(err.message);
+      const back = guardErrorFromMessage(err.message);
+      expect(back, label).not.toBeNull();
+      expect({ status: back!.status, code: back!.code, message: back!.message }, label)
+        .toEqual({ status: err.status, code: err.code, message: err.message });
+    }
+    // every table row was exercised (no dead rule): 14 cases collapse to the 12 distinct GUARD_RULES messages
+    expect(messages.size).toBe(12);
+    expect(guardErrorFromMessage('some unrelated failure')).toBeNull();
+    expect(guardErrorFromMessage('worktree is locked down by something else')).toMatchObject({ status: 409 });
   });
 
   it('removeGitWorktree never removes the project root, even when it is a linked worktree', () => {

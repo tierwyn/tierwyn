@@ -415,4 +415,165 @@ describe('remote git working-tree routes (P2b-2/3)', () => {
     const r = await req(`/files/git-branches?projectId=${projectId}`);
     expect(r.status).toBe(503);
   });
+
+  // ---- branch delete + worktree remove over git.call ----
+
+  /** Fresh in-memory node whose roots are `roots`, with `git.worktree` advertised in its hello. */
+  function enableGitWorktreeFeature(roots: string): void {
+    const [hubT, nodeT] = memoryPair();
+    const runtime = new NodeRuntime({
+      create: () => { throw new Error('no adapters'); },
+      has: () => false,
+      policy: { roots: [roots], allowedAgents: [], maxSessions: 4 },
+    });
+    const nodePeer = new RpcPeer(nodeT, runtime.handlers());
+    hubPeer = new RpcPeer(hubT, {});
+    void nodePeer;
+    saveHello(db, hostId, {
+      protocol: 1, gitSha: 'test', hostname: 'box', os: 'linux', arch: 'x64',
+      homedir: roots, roots: [roots], listenPort: 0, agents: {}, models: {}, sessions: [],
+      features: ['git.worktree'],
+    }, Date.now());
+  }
+
+  const gitCallsFor = (calls: LinkCalls, method: string) =>
+    calls.filter((c) => c.m === 'git.call' && (c.p as { method?: string }).method === method);
+
+  it('delete-branch on a real node: inspect round-trips; unmerged → 409 code=unmerged; force deletes on the node', async () => {
+    execFileSync('git', ['branch', 'merged'], { cwd: nodeRoot });
+    const calls = makeApp();
+    const ins = await req(`/files/git-branches/inspect?projectId=${projectId}&cwd=${encodeURIComponent(nodeRoot)}&branch=feat`);
+    expect(ins.status).toBe(200);
+    expect(ins.json()).toEqual({ branch: 'feat', isCurrent: false, isDefault: false, isMerged: false, mergedInto: null, checkedOutIn: null });
+    expect(gitCallsFor(calls, 'inspectBranchDelete').map((c) => c.p.args)).toEqual([['feat']]);
+
+    const refused = await req('/files/working-tree/delete-branch', { method: 'POST', body: { projectId, cwd: nodeRoot, branch: 'feat' } });
+    expect(refused.status).toBe(409);
+    expect(refused.json()).toEqual({ error: 'branch has unmerged commits', code: 'unmerged' });
+    expect(execFileSync('git', ['branch', '--list', 'feat'], { cwd: nodeRoot, encoding: 'utf8' }).trim()).toBe('feat');
+
+    const forced = await req('/files/working-tree/delete-branch', { method: 'POST', body: { projectId, cwd: nodeRoot, branch: 'feat', force: true } });
+    expect(forced.status).toBe(200);
+    expect(forced.json()).toEqual({ ok: true, branch: 'feat' });
+    expect(execFileSync('git', ['branch', '--list', 'feat'], { cwd: nodeRoot, encoding: 'utf8' }).trim()).toBe('');
+    expect(gitCallsFor(calls, 'deleteLocalBranch').map((c) => c.p.args)).toEqual([['feat'], ['feat', { force: true }]]);
+
+    // the other guards keep their status over the wire
+    const main = await req('/files/working-tree/delete-branch', { method: 'POST', body: { projectId, cwd: nodeRoot, branch: 'main', force: true } });
+    expect(main.status).toBe(400);
+    expect(main.json()).toEqual({ error: "refusing to delete default branch 'main'" });
+    const merged = await req('/files/working-tree/delete-branch', { method: 'POST', body: { projectId, cwd: nodeRoot, branch: 'merged' } });
+    expect(merged.status).toBe(200);
+    const missing = await req('/files/working-tree/delete-branch', { method: 'POST', body: { projectId, cwd: nodeRoot, branch: 'nope' } });
+    expect(missing.status).toBe(404);
+    expect(missing.json()).toEqual({ error: 'branch not found' });
+    expect((await req('/files/working-tree/delete-branch', { method: 'POST', body: { projectId, cwd: nodeRoot, branch: 'HEAD' } })).status).toBe(400);
+  });
+
+  it('guard refusals arriving as kind:error from the node keep their status + code (every Design row)', async () => {
+    const cases: [method: string, message: string, status: number, code?: string][] = [
+      ['deleteLocalBranch', 'invalid branch name', 400],
+      ['deleteLocalBranch', "refusing to delete default branch 'master'", 400],
+      ['deleteLocalBranch', 'branch not found', 404],
+      ['deleteLocalBranch', 'branch is checked out here', 409],
+      ['deleteLocalBranch', 'branch is checked out at /x/wt', 409],
+      ['deleteLocalBranch', 'branch has unmerged commits', 409, 'unmerged'],
+      ['removeGitWorktree', 'not a worktree of this repository', 400],
+      ['removeGitWorktree', 'cannot remove the main worktree', 400],
+      ['removeGitWorktree', 'cannot remove the project root', 400],
+      ['removeGitWorktree', 'worktree is locked (hold)', 409],
+      ['removeGitWorktree', 'worktree is locked', 409],
+      ['removeGitWorktree', 'worktree has uncommitted or untracked files', 409, 'dirty'],
+    ];
+    enableGitWorktreeFeature(nodeRoot);
+    for (const [method, message, status, code] of cases) {
+      makeApp(async (m, p) => {
+        if (m === 'git.call' && (p as { method?: string }).method === method) {
+          return { ok: false, kind: 'error', message };
+        }
+        return undefined;
+      });
+      const route = method === 'deleteLocalBranch' ? '/files/working-tree/delete-branch' : '/files/working-tree/remove-worktree';
+      const r = await req(route, { method: 'POST', body: { projectId, cwd: nodeRoot, branch: 'x', force: true } });
+      expect(r.status, message).toBe(status);
+      expect(r.json(), message).toEqual({ error: message, ...(code ? { code } : {}) });
+    }
+  });
+
+  it('remove-worktree on old node (without git.worktree) → 501 node_update_required with zero git.call', async () => {
+    const calls = makeApp();
+    const r = await req('/files/working-tree/remove-worktree', { method: 'POST', body: { projectId, cwd: nodeRoot } });
+    expect(r.status).toBe(501);
+    expect(r.json()).toEqual({ error: 'remote host needs update', code: 'node_update_required' });
+    expect(calls.filter((c) => c.m === 'git.call')).toHaveLength(0);
+  });
+
+  it('remove-worktree / worktree inspect when a git.worktree node answers no_method (older build) → 501 node_update_required', async () => {
+    enableGitWorktreeFeature(nodeRoot);
+    for (const [method, route] of [
+      ['removeGitWorktree', '/files/working-tree/remove-worktree'],
+      ['inspectWorktreeRemove', '/files/git-worktrees/inspect'],
+    ] as const) {
+      makeApp(async (m, p) => {
+        if (m === 'git.call' && (p as { method?: string }).method === method) throw new RpcError('no_method', method);
+        return undefined;
+      });
+      const r = route.endsWith('inspect')
+        ? await req(`${route}?projectId=${projectId}&cwd=${encodeURIComponent(nodeRoot)}`)
+        : await req(route, { method: 'POST', body: { projectId, cwd: nodeRoot } });
+      expect(r.status, method).toBe(501);
+      expect(r.json(), method).toEqual({ error: 'remote host needs update', code: 'node_update_required' });
+    }
+  });
+
+  it('remove-worktree + inspect on a git.worktree node: dirty → 409 code=dirty, force removes on the node; main refused; live agent blocks', async () => {
+    const parentRoot = tmpDir('tierwyn-gwt-rm-parent-');
+    const repoDir = join(parentRoot, 'repo');
+    execFileSync('git', ['clone', nodeRoot, repoDir]);
+    execFileSync('git', ['config', 'user.name', 'test'], { cwd: repoDir });
+    execFileSync('git', ['config', 'user.email', 't@test.com'], { cwd: repoDir });
+    const wt = join(parentRoot, 'repo-wt');
+    const wtReal = join(realpathSync(parentRoot), 'repo-wt');
+    execFileSync('git', ['worktree', 'add', '-q', wt, '-b', 'wtb'], { cwd: repoDir });
+    expect(realpathSync(wt)).toBe(wtReal);
+    enableGitWorktreeFeature(parentRoot);
+    const wtProj = createProject(db, { name: 'wt-proj', rootPath: repoDir, remoteHostId: hostId });
+
+    const calls = makeApp();
+    const ins = await req(`/files/git-worktrees/inspect?projectId=${wtProj.id}&cwd=${encodeURIComponent(wt)}`);
+    expect(ins.status).toBe(200);
+    expect(ins.json()).toEqual({ cwd: wtReal, isMain: false, isLocked: false, lockReason: null, isDirty: false, branch: 'wtb', detached: false, liveAgents: [] });
+    writeFileSync(join(wt, 'x.txt'), 'x');
+    const dirty = await req('/files/working-tree/remove-worktree', { method: 'POST', body: { projectId: wtProj.id, cwd: wt } });
+    expect(dirty.status).toBe(409);
+    expect(dirty.json()).toEqual({ error: 'worktree has uncommitted or untracked files', code: 'dirty' });
+    expect(existsSync(wt)).toBe(true);
+    const ok = await req('/files/working-tree/remove-worktree', { method: 'POST', body: { projectId: wtProj.id, cwd: wt, force: true } });
+    expect(ok.status).toBe(200);
+    expect(ok.json()).toEqual({ ok: true, cwd: wtReal });
+    expect(existsSync(wt)).toBe(false);
+    expect(gitCallsFor(calls, 'removeGitWorktree').map((c) => c.p)).toEqual([
+      { method: 'removeGitWorktree', cwd: repoDir, args: [wt] },
+      { method: 'removeGitWorktree', cwd: repoDir, args: [wt, { force: true }] },
+    ]);
+    const main = await req('/files/working-tree/remove-worktree', { method: 'POST', body: { projectId: wtProj.id, cwd: repoDir, force: true } });
+    expect(main.status).toBe(400);
+    expect(main.json()).toEqual({ error: 'cannot remove the main worktree' });
+
+    // a live remote agent parked in the worktree blocks the removal before any removeGitWorktree call
+    const wt2 = join(parentRoot, 'repo-wt2');
+    execFileSync('git', ['worktree', 'add', '-q', wt2, '-b', 'wtb2'], { cwd: repoDir });
+    const conv = createConversation(db, { projectId: wtProj.id, title: 'live in wt' });
+    const sessions = [{
+      conversationId: conv.id, lastStatus: 'running' as const, steerQueue: [], steerOrigin: { cwd: wt2 },
+    } as unknown as SessionRecord];
+    const liveCalls = makeApp(undefined, sessions);
+    const insLive = await req(`/files/git-worktrees/inspect?projectId=${wtProj.id}&cwd=${encodeURIComponent(wt2)}`);
+    expect((insLive.json() as { liveAgents: unknown }).liveAgents).toEqual([{ conversationId: conv.id, title: 'live in wt' }]);
+    const blocked = await req('/files/working-tree/remove-worktree', { method: 'POST', body: { projectId: wtProj.id, cwd: wt2, force: true } });
+    expect(blocked.status).toBe(409);
+    expect((blocked.json() as { error: string }).error).toBe('Cannot remove worktree: 1 agent(s) active on this checkout (live in wt)');
+    expect(existsSync(wt2)).toBe(true);
+    expect(gitCallsFor(liveCalls, 'removeGitWorktree')).toHaveLength(0);
+  });
 });

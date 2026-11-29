@@ -108,7 +108,7 @@ async function guardMutation(
 
 function mutationCatch(res: Response, err: unknown, opts: { isNetworkOp?: boolean } = {}): void {
   if (err instanceof WorkingTreeContextError) {
-    res.status(err.status).json({ error: err.message });
+    res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
     return;
   }
   // Branch-delete / worktree-remove refusals carry their own status (+ `code` for the UI's force checkbox).
@@ -192,7 +192,7 @@ function mutationCatch(res: Response, err: unknown, opts: { isNetworkOp?: boolea
 
 function historyCatch(res: Response, err: unknown): void {
   if (err instanceof WorkingTreeContextError) {
-    res.status(err.status).json({ error: err.message });
+    res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
     return;
   }
   if (err instanceof GitCommandError) {
@@ -250,7 +250,7 @@ export function registerGitWorkingTreeRoutes(app: Express, deps: GitWorkingTreeR
       });
     } catch (err) {
       if (err instanceof WorkingTreeContextError) {
-        return res.status(err.status).json({ error: err.message });
+        return res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
       }
       if (err instanceof GitCommandError) return mapGitError(res, err);
       if (err instanceof Error) return res.status(400).json({ error: err.message });
@@ -276,7 +276,7 @@ export function registerGitWorkingTreeRoutes(app: Express, deps: GitWorkingTreeR
       res.json({ ok: true });
     } catch (err) {
       if (err instanceof WorkingTreeContextError) {
-        return res.status(err.status).json({ error: err.message });
+        return res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
       }
       if (err instanceof GitCommandError) return mapGitError(res, err);
       if (err instanceof Error && err.message.includes('pathspec')) {
@@ -304,7 +304,7 @@ export function registerGitWorkingTreeRoutes(app: Express, deps: GitWorkingTreeR
       res.json({ ok: true });
     } catch (err) {
       if (err instanceof WorkingTreeContextError) {
-        return res.status(err.status).json({ error: err.message });
+        return res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
       }
       if (err instanceof GitCommandError) return mapGitError(res, err);
       if (err instanceof Error && err.message.includes('pathspec')) {
@@ -349,7 +349,7 @@ export function registerGitWorkingTreeRoutes(app: Express, deps: GitWorkingTreeR
       res.json({ ok: true, sha });
     } catch (err) {
       if (err instanceof WorkingTreeContextError) {
-        return res.status(err.status).json({ error: err.message });
+        return res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
       }
       if (err instanceof GitCommandError) return mapGitError(res, err);
       res.status(500).json({ error: 'internal error' });
@@ -373,7 +373,7 @@ export function registerGitWorkingTreeRoutes(app: Express, deps: GitWorkingTreeR
       setCommitDraft(db, commitDraftKey(resolved), message);
       res.json({ ok: true });
     } catch (err) {
-      if (err instanceof WorkingTreeContextError) return res.status(err.status).json({ error: err.message });
+      if (err instanceof WorkingTreeContextError) return res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
       if (err instanceof GitCommandError) return mapGitError(res, err);
       res.status(500).json({ error: 'internal error' });
     }
@@ -450,7 +450,7 @@ export function registerGitWorkingTreeRoutes(app: Express, deps: GitWorkingTreeR
       res.json({ ok: true, generating: true });
     } catch (err) {
       if (err instanceof WorkingTreeContextError) {
-        return res.status(err.status).json({ error: err.message });
+        return res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
       }
       if (err instanceof GitCommandError) return mapGitError(res, err);
       res.status(500).json({ error: 'internal error' });
@@ -482,7 +482,7 @@ export function registerGitWorkingTreeRoutes(app: Express, deps: GitWorkingTreeR
       res.json({ ok: true, cancelled: true });
     } catch (err) {
       if (err instanceof WorkingTreeContextError) {
-        return res.status(err.status).json({ error: err.message });
+        return res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
       }
       if (err instanceof GitCommandError) return mapGitError(res, err);
       res.status(500).json({ error: 'internal error' });
@@ -512,7 +512,7 @@ export function registerGitWorkingTreeRoutes(app: Express, deps: GitWorkingTreeR
         return;
       }
       if (err instanceof WorkingTreeContextError) {
-        return res.status(err.status).json({ error: err.message });
+        return res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
       }
       if (err instanceof GitCommandError) return mapGitError(res, err);
       if (err instanceof Error) return res.status(400).json({ error: err.message });
@@ -540,7 +540,7 @@ export function registerGitWorkingTreeRoutes(app: Express, deps: GitWorkingTreeR
       res.json({ ok: true, path: rel });
     } catch (err) {
       if (err instanceof WorkingTreeContextError) {
-        return res.status(err.status).json({ error: err.message });
+        return res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
       }
       if (err instanceof GitCommandError) return mapGitError(res, err);
       if (err instanceof Error) {
@@ -571,7 +571,7 @@ export function registerGitWorkingTreeRoutes(app: Express, deps: GitWorkingTreeR
       res.json({ ok: true, path: rel });
     } catch (err) {
       if (err instanceof WorkingTreeContextError) {
-        return res.status(err.status).json({ error: err.message });
+        return res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
       }
       if (err instanceof GitCommandError) return mapGitError(res, err);
       if (err instanceof Error) {

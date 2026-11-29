@@ -28,6 +28,7 @@ import {
   discardWorktreePath,
   fetchRemotes,
   fileHeadDiff as fileHeadDiffAbs,
+  guardErrorFromMessage,
   headRef,
   inspectBranchDelete,
   inspectWorktreeRemove,
@@ -62,6 +63,8 @@ export class WorkingTreeContextError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** Machine-readable reason the UI can branch on (e.g. `node_update_required`). */
+    readonly code?: string,
   ) {
     super(message);
     this.name = 'WorkingTreeContextError';
@@ -128,7 +131,9 @@ function mapRpcError(e: unknown): WorkingTreeContextError {
   if (code === 'host_disconnected' || code === 'disconnected' || code === 'timeout') {
     return new WorkingTreeContextError(503, 'remote host not connected');
   }
-  if (code === 'no_method') return new WorkingTreeContextError(501, 'remote host needs update');
+  if (code === 'no_method') {
+    return new WorkingTreeContextError(501, 'remote host needs update', 'node_update_required');
+  }
   return new WorkingTreeContextError(502, 'remote git failed');
 }
 
@@ -186,7 +191,9 @@ export class RemoteGitOps implements GitOps {
     if (result.kind === 'git') {
       throw new GitCommandError([method], result.stderr, result.exitCode, result.stdout);
     }
-    throw new Error(result.message);
+    // The node's dispatch flattens a GitGuardError to its message; rebuild status + code for the route
+    // so a remote refusal reads exactly like a local one.
+    throw guardErrorFromMessage(result.message) ?? new Error(result.message);
   }
 
   readWorkingTree(cwd: string) { return this.call<WorkingTreeReadResult>('readWorkingTree', cwd); }
@@ -256,13 +263,13 @@ export class RemoteGitOps implements GitOps {
     return this.call<GitBranchDeleteInspect>('inspectBranchDelete', cwd, [branch]);
   }
   deleteLocalBranch(cwd: string, branch: string, opts?: { force?: boolean }) {
-    return this.call<void>('deleteLocalBranch', cwd, opts ? [branch, opts] : [branch]);
+    return this.call<void>('deleteLocalBranch', cwd, opts?.force ? [branch, opts] : [branch]);
   }
   inspectWorktreeRemove(root: string, cwd: string) {
     return this.call<Omit<GitWorktreeRemoveInspect, 'liveAgents'>>('inspectWorktreeRemove', root, [cwd]);
   }
   removeGitWorktree(root: string, cwd: string, opts?: { force?: boolean }) {
-    return this.call<void>('removeGitWorktree', root, opts ? [cwd, opts] : [cwd]);
+    return this.call<void>('removeGitWorktree', root, opts?.force ? [cwd, opts] : [cwd]);
   }
 
   async validatePathspec(_cwd: string, relPath: string): Promise<string> {

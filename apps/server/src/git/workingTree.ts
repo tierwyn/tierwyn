@@ -781,8 +781,8 @@ export function mergeTarget(cwd: string): 'main' | 'master' | 'HEAD' {
 
 /** `HEAD` names the current branch, never refs/heads/HEAD — git itself rejects it as a branch name. */
 function assertDeletableBranchName(name: string): string {
-  if (name === 'HEAD') throw new GitGuardError('invalid branch name', 400);
-  return assertBranchName(name);
+  if (name === 'HEAD' || !BRANCH_RE.test(name)) throw new GitGuardError('invalid branch name', 400);
+  return name;
 }
 
 function realPathOrSelf(p: string): string {
@@ -871,6 +871,31 @@ export function inspectWorktreeRemove(projectRoot: string, cwd: string): Omit<Gi
   };
   if (!entry.isMain) info.isDirty = gitExec(entry.cwd, ['status', '--porcelain=v1']).trim().length > 0;
   return info;
+}
+
+/**
+ * Guard refusals keyed by message prefix — the table both ends of a remote `git.call` agree on. The node
+ * dispatch flattens a GitGuardError to `kind: 'error', message`; `guardErrorFromMessage` rebuilds status +
+ * code on the hub. `workingTree.test.ts` round-trips every guard thrown above through this table.
+ */
+const GUARD_RULES: ReadonlyArray<readonly [prefix: string, status: number, code?: string]> = [
+  ['invalid branch name', 400],
+  ['refusing to delete default branch', 400],
+  ['branch not found', 404],
+  ['branch is checked out here', 409],
+  ['branch is checked out at ', 409],
+  ['branch has unmerged commits', 409, 'unmerged'],
+  ['not a worktree of this repository', 400],
+  ['cannot remove the main worktree', 400],
+  ['cannot remove the project root', 400],
+  ['worktree is locked', 409],
+  ['worktree has uncommitted or untracked files', 409, 'dirty'],
+];
+
+/** The GitGuardError a guard message stands for, or null when the message is not a guard refusal. */
+export function guardErrorFromMessage(message: string): GitGuardError | null {
+  const rule = GUARD_RULES.find(([prefix]) => message.startsWith(prefix));
+  return rule ? new GitGuardError(message, rule[1], rule[2]) : null;
 }
 
 /**
