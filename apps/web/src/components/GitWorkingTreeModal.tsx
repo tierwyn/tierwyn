@@ -32,6 +32,8 @@ import { GitHistoryModal } from './GitHistoryModal.js';
 import { GitLlmOpsModal } from './GitLlmOpsModal.js';
 import { GitNameModal } from './GitNameModal.js';
 import { GitBranchCompareModal } from './GitBranchCompareModal.js';
+import { GitBranchListModal } from './GitBranchListModal.js';
+import { GitWorktreeListModal } from './GitWorktreeListModal.js';
 import { renderStatusBadge, splitPath } from './gitStatusBadge.js';
 import { SelectDropdown, type SelectDropdownOption } from './SelectDropdown.js';
 
@@ -112,6 +114,8 @@ export function GitWorkingTreeModal({
   const [pullConfirmOpen, setPullConfirmOpen] = useState(false);
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
+  /** 'branches' | 'worktrees' — the Manage… list modals opened from the two dropdowns. */
+  const [listModal, setListModal] = useState<'branches' | 'worktrees' | null>(null);
   const [openFile, setOpenFile] = useState<{
     path: string;
     conversationId?: string;
@@ -171,6 +175,7 @@ export function GitWorkingTreeModal({
     setStashConfirmOpen(false);
     setPullConfirmOpen(false);
     setCompareOpen(false);
+    setListModal(null);
     setGenBusyCwd(null);
     lastAppliedDraftFrame.current = null;
   }, [context]);
@@ -271,6 +276,10 @@ export function GitWorkingTreeModal({
     }
     if (targetBranch === '__compare__') {
       setCompareOpen(true);
+      return;
+    }
+    if (targetBranch === '__manage__') {
+      setListModal('branches');
       return;
     }
     const currentBranch = status?.detached ? 'HEAD' : (status?.branch ?? '');
@@ -379,6 +388,7 @@ export function GitWorkingTreeModal({
     }
     opts.push(
       { value: '__create__', label: '+ Create branch from HEAD…' },
+      { value: '__manage__', label: 'Manage branches…' },
       { value: '__compare__', label: 'Compare branches…' },
     );
     return opts;
@@ -392,10 +402,10 @@ export function GitWorkingTreeModal({
       description: t.cwd,
     }));
     if (status.isRepo) {
-      opts.push({
-        value: '__new_worktree__',
-        label: '+ New worktree…',
-      });
+      opts.push(
+        { value: '__new_worktree__', label: '+ New worktree…' },
+        { value: '__manage_worktrees__', label: 'Manage worktrees…' },
+      );
     }
     return opts;
   }, [status?.trees, status?.isRepo]);
@@ -734,7 +744,7 @@ export function GitWorkingTreeModal({
     confirmOpen,
     pushConfirmOpen,
     llmOpsOpen,
-  }) && !compareOpen && nameModal === null && !switchWarningText && !popConfirmOpen && !stashConfirmOpen && !pullConfirmOpen && !cancelConfirmOpen;
+  }) && !compareOpen && listModal === null && nameModal === null && !switchWarningText && !popConfirmOpen && !stashConfirmOpen && !pullConfirmOpen && !cancelConfirmOpen;
 
   return (
     <>
@@ -832,6 +842,10 @@ export function GitWorkingTreeModal({
                     if (cwd === '__new_worktree__') {
                       setNameModalError(null);
                       setNameModal('worktree');
+                      return;
+                    }
+                    if (cwd === '__manage_worktrees__') {
+                      setListModal('worktrees');
                       return;
                     }
                     setSelectedCwd(cwd);
@@ -1538,6 +1552,38 @@ export function GitWorkingTreeModal({
           onUnauthorized={onUnauthorized}
           tts={tts}
           ttsSummarizeAvailable={ttsSummarizeAvailable}
+        />
+      )}
+
+      {listModal === 'branches' && status?.isRepo && branches?.branches && (
+        <GitBranchListModal
+          cwd={status.cwd}
+          conversationId={context.conversationId}
+          projectId={context.projectId}
+          branches={branches.branches}
+          onClose={() => setListModal(null)}
+          onChanged={async () => {
+            await refresh();
+            await loadBranches();
+          }}
+          onDeleted={(branch) => setSuccessNotice(`Deleted branch ${branch}`)}
+          onUnauthorized={onUnauthorized}
+        />
+      )}
+
+      {listModal === 'worktrees' && status?.trees && (
+        <GitWorktreeListModal
+          conversationId={context.conversationId}
+          projectId={context.projectId}
+          trees={status.trees}
+          projectRootCwd={status.trees.find((t) => t.source === 'project')?.cwd ?? status.trees[0]?.cwd ?? status.cwd}
+          onClose={() => setListModal(null)}
+          onChanged={() => refresh()}
+          onRemoved={(cwd) => {
+            // An unset selectedCwd falls back to the default tree, exactly like a fresh open.
+            if (selectedCwd === cwd) setSelectedCwd(undefined);
+          }}
+          onUnauthorized={onUnauthorized}
         />
       )}
     </>

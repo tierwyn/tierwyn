@@ -8,6 +8,8 @@ interface ConfirmDialogProps {
   cancelLabel?: string;
   danger?: boolean;
   busy?: boolean;
+  /** Keeps the confirm button disabled independently of `busy` (e.g. until a required checkbox is ticked). */
+  confirmDisabled?: boolean;
   onConfirm: () => void;
   /** Omit for alert-mode: single OK button, Esc/overlay dismisses via onConfirm. */
   onCancel?: () => void;
@@ -24,6 +26,7 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   danger = false,
   busy = false,
+  confirmDisabled = false,
   onConfirm,
   onCancel,
   overlayClassName,
@@ -42,7 +45,7 @@ export function ConfirmDialog({
         <button
           type="button"
           className={`modal-btn ${danger ? 'danger' : 'primary'}`}
-          disabled={busy}
+          disabled={busy || confirmDisabled}
           onClick={onConfirm}
         >
           {busy ? 'Working…' : confirmLabel}
