@@ -3203,14 +3203,13 @@ export class SessionManager {
   }
 
   /** WP-2.1: apply a persisted conversation.permissionMode change to any live or
-   *  parked session. Live-capable adapters get setPermissionMode(); everything
-   *  else reaps parked sessions ({ all: true }, mirroring mcpServers PATCH) so
-   *  the next turn respawns under the new mode. In-flight turns without live
-   *  support finish under the old mode — the adoption guard (e) rejects stale
-   *  parking afterwards. */
+   *  parked session. Live-capable adapters get setPermissionMode(); a throw means
+   *  the live process cannot enforce the new mode. Tightening an in-flight turn
+   *  then stops it (sandbox precedent). Everything else reaps parked sessions
+   *  ({ all: true }) so the next turn respawns under the new mode. */
   async applyConversationPermissionMode(
     conversationId: string,
-  ): Promise<{ applied: 'live' | 'reaped' | 'none'; mode: 'bypass' | 'questions' | 'prompt' }> {
+  ): Promise<{ applied: 'live' | 'reaped' | 'stopped' | 'none'; mode: 'bypass' | 'questions' | 'prompt' }> {
     const db = getDb();
     const mode = effectiveInteractionMode(db, conversationId);
     const live = this.inFlightSessionForConversation(conversationId);
@@ -3222,6 +3221,12 @@ export class SessionManager {
         return { applied: 'live', mode };
       } catch (err) {
         console.warn(`[sessionManager] setPermissionMode failed for session ${target.id}:`, err);
+        const RANK = { bypass: 0, questions: 1, prompt: 2 } as const;
+        if (live && RANK[mode] > RANK[live.interactionMode ?? 'bypass']) {
+          await this.stopSession(live.id);
+          await this.reapParkedSessions(conversationId, { all: true });
+          return { applied: 'stopped', mode };
+        }
       }
     }
     const hadSessions = Boolean(target || this.activeSessions().some((s) => s.conversationId === conversationId));

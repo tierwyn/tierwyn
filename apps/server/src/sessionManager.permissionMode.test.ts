@@ -169,6 +169,117 @@ describe('applyConversationPermissionMode live switching', () => {
     expect(adapter.stopped).toBe(true);
     expect(sm.activeSessions().some((s) => s.id === sessionId)).toBe(false);
   });
+
+  it('stops an in-flight session when tightening to prompt and live apply throws', async () => {
+    const db = new Database(':memory:');
+    runMigrations(db, migrations);
+    seedDefaultSettings(db);
+    seedCatalogue(db);
+    setDb(db);
+
+    const project = createProject(db, { name: 'p', rootPath: '/tmp' });
+    const conv = createConversation(db, { projectId: project.id, title: 'c', permissionMode: 'bypass' });
+
+    class ThrowingAdapter extends TestAdapter {
+      async setPermissionMode() { throw new Error('bound at spawn'); }
+    }
+    const adapter = new ThrowingAdapter();
+    const sm = new SessionManager({ getDb: () => db, broadcast: () => {} } as any);
+    const sessionId = 'test-session-inflight-tighten';
+    (sm as any).sessions.set(sessionId, {
+      id: sessionId,
+      conversationId: conv.id,
+      adapter,
+      interactionMode: 'bypass',
+      turnActive: true,
+      lastStatus: 'running',
+      started: true,
+      abortController: new AbortController(),
+      pendingEvents: [],
+      steerQueue: [],
+    });
+
+    setConversationPermissionMode(db, conv.id, 'prompt');
+    const res = await sm.applyConversationPermissionMode(conv.id);
+    expect(res.applied).toBe('stopped');
+    expect(adapter.stopped).toBe(true);
+    expect(sm.activeSessions().some((s) => s.id === sessionId)).toBe(false);
+  });
+
+  it('does not stop an in-flight session when loosening prompt→bypass and live apply throws', async () => {
+    const db = new Database(':memory:');
+    runMigrations(db, migrations);
+    seedDefaultSettings(db);
+    seedCatalogue(db);
+    setDb(db);
+
+    const project = createProject(db, { name: 'p', rootPath: '/tmp' });
+    const conv = createConversation(db, { projectId: project.id, title: 'c', permissionMode: 'prompt' });
+
+    class ThrowingAdapter extends TestAdapter {
+      async setPermissionMode() { throw new Error('bound at spawn'); }
+    }
+    const adapter = new ThrowingAdapter();
+    const sm = new SessionManager({ getDb: () => db, broadcast: () => {} } as any);
+    const sessionId = 'test-session-inflight-loosen';
+    (sm as any).sessions.set(sessionId, {
+      id: sessionId,
+      conversationId: conv.id,
+      adapter,
+      interactionMode: 'prompt',
+      turnActive: true,
+      lastStatus: 'running',
+      started: true,
+      abortController: new AbortController(),
+      pendingEvents: [],
+      steerQueue: [],
+    });
+
+    setConversationPermissionMode(db, conv.id, 'bypass');
+    const res = await sm.applyConversationPermissionMode(conv.id);
+    expect(res.applied).toBe('reaped');
+    expect(adapter.stopped).toBe(false);
+    expect(sm.activeSessions().some((s) => s.id === sessionId)).toBe(true);
+    const rec = (sm as any).sessions.get(sessionId);
+    expect(rec.interactionMode).toBe('prompt');
+  });
+
+  it('reaps a parked hold-open session when live apply throws', async () => {
+    const db = new Database(':memory:');
+    runMigrations(db, migrations);
+    seedDefaultSettings(db);
+    seedCatalogue(db);
+    setDb(db);
+
+    const project = createProject(db, { name: 'p', rootPath: '/tmp' });
+    const conv = createConversation(db, { projectId: project.id, title: 'c', permissionMode: 'bypass' });
+
+    class ThrowingAdapter extends TestAdapter {
+      async setPermissionMode() { throw new Error('bound at spawn'); }
+    }
+    const adapter = new ThrowingAdapter();
+    const sm = new SessionManager({ getDb: () => db, broadcast: () => {} } as any);
+    const sessionId = 'test-session-parked-holdopen';
+    (sm as any).sessions.set(sessionId, {
+      id: sessionId,
+      conversationId: conv.id,
+      agentType: 'antigravity',
+      adapter,
+      interactionMode: 'bypass',
+      turnActive: false,
+      lastStatus: 'done',
+      started: true,
+      abortController: new AbortController(),
+      pendingEvents: [],
+      steerQueue: [],
+    });
+
+    setConversationPermissionMode(db, conv.id, 'prompt');
+    const res = await sm.applyConversationPermissionMode(conv.id);
+    expect(res.applied).toBe('reaped');
+    expect(adapter.stopped).toBe(true);
+    expect(sm.activeSessions().some((s) => s.id === sessionId)).toBe(false);
+  });
 });
 
 describe('handlePrompt permission-capable filter', () => {
