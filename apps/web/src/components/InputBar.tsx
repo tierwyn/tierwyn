@@ -2062,6 +2062,19 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
       : 'Tap to auto-send this transcription when it finishes')
     : undefined;
 
+  const promptOptionsKeyCount = promptOptions ? Object.keys(promptOptions).length : 0;
+  const activePromptOptionsCount = promptOptionCount > 0 ? promptOptionCount : promptOptionsKeyCount;
+  const hasMoreOverrides = Boolean(permissionMode) || promptOptionsKeyCount > 0;
+  const moreOverrideParts: string[] = [];
+  if (permissionMode) moreOverrideParts.push(`Permission: ${permissionMode}`);
+  if (promptOptionsKeyCount > 0) {
+    moreOverrideParts.push(`Options: ${promptOptionsKeyCount} active`);
+  }
+  const moreOverrideSuffix = moreOverrideParts.length > 0 ? ` — Active: ${moreOverrideParts.join(', ')}` : '';
+  const desktopMoreTitle = `${micSupported ? 'Tap to add, swipe up for mic' : 'Add'}${moreOverrideSuffix}`;
+  const mobileMoreTitle = `${micSupported ? 'Tap for menu, swipe up for mic' : 'More actions'}${moreOverrideSuffix}`;
+  const sandboxActive = Boolean(sandboxState?.on) || (!sandboxState && sandbox === 'on');
+
   // Shared: the attach menu dropdown (used in both desktop and mobile sheet).
   const renderAttachMenu = (mobile: boolean) => menuOpen && (
     <div
@@ -2628,8 +2641,8 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
           />
           <div className="attach-menu-wrap" ref={desktopMenuRef}>
             <button
-              className={`attach-btn${attachSwiping ? ' swiping' : ''}`}
-              title={micSupported ? 'Tap to add, swipe up for mic' : 'Add'}
+              className={`attach-btn${attachSwiping ? ' swiping' : ''}${hasMoreOverrides ? ' has-overrides' : ''}`}
+              title={desktopMoreTitle}
               onClick={onAttachClick}
               onTouchStart={onAttachTouchStart}
               onTouchMove={onAttachTouchMove}
@@ -2640,6 +2653,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M12 5v14M5 12h14"/>
               </svg>
+              {hasMoreOverrides && <span className="more-indicator-dot" aria-hidden="true" />}
             </button>
             {renderAttachMenu(false)}
           </div>
@@ -2676,9 +2690,28 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
           disabled={disabled}
         >
           <span className="mobile-trigger-agent">{selectedProfile?.label ?? 'Loading'}</span>
-          {promptOptionCount > 0 && (
-            <span className="mobile-trigger-options-tag" title="Prompt options staged">
-              ⚡ {promptOptionCount}
+          {!isGrokBot && sandboxActive && (
+            <span
+              className={`mobile-trigger-pill mobile-trigger-sandbox${sandboxState?.warning ? ' is-warning' : ''}`}
+              title={sandboxState?.label ?? 'Sandbox: on'}
+            >
+              bwrap
+            </span>
+          )}
+          {!isGrokBot && permissionMode && (
+            <span
+              className="mobile-trigger-pill mobile-trigger-amber"
+              title={permWarn ?? `Permission mode: ${permissionMode}`}
+            >
+              {permissionMode}
+            </span>
+          )}
+          {activePromptOptionsCount > 0 && (
+            <span
+              className="mobile-trigger-options-tag"
+              title={`${activePromptOptionsCount} prompt option${activePromptOptionsCount === 1 ? '' : 's'} staged`}
+            >
+              ⚡ {activePromptOptionsCount}
             </span>
           )}
           <span className="mobile-trigger-hint">{text || promptPlaceholder}</span>
@@ -2976,8 +3009,8 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
                 <div className="optC-menu-wrap" ref={mobileMenuRef}>
                   <button
                     type="button"
-                    className={`optC-action-btn${menuOpen ? ' active' : ''}${attachSwiping ? ' swiping' : ''}`}
-                    title={micSupported ? 'Tap for menu, swipe up for mic' : 'More actions'}
+                    className={`optC-action-btn${menuOpen ? ' active' : ''}${attachSwiping ? ' swiping' : ''}${hasMoreOverrides ? ' has-overrides' : ''}`}
+                    title={mobileMoreTitle}
                     onClick={onAttachClick}
                     onTouchStart={onAttachTouchStart}
                     onTouchMove={onAttachTouchMove}
@@ -2989,6 +3022,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
                       <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
                     </svg>
                     <span>More</span>
+                    {hasMoreOverrides && <span className="more-indicator-dot" aria-hidden="true" />}
                   </button>
                   {renderAttachMenu(true)}
                 </div>
