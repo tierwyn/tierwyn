@@ -2072,6 +2072,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
         <button
           type="button"
           className="attach-menu-item"
+          style={permissionMode ? { color: 'var(--warn)', fontWeight: 600 } : undefined}
           title={permWarn ?? `Permission mode: ${permissionMode ?? 'default'}`}
           onClick={() => {
             setMenuOpen(false);
@@ -2405,6 +2406,50 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
               )}
           </div>
         )}
+        {attachments.length > 0 && (
+          <div className="attach-strip attach-strip-desktop">
+            {attachments.map((a, i) => {
+              const isImage = a.mediaType.startsWith('image/');
+              return (
+                <div key={i} className={`attach-thumb-wrap${isImage ? '' : ' is-file'}`} title={a.name}>
+                  {isImage ? (
+                    <img
+                      className="attach-thumb"
+                      src={attachmentPreviewSrc(a, conversationId)}
+                      alt={a.name ?? 'attachment'}
+                      onClick={() => setAnnotateIdx(i)}
+                      style={{ cursor: 'pointer' }}
+                    />
+                  ) : (
+                    <div className="attach-file-chip">
+                      <span className="attach-file-icon">📄</span>
+                      <span className="attach-file-name">{a.name}</span>
+                    </div>
+                  )}
+                  {isImage && (
+                    <button
+                      className="attach-thumb-remove"
+                      type="button"
+                      aria-label={`Annotate ${a.name ?? 'attachment'}`}
+                      title="Annotate"
+                      onClick={() => setAnnotateIdx(i)}
+                    >
+                      ✎
+                    </button>
+                  )}
+                  <button
+                    className="attach-thumb-remove"
+                    type="button"
+                    aria-label={`Remove ${a.name ?? 'attachment'}`}
+                    onClick={() => removeAttachment(i)}
+                  >
+                    ×
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
         {/* Desktop input controls — hidden on mobile */}
         <div className="input-controls input-controls-desktop">
           {isRemoteAgents ? (
@@ -2449,50 +2494,6 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
             onMcpServersChange={onMcpServersChange}
           />
         </div>
-        {attachments.length > 0 && (
-          <div className="attach-strip attach-strip-desktop">
-            {attachments.map((a, i) => {
-              const isImage = a.mediaType.startsWith('image/');
-              return (
-                <div key={i} className={`attach-thumb-wrap${isImage ? '' : ' is-file'}`} title={a.name}>
-                  {isImage ? (
-                    <img
-                      className="attach-thumb"
-                      src={attachmentPreviewSrc(a, conversationId)}
-                      alt={a.name ?? 'attachment'}
-                      onClick={() => setAnnotateIdx(i)}
-                      style={{ cursor: 'pointer' }}
-                    />
-                  ) : (
-                    <div className="attach-file-chip" onClick={() => {/* no preview yet */}}>
-                      <span className="attach-file-icon">📄</span>
-                      <span className="attach-file-name">{a.name}</span>
-                    </div>
-                  )}
-                  {isImage && (
-                    <button
-                      className="attach-thumb-remove"
-                      type="button"
-                      aria-label={`Annotate ${a.name ?? 'attachment'}`}
-                      title="Annotate"
-                      onClick={() => setAnnotateIdx(i)}
-                    >
-                      ✎
-                    </button>
-                  )}
-                  <button
-                    className="attach-thumb-remove"
-                    type="button"
-                    aria-label={`Remove ${a.name ?? 'attachment'}`}
-                    onClick={() => removeAttachment(i)}
-                  >
-                    ×
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
         {onOpenFile && (
           <TextPathStrip
             text={text}
