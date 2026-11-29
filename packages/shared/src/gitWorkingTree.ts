@@ -208,3 +208,49 @@ export interface GitBranchDiffResponse {
   stats: { added: number; deleted: number; filesCount: number };
 }
 
+/**
+ * GET /files/git-branches/inspect — everything the confirm dialog needs before deleting a local
+ * branch. Inspect reports a refusable state instead of throwing (only context errors throw), so
+ * the UI can explain a disabled button.
+ */
+export interface GitBranchDeleteInspect {
+  branch: string;
+  /** The branch `cwd` itself has checked out. */
+  isCurrent: boolean;
+  /** main / master — protected, never deletable. */
+  isDefault: boolean;
+  /** Ancestor of the merge target (`git merge-base --is-ancestor`). */
+  isMerged: boolean;
+  /** The merge target the branch IS merged into: refs/heads/main, else refs/heads/master, else HEAD. null when not merged. */
+  mergedInto: string | null;
+  /** Real path of the other worktree that has this branch checked out, else null. */
+  checkedOutIn: string | null;
+}
+
+/** POST /files/working-tree/delete-branch. `force` runs `git branch -D` (unmerged commits are lost). */
+export interface GitDeleteBranchRequest { cwd: string; branch: string; force?: boolean; conversationId?: string; projectId?: string }
+
+/**
+ * GET /files/git-worktrees/inspect — everything the confirm dialog needs before removing a linked
+ * worktree. `cwd` is the worktree itself; the project comes from conversationId / projectId.
+ */
+export interface GitWorktreeRemoveInspect {
+  /** The worktree, as listed by `git worktree list` (real path). */
+  cwd: string;
+  /** First `git worktree list` block — the project's own checkout. Never removable. */
+  isMain: boolean;
+  isLocked: boolean;
+  lockReason: string | null;
+  /** `git status --porcelain=v1` non-empty, untracked included. Not measured (false) for the main worktree. */
+  isDirty: boolean;
+  /** null when detached. */
+  branch: string | null;
+  detached: boolean;
+  /** Non-parked live agents whose cwd resolves to this worktree (merged in hub-side). */
+  liveAgents: GitLiveAgent[];
+}
+
+/** POST /files/working-tree/remove-worktree. `force` discards uncommitted / untracked files. */
+export interface GitRemoveWorktreeRequest { cwd: string; force?: boolean; conversationId?: string; projectId?: string }
+export interface GitWorktreeRemoveResponse { ok: true; cwd: string }
+

@@ -290,6 +290,7 @@ export const GIT_READ_METHODS = [
   'commitFileDiff', 'commitFileContent', 'branchDiff', 'branchFileDiff',
   'stagedDiff', 'stagedDiffStat', 'recentSubjects', 'listGitWorktrees',
   'listNestedGitRepos', 'headRef', 'refExists', 'fileHeadDiff',
+  'inspectBranchDelete', 'inspectWorktreeRemove',
 ] as const;
 export type GitReadMethod = typeof GIT_READ_METHODS[number];
 export const GIT_MUTATION_METHODS = [
@@ -297,6 +298,7 @@ export const GIT_MUTATION_METHODS = [
   'deleteUntrackedPath', 'stashPush', 'stashPop', 'switchBranch', 'createBranch',
   'fetchRemotes', 'pullFastForward', 'pushRemote', 'restoreFileToHead',
   'addOperatorWorktree', 'createSpawnWorktree',
+  'deleteLocalBranch', 'removeGitWorktree',
 ] as const;
 export type GitMutationMethod = typeof GIT_MUTATION_METHODS[number];
 export type GitMethod = GitReadMethod | GitMutationMethod | GitShadowMethod;
