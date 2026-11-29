@@ -793,17 +793,33 @@ function realPathOrSelf(p: string): string {
   }
 }
 
+/** `child` is `dir` itself or lies underneath it — on whole path segments, so `/a/wt` does not contain `/a/wt2`. */
+export function isPathInside(child: string, dir: string): boolean {
+  if (child === dir) return true;
+  const base = dir.endsWith(sep) ? dir : dir + sep;
+  return child.startsWith(base);
+}
+
 /**
  * Why a local branch can or cannot be deleted from `cwd`. Reports every refusable state instead of throwing;
  * throws only `invalid branch name` / `branch not found` (nothing to report without the ref).
+ *
+ * Also resolves the branch's full sha — the exact commit the merge check ran on — so `deleteLocalBranch` can pin the
+ * deletion to it (`deleteBranchRef`). The public inspect returns the report alone.
  */
-export function inspectBranchDelete(cwd: string, branch: string): GitBranchDeleteInspect {
+function inspectBranchDeleteInternal(cwd: string, branch: string): { info: GitBranchDeleteInspect; sha: string } {
   assertDeletableBranchName(branch);
-  if (!refExists(cwd, `refs/heads/${branch}`)) throw new GitGuardError('branch not found', 404);
+  const ref = `refs/heads/${branch}`;
+  let sha: string;
+  try {
+    sha = gitExec(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).trim();
+  } catch {
+    throw new GitGuardError('branch not found', 404);
+  }
   const target = mergeTarget(cwd);
   let isMerged = false;
   try {
-    gitExec(cwd, ['merge-base', '--is-ancestor', `refs/heads/${branch}`, target === 'HEAD' ? 'HEAD' : `refs/heads/${target}`]);
+    gitExec(cwd, ['merge-base', '--is-ancestor', sha, target === 'HEAD' ? 'HEAD' : `refs/heads/${target}`]);
     isMerged = true;
   } catch {
     isMerged = false;
@@ -820,36 +836,80 @@ export function inspectBranchDelete(cwd: string, branch: string): GitBranchDelet
     isCurrent = false;
   }
   return {
-    branch,
-    isCurrent,
-    isDefault: isDefaultBranchName(branch, false),
-    isMerged,
-    mergedInto: isMerged ? target : null,
-    checkedOutIn: elsewhere ? realPathOrSelf(elsewhere.cwd) : null,
+    info: {
+      branch,
+      isCurrent,
+      isDefault: isDefaultBranchName(branch, false),
+      isMerged,
+      mergedInto: isMerged ? target : null,
+      checkedOutIn: elsewhere ? realPathOrSelf(elsewhere.cwd) : null,
+    },
+    sha,
   };
+}
+
+export function inspectBranchDelete(cwd: string, branch: string): GitBranchDeleteInspect {
+  return inspectBranchDeleteInternal(cwd, branch).info;
+}
+
+/** `git update-ref` refuses a ref whose value is not the one we inspected; its text for a vanished ref. */
+function isRefMismatchError(err: GitCommandError): boolean {
+  return /cannot lock ref .*: is at [0-9a-f]+ but expected/.test(err.stderr);
+}
+
+function isMissingRefError(err: GitCommandError): boolean {
+  return /cannot lock ref .*: unable to resolve reference/.test(err.stderr);
+}
+
+/**
+ * Delete exactly `refs/heads/<branch>` **as it stood at sha** — `git update-ref -d` with the expected old value, so a
+ * branch that moved (or vanished) since the guard checks ran is refused instead of deleted blind. The name is already
+ * validated by the caller (no leading `-`); `update-ref` has no `--` form, so none is passed.
+ */
+export function deleteBranchRef(cwd: string, branch: string, sha: string): void {
+  assertSha(sha);
+  try {
+    gitExec(cwd, ['update-ref', '-d', `refs/heads/${branch}`, sha]);
+  } catch (err) {
+    if (err instanceof GitCommandError && (isRefMismatchError(err) || isMissingRefError(err))) {
+      if (!refExists(cwd, `refs/heads/${branch}`)) throw new GitGuardError('branch not found', 404);
+      throw new GitGuardError(`branch moved since it was inspected: '${branch}'`, 409, 'moved');
+    }
+    throw err;
+  }
 }
 
 /**
  * Delete a local branch. Guards, in order (each a distinct message the route maps to its own status):
  * invalid name · default branch (main/master, force cannot override) · not found · checked out here ·
- * checked out in another worktree · unmerged without force. Only then `git branch -d` / `-D`.
+ * checked out in another worktree · unmerged without force. Only then the ref is deleted, pinned to the sha the
+ * merge check ran on (`deleteBranchRef`).
+ *
+ * Deletion is NOT `git branch -d`: git's own `-d` tests "merged into the upstream, else into the HEAD of `cwd`", which
+ * refuses a branch that IS merged into `main` whenever the panel sits on another checkout (a spawn worktree, say).
+ * The ancestry check above is the authority, so the same primitive runs with and without `force`.
  */
 export function deleteLocalBranch(cwd: string, branch: string, opts: { force?: boolean } = {}): void {
   assertDeletableBranchName(branch);
   if (isDefaultBranchName(branch, false)) {
     throw new GitGuardError(`refusing to delete default branch '${branch}'`, 400);
   }
-  const info = inspectBranchDelete(cwd, branch);
+  const { info, sha } = inspectBranchDeleteInternal(cwd, branch);
   if (info.isCurrent) throw new GitGuardError('branch is checked out here', 409);
   if (info.checkedOutIn) throw new GitGuardError(`branch is checked out at ${info.checkedOutIn}`, 409);
   if (!opts.force && !info.isMerged) throw new GitGuardError('branch has unmerged commits', 409, 'unmerged');
-  gitExec(cwd, ['branch', opts.force ? '-D' : '-d', '--', branch]);
+  deleteBranchRef(cwd, branch, sha);
 }
 
 /**
  * Why the worktree at `cwd` can or cannot be removed from the repo rooted at `projectRoot`.
  * `cwd` is matched by real path against `git worktree list`; anything else — a plain directory, a
  * subdirectory of a worktree, a missing path — is `not a worktree of this repository` and git never runs in it.
+ *
+ * `nested` lists the OTHER listed worktrees whose directory sits inside this one. `git status` does not see them when
+ * they live under an ignored path (`.worktrees/`), yet `git worktree remove` deletes the whole directory — so they are
+ * reported here and the removal is refused (`removeGitWorktree`). Entries whose directory is already gone (prunable)
+ * hold no files and do not count.
  */
 export function inspectWorktreeRemove(projectRoot: string, cwd: string): Omit<GitWorktreeRemoveInspect, 'liveAgents'> {
   let realCwd: string;
@@ -858,8 +918,17 @@ export function inspectWorktreeRemove(projectRoot: string, cwd: string): Omit<Gi
   } catch {
     throw new GitGuardError('not a worktree of this repository', 400);
   }
-  const entry = listGitWorktrees(projectRoot).find((e) => realPathOrSelf(e.cwd) === realCwd);
+  const worktrees = listGitWorktrees(projectRoot);
+  const entry = worktrees.find((e) => realPathOrSelf(e.cwd) === realCwd);
   if (!entry) throw new GitGuardError('not a worktree of this repository', 400);
+  const entryReal = realPathOrSelf(entry.cwd);
+  const nested = worktrees
+    .filter((e) => {
+      const real = realPathOrSelf(e.cwd);
+      return real !== entryReal && existsSync(real) && isPathInside(real, entryReal);
+    })
+    .map((e) => realPathOrSelf(e.cwd))
+    .sort();
   const info: Omit<GitWorktreeRemoveInspect, 'liveAgents'> = {
     cwd: entry.cwd,
     isMain: entry.isMain,
@@ -868,6 +937,7 @@ export function inspectWorktreeRemove(projectRoot: string, cwd: string): Omit<Gi
     isDirty: false,
     branch: entry.detached ? null : entry.branch,
     detached: entry.detached,
+    nested,
   };
   if (!entry.isMain) info.isDirty = gitExec(entry.cwd, ['status', '--porcelain=v1']).trim().length > 0;
   return info;
@@ -885,10 +955,12 @@ const GUARD_RULES: ReadonlyArray<readonly [prefix: string, status: number, code?
   ['branch is checked out here', 409],
   ['branch is checked out at ', 409],
   ['branch has unmerged commits', 409, 'unmerged'],
+  ['branch moved since it was inspected', 409, 'moved'],
   ['not a worktree of this repository', 400],
   ['cannot remove the main worktree', 400],
   ['cannot remove the project root', 400],
   ['worktree is locked', 409],
+  ['worktree contains other worktrees', 409, 'nested'],
   ['worktree has uncommitted or untracked files', 409, 'dirty'],
 ];
 
@@ -901,6 +973,8 @@ export function guardErrorFromMessage(message: string): GitGuardError | null {
 /**
  * Remove a linked worktree. Guards, in order: not a listed worktree · the main worktree · the project
  * root itself (even when it is a linked worktree) · locked (force does NOT override — unlock first) ·
+ * contains other worktrees (force does NOT override — remove them first: `git worktree remove` deletes the
+ * whole directory, and `git status` never reported the nested checkout under an ignored `.worktrees/`) ·
  * dirty without force. Only then `git worktree remove [--force] -- <path>` from the project root.
  */
 export function removeGitWorktree(projectRoot: string, cwd: string, opts: { force?: boolean } = {}): void {
@@ -911,6 +985,9 @@ export function removeGitWorktree(projectRoot: string, cwd: string, opts: { forc
   }
   if (info.isLocked) {
     throw new GitGuardError(info.lockReason ? `worktree is locked (${info.lockReason})` : 'worktree is locked', 409);
+  }
+  if (info.nested.length > 0) {
+    throw new GitGuardError(`worktree contains other worktrees (${info.nested.join(', ')})`, 409, 'nested');
   }
   if (!opts.force && info.isDirty) {
     throw new GitGuardError('worktree has uncommitted or untracked files', 409, 'dirty');

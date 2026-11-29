@@ -505,7 +505,7 @@ describe('gitDiffReturnTo', () => {
 
 describe('branch delete / worktree remove helpers', () => {
   const base: GitBranchDeleteInspect = { branch: 'feat', isCurrent: false, isDefault: false, isMerged: true, mergedInto: 'main', checkedOutIn: null };
-  const tree: GitWorktreeRemoveInspect = { cwd: '/x/wt', isMain: false, isLocked: false, lockReason: null, isDirty: false, branch: 'b', detached: false, liveAgents: [] };
+  const tree: GitWorktreeRemoveInspect = { cwd: '/x/wt', isMain: false, isLocked: false, lockReason: null, isDirty: false, branch: 'b', detached: false, liveAgents: [], nested: [] };
 
   it('branchDeleteDisabledReason covers current, default, elsewhere, none', () => {
     expect(branchDeleteDisabledReason({ ...base, isCurrent: true })).toBe('"feat" is checked out here');
@@ -539,6 +539,11 @@ describe('branch delete / worktree remove helpers', () => {
     expect(worktreeRemoveDisabledReason({ ...tree, isLocked: true, lockReason: null })).toBe('locked');
     expect(worktreeRemoveDisabledReason({ ...tree, liveAgents: [{ conversationId: 'c', title: 'T' }] })).toBe('1 agent(s) active');
     expect(worktreeRemoveDisabledReason({ ...tree, liveAgents: [{ conversationId: 'c', title: 'T' }, { conversationId: 'd', title: 'U' }] })).toBe('2 agent(s) active');
+    expect(worktreeRemoveDisabledReason({ ...tree, nested: ['/x/wt/.worktrees/b'] })).toBe('contains 1 nested worktree(s)');
+    expect(canRemoveWorktree({ ...tree, nested: ['/x/a', '/x/b'] })).toBe(false);
+    expect(worktreeRemoveWarnings({ ...tree, nested: ['/x/wt/.worktrees/b'] })).toEqual([
+      'Contains nested worktrees — remove those first: /x/wt/.worktrees/b',
+    ]);
     expect(worktreeRemoveWarnings({ ...tree, isDirty: true, detached: true })).toEqual([
       'Has uncommitted or untracked files — removing with force discards them permanently',
       'Detached HEAD — commits here exist on no branch and will be unreachable',

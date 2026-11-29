@@ -38,6 +38,7 @@ export function worktreeStateLabel(i: WorktreeInspectState): { text: string; cla
   if (!i) return { text: '…', className: 'git-wt-pill git-manage-muted' };
   if (!isInfo(i)) return { text: 'unavailable', className: 'git-wt-pill git-manage-muted' };
   if (i.isLocked) return { text: 'locked', className: 'git-wt-pill git-wt-pill--warning' };
+  if (i.nested.length > 0) return { text: `${i.nested.length} nested`, className: 'git-wt-pill git-wt-pill--warning' };
   if (i.liveAgents.length > 0) return { text: `${i.liveAgents.length} agent(s)`, className: 'git-wt-pill git-wt-pill--branch' };
   if (i.isDirty) return { text: 'dirty', className: 'git-wt-pill git-wt-pill--warning' };
   if (i.detached) return { text: 'detached', className: 'git-wt-pill git-wt-pill--sync' };

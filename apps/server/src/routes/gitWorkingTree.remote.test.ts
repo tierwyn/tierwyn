@@ -478,12 +478,14 @@ describe('remote git working-tree routes (P2b-2/3)', () => {
       ['deleteLocalBranch', 'branch is checked out here', 409],
       ['deleteLocalBranch', 'branch is checked out at /x/wt', 409],
       ['deleteLocalBranch', 'branch has unmerged commits', 409, 'unmerged'],
+      ['deleteLocalBranch', "branch moved since it was inspected: 'x'", 409, 'moved'],
       ['removeGitWorktree', 'not a worktree of this repository', 400],
       ['removeGitWorktree', 'cannot remove the main worktree', 400],
       ['removeGitWorktree', 'cannot remove the project root', 400],
       ['removeGitWorktree', 'worktree is locked (hold)', 409],
       ['removeGitWorktree', 'worktree is locked', 409],
       ['removeGitWorktree', 'worktree has uncommitted or untracked files', 409, 'dirty'],
+      ['removeGitWorktree', 'worktree contains other worktrees (/a/.worktrees/b)', 409, 'nested'],
     ];
     enableGitWorktreeFeature(nodeRoot);
     for (const [method, message, status, code] of cases) {
@@ -542,7 +544,7 @@ describe('remote git working-tree routes (P2b-2/3)', () => {
     const calls = makeApp();
     const ins = await req(`/files/git-worktrees/inspect?projectId=${wtProj.id}&cwd=${encodeURIComponent(wt)}`);
     expect(ins.status).toBe(200);
-    expect(ins.json()).toEqual({ cwd: wtReal, isMain: false, isLocked: false, lockReason: null, isDirty: false, branch: 'wtb', detached: false, liveAgents: [] });
+    expect(ins.json()).toEqual({ cwd: wtReal, isMain: false, isLocked: false, lockReason: null, isDirty: false, branch: 'wtb', detached: false, liveAgents: [], nested: [] });
     writeFileSync(join(wt, 'x.txt'), 'x');
     const dirty = await req('/files/working-tree/remove-worktree', { method: 'POST', body: { projectId: wtProj.id, cwd: wt } });
     expect(dirty.status).toBe(409);

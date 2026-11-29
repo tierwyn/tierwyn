@@ -1080,6 +1080,7 @@ registerGitWorkingTreeRoutes(app, {
   getActiveSessions: () => sessionManager.activeSessions(),
   broadcastAll: (frame) => sessionHub.broadcastAll(frame),
   nodeHub: { link: (id) => nodeHub.link(id) },
+  reapParkedSessionsUnder: (cwd) => sessionManager.reapParkedSessionsUnder(cwd),
 });
 registerTranscribeRoutes(
   app,

@@ -9,7 +9,7 @@ import { migrations } from '../db/migrations/index.js';
 import { createProject } from '../repositories/projects.js';
 import { createConversation, createScheduleHomeConversation, getConversation, listConversationWorkdirs, pruneMissingConversationWorkdirs } from '../repositories/conversations.js';
 import {
-  resolveWorkingTreeRequest, buildTreeList, collectLiveAgents, WorkingTreeContextError,
+  resolveWorkingTreeRequest, buildTreeList, collectLiveAgents, collectParkedSessions, WorkingTreeContextError,
   isCwdAllowedForProject, healProjectWorkingTrees,
 } from './workingTreeContext.js';
 import { listGitWorktrees } from './workingTree.js';
@@ -171,6 +171,53 @@ describe('workingTreeContext', () => {
       steerOrigin: { cwd: root, conversationId: c.id, projectId: p.id, agent: 'x', model: 'm', profileId: 'p' },
     } as SessionRecord;
     expect(collectLiveAgents(db, worktree, [session])).toHaveLength(0);
+  });
+
+  it('collectLiveAgents with under includes a subdirectory cwd', () => {
+    const p = createProject(db, { name: 'P', rootPath: root });
+    const c = createConversation(db, { projectId: p.id, title: 'In src' });
+    const sub = join(worktree, 'src');
+    mkdirSync(sub);
+    const session = {
+      id: 's1',
+      conversationId: c.id,
+      lastStatus: 'running' as const,
+      steerQueue: [],
+      steerOrigin: { cwd: sub, conversationId: c.id, projectId: p.id, agent: 'x', model: 'm', profileId: 'p' },
+    } as SessionRecord;
+    expect(collectLiveAgents(db, worktree, [session])).toHaveLength(0);
+    expect(collectLiveAgents(db, worktree, [session], { under: true })).toEqual([
+      { conversationId: c.id, title: 'In src' },
+    ]);
+  });
+
+  it('collectParkedSessions lists parked sessions at or under the worktree', () => {
+    const p = createProject(db, { name: 'P', rootPath: root });
+    const parkedHere = createConversation(db, { projectId: p.id, title: 'Parked here' });
+    const parkedUnder = createConversation(db, { projectId: p.id, title: 'Parked under' });
+    const live = createConversation(db, { projectId: p.id, title: 'Live' });
+    const elsewhere = createConversation(db, { projectId: p.id, title: 'Elsewhere' });
+    const sub = join(worktree, 'pkg');
+    mkdirSync(sub);
+    const sess = (
+      conversationId: string,
+      cwd: string,
+      lastStatus: 'done' | 'running',
+    ) => ({
+      id: conversationId,
+      conversationId,
+      lastStatus,
+      steerQueue: [],
+      steerOrigin: { cwd, conversationId, projectId: p.id, agent: 'x', model: 'm', profileId: 'p' },
+    } as SessionRecord);
+    const sessions = [
+      sess(parkedHere.id, worktree, 'done'),
+      sess(parkedUnder.id, sub, 'done'),
+      sess(live.id, worktree, 'running'),
+      sess(elsewhere.id, root, 'done'),
+    ];
+    expect(collectParkedSessions(db, worktree, sessions).map((s) => s.conversationId).sort())
+      .toEqual([parkedHere.id, parkedUnder.id].sort());
   });
 
   it('rejects foreign repo workdir when project root has unreadable git metadata', () => {

@@ -227,7 +227,7 @@ export interface GitBranchDeleteInspect {
   checkedOutIn: string | null;
 }
 
-/** POST /files/working-tree/delete-branch. `force` runs `git branch -D` (unmerged commits are lost). */
+/** POST /files/working-tree/delete-branch. `force` allows an unmerged branch (its commits are lost). */
 export interface GitDeleteBranchRequest { cwd: string; branch: string; force?: boolean; conversationId?: string; projectId?: string }
 
 /**
@@ -246,8 +246,11 @@ export interface GitWorktreeRemoveInspect {
   /** null when detached. */
   branch: string | null;
   detached: boolean;
-  /** Non-parked live agents whose cwd resolves to this worktree (merged in hub-side). */
+  /** Non-parked live agents whose cwd is this worktree or a subdirectory of it (merged in hub-side). */
   liveAgents: GitLiveAgent[];
+  /** Real paths of other `git worktree list` entries located INSIDE this worktree (Tierwyn keeps linked worktrees
+   *  under a gitignored `.worktrees/`). Never empty-able by `force`: the outer tree is refused until these are removed. */
+  nested: string[];
 }
 
 /** POST /files/working-tree/remove-worktree. `force` discards uncommitted / untracked files. */

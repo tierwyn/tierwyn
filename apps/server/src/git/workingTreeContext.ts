@@ -11,7 +11,7 @@ import { remoteHostIdFor } from '../repositories/remoteHosts.js';
 import { resolveConversationCwd } from './shadowCheckpoint.js';
 import { isGitRepo } from '../worktree.js';
 import {
-  gitExec, listGitWorktrees, listNestedGitRepos, readWorkingTree, headRef,
+  gitExec, listGitWorktrees, listNestedGitRepos, readWorkingTree, headRef, isPathInside,
 } from './workingTree.js';
 import {
   WorkingTreeContextError, localGitOps, RemoteGitOps,
@@ -249,10 +249,34 @@ export function buildTreeList(db: Database, project: Project): GitWorkingTreeRef
   return trees;
 }
 
+/**
+ * Parked (terminal-status, hold-open) local-host sessions whose cwd is `cwd` or a subdirectory of it. The reaper
+ * for a worktree that was just removed: those adapter processes still hold the deleted directory as cwd.
+ */
+export function collectParkedSessions(
+  db: Database,
+  cwd: string,
+  sessions: SessionRecord[],
+): SessionRecord[] {
+  const targetReal = safeRealpath(cwd);
+  return sessions.filter((s) => {
+    if (!isParkedSession({ lastStatus: s.lastStatus, steerQueueLength: s.steerQueue.length })) return false;
+    if (remoteHostIdFor(db, { conversationId: s.conversationId })) return false;
+    const sessionCwd = s.steerOrigin.cwd ?? resolveConversationCwd(db, s.conversationId) ?? '';
+    return !!sessionCwd && isPathInside(safeRealpath(sessionCwd), targetReal);
+  });
+}
+
+/**
+ * Non-parked live agents on `selectedCwd`. With `under`, an agent anywhere BENEATH the tree counts too — the
+ * worktree-remove guard, which deletes the whole directory. The status panel keeps the exact match: its
+ * "agent active" badge is about the tree itself, and a subdirectory agent does not make the root's files change.
+ */
 export function collectLiveAgents(
   db: Database,
   selectedCwd: string,
   sessions: SessionRecord[],
+  opts: { under?: boolean } = {},
 ): GitLiveAgent[] {
   const selectedReal = safeRealpath(selectedCwd);
   const agents: GitLiveAgent[] = [];
@@ -264,7 +288,9 @@ export function collectLiveAgents(
       ?? resolveConversationCwd(db, s.conversationId)
       ?? '';
     if (!sessionCwd) continue;
-    if (safeRealpath(sessionCwd) !== selectedReal) continue;
+    const sessionReal = safeRealpath(sessionCwd);
+    const hit = opts.under ? isPathInside(sessionReal, selectedReal) : sessionReal === selectedReal;
+    if (!hit) continue;
     const conv = getConversation(db, s.conversationId);
     agents.push({
       conversationId: s.conversationId,
@@ -281,6 +307,7 @@ export async function collectRemoteLiveAgents(
   cwd: string,
   ops: GitOps,
   sessions: SessionRecord[],
+  opts: { under?: boolean } = {},
 ): Promise<GitLiveAgent[]> {
   const agents: GitLiveAgent[] = [];
   const toplevelByCwd = new Map<string, string>();
@@ -295,6 +322,14 @@ export async function collectRemoteLiveAgents(
       ?? project?.rootPath
       ?? '';
     if (!sessionCwd) continue;
+    // `cwd` on the node is a real path; the session cwd is matched lexically when it is outside this tree.
+    if (opts.under && isPathInside(resolve(sessionCwd), resolve(cwd))) {
+      agents.push({
+        conversationId: s.conversationId,
+        title: conv?.title ?? s.conversationId.slice(0, 8),
+      });
+      continue;
+    }
     let top = toplevelByCwd.get(sessionCwd);
     if (top === undefined) {
       try {
@@ -322,11 +357,12 @@ export async function liveAgentsFor(
   db: Database,
   resolved: ResolvedGitRequest,
   sessions: SessionRecord[],
+  opts: { under?: boolean } = {},
 ): Promise<GitLiveAgent[]> {
   if (resolved.remoteHostId) {
-    return collectRemoteLiveAgents(db, resolved.remoteHostId, resolved.cwd, resolved.ops, sessions);
+    return collectRemoteLiveAgents(db, resolved.remoteHostId, resolved.cwd, resolved.ops, sessions, opts);
   }
-  return collectLiveAgents(db, resolved.cwd, sessions);
+  return collectLiveAgents(db, resolved.cwd, sessions, opts);
 }
 
 export function commitDraftKey(resolved: Pick<ResolvedGitRequest, 'cwd' | 'remoteHostId'>): string {

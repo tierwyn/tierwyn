@@ -30,6 +30,9 @@ export interface GitWorkingTreeRouteDeps {
   getActiveSessions: () => SessionRecord[];
   broadcastAll?: (frame: ServerFrame) => void;
   nodeHub?: GitNodeHub;
+  /** Reaps parked (held-open) local sessions whose cwd is the given worktree or a subdirectory of it. Optional so
+   *  tests and embedders without a SessionManager still register; `SessionManager.reapParkedSessionsUnder`. */
+  reapParkedSessionsUnder?: (cwd: string) => Promise<void>;
 }
 
 /** Strip `//user:token@` credentials that git echoes from remote URLs in stderr. */
@@ -77,8 +80,9 @@ async function assertNoLiveAgents(
   resolved: ResolvedGitRequest,
   sessions: SessionRecord[],
   verb: string,
+  opts: { under?: boolean } = {},
 ): Promise<void> {
-  const liveAgents = await liveAgentsFor(db, resolved, sessions);
+  const liveAgents = await liveAgentsFor(db, resolved, sessions, opts);
   if (liveAgents.length > 0) {
     const titles = liveAgents.map((a) => a.title).join(', ');
     throw new WorkingTreeContextError(
@@ -135,6 +139,11 @@ function mutationCatch(res: Response, err: unknown, opts: { isNetworkOp?: boolea
       return;
     }
     if (/already exists|already checked out|is already checked out|already used by worktree/i.test(err.stderr)) {
+      res.status(409).json({ error: sanitize(err.stderr) || err.message });
+      return;
+    }
+    // A ref lock left behind by a concurrent git process (branch delete / worktree remove take the same lock).
+    if (/Unable to create '.*\.lock': File exists/.test(err.stderr)) {
       res.status(409).json({ error: sanitize(err.stderr) || err.message });
       return;
     }
@@ -857,7 +866,8 @@ export function registerGitWorkingTreeRoutes(app: Express, deps: GitWorkingTreeR
       const db = getDb();
       const resolved = await resolveRepo(db, ctx, nodeHub, { isMutation: true });
       const info = await resolved.ops.inspectWorktreeRemove(resolved.project.rootPath, ctx.cwd);
-      res.json({ ...info, liveAgents: await liveAgentsFor(db, resolved, getActiveSessions()) });
+      // `under`: an agent in a SUBDIRECTORY of the tree blocks the removal too, exactly as the mutation below refuses it.
+      res.json({ ...info, liveAgents: await liveAgentsFor(db, resolved, getActiveSessions(), { under: true }) });
     } catch (err) {
       mutationCatch(res, err);
     }
@@ -879,8 +889,9 @@ export function registerGitWorkingTreeRoutes(app: Express, deps: GitWorkingTreeR
         }
       }
       const resolved = await resolveRepo(db, ctx, nodeHub, { isMutation: true });
-      // Local and remote alike: an agent parked in this checkout would lose its cwd.
-      await assertNoLiveAgents(db, resolved, getActiveSessions(), 'remove worktree');
+      // Local and remote alike: an agent parked in this checkout would lose its cwd. `under` also refuses an agent
+      // working in a subdirectory — the whole directory goes.
+      await assertNoLiveAgents(db, resolved, getActiveSessions(), 'remove worktree', { under: true });
       // The operator's cwd, not the resolver's toplevel: resolveRepo has proven it belongs to this project, and the
       // pure guard only accepts an exact `git worktree list` entry — a subdirectory of a worktree must not remove it.
       await resolved.ops.removeGitWorktree(resolved.project.rootPath, body.cwd, { force: body.force === true });
@@ -890,6 +901,15 @@ export function registerGitWorkingTreeRoutes(app: Express, deps: GitWorkingTreeR
           healProjectWorkingTrees(db, resolved.project);
         } catch (err) {
           console.warn('[git] heal after worktree remove failed:', err instanceof Error ? err.message : err);
+        }
+        if (deps.reapParkedSessionsUnder) {
+          try {
+            // Parked (held-open) adapter processes skipped by the live guard still have the deleted directory as cwd:
+            // reap them so the next prompt respawns instead of failing every tool call with ENOENT.
+            await deps.reapParkedSessionsUnder(resolved.cwd);
+          } catch (err) {
+            console.warn('[git] reap parked sessions after worktree remove failed:', err instanceof Error ? err.message : err);
+          }
         }
       }
       res.json({ ok: true, cwd: resolved.cwd });

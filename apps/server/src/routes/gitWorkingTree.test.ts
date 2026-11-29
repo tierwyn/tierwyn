@@ -31,6 +31,7 @@ describe('git working tree routes', () => {
   let conversationId: string;
   let frames: ServerFrame[];
   let activeSessions: SessionRecord[];
+  let reapedUnder: string[];
   const origSidecarComplete = commitMessageDeps.sidecarComplete;
   const origCreate = sidecarDeps.createAdapter;
 
@@ -55,12 +56,14 @@ describe('git working tree routes', () => {
 
     frames = [];
     activeSessions = [];
+    reapedUnder = [];
     app = express();
     app.use(express.json());
     registerGitWorkingTreeRoutes(app, {
       getDb: () => db,
       getActiveSessions: () => activeSessions,
       broadcastAll: (frame) => { frames.push(frame); },
+      reapParkedSessionsUnder: async (cwd) => { reapedUnder.push(cwd); },
     });
   });
 
@@ -1615,7 +1618,7 @@ describe('git working tree routes', () => {
       expect(refused.status).toBe(409);
       expect(refused.body).toEqual({ error: 'branch has unmerged commits', code: 'unmerged' });
 
-      // a non-true `force` never reaches -D
+      // a non-true `force` never deletes an unmerged branch
       const notForce = await post('/files/working-tree/delete-branch', { projectId, cwd: repo, branch: 'unmerged-b', force: 'yes' });
       expect(notForce.status).toBe(409);
       expect(hasBranch('unmerged-b')).toBe(true);
@@ -1671,11 +1674,12 @@ describe('git working tree routes', () => {
 
       const ins = await inspectWorktree(wt);
       expect(ins.status).toBe(200);
-      expect(ins.body).toEqual({ cwd: realpathSync(wt), isMain: false, isDirty: false, isLocked: false, lockReason: null, branch: 'wt-rm-clean', detached: false, liveAgents: [] });
+      expect(ins.body).toEqual({ cwd: realpathSync(wt), isMain: false, isDirty: false, isLocked: false, lockReason: null, branch: 'wt-rm-clean', detached: false, liveAgents: [], nested: [] });
 
       const res = await removeWorktree(wt);
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ ok: true, cwd: wt });
+      expect(reapedUnder).toEqual([wt]);
       expect(existsSync(wt)).toBe(false);
       expect(getConversation(db, c2.id)?.workdirPath).toBeUndefined();
       const trees = await get(`/files/working-tree?projectId=${projectId}`);
@@ -1762,6 +1766,56 @@ describe('git working tree routes', () => {
         activeSessions.length = 0;
       }
       expect((await removeWorktree(wt)).status).toBe(200);
+    });
+
+    it('remove-worktree 409 when a live agent runs in a subdirectory of the worktree', async () => {
+      const wt = await mkWorktree('wt-sub-live');
+      mkdirSync(join(wt, 'src'));
+      const c2 = createConversation(db, { projectId, title: 'In src' });
+      activeSessions.push({
+        conversationId: c2.id, steerQueue: [], lastStatus: 'running', steerOrigin: { cwd: join(wt, 'src') },
+      } as unknown as SessionRecord);
+      try {
+        expect((await inspectWorktree(wt)).body.liveAgents).toEqual([{ conversationId: c2.id, title: 'In src' }]);
+        const r = await removeWorktree(wt, true);
+        expect(r.status).toBe(409);
+        expect(r.body.error).toMatch(/1 agent\(s\) active/);
+        expect(existsSync(wt)).toBe(true);
+      } finally {
+        activeSessions.length = 0;
+      }
+    });
+
+    it('remove-worktree 409 nested worktrees, force cannot override, inspect lists them', async () => {
+      const outer = await mkWorktree('wt-nest-outer');
+      const inner = join(outer, '.worktrees', 'inner');
+      mkdirSync(join(outer, '.worktrees'), { recursive: true });
+      gitIn(['worktree', 'add', '-q', inner, '-b', 'wt-nest-inner'], repo);
+      extraCleanupDirs.push(inner);
+      writeFileSync(join(inner, 'precious.txt'), 'keep');
+      const ins = await inspectWorktree(outer);
+      expect(ins.status).toBe(200);
+      expect(ins.body.nested).toEqual([realpathSync(inner)]);
+      const r = await removeWorktree(outer, true);
+      expect(r.status).toBe(409);
+      expect(r.body).toMatchObject({ code: 'nested' });
+      expect(r.body.error).toMatch(/worktree contains other worktrees/);
+      expect(existsSync(join(inner, 'precious.txt'))).toBe(true);
+    });
+
+    it('delete-branch of a branch merged into main succeeds from a linked worktree on another branch', async () => {
+      gitIn(['checkout', '-q', '-b', 'y'], repo);
+      writeFileSync(join(repo, 'y.txt'), 'y');
+      gitIn(['add', 'y.txt'], repo);
+      gitIn(['commit', '-qm', 'y'], repo);
+      gitIn(['checkout', '-q', defaultBranch], repo);
+      gitIn(['merge', '-q', '--ff-only', 'y'], repo);
+      const wt = await mkWorktree('spawn-head');
+      const ins = await inspectBranch('y', wt);
+      expect(ins.body).toMatchObject({ isMerged: true, mergedInto: defaultBranch });
+      const r = await deleteBranch('y', { cwd: wt });
+      expect(r.status).toBe(200);
+      expect(hasBranch('y')).toBe(false);
     });
   });
 });

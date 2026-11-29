@@ -359,6 +359,7 @@ export function canDeleteBranch(i: GitBranchDeleteInspect): boolean {
 export function worktreeRemoveDisabledReason(i: GitWorktreeRemoveInspect): string | null {
   if (i.isMain) return 'main worktree';
   if (i.isLocked) return `locked${i.lockReason ? `: ${i.lockReason}` : ''}`;
+  if (i.nested.length > 0) return `contains ${i.nested.length} nested worktree(s)`;
   if (i.liveAgents.length > 0) return `${i.liveAgents.length} agent(s) active`;
   return null;
 }
@@ -366,6 +367,7 @@ export function worktreeRemoveDisabledReason(i: GitWorktreeRemoveInspect): strin
 /** Lines for the remove confirm dialog. A dirty worktree needs the force checkbox (`needsForce`). */
 export function worktreeRemoveWarnings(i: GitWorktreeRemoveInspect): string[] {
   const out: string[] = [];
+  if (i.nested.length > 0) out.push(`Contains nested worktrees — remove those first: ${i.nested.join(', ')}`);
   if (i.isDirty) out.push('Has uncommitted or untracked files — removing with force discards them permanently');
   if (i.detached) out.push('Detached HEAD — commits here exist on no branch and will be unreachable');
   return out;

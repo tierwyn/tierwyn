@@ -9,8 +9,8 @@ import {
   stagedDiff, stagedDiffStat, recentSubjects, listNestedGitRepos,
   discardWorktreePath, assertSha, parseCommitLog, parseNameStatusZ, parseNumstatZ,
   headRef, refExists, fileHeadDiff, restoreFileToHead,
-  listGitWorktrees, mergeTarget, inspectBranchDelete, deleteLocalBranch,
-  inspectWorktreeRemove, removeGitWorktree, GitGuardError, guardErrorFromMessage,
+  listGitWorktrees, mergeTarget, inspectBranchDelete, deleteLocalBranch, deleteBranchRef,
+  inspectWorktreeRemove, removeGitWorktree, GitGuardError, guardErrorFromMessage, isPathInside,
 } from './workingTree.js';
 
 describe('parsePorcelainStatus', () => {
@@ -846,7 +846,7 @@ describe('branch delete + worktree remove', () => {
     const detached = join(base, 'wt-det');
     git(['worktree', 'add', '-q', wt, '-b', 'dirty']);
     git(['worktree', 'add', '-q', '--detach', detached]);
-    expect(inspectWorktreeRemove(repo, wt)).toEqual({ cwd: realpathSync(wt), isMain: false, isDirty: false, isLocked: false, lockReason: null, branch: 'dirty', detached: false });
+    expect(inspectWorktreeRemove(repo, wt)).toEqual({ cwd: realpathSync(wt), isMain: false, isDirty: false, isLocked: false, lockReason: null, branch: 'dirty', detached: false, nested: [] });
     writeFileSync(join(wt, 'new.txt'), 'x');
     expect(inspectWorktreeRemove(repo, wt)).toMatchObject({ isDirty: true });
     expect(inspectWorktreeRemove(repo, detached)).toMatchObject({ detached: true, branch: null, isDirty: false });
@@ -953,6 +953,21 @@ describe('branch delete + worktree remove', () => {
         git(['worktree', 'lock', d]);
         removeGitWorktree(repo, d, { force: true });
       }],
+      ['nested', () => {
+        const d = join(base, 'wt-gn');
+        git(['worktree', 'add', '-q', d, '-b', 'gn']);
+        const inner = join(d, '.worktrees', 'in');
+        mkdirSync(join(d, '.worktrees'), { recursive: true });
+        git(['worktree', 'add', '-q', inner, '-b', 'gn-in']);
+        removeGitWorktree(repo, d, { force: true });
+      }],
+      ['moved', () => {
+        git(['branch', 'mv']);
+        const sha = git(['rev-parse', 'refs/heads/mv']).trim();
+        git(['commit', '-q', '--allow-empty', '-m', 'advance']);
+        git(['branch', '-f', 'mv']);
+        deleteBranchRef(repo, 'mv', sha);
+      }],
     ];
     const messages = new Set<string>();
     for (const [label, run] of guards) {
@@ -966,8 +981,8 @@ describe('branch delete + worktree remove', () => {
       expect({ status: back!.status, code: back!.code, message: back!.message }, label)
         .toEqual({ status: err.status, code: err.code, message: err.message });
     }
-    // every table row was exercised (no dead rule): 14 cases collapse to the 12 distinct GUARD_RULES messages
-    expect(messages.size).toBe(12);
+    // every table row was exercised (no dead rule): 16 cases collapse to the 14 distinct GUARD_RULES messages
+    expect(messages.size).toBe(14);
     expect(guardErrorFromMessage('some unrelated failure')).toBeNull();
     expect(guardErrorFromMessage('worktree is locked down by something else')).toMatchObject({ status: 409 });
   });
@@ -982,5 +997,48 @@ describe('branch delete + worktree remove', () => {
     expect(inspectWorktreeRemove(linkedRoot, linkedRoot)).toMatchObject({ isMain: false });
     expect(() => removeGitWorktree(linkedRoot, linkedRoot, { force: true })).toThrow('cannot remove the project root');
     expect(existsSync(join(linkedRoot, '.git'))).toBe(true);
+  });
+
+  it('isPathInside matches whole path segments, not prefixes', () => {
+    expect(isPathInside('/a/wt', '/a/wt')).toBe(true);
+    expect(isPathInside('/a/wt/b', '/a/wt')).toBe(true);
+    expect(isPathInside('/a/wt2', '/a/wt')).toBe(false);
+    expect(isPathInside('/a/wt', '/a/wt2')).toBe(false);
+  });
+
+  it('removeGitWorktree refuses a nested worktree even with force, and inspect lists it', () => {
+    const outer = join(base, 'wt-outer');
+    git(['worktree', 'add', '-q', outer, '-b', 'outer']);
+    const inner = join(outer, '.worktrees', 'inner');
+    mkdirSync(join(outer, '.worktrees'), { recursive: true });
+    git(['worktree', 'add', '-q', inner, '-b', 'inner']);
+    writeFileSync(join(inner, 'precious.txt'), 'keep');
+    expect(inspectWorktreeRemove(repo, outer).nested).toEqual([realpathSync(inner)]);
+    expect(inspectWorktreeRemove(repo, inner).nested).toEqual([]);
+    expect(() => removeGitWorktree(repo, outer)).toThrow(/worktree contains other worktrees/);
+    expect(() => removeGitWorktree(repo, outer, { force: true })).toThrow(/worktree contains other worktrees/);
+    expect(existsSync(join(inner, 'precious.txt'))).toBe(true);
+    expect(listGitWorktrees(repo).some((e) => e.cwd === realpathSync(inner))).toBe(true);
+  });
+
+  it('deleteLocalBranch of a branch merged into main succeeds from a linked worktree on another branch', () => {
+    git(['checkout', '-q', '-b', 'y']);
+    commit('y.txt', 'y');
+    git(['checkout', '-q', 'main']);
+    git(['merge', '-q', '--ff-only', 'y']);
+    const wt = join(base, 'wt-spawn');
+    git(['worktree', 'add', '-q', wt, '-b', 'spawn']);
+    expect(inspectBranchDelete(wt, 'y')).toMatchObject({ isMerged: true, mergedInto: 'main', isCurrent: false });
+    deleteLocalBranch(wt, 'y');
+    expect(hasBranch('y')).toBe(false);
+  });
+
+  it('deleteBranchRef refuses when the branch moved since inspect', () => {
+    git(['branch', 'mv']);
+    const sha = git(['rev-parse', 'refs/heads/mv']).trim();
+    git(['commit', '-q', '--allow-empty', '-m', 'advance']);
+    git(['branch', '-f', 'mv']);
+    expect(() => deleteBranchRef(repo, 'mv', sha)).toThrow("branch moved since it was inspected: 'mv'");
+    expect(hasBranch('mv')).toBe(true);
   });
 });

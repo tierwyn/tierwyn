@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { GitBranchDeleteInspect, GitBranchRef } from '@tierwyn/shared';
+import { isDefaultBranchName } from '@tierwyn/shared';
 import { ApiError, deleteWorkingTreeBranch, fetchGitBranchDeleteInspect, UnauthorizedError } from '../api.js';
 import {
   branchDeleteDisabledReason, branchDeleteWarnings, canDeleteBranch, needsForce,
@@ -29,24 +30,26 @@ export function branchRows(branches: GitBranchRef[]): BranchListRow[] {
     .sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent) || a.name.localeCompare(b.name));
 }
 
-/** `undefined` = inspect still loading; `{ error }` = the server could not answer (row shows "unavailable"). */
+/** `undefined` = not inspected yet (inspect runs when Delete is clicked); `{ error }` = the server could not answer. */
 export type BranchInspectState = GitBranchDeleteInspect | { error: string } | undefined;
 
 type Inspect = Exclude<BranchInspectState, undefined>;
 
 const isInfo = (i: BranchInspectState): i is GitBranchDeleteInspect => !!i && !('error' in i);
 
-export function branchStateLabel(i: BranchInspectState): { text: string; className: string } {
-  if (!i) return { text: '…', className: 'git-wt-pill git-manage-muted' };
+export function branchStateLabel(row: BranchListRow, i: BranchInspectState): { text: string; className: string } {
+  if (row.isCurrent) return { text: 'current', className: 'git-wt-pill git-wt-pill--branch' };
+  if (!i) return { text: '—', className: 'git-wt-pill git-manage-muted' };
   if (!isInfo(i)) return { text: 'unavailable', className: 'git-wt-pill git-manage-muted' };
-  if (i.isCurrent) return { text: 'current', className: 'git-wt-pill git-wt-pill--branch' };
   if (i.isMerged) return { text: `merged into ${i.mergedInto ?? 'HEAD'}`, className: 'git-wt-pill git-wt-pill--sync' };
   return { text: 'unmerged', className: 'git-wt-pill git-wt-pill--warning' };
 }
 
-/** Why this row's Delete is disabled: the server's reason, or a loading / unavailable placeholder. */
-export function branchRowDisabledReason(i: BranchInspectState): string | null {
-  if (!i) return 'Inspecting…';
+/** Why this row's Delete is disabled. Missing inspect does not disable: inspect runs on click. */
+export function branchRowDisabledReason(row: BranchListRow, i: BranchInspectState): string | null {
+  if (row.isCurrent) return `"${row.name}" is checked out here`;
+  if (isDefaultBranchName(row.name, false)) return 'main/master is protected';
+  if (!i) return null;
   if (!isInfo(i)) return 'unavailable';
   return branchDeleteDisabledReason(i);
 }
@@ -70,8 +73,8 @@ export function BranchListTable({ rows, inspect, busyName = null, onDelete }: Br
       </div>
       {rows.map((row) => {
         const i = inspect[row.name];
-        const reason = branchRowDisabledReason(i);
-        const state = branchStateLabel(i);
+        const reason = branchRowDisabledReason(row, i);
+        const state = branchStateLabel(row, i);
         const busy = busyName === row.name;
         return (
           <div className="git-manage-row" role="row" key={row.name} data-branch={row.name}>
@@ -122,42 +125,39 @@ export function GitBranchListModal({
   cwd, conversationId, projectId, branches, onClose, onChanged, onDeleted, onUnauthorized,
 }: Props) {
   const rows = useMemo(() => branchRows(branches), [branches]);
-  const namesKey = rows.map((r) => r.name).join('\n');
   const [inspect, setInspect] = useState<Record<string, BranchInspectState>>({});
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [pending, setPending] = useState<PendingDelete | null>(null);
   const [busy, setBusy] = useState(false);
   const onUnauthorizedRef = useRef(onUnauthorized);
   onUnauthorizedRef.current = onUnauthorized;
-
-  // Inspect every row in parallel when the list changes (bounded by the list size).
-  useEffect(() => {
-    const names = namesKey ? namesKey.split('\n') : [];
-    let cancelled = false;
-    setInspect({});
-    setLoadError(null);
-    if (names.length === 0) return;
-    Promise.all(names.map(async (name): Promise<Inspect> => {
-      try {
-        return await fetchGitBranchDeleteInspect({ cwd, conversationId, projectId, branch: name });
-      } catch (err) {
-        if (err instanceof UnauthorizedError) throw err;
-        return { error: err instanceof Error ? err.message : String(err) };
-      }
-    })).then((results) => {
-      if (cancelled) return;
-      const next: Record<string, BranchInspectState> = {};
-      results.forEach((r, idx) => { next[names[idx]] = r; });
-      setInspect(next);
-    }).catch((err) => {
-      if (cancelled) return;
-      if (err instanceof UnauthorizedError) onUnauthorizedRef.current?.();
-      else setLoadError(err instanceof Error ? err.message : String(err));
-    });
-    return () => { cancelled = true; };
-  }, [cwd, conversationId, projectId, namesKey]);
+  const inspectGen = useRef(0);
 
   const pendingInfo: Inspect | undefined = pending ? inspect[pending.row.name] : undefined;
+
+  const openDelete = (row: BranchListRow) => {
+    const cached = inspect[row.name];
+    setPending({ row, force: false, message: null });
+    if (cached && isInfo(cached)) return;
+    if (cached && !isInfo(cached)) {
+      setInspect((prev) => {
+        const next = { ...prev };
+        delete next[row.name];
+        return next;
+      });
+    }
+    const gen = ++inspectGen.current;
+    void (async () => {
+      try {
+        const info = await fetchGitBranchDeleteInspect({ cwd, conversationId, projectId, branch: row.name });
+        if (gen !== inspectGen.current) return;
+        setInspect((prev) => ({ ...prev, [row.name]: info }));
+      } catch (err) {
+        if (gen !== inspectGen.current) return;
+        if (err instanceof UnauthorizedError) { onUnauthorizedRef.current?.(); setPending(null); return; }
+        setInspect((prev) => ({ ...prev, [row.name]: { error: err instanceof Error ? err.message : String(err) } }));
+      }
+    })();
+  };
 
   const confirmDelete = async () => {
     if (!pending || busy) return;
@@ -200,12 +200,11 @@ export function GitBranchListModal({
           <span>Repository</span>
           <span className="git-manage-mono" title={cwd}>{cwd}</span>
         </div>
-        {loadError && <div className="git-wt-feedback git-wt-feedback--error">{loadError}</div>}
         <BranchListTable
           rows={rows}
           inspect={inspect}
           busyName={busy && pending ? pending.row.name : null}
-          onDelete={(row) => setPending({ row, force: false, message: null })}
+          onDelete={openDelete}
         />
       </Modal>
 
@@ -215,7 +214,7 @@ export function GitBranchListModal({
           title="Delete branch"
           confirmLabel="Delete branch"
           busy={busy}
-          confirmDisabled={forceRequired && !pending.force}
+          confirmDisabled={!pendingInfo || !isInfo(pendingInfo) || !canDeleteBranch(pendingInfo) || (forceRequired && !pending.force)}
           onCancel={() => setPending(null)}
           onConfirm={() => void confirmDelete()}
           overlayClassName="modal-overlay--stack-2"
@@ -224,6 +223,13 @@ export function GitBranchListModal({
             <div>
               Delete <strong className="git-manage-mono">{pending.row.name}</strong> in <span className="git-manage-mono" title={cwd}>{cwd}</span>?
             </div>
+            {!pendingInfo && <div className="git-manage-muted">Inspecting…</div>}
+            {pendingInfo && !isInfo(pendingInfo) && (
+              <div className="git-wt-feedback git-wt-feedback--error">{pendingInfo.error}</div>
+            )}
+            {pendingInfo && isInfo(pendingInfo) && !canDeleteBranch(pendingInfo) && (
+              <div className="git-wt-feedback git-wt-feedback--error">{branchDeleteDisabledReason(pendingInfo)}</div>
+            )}
             {warnings.length > 0 && (
               <ul className="git-manage-warnings">
                 {warnings.map((w) => <li key={w}>{w}</li>)}

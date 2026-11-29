@@ -71,7 +71,7 @@ describe('gitCall', () => {
       const i = await call('inspectWorktreeRemove', [wt]);
       expect(i).toEqual({
         ok: true,
-        r: { cwd: realpathSync(wt), isMain: false, isLocked: false, lockReason: null, isDirty: false, branch: 'rm-me', detached: false },
+        r: { cwd: realpathSync(wt), isMain: false, isLocked: false, lockReason: null, isDirty: false, branch: 'rm-me', detached: false, nested: [] },
       });
       const r = await call('removeGitWorktree', [wt, { force: false }]);
       expect(r.ok).toBe(true);

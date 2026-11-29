@@ -104,6 +104,7 @@ import { estimateTokens } from './compaction/tokenizer.js';
 import { recordAutoCheckpoint } from './checkpointService.js';
 import { autoTagConversationIfDue } from './autoTags.js';
 import { resolveConversationCwd } from './git/shadowCheckpoint.js';
+import { collectParkedSessions } from './git/workingTreeContext.js';
 import { describeConversationIfFirst } from './conversationDescribe.js';
 import type { AgentAdapter, AgentProfile, AgentStatus, CommandDescriptor, EffortLevel, HandoffOverride, HandoffRequestedMode, NormalisedEvent, ServerFrame, StatusEvent, StopSessionResult, SteerSessionResult, QueuedMessage, SpawnMarker, SubagentNotifyMeta, PromptOptions, SpawnTemplate } from '@tierwyn/shared';
 import { agentSupportsPermissionMode, agentTakesBarePrompt, hostHasFeature, BARE_PROMPT_ADAPTERS, capabilityProfileFp, clampEffort, grokBotUsable, HARD_STOP_ADAPTERS, HOLD_OPEN_FOLLOWUP_ADAPTERS, interactionModeRequiresPermissionCapable, matchesQuotaShape, profileAcceptsImages, profileAllowsMemory, promptOptionsEqual, sanitisePromptOptions, stripCommandIncompatibleOptions, PromptOptionError, type GrokBotLifecycleStatus, selfTimerAllowed } from '@tierwyn/shared';
@@ -3191,6 +3192,14 @@ export class SessionManager {
     const parked = this.activeSessions().filter((s) =>
       s.lastStatus && SessionManager.TERMINAL.has(s.lastStatus) &&
       remoteHostIdFor(getDb(), { conversationId: s.conversationId }) === hostId);
+    await Promise.all(parked.map((s) => this.stopSession(s.id)));
+  }
+
+  /** Reap parked (terminal-status, hold-open) local sessions whose cwd is `cwd` or lies under it — run after that
+   *  worktree's directory was removed, so the held-open process exits instead of failing every later tool call with
+   *  ENOENT. Live turns are the caller's problem (the route refused the removal while any were running). */
+  async reapParkedSessionsUnder(cwd: string): Promise<void> {
+    const parked = collectParkedSessions(getDb(), cwd, this.activeSessions());
     await Promise.all(parked.map((s) => this.stopSession(s.id)));
   }
 

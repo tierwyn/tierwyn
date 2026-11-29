@@ -69,19 +69,18 @@ describe('BranchListTable', () => {
     expect(r[0]).toContain('current');
     expect(r[1]).toContain('unmerged');
     expect(r[2]).toContain('merged into main');
-    expect(r[3]).toContain('—'); // no upstream
-    // loading and failed inspects are visible states, never an enabled Delete
-    expect(r[3]).toContain('…');
+    expect(r[3]).toContain('—'); // no upstream; not-yet-inspected state is also —
     expect(r[4]).toContain('unavailable');
     expect(out).not.toContain('remote');
   });
 
-  it('disables Delete with the reason as tooltip for current / default / checked-out-elsewhere / loading / unavailable rows', () => {
+  it('disables Delete for current / default / checked-out-elsewhere / unavailable; enables not-yet-inspected rows', () => {
     const out = render({
       main: ins({ branch: 'main', isCurrent: true, isDefault: true }),
       master: ins({ branch: 'master', isDefault: true }),
       feat: ins({ branch: 'feat', checkedOutIn: '/x/wt' }),
       gone: ins({ branch: 'gone' }),
+      stale: { error: 'working tree directory does not exist: /x' },
     });
     const [main, feat, gone, master, stale, wip] = rows(out);
     expect(main).toContain('disabled=""');
@@ -93,7 +92,10 @@ describe('BranchListTable', () => {
     expect(gone).not.toContain('disabled');
     expect(gone).toContain('title="Delete gone"');
     expect(stale).toContain('disabled=""');
-    expect(wip).toContain('disabled=""');
+    expect(stale).toContain('title="unavailable"');
+    // lazy inspect: no inspect yet → Delete is enabled (inspect runs on click)
+    expect(wip).not.toContain('disabled');
+    expect(wip).toContain('title="Delete wip"');
   });
 });
 
@@ -105,7 +107,7 @@ describe('WorktreeListTable', () => {
     { cwd: '/r-busy', label: 'r-busy', branch: 'dev', detached: false, headSha: '', source: 'worktree' },
   ];
   const ins = (o: Partial<GitWorktreeRemoveInspect>): GitWorktreeRemoveInspect => ({
-    cwd: '', isMain: false, isLocked: false, lockReason: null, isDirty: false, branch: 'x', detached: false, liveAgents: [], ...o,
+    cwd: '', isMain: false, isLocked: false, lockReason: null, isDirty: false, branch: 'x', detached: false, liveAgents: [], nested: [], ...o,
   });
   const render = (inspect: Record<string, unknown>) =>
     html(<WorktreeListTable rows={worktreeRows(trees, '/r')} inspect={inspect as never} onRemove={() => {}} />);
@@ -144,5 +146,16 @@ describe('WorktreeListTable', () => {
     const main = html(<WorktreeListTable rows={[{ cwd: '/r', label: 'Repo', branch: 'main', detached: false, source: 'project' }]} inspect={{ '/r': ins({ cwd: '/r', isMain: true }) }} onRemove={() => {}} />);
     expect(main).toContain('disabled=""');
     expect(main).toContain('title="main worktree"');
+  });
+
+  it('disables Remove for a worktree that contains nested worktrees', () => {
+    const out = render({
+      '/r-wt': ins({ cwd: '/r-wt', nested: ['/r-wt/.worktrees/b'] }),
+    });
+    const r = rows(out);
+    const wt = r.find((x) => x.includes('data-cwd="/r-wt"'))!;
+    expect(wt).toContain('disabled=""');
+    expect(wt).toContain('title="contains 1 nested worktree(s)"');
+    expect(wt).toContain('1 nested');
   });
 });
