@@ -398,6 +398,22 @@ describe('CursorAdapter.sendPrompt', () => {
       .toBe('RetriableError: [resource_exhausted] Error');
   });
 
+  it('surfaces a CLI model rejection instead of a silent empty turn', async () => {
+    const child = fakeChild();
+    const adapter = new CursorAdapter({ spawnFn: () => child as never });
+    const events = collect(adapter);
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'grok-4.6[effort=high]', trustRepoConfig: true });
+    const done = adapter.sendPrompt('x');
+    child.stderr.write('Cannot use this model: grok-4.6[effort=high]. Available models: auto, a, b\n');
+    child.stderr.end();
+    child.stdout.end();
+    child.emit('close', 1);
+    await done;
+    const errors = events.filter((e) => e.type === 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0].type === 'error' && errors[0].payload.message).toContain('Cannot use this model: grok-4.6[effort=high]');
+  });
+
   it('does not put ordinary stderr chatter in the transcript', async () => {
     const child = fakeChild();
     const adapter = new CursorAdapter({ spawnFn: () => child as never });

@@ -60,6 +60,15 @@ export function detectCursorFatalStderr(line: string): string | null {
   // after exhausting backend retries, exiting with no `result` frame. Verified
   // against a live capture (CLI 2026.08.11-e8db854).
   if (/^\w*Error:\s+/i.test(trimmed)) return trimmed;
+  // cursor-agent validates --model before any request: unknown slugs and partial
+  // bracket overrides (`x[effort=high]`) exit 1 with no frames and one stderr
+  // line listing every available model (2 KB+). Verified 2026-11-29, CLI 2026.11.22-e9042b2.
+  const rejected = /^Cannot use this model: (.+?)\. Available models: (.+)$/i.exec(trimmed);
+  if (rejected) {
+    const available = rejected[2].split(',').map((s) => s.trim()).filter(Boolean);
+    const more = available.length > 6 ? `, +${available.length - 6} more` : '';
+    return `Cannot use this model: ${rejected[1]}. Available models: ${available.slice(0, 6).join(', ')}${more}.`;
+  }
   if (/not (logged in|authenticated)|please (log|sign) in|auth(entication)? (has )?(expired|failed)/i.test(trimmed)) return trimmed;
   // Narrow fatal-quota language only — the broad shared QUOTA_SHAPE (which
   // matches benign words like "credit") would let harmless chatter latch

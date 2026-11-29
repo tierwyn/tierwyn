@@ -58,4 +58,12 @@ describe('detectCursorFatalStderr', () => {
     expect(detectCursorFatalStderr('quota exceeded for model')).toContain('quota exceeded');
     expect(detectCursorFatalStderr('hit your session limit')).toContain('session limit');
   });
+  it('compacts a CLI model-rejection line instead of dumping every available model', () => {
+    const msg = detectCursorFatalStderr('Cannot use this model: grok-4.6[effort=high]. Available models: auto, a-low, a-high, b-low, b-high, c-low, c-high, d-high');
+    expect(msg).toBe('Cannot use this model: grok-4.6[effort=high]. Available models: auto, a-low, a-high, b-low, b-high, c-low, +2 more.');
+  });
+  it('keeps a short available-models list intact', () => {
+    expect(detectCursorFatalStderr('Cannot use this model: x. Available models: auto, a'))
+      .toBe('Cannot use this model: x. Available models: auto, a.');
+  });
 });
