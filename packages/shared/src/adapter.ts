@@ -182,11 +182,12 @@ export interface AgentAdapter {
     requestId: string,
     response: { selection: string[]; text?: string; answers?: { selection: string[]; text?: string }[] },
   ): void;
-  /** Live interaction-mode switch (WP-2.1). Updates the adapter's baseline
-   *  mode and applies it to the live transport where supported (claude SDK
-   *  setPermissionMode, ACP session/set_mode). Must not throw when the
-   *  transport cannot take it live; the session manager reaps parked sessions
-   *  and the parked-adoption guard prevents stale-mode reuse. */
+  /** Live interaction-mode switch. Resolve only when the live process enforces
+   *  `mode` from the next tool call. Throw when the mode is bound at spawn
+   *  (env, CLI flag, config dir, callback attachment) or the transport refused
+   *  the switch. SessionManager reaps on throw and the adoption guard blocks
+   *  stale reuse. Adapters with nothing live (spawn-per-turn) may just store
+   *  the mode. */
   setPermissionMode?(mode: 'bypass' | 'questions' | 'prompt'): Promise<void>;
   /** WP-2.4: switch the model of a LIVE session in place (claude-code SDK
    *  Query.setModel). Rejects when the live query cannot switch; the caller
