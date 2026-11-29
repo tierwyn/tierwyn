@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
 import type { NormalisedEvent } from '@tierwyn/shared';
-import { CursorAdapter, parseCursorModels, cursorWorkspaceSlug, cursorTranscriptPath, appendCursorPromptOptionArgs } from './index.js';
+import { CursorAdapter, parseCursorModels, cursorWorkspaceSlug, cursorTranscriptPath, appendCursorPromptOptionArgs, cursorEffortSiblingSlug } from './index.js';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -26,6 +26,16 @@ function collect(adapter: CursorAdapter): NormalisedEvent[] {
   const events: NormalisedEvent[] = [];
   adapter.streamEvents().on('event', (e: NormalisedEvent) => events.push(e));
   return events;
+}
+
+function lastStatusPayload(events: NormalisedEvent[]) {
+  const last = [...events].reverse().find((e) => e.type === 'status');
+  if (!last || last.type !== 'status') throw new Error('no status event');
+  return last.payload;
+}
+
+function lastStatus(events: NormalisedEvent[]) {
+  return lastStatusPayload(events).status;
 }
 
 describe('appendCursorPromptOptionArgs', () => {
@@ -89,6 +99,29 @@ describe('appendCursorPromptOptionArgs', () => {
     const args: string[] = [];
     appendCursorPromptOptionArgs(args, { mode: 'default', sandbox: 'default', autoReview: false });
     expect(args).toEqual([]);
+  });
+});
+
+describe('cursorEffortSiblingSlug', () => {
+  it('replaces the trailing effort token on a baked variant slug', () => {
+    expect(cursorEffortSiblingSlug('gpt-5.3-codex-high', 'xhigh')).toBe('gpt-5.3-codex-xhigh');
+  });
+
+  it('keeps a trailing -fast suffix after the new level', () => {
+    expect(cursorEffortSiblingSlug('grok-4.7-low-fast', 'xhigh')).toBe('grok-4.7-xhigh-fast');
+  });
+
+  it('replaces the effort token after an infix like -thinking-', () => {
+    expect(cursorEffortSiblingSlug('claude-opus-5-thinking-high', 'low')).toBe('claude-opus-5-thinking-low');
+  });
+
+  it('returns null when the name has no baked effort level', () => {
+    expect(cursorEffortSiblingSlug('composer-2.5', 'high')).toBeNull();
+    expect(cursorEffortSiblingSlug('gpt-5.3-codex', 'high')).toBeNull();
+  });
+
+  it('returns null when the model is empty', () => {
+    expect(cursorEffortSiblingSlug('', 'high')).toBeNull();
   });
 });
 
@@ -509,6 +542,92 @@ describe('CursorAdapter.sendPrompt', () => {
     expect(baseIdx).toBeGreaterThan(-1);
     expect(baseIdx).toBeLessThan(modeIdx);
     expect(modeIdx).toBeLessThan(modelIdx);
+  });
+
+  it('runs the turn on the sibling variant slug for the effort option', async () => {
+    const spawns: string[][] = [];
+    const adapter = new CursorAdapter({
+      spawnFn: (_cmd, args) => {
+        const child = fakeChild();
+        spawns.push([...args]);
+        if (args[0] === 'models') {
+          child.stdout.write('Available models\n\ncursor-grok-4.6-high - Grok 4.6\ncursor-grok-4.6-xhigh - Grok 4.6 Extra High\n');
+          setImmediate(() => { child.stdout.end(); child.emit('close', 0); });
+        } else {
+          setImmediate(() => { child.stdout.end(); child.emit('close', 0); });
+        }
+        return child as never;
+      },
+    });
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'cursor-grok-4.6-high', trustRepoConfig: true });
+    await adapter.sendPrompt('deepen', [], undefined, undefined, { effort: 'xhigh' });
+    expect(spawns[1]![spawns[1]!.indexOf('--model') + 1]).toBe('cursor-grok-4.6-xhigh');
+    await adapter.sendPrompt('back');
+    expect(spawns.filter((a) => a[0] === 'models')).toHaveLength(1);
+    expect(spawns[2]![spawns[2]!.indexOf('--model') + 1]).toBe('cursor-grok-4.6-high');
+  });
+
+  it('refuses an effort level the model family does not list, before spawning the turn', async () => {
+    const spawns: string[][] = [];
+    const adapter = new CursorAdapter({
+      spawnFn: (_cmd, args) => {
+        const child = fakeChild();
+        spawns.push([...args]);
+        if (args[0] === 'models') {
+          child.stdout.write('Available models\n\ncursor-grok-4.6-high - Grok 4.6\n');
+          setImmediate(() => { child.stdout.end(); child.emit('close', 0); });
+        } else {
+          setImmediate(() => { child.stdout.end(); child.emit('close', 0); });
+        }
+        return child as never;
+      },
+    });
+    const events = collect(adapter);
+    let ended = false;
+    adapter.streamEvents().once('end', () => { ended = true; });
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'cursor-grok-4.6-high', trustRepoConfig: true });
+    await adapter.sendPrompt('x', [], undefined, undefined, { effort: 'max' });
+    expect(spawns.map((a) => a[0])).toEqual(['models']);
+    expect(events.some((e) => e.type === 'error' && e.payload.message?.includes('has no "max" variant'))).toBe(true);
+    expect(lastStatus(events)).toBe('error');
+    expect(ended).toBe(true);
+  });
+
+  it('refuses effort on a model without a baked level without spawning', async () => {
+    const spawns: string[][] = [];
+    const adapter = new CursorAdapter({
+      spawnFn: (_cmd, args) => {
+        const child = fakeChild();
+        spawns.push([...args]);
+        setImmediate(() => { child.stdout.end(); child.emit('close', 0); });
+        return child as never;
+      },
+    });
+    const events = collect(adapter);
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'composer-2.5', trustRepoConfig: true });
+    await adapter.sendPrompt('x', [], undefined, undefined, { effort: 'high' });
+    expect(spawns).toEqual([]);
+    expect(events.some((e) => e.type === 'error' && e.payload.message?.includes('ends in'))).toBe(true);
+  });
+
+  it('passes the sibling slug through unvalidated when the model list is unavailable', async () => {
+    const spawns: string[][] = [];
+    const adapter = new CursorAdapter({
+      spawnFn: (_cmd, args) => {
+        const child = fakeChild();
+        spawns.push([...args]);
+        if (args[0] === 'models') {
+          setImmediate(() => child.emit('error', new Error('spawn ENOENT')));
+        } else {
+          setImmediate(() => { child.stdout.end(); child.emit('close', 0); });
+        }
+        return child as never;
+      },
+    });
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'cursor-grok-4.6-high', trustRepoConfig: true });
+    await adapter.sendPrompt('x', [], undefined, undefined, { effort: 'xhigh' });
+    expect(spawns.map((a) => a[0])).toEqual(['models', '-p']);
+    expect(spawns[1]![spawns[1]!.indexOf('--model') + 1]).toBe('cursor-grok-4.6-xhigh');
   });
 });
 

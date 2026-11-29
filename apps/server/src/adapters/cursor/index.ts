@@ -127,6 +127,17 @@ export function appendCursorPromptOptionArgs(args: string[], options?: PromptOpt
   if (options['autoReview'] === true) args.push('--auto-review');
 }
 
+const CURSOR_EFFORT_SLUG_RE = /^(.+)-(low|medium|high|xhigh|max)(-fast)?$/;
+const MODEL_NAMES_TTL_MS = 10 * 60_000;
+
+/** Sibling baked-variant slug for a per-turn effort option (`gpt-5.3-codex-high` + `xhigh` → `gpt-5.3-codex-xhigh`). */
+export function cursorEffortSiblingSlug(model: string, level: string): string | null {
+  if (!model) return null;
+  const m = CURSOR_EFFORT_SLUG_RE.exec(model);
+  if (!m) return null;
+  return `${m[1]}-${level}${m[3] ?? ''}`;
+}
+
 export class CursorAdapter implements AgentAdapter {
   readonly oneShotModes: readonly OneShotMode[] = ['none', 'read_only'];
   private _emitter = new EventEmitter();
@@ -145,6 +156,7 @@ export class CursorAdapter implements AgentAdapter {
   private readonly _spawnFn: SpawnFn;
   private readonly _cursorHome: string;
   private readonly _customSpawn: boolean;
+  private _modelNames: { at: number; names: Set<string> } | null = null;
 
   constructor(opts: { spawn?: SpawnFn; spawnFn?: SpawnFn; bin?: string; cursorHome?: string; cwd?: string } = {}) {
     this._bin = opts.bin ?? 'cursor-agent';
@@ -197,7 +209,18 @@ export class CursorAdapter implements AgentAdapter {
       this._emitter.emit('end');
       return;
     }
-    const effectiveModel = model ?? this._model;
+    let effectiveModel = model ?? this._model;
+    const effort = options?.['effort'];
+    if (typeof effort === 'string' && effort !== 'default') {
+      const resolved = await this._resolveEffortVariant(effectiveModel, effort);
+      if ('error' in resolved) {
+        this._emit({ type: 'error', payload: { message: resolved.error } });
+        this._emit({ type: 'status', payload: { status: 'error' } });
+        this._emitter.emit('end');
+        return;
+      }
+      effectiveModel = resolved.model;
+    }
     const safeText = capForArgvSpawn(withImagePathRefs(text, attachments));
     const args: string[] = [
       '-p', '--output-format', 'stream-json', '--force', '--stream-partial-output',
@@ -232,6 +255,37 @@ export class CursorAdapter implements AgentAdapter {
       undefined,
       options,
     );
+  }
+
+  private async _knownModelNames(): Promise<Set<string>> {
+    if (this._modelNames && Date.now() - this._modelNames.at < MODEL_NAMES_TTL_MS) {
+      return this._modelNames.names;
+    }
+    try {
+      const names = new Set((await this.listModels()).map((m) => m.name));
+      if (names.size > 0) this._modelNames = { at: Date.now(), names };
+      return names;
+    } catch {
+      return new Set();
+    }
+  }
+
+  private async _resolveEffortVariant(model: string, level: string): Promise<{ model: string } | { error: string }> {
+    const sibling = cursorEffortSiblingSlug(model, level);
+    if (sibling === null) {
+      return {
+        error:
+          `Cursor model "${model}" has no effort variants. The effort option needs a model whose name ends in -low, -medium, -high, -xhigh or -max (for example gpt-5.3-codex-high).`,
+      };
+    }
+    const names = await this._knownModelNames();
+    if (names.size > 0 && !names.has(sibling)) {
+      return {
+        error:
+          `Cursor model "${model}" has no "${level}" variant: "${sibling}" is not offered by cursor-agent models.`,
+      };
+    }
+    return { model: sibling };
   }
 
   private _spawnAndDrainJson(args: string[]): Promise<void> {
