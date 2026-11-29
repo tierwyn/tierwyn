@@ -536,6 +536,17 @@ describe('GrokBuildAdapter — permission round-trip', () => {
     autoAllowPermission({ options: [] }, reply);
     expect(reply).toHaveBeenCalledWith({ outcome: { outcome: 'cancelled' } });
   });
+
+  it('autoAllowPermission cancels when only allow_always is offered', () => {
+    const reply = vi.fn();
+    autoAllowPermission({
+      options: [
+        { optionId: 'always', kind: 'allow_always' },
+        { optionId: 'reject', kind: 'reject_once' },
+      ],
+    }, reply);
+    expect(reply).toHaveBeenCalledWith({ outcome: { outcome: 'cancelled' } });
+  });
 });
 
 describe('GrokBuildAdapter — ask_user_question round-trip', () => {

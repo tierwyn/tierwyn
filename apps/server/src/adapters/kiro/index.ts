@@ -18,6 +18,7 @@ import { clampEffort, sanitisePromptOptions } from '@tierwyn/shared';
 import { AcpClient, permissionCancelled, permissionSelected } from './acp.js';
 import { mapAcpUpdate, mapKiroVendor, mapKiroMcpStatus, detectKiroEngine, resolveKiroConfigId } from './mapping.js';
 import { ACP_CLIENT_CAPABILITIES, AcpSubagentTracker } from '../acp/subagents.js';
+import { pickAcpAutoAllow } from '../acp/permissions.js';
 import { listKiroModels } from './models.js';
 import { readProfiles } from '../../profiles.js';
 import { withImagePathRefs } from '../../imageHelper.js';
@@ -94,15 +95,6 @@ function extractKiroConsentMeta(
   const kind = (selected?.kind ?? '').toLowerCase();
   const isAllow = kind.includes('allow') || (!kind && optionId.toLowerCase().includes('allow'));
   return isAllow ? { kiro: { consent: reqConsent } } : undefined;
-}
-
-function pickKiroAutoAllow(options: readonly KiroPermissionOption[]): KiroPermissionOption | undefined {
-  return (
-    options.find((o) => o.kind === 'allow_once') ??
-    options.find((o) => o.kind === 'allow_session') ??
-    options.find((o) => (o.kind ?? '').includes('allow')) ??
-    options[0]
-  );
 }
 
 export class KiroAdapter implements AgentAdapter {
@@ -270,11 +262,11 @@ export class KiroAdapter implements AgentAdapter {
   private async _connectAcp(effort: EffortLevel | undefined, resumeOverride?: string): Promise<void> {
     const acp = new AcpClient({
       spawnFn: this._spawnFn, bin: this._bin,
-      onRequest: (method, params, reply) => {
+      onRequest: (method, params, reply, fail) => {
         if (method === 'session/request_permission') {
           this._onAcpPermissionRequest(params, reply);
         } else {
-          reply({});
+          fail(-32601, `method not supported: ${method}`);
         }
       },
     });
@@ -595,7 +587,7 @@ export class KiroAdapter implements AgentAdapter {
       this._trustAllTools ||
       this._turnTrustAllTools
     ) {
-      const allow = pickKiroAutoAllow(options);
+      const allow = pickAcpAutoAllow(options);
       if (!allow) {
         reply(permissionCancelled());
         return;

@@ -237,11 +237,11 @@ export class OpenCodeAdapter implements AgentAdapter {
       agentType: this._agentType,
       detached: true,
       spawn: this._innerSpawn,
-      onRequest: (method, params, reply) => {
+      onRequest: (method, params, reply, fail) => {
         if (method === 'session/request_permission') {
           this._onAcpPermissionRequest(params, reply);
         } else {
-          reply({});
+          fail(-32601, `method not supported: ${method}`);
         }
       },
     });

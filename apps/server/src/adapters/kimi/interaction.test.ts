@@ -97,7 +97,7 @@ describe('KimiAdapter permission interaction', () => {
     });
   });
 
-  it('selects the first option when no kind contains allow', async () => {
+  it('cancels when no allow_once/allow_session option exists', async () => {
     const { proc, writes } = await started('bypass');
     sendPermission(proc, 9, {
       options: [
@@ -107,7 +107,7 @@ describe('KimiAdapter permission interaction', () => {
     });
     await new Promise((r) => setImmediate(r));
     expect(writes.find((w) => w.id === 9)).toMatchObject({
-      result: { outcome: { outcome: 'selected', optionId: 'opt_first' } },
+      result: { outcome: { outcome: 'cancelled' } },
     });
   });
 

@@ -471,7 +471,7 @@ describe('QwenAdapter permissions', () => {
     expect(reply).toMatchObject({ result: { outcome: { outcome: 'selected', optionId: 'proceed_once' } } });
   });
 
-  it('bypass auto-allow falls back to the first optionId when no kind contains allow', async () => {
+  it('bypass auto-allow cancels when no allow_once/allow_session option exists', async () => {
     const { proc, spawnFn, writes } = fakeChild();
     const adapter = new QwenAdapter({ spawnFn, interactionMode: 'bypass' });
     await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'GLM-5.3-Flash' });
@@ -488,7 +488,26 @@ describe('QwenAdapter permissions', () => {
     }) + '\n');
     await new Promise((r) => setImmediate(r));
     const reply = writes.find((w) => w.id === 9);
-    expect(reply).toMatchObject({ result: { outcome: { outcome: 'selected', optionId: 'opt_first' } } });
+    expect(reply).toMatchObject({ result: { outcome: { outcome: 'cancelled' } } });
+  });
+
+  it('bypass auto-allow cancels when only allow_always is offered', async () => {
+    const { proc, spawnFn, writes } = fakeChild();
+    const adapter = new QwenAdapter({ spawnFn, interactionMode: 'bypass' });
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'GLM-5.3-Flash' });
+    proc.stdout.write(JSON.stringify({
+      jsonrpc: '2.0', id: 10, method: 'session/request_permission',
+      params: {
+        sessionId: 'qwen-sess-1',
+        options: [
+          { optionId: 'always', kind: 'allow_always' },
+          { optionId: 'deny', kind: 'reject_once' },
+        ],
+      },
+    }) + '\n');
+    await new Promise((r) => setImmediate(r));
+    const reply = writes.find((w) => w.id === 10);
+    expect(reply).toMatchObject({ result: { outcome: { outcome: 'cancelled' } } });
   });
 
   it('prompt mode emits interaction_request; respondToInteraction writes selected', async () => {
@@ -513,7 +532,7 @@ describe('QwenAdapter permissions', () => {
     expect(reply).toMatchObject({ result: { outcome: { outcome: 'selected', optionId: 'proceed_once' } } });
   });
 
-  it('unknown inbound request craft/drainMidTurnQueue is answered with {}', async () => {
+  it('unknown inbound request craft/drainMidTurnQueue is answered with -32601', async () => {
     const { proc, spawnFn, writes } = fakeChild();
     const adapter = new QwenAdapter({ spawnFn });
     await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'GLM-5.3-Flash' });
@@ -522,7 +541,11 @@ describe('QwenAdapter permissions', () => {
     }) + '\n');
     await new Promise((r) => setImmediate(r));
     const reply = writes.find((w) => w.id === 8);
-    expect(reply).toEqual({ jsonrpc: '2.0', id: 8, result: {} });
+    expect(reply).toEqual({
+      jsonrpc: '2.0',
+      id: 8,
+      error: { code: -32601, message: 'method not supported: craft/drainMidTurnQueue' },
+    });
   });
 });
 

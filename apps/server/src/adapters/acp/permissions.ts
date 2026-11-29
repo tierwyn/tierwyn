@@ -28,13 +28,16 @@ export function formatAcpPermissionChoices(options: readonly AcpPermissionOption
   });
 }
 
-/** Safe bypass auto-allow: prefer allow_once → allow_session → any allow* → options[0].
- *  Never picks allow_always ahead of allow_once (avoids mutating permanent allowlists). */
+const ALLOW_ONCE_OPTION_ID = /^allow[_-]?once$/i;
+
+/** Auto-allow for bypass/questions: allow_once → allow_session → none (caller cancels).
+ *  Never allow_always (persists an allowlist in the agent) and never an unknown option.
+ *  Kind-less options whose optionId is allow_once / allow-once / allowonce are accepted
+ *  (Kiro sometimes omits kind). */
 export function pickAcpAutoAllow(options: readonly AcpPermissionOption[]): AcpPermissionOption | undefined {
   return (
     options.find((o) => o.kind === 'allow_once')
     ?? options.find((o) => o.kind === 'allow_session')
-    ?? options.find((o) => (o.kind ?? '').includes('allow'))
-    ?? options[0]
+    ?? options.find((o) => o.kind === undefined && ALLOW_ONCE_OPTION_ID.test(o.optionId))
   );
 }

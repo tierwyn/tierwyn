@@ -419,6 +419,27 @@ describe('KiroAdapter permissions', () => {
     expect(reply).toMatchObject({ result: { outcome: { outcome: 'selected', optionId: 'allow_once' } } });
   });
 
+  it('bypass mode cancels when only allow_always is offered', async () => {
+    const { proc, writes } = fakeChild();
+    const adapter = new KiroAdapter({ spawnFn: () => proc as never, interactionMode: 'bypass' });
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'auto' });
+    proc.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: 97,
+      method: 'session/request_permission',
+      params: {
+        description: 'Write?',
+        options: [
+          { optionId: 'allow_always', kind: 'allow_always' },
+          { optionId: 'reject_once', kind: 'reject_once' },
+        ],
+      },
+    }) + '\n');
+    await new Promise((r) => setImmediate(r));
+    const reply = writes.find((w) => w.id === 97);
+    expect(reply).toMatchObject({ result: { outcome: { outcome: 'cancelled' } } });
+  });
+
   it('questions mode answers session/request_permission without emitting interaction_request', async () => {
     const { proc, writes } = fakeChild();
     const adapter = new KiroAdapter({ spawnFn: () => proc as never, interactionMode: 'questions' });

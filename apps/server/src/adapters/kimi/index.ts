@@ -158,11 +158,11 @@ export class KimiAdapter implements AgentAdapter {
   private _newAcp(): AcpClient {
     return new AcpClient({
       spawnFn: this._spawnFn, bin: this._bin,
-      onRequest: (method, params, reply) => {
+      onRequest: (method, params, reply, fail) => {
         if (method === 'session/request_permission') {
           this._onAcpPermissionRequest(params, reply);
         } else {
-          reply({});
+          fail(-32601, `method not supported: ${method}`);
         }
       },
     });
@@ -467,8 +467,7 @@ export class KimiAdapter implements AgentAdapter {
   private _onAcpPermissionRequest(params: Record<string, unknown>, reply: (decision: unknown) => void): void {
     if (this._interactionMode === 'bypass' || this._interactionMode === 'questions') {
       const options = (params.options ?? []) as AcpPermissionOption[];
-      // Prefer allow_once → allow_session → any allow* → first option so bypass
-      // never mutates permanent allowlists ahead of allow_once.
+      // Prefer allow_once → allow_session → cancel. Never allow_always.
       const allow = pickAcpAutoAllow(options);
       reply(allow ? permissionSelected(allow.optionId) : permissionCancelled());
       return;
@@ -719,7 +718,7 @@ export class KimiAdapter implements AgentAdapter {
     const acp = new AcpClient({
       spawnFn: this._spawnFn,
       bin: this._bin,
-      onRequest: (_method, _params, reply) => reply({}),
+      onRequest: (method, _params, _reply, fail) => fail(-32601, `method not supported: ${method}`),
     });
     // AcpClient emits 'error' on child spawn failure (ENOENT/EACCES). Node
     // throws uncaught if that event has zero listeners, which would kill the

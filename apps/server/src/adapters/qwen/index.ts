@@ -17,6 +17,7 @@ import { sanitisePromptOptions } from '@tierwyn/shared';
 import { AcpClient, permissionCancelled, permissionSelected } from './acp.js';
 import { contextPctFromUsageUpdate, mapQwenUpdate, usageFromChunkMeta } from './mapping.js';
 import { ACP_CLIENT_CAPABILITIES, AcpSubagentTracker } from '../acp/subagents.js';
+import { pickAcpAutoAllow } from '../acp/permissions.js';
 import { listQwenModels, qwenModelsCachePath } from './models.js';
 import { readProfiles } from '../../profiles.js';
 import { withImagePathRefs } from '../../imageHelper.js';
@@ -117,11 +118,11 @@ export class QwenAdapter implements AgentAdapter {
   private _newAcp(): AcpClient {
     return new AcpClient({
       spawnFn: this._spawnFn, bin: this._bin,
-      onRequest: (method, params, reply) => {
+      onRequest: (method, params, reply, fail) => {
         if (method === 'session/request_permission') {
           this._onAcpPermissionRequest(params, reply);
         } else {
-          reply({});
+          fail(-32601, `method not supported: ${method}`);
         }
       },
     });
@@ -421,9 +422,7 @@ export class QwenAdapter implements AgentAdapter {
   private _onAcpPermissionRequest(params: Record<string, unknown>, reply: (decision: unknown) => void): void {
     if (this._interactionMode === 'bypass' || this._interactionMode === 'questions') {
       const options = (params.options ?? []) as Array<{ optionId: string; kind?: string }>;
-      // Prefer an allow-* kind; if none, take the first optionId so the ACP
-      // request is always answered (an unanswered permission hangs the turn).
-      const allow = options.find((o) => (o.kind ?? '').includes('allow')) ?? options[0];
+      const allow = pickAcpAutoAllow(options);
       reply(allow ? permissionSelected(allow.optionId) : permissionCancelled());
       return;
     }
@@ -638,7 +637,7 @@ export class QwenAdapter implements AgentAdapter {
     const acp = new AcpClient({
       spawnFn: this._spawnFn,
       bin: this._bin,
-      onRequest: (_method, _params, reply) => reply({}),
+      onRequest: (method, _params, _reply, fail) => fail(-32601, `method not supported: ${method}`),
     });
     // AcpClient emits 'error' on child spawn failure (ENOENT/EACCES). Node
     // throws uncaught if that event has zero listeners, which would kill the

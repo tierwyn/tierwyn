@@ -183,6 +183,62 @@ describe('AcpStdioClient', () => {
     });
   });
 
+  it('replies JSON-RPC -32601 for inbound requests when onRequest is omitted', async () => {
+    const child = fakeChild();
+    const client = new AcpStdioClient({
+      bin: 'agy',
+      subcommandArgs: ['acp'],
+      agentType: 'antigravity',
+      spawn: () => child as never,
+    });
+    client.start({});
+
+    const writtenP = readWritten(child.stdin);
+    child.stdout.write(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 7,
+        method: 'fs/write_text_file',
+        params: { path: '/tmp/x' },
+      }) + '\n',
+    );
+
+    const written = await writtenP;
+    expect(written).toEqual({
+      jsonrpc: '2.0',
+      id: 7,
+      error: { code: -32601, message: 'method not supported: fs/write_text_file' },
+    });
+    expect(written.result).toBeUndefined();
+  });
+
+  it('passes fail to onRequest so adapters can reject unknown methods', async () => {
+    const child = fakeChild();
+    const client = new AcpStdioClient({
+      bin: 'opencode',
+      subcommandArgs: ['acp'],
+      agentType: 'opencode',
+      spawn: () => child as never,
+      onRequest: (method, _params, reply, fail) => {
+        if (method === 'session/request_permission') reply({ ok: true });
+        else fail(-32601, `method not supported: ${method}`);
+      },
+    });
+    client.start({});
+
+    const writtenP = readWritten(child.stdin);
+    child.stdout.write(
+      JSON.stringify({ jsonrpc: '2.0', id: 8, method: 'terminal/create', params: {} }) + '\n',
+    );
+
+    const written = await writtenP;
+    expect(written).toEqual({
+      jsonrpc: '2.0',
+      id: 8,
+      error: { code: -32601, message: 'method not supported: terminal/create' },
+    });
+  });
+
   it('emits notification events for method-only frames and fails pending requests on exit', async () => {
     const child = fakeChild();
     const client = new AcpStdioClient({

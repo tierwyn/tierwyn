@@ -62,10 +62,12 @@ describe('autoAllow', () => {
     }, (r) => { result = r; });
     expect(result).toEqual({ outcome: { outcome: 'selected', optionId: 'once' } });
   });
-  it('replies with {} for other methods', () => {
+  it('fails unknown methods with JSON-RPC -32601', () => {
     let result: unknown;
-    autoAllow('fs/read_text_file', {}, (r) => { result = r; });
-    expect(result).toEqual({});
+    let err: { code: number; message: string } | undefined;
+    autoAllow('fs/read_text_file', {}, (r) => { result = r; }, (code, message) => { err = { code, message }; });
+    expect(result).toBeUndefined();
+    expect(err).toEqual({ code: -32601, message: 'method not supported: fs/read_text_file' });
   });
 });
 

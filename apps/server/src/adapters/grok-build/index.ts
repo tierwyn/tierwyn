@@ -58,6 +58,7 @@ import type { RequestId, GrokPromptResult, GrokSessionNewResult } from './protoc
 import { mapAcpUpdate } from './mapping.js';
 import { GrokHelperTracker } from './helpers.js';
 import { AcpSubagentTracker } from '../acp/subagents.js';
+import { pickAcpAutoAllow } from '../acp/permissions.js';
 import { silentSuccessAckFor } from '../silentSuccessCommands.js';
 import { encodeSessionBucket, GROK_SESSIONS_DIR } from './sessionPaths.js';
 import { readGrokModelsCache } from './modelsCache.js';
@@ -1045,16 +1046,15 @@ interface GrokAskQuestion {
 }
 
 /**
- * Auto-approve an inbound permission request. Pick an option whose kind
- * contains "allow", else the first option. (acp-permission.jsonl shows
- * options carry `kind` ∈ {allow_always, allow_once, reject_once}.)
+ * Auto-approve an inbound permission request. allow_once → allow_session →
+ * cancel. Never allow_always (persists an allowlist) and never an unknown option.
  */
 export function autoAllowPermission(
   params: Record<string, unknown>,
   reply: (result: unknown) => void,
 ): void {
   const options = (params.options ?? []) as Array<{ optionId: string; kind?: string }>;
-  const allow = options.find((o) => (o.kind ?? '').includes('allow')) ?? options[0];
+  const allow = pickAcpAutoAllow(options);
   reply(allow ? { outcome: { outcome: 'selected', optionId: allow.optionId } } : { outcome: { outcome: 'cancelled' } });
 }
 

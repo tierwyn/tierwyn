@@ -41,14 +41,19 @@ export function normalizeHermesModelId(model: string): string {
 
 /** Auto-answer an inbound ACP request. We declare no client fs/terminal
  *  capabilities, so the only request we expect is session/request_permission;
- *  prefer allow_once → allow_session → any allow* → first option. */
-export function autoAllow(method: string, params: Record<string, unknown>, reply: (result: unknown) => void): void {
+ *  prefer allow_once → allow_session → cancel. Unknown methods get -32601. */
+export function autoAllow(
+  method: string,
+  params: Record<string, unknown>,
+  reply: (result: unknown) => void,
+  fail?: (code: number, message: string) => void,
+): void {
   if (method === 'session/request_permission') {
     const options = (params.options ?? []) as AcpPermissionOption[];
     const allow = pickAcpAutoAllow(options);
     reply({ outcome: allow ? { outcome: 'selected', optionId: allow.optionId } : { outcome: 'cancelled' } });
   } else {
-    reply({});
+    fail?.(-32601, `method not supported: ${method}`);
   }
 }
 
@@ -132,11 +137,11 @@ export class HermesAdapter implements AgentAdapter {
   private async _connectAcp(yolo: boolean, effort?: EffortLevel, resumeOverride?: string): Promise<void> {
     const acp = new AcpClient({
       spawnFn: this._spawnFn, bin: this._bin,
-      onRequest: (method, params, reply) => {
+      onRequest: (method, params, reply, fail) => {
         if (method === 'session/request_permission') {
           this._onAcpPermissionRequest(params, reply);
         } else {
-          reply({});
+          fail(-32601, `method not supported: ${method}`);
         }
       },
     });

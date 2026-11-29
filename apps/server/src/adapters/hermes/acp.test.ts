@@ -56,6 +56,21 @@ describe('AcpClient', () => {
     expect(written).toMatchObject({ jsonrpc: '2.0', id: 7, result: { outcome: { outcome: 'selected', optionId: 'allow' } } });
   });
 
+  it('replies JSON-RPC -32601 for unknown inbound methods when onRequest is omitted', async () => {
+    const child = fakeChild();
+    const client = new AcpClient({ spawnFn: () => child as never });
+    client.start({});
+    const writtenP = readWritten(child.stdin);
+    child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'fs/write_text_file', params: {} }) + '\n');
+    const written = await writtenP;
+    expect(written).toEqual({
+      jsonrpc: '2.0',
+      id: 3,
+      error: { code: -32601, message: 'method not supported: fs/write_text_file' },
+    });
+    expect(written.result).toBeUndefined();
+  });
+
   it('rejects pending requests when the process exits', async () => {
     const child = fakeChild();
     const client = new AcpClient({ spawnFn: () => child as never });

@@ -963,9 +963,9 @@ export class AntigravityAdapter implements AgentAdapter {
       subcommandArgs: ['acp'],
       agentType: 'antigravity',
       spawn: this._innerSpawn as AcpSpawnFn,
-      onRequest: (method, params, reply) => {
+      onRequest: (method, params, reply, fail) => {
         if (method === 'session/request_permission') this._onAcpPermissionRequest(params, reply);
-        else reply({});
+        else fail(-32601, `method not supported: ${method}`);
       },
     });
     this._acp = acp;

@@ -166,6 +166,32 @@ describe('OpenCodeAdapter ACP permission interactions', () => {
     expect(events.some((e) => e.type === 'interaction_resolved' && e.payload.requestId === reqEv!.payload.requestId)).toBe(true);
     await adapter.stop();
   });
+
+  it('replies JSON-RPC -32601 for inbound terminal/create', async () => {
+    const child = fakeAcpChild();
+    const adapter = new OpenCodeAdapter({
+      interactionMode: 'bypass',
+      spawn: () => child as never,
+    });
+    await adapter.start({ sessionId: 's1', conversationId: 'c1', cwd: '/tmp', model: 'opencode/big-pickle' });
+
+    child.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: 101,
+      method: 'terminal/create',
+      params: { command: 'echo hi' },
+    }) + '\n');
+    await new Promise((r) => setImmediate(r));
+
+    const reply = child.written.find((m) => m.id === 101);
+    expect(reply).toEqual({
+      jsonrpc: '2.0',
+      id: 101,
+      error: { code: -32601, message: 'method not supported: terminal/create' },
+    });
+    expect(reply?.result).toBeUndefined();
+    await adapter.stop();
+  });
 });
 
 describe('opencode ACP permission env', () => {

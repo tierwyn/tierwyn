@@ -57,17 +57,34 @@ describe('pickAcpAutoAllow', () => {
     expect(picked?.optionId).toBe('session');
   });
 
-  it('falls back to any allow* kind, then options[0], then undefined', () => {
+  it('never picks allow_always, unknown kinds, or options[0]', () => {
     expect(pickAcpAutoAllow([
       { optionId: 'deny', kind: 'reject_once' },
       { optionId: 'always', kind: 'allow_always' },
-    ])?.optionId).toBe('always');
+    ])).toBeUndefined();
 
     expect(pickAcpAutoAllow([
       { optionId: 'first', kind: 'proceed' },
       { optionId: 'second', kind: 'reject_once' },
-    ])?.optionId).toBe('first');
+    ])).toBeUndefined();
+
+    expect(pickAcpAutoAllow([
+      { optionId: 'always', kind: 'allow_always' },
+      { optionId: 'session', kind: 'allow_session' },
+    ])?.optionId).toBe('session');
+
+    expect(pickAcpAutoAllow([
+      { optionId: 'nope', kind: 'disallow_x' },
+    ])).toBeUndefined();
 
     expect(pickAcpAutoAllow([])).toBeUndefined();
+  });
+
+  it('picks allow_once by optionId when kind is missing (Kiro-shaped options)', () => {
+    expect(pickAcpAutoAllow([{ optionId: 'allow-once' }])?.optionId).toBe('allow-once');
+    expect(pickAcpAutoAllow([{ optionId: 'allow_once' }])?.optionId).toBe('allow_once');
+    expect(pickAcpAutoAllow([{ optionId: 'allowonce' }])?.optionId).toBe('allowonce');
+    expect(pickAcpAutoAllow([{ optionId: 'allow_always' }])).toBeUndefined();
+    expect(pickAcpAutoAllow([{ optionId: 'proceed' }])).toBeUndefined();
   });
 });

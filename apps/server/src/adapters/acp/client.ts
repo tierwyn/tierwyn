@@ -17,8 +17,15 @@ export interface AcpStdioClientOptions {
   detached?: boolean;
   /** Injectable spawn (tests or bwrap wrapper). */
   spawn?: AcpSpawnFn;
-  /** Inbound agent→client JSON-RPC request handler (e.g. session/request_permission). */
-  onRequest?: (method: string, params: Record<string, unknown>, reply: (result: unknown) => void) => void;
+  /** Inbound agent→client JSON-RPC request handler (e.g. session/request_permission).
+   *  Call `reply(result)` for success or `fail(code, message)` for a JSON-RPC error.
+   *  If omitted, unknown methods get -32601 Method not found. */
+  onRequest?: (
+    method: string,
+    params: Record<string, unknown>,
+    reply: (result: unknown) => void,
+    fail: (code: number, message: string) => void,
+  ) => void;
 }
 
 export interface AcpStartConfig {
@@ -122,10 +129,11 @@ export class AcpStdioClient extends EventEmitter {
     // Inbound request from the agent (id + method): answer via onRequest.
     if (hasId && typeof msg.method === 'string') {
       const reply = (result: unknown) => this.write({ jsonrpc: '2.0', id: msg.id, result });
+      const fail = (code: number, message: string) => this.write({ jsonrpc: '2.0', id: msg.id, error: { code, message } });
       if (this.opts.onRequest) {
-        this.opts.onRequest(msg.method, (msg.params ?? {}) as Record<string, unknown>, reply);
+        this.opts.onRequest(msg.method, (msg.params ?? {}) as Record<string, unknown>, reply, fail);
       } else {
-        reply({});
+        fail(-32601, `method not supported: ${msg.method}`);
       }
       return;
     }
