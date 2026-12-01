@@ -22028,10 +22028,21 @@ html[data-theme="light"] .mcp-status-popover {
 }
 
 /* ── Project Memories ────────────────────────────────────────────────────── */
+.modal-content.memories-modal .modal-body {
+  overflow: hidden;
+}
+
+.modal-content.memories-modal .modal-body > :not(.mem-modal-body) {
+  flex-shrink: 0;
+}
+
 .mem-modal-body {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .mem-toolbar {
