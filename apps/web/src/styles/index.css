@@ -22050,6 +22050,12 @@ html[data-theme="light"] .mcp-status-popover {
   scrollbar-color: var(--border-hi, rgba(255, 255, 255, 0.2)) transparent;
 }
 
+/* .gt-row has overflow:hidden, so its flex min-height is 0 and rows would
+   shrink to fit instead of overflowing; without this the list never scrolls. */
+.mem-modal-body > * {
+  flex-shrink: 0;
+}
+
 .mem-toolbar {
   display: flex;
   align-items: center;
