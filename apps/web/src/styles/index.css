@@ -22254,7 +22254,7 @@ html[data-theme="light"] .mcp-status-popover {
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  padding: 6px 2px;
+  padding: 6px 8px;
   margin-bottom: 8px;
   border-bottom: 1px solid var(--border);
   font-size: 12px;
