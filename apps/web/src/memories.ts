@@ -1,4 +1,8 @@
-import type { MemoryCounts, MemoryFlagCategory, NormalisedEvent } from '@tierwyn/shared';
+import type { MemoryCounts, MemoryDto, MemoryFlagCategory, NormalisedEvent } from '@tierwyn/shared';
+
+export const canEditMemory = (m: MemoryDto) => m.status === 'active';
+export const canApproveMemory = (m: MemoryDto) => m.status === 'flagged' || m.status === 'superseded';
+export const isPendingSuggestion = (m: MemoryDto) => m.ruleSuggestion === 'pending' && m.status !== 'superseded';
 
 export function memoryBadgeCount(c: MemoryCounts): number {
   return (c.pendingSuggestions || 0) + (c.flagged || 0);

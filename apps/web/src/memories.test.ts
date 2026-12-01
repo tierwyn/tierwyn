@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import type { NormalisedEvent } from '@tierwyn/shared';
+import type { MemoryDto, MemoryRuleSuggestion, MemoryStatus, NormalisedEvent } from '@tierwyn/shared';
 import {
   memoryBadgeCount,
   recalledChipLabel,
@@ -11,6 +11,9 @@ import {
   shouldShowMemoriesLoading,
   shouldRunFocusFetch,
   isMemoryNotFound,
+  canEditMemory,
+  canApproveMemory,
+  isPendingSuggestion,
 } from './memories.js';
 import { shouldShowPendingShimmer } from './pendingShimmer.js';
 
@@ -287,5 +290,55 @@ describe('MemoriesModal dropdown standardization', () => {
 
   it('enables searchable prop on the project SelectDropdown', () => {
     expect(modalSrc).toMatch(/<SelectDropdown[\s\S]*?searchable/);
+  });
+});
+
+function makeMemory(status: MemoryStatus, ruleSuggestion: MemoryRuleSuggestion | null): MemoryDto {
+  return {
+    id: 'm_1',
+    projectId: 'p_1',
+    kind: 'fact',
+    text: 'Example memory',
+    status,
+    supersededBy: status === 'superseded' ? 'm_2' : null,
+    ruleSuggestion,
+    ruleReason: ruleSuggestion ? 'Useful rule' : null,
+    flagReason: status === 'flagged' ? 'task_chatter' : null,
+    createdByAgent: null,
+    createdByConversation: null,
+    createdByConversationTitle: null,
+    createdAt: 1000,
+  };
+}
+
+describe('memory action predicates', () => {
+  const suggestions: Array<MemoryRuleSuggestion | null> = ['pending', null, 'promoted', 'dismissed'];
+
+  it('canEditMemory is true only for active memories regardless of ruleSuggestion', () => {
+    for (const rs of suggestions) {
+      expect(canEditMemory(makeMemory('active', rs))).toBe(true);
+      expect(canEditMemory(makeMemory('flagged', rs))).toBe(false);
+      expect(canEditMemory(makeMemory('superseded', rs))).toBe(false);
+    }
+  });
+
+  it('canApproveMemory is true for flagged and superseded memories, false for active', () => {
+    for (const rs of suggestions) {
+      expect(canApproveMemory(makeMemory('active', rs))).toBe(false);
+      expect(canApproveMemory(makeMemory('flagged', rs))).toBe(true);
+      expect(canApproveMemory(makeMemory('superseded', rs))).toBe(true);
+    }
+  });
+
+  it('isPendingSuggestion is true only when ruleSuggestion is pending and status is not superseded', () => {
+    expect(isPendingSuggestion(makeMemory('active', 'pending'))).toBe(true);
+    expect(isPendingSuggestion(makeMemory('flagged', 'pending'))).toBe(true);
+    expect(isPendingSuggestion(makeMemory('superseded', 'pending'))).toBe(false);
+
+    for (const status of ['active', 'flagged', 'superseded'] as const) {
+      expect(isPendingSuggestion(makeMemory(status, null))).toBe(false);
+      expect(isPendingSuggestion(makeMemory(status, 'promoted'))).toBe(false);
+      expect(isPendingSuggestion(makeMemory(status, 'dismissed'))).toBe(false);
+    }
   });
 });
