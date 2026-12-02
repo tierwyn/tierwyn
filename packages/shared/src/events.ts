@@ -59,6 +59,7 @@ export interface PromptAttachment {
   base64: string;
   mediaType: string;
   name?: string;
+  localPath?: string;
 }
 
 export interface SpawnMarker {

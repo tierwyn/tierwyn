@@ -54,15 +54,20 @@ function writeLocalDraft(cid: string, text: string): void {
   try { text ? lsSet(draftKey(cid), text) : lsRemove(draftKey(cid)); } catch { /* private mode / quota */ }
 }
 
-/** Only base64-backed attachments persist cross-device; localPath-only stays in-memory. */
+/** Persist base64-backed and localPath-backed attachments with the draft. */
 function attachmentsForPersist(atts: DraftAttachment[]): PromptAttachment[] {
   return atts
-    .filter((a) => a.base64)
-    .map(({ base64, mediaType, name }) => ({ base64, mediaType, name }));
+    .filter((a) => a.base64 || a.localPath)
+    .map(({ base64, mediaType, name, localPath }) => ({ base64, mediaType, name, ...(localPath ? { localPath } : {}) }));
 }
 
 function restoredAttachments(atts: PromptAttachment[]): DraftAttachment[] {
-  return atts.map((a) => ({ base64: a.base64, mediaType: a.mediaType, name: a.name ?? 'attachment' }));
+  return atts.map((a) => ({
+    base64: a.base64,
+    mediaType: a.mediaType,
+    name: a.name ?? 'attachment',
+    ...(a.localPath ? { localPath: a.localPath } : {}),
+  }));
 }
 
 type DraftAttachment = {
