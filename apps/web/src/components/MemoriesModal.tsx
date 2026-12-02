@@ -97,7 +97,6 @@ export function MemoriesModal({
     if (focusId) setDismissedFocusId(focusId);
     setFocusMemory(null);
     if (tab !== t) {
-      setItems([]);
       setSelectedIds(new Set());
     }
     setTab(t);
