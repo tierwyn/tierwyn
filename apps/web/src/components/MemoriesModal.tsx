@@ -46,6 +46,7 @@ export function MemoriesModal({
   const [items, setItems] = useState<MemoryDto[]>([]);
   const [counts, setCounts] = useState<MemoryCounts>({ pendingSuggestions: 0, flagged: 0 });
   const [loading, setLoading] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Filters (search + project apply on all tabs; superseded toggle is All-only)
@@ -175,6 +176,7 @@ export function MemoriesModal({
     } finally {
       if (!signal?.aborted) {
         setLoading(false);
+        setHasLoaded(true);
       }
     }
   }, [tab, selectedProjectId, searchQuery, showSuperseded]);
@@ -258,7 +260,7 @@ export function MemoriesModal({
   };
 
   const hasFilterActive = Boolean(searchQuery.trim() || selectedProjectId || (tab === 'all' && showSuperseded));
-  const showFilters = !focusMemory && (hasFilterActive || items.length > 0 || loading);
+  const showFilters = !focusMemory && (hasFilterActive || items.length > 0);
 
   const selectedItems = useMemo(() => items.filter((m) => selectedIds.has(m.id)), [items, selectedIds]);
   const approvable = useMemo(() => selectedItems.filter(canApproveMemory), [selectedItems]);
@@ -446,7 +448,7 @@ export function MemoriesModal({
       )}
 
       <div className="mem-modal-body">
-        {!focusMemory && ((loading && items.length === 0) || focusLoading) ? (
+        {!focusMemory && ((!hasLoaded && loading) || focusLoading) ? (
           <div className="mem-empty">Loading memories…</div>
         ) : displayedItems.length === 0 ? (
           <div className="mem-empty">
