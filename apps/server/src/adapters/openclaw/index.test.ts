@@ -10,10 +10,14 @@
 import { describe, it, expect } from 'vitest';
 import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import Database from 'better-sqlite3';
 import type { NormalisedEvent } from '@tierwyn/shared';
 import { OpenClawAdapter, appendOpenClawPromptOptionArgs } from './index.js';
 
-// Verified JSON shape from a real `openclaw agent --local --json` run
+// Verified JSON shape from a real `openclaw agent --local --json` run (offline)
 const HAPPY_RESULT = {
   payloads: [{ text: 'PONG', mediaUrl: null }],
   meta: {
@@ -29,6 +33,14 @@ const HAPPY_RESULT = {
     finalAssistantVisibleText: 'PONG',
     stopReason: 'stop',
   },
+};
+
+// Verified JSON envelope from a real `openclaw agent --json` run through the Gateway (2026.11+)
+const GATEWAY_HAPPY_RESULT = {
+  runId: 'run-123',
+  status: 'ok',
+  summary: 'completed',
+  result: HAPPY_RESULT,
 };
 
 /** Build a minimal fake ChildProcess with controllable stdout/stderr/close. */
@@ -139,7 +151,27 @@ describe('appendOpenClawPromptOptionArgs', () => {
 });
 
 describe('OpenClawAdapter — happy path', () => {
-  it('emits message(final) + status:done with usage tokens', async () => {
+  it('emits message(final) + status:done from Gateway-wrapped JSON envelope', async () => {
+    const { adapter, child, capturedArgs } = makeAdapter();
+    await adapter.start({ sessionId: 's1', conversationId: 'c1', cwd: '/tmp', model: 'zai/glm-5-turbo' });
+
+    const events = await runWith(adapter, child, JSON.stringify(GATEWAY_HAPPY_RESULT));
+
+    expect(capturedArgs[0]).not.toContain('--local');
+    const msg = events.find((e) => e.type === 'message');
+    expect(msg).toBeDefined();
+    expect(msg?.type === 'message' && msg.payload.chunk).toBe('PONG');
+    expect(msg?.type === 'message' && msg.payload.final).toBe(true);
+
+    const doneStatus = [...events].reverse().find((e) => e.type === 'status');
+    expect(doneStatus?.type === 'status' && doneStatus.payload.status).toBe('done');
+    expect(doneStatus?.type === 'status' && doneStatus.payload.inputTokens).toBe(100);
+    expect(doneStatus?.type === 'status' && doneStatus.payload.outputTokens).toBe(3);
+    expect(doneStatus?.type === 'status' && doneStatus.payload.cacheReadTokens).toBe(50);
+    expect(adapter.nativeSessionId).toBe('tierwyn-test-session');
+  });
+
+  it('emits message(final) + status:done with usage tokens (flat --local JSON)', async () => {
     const { adapter, child } = makeAdapter();
     await adapter.start({ sessionId: 's1', conversationId: 'c1', cwd: '/tmp', model: 'zai/glm-5-turbo' });
 
@@ -247,6 +279,19 @@ describe('OpenClawAdapter — error paths', () => {
     expect(err?.type === 'error' && err.payload.message).toMatch(/code 1/);
   });
 
+  it('non-ok Gateway status envelope → error + status:error', async () => {
+    const { adapter, child } = makeAdapter();
+    await adapter.start({ sessionId: 's5', conversationId: 'c5', cwd: '/tmp', model: 'zai/glm-5-turbo' });
+
+    const failed = { runId: 'run-err', status: 'error', summary: 'provider failed' };
+    const events = await runWith(adapter, child, JSON.stringify(failed));
+
+    const err = events.find((e) => e.type === 'error');
+    expect(err?.type === 'error' && err.payload.message).toMatch(/error: provider failed/);
+    const last = [...events].reverse().find((e) => e.type === 'status');
+    expect(last?.type === 'status' && last.payload.status).toBe('error');
+  });
+
   it('aborted JSON → error + status:error', async () => {
     const { adapter, child } = makeAdapter();
     await adapter.start({ sessionId: 's5', conversationId: 'c5', cwd: '/tmp', model: 'zai/glm-5-turbo' });
@@ -257,6 +302,93 @@ describe('OpenClawAdapter — error paths', () => {
     expect(events.some((e) => e.type === 'error')).toBe(true);
     const last = [...events].reverse().find((e) => e.type === 'status');
     expect(last?.type === 'status' && last.payload.status).toBe('error');
+  });
+});
+
+describe('OpenClawAdapter — Gateway unreachable offline fallback', () => {
+  it('retries once with --local when Gateway returns ECONNREFUSED before accept', async () => {
+    const first = makeChild();
+    const second = makeChild();
+    const children = [first, second];
+    const capturedArgs: string[][] = [];
+    const spawnFn = (_bin: string, args: string[]) => {
+      capturedArgs.push(args);
+      return children.shift() as unknown as import('child_process').ChildProcess;
+    };
+    const adapter = new OpenClawAdapter({
+      bin: 'openclaw',
+      spawnFn: spawnFn as never,
+      execFileFn: noopExecFileFn as never,
+    });
+    await adapter.start({ sessionId: 's1', conversationId: 'c1', cwd: '', model: 'zai/glm-5-turbo' });
+
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e) => events.push(e));
+    const done = adapter.sendPrompt('ping');
+    setImmediate(() => {
+      first.stderr.write('connect ECONNREFUSED 127.0.0.1:18789\n');
+      first.emit('close', 1);
+      setImmediate(() => {
+        second.stdout.write(JSON.stringify(HAPPY_RESULT));
+        second.emit('close', 0);
+      });
+    });
+    await done;
+
+    expect(capturedArgs).toHaveLength(2);
+    expect(capturedArgs[0]).not.toContain('--local');
+    expect(capturedArgs[1]).toContain('--local');
+    expect(events.find((e) => e.type === 'message')?.payload).toEqual({ chunk: 'PONG', final: true });
+  });
+
+  it('does NOT fall back to --local if the Gateway already accepted a run', async () => {
+    const first = makeChild();
+    const capturedArgs: string[][] = [];
+    const spawnFn = (_bin: string, args: string[]) => {
+      capturedArgs.push(args);
+      return first as unknown as import('child_process').ChildProcess;
+    };
+    const adapter = new OpenClawAdapter({
+      bin: 'openclaw',
+      spawnFn: spawnFn as never,
+      execFileFn: noopExecFileFn as never,
+    });
+    await adapter.start({ sessionId: 's1', conversationId: 'c1', cwd: '', model: 'zai/glm-5-turbo' });
+
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e) => events.push(e));
+    const done = adapter.sendPrompt('ping');
+    setImmediate(() => {
+      first.stderr.write('Gateway agent call connection closed; accepted run abc-123; connect ECONNREFUSED 127.0.0.1:18789\n');
+      first.emit('close', 1);
+    });
+    await done;
+
+    expect(capturedArgs).toHaveLength(1);
+    expect(events.some((e) => e.type === 'error')).toBe(true);
+  });
+
+  it('does NOT fall back to --local after stop() is called', async () => {
+    const first = makeChild();
+    const capturedArgs: string[][] = [];
+    const spawnFn = (_bin: string, args: string[]) => {
+      capturedArgs.push(args);
+      return first as unknown as import('child_process').ChildProcess;
+    };
+    const adapter = new OpenClawAdapter({
+      bin: 'openclaw',
+      spawnFn: spawnFn as never,
+      execFileFn: noopExecFileFn as never,
+    });
+    await adapter.start({ sessionId: 's1', conversationId: 'c1', cwd: '', model: 'zai/glm-5-turbo' });
+
+    const done = adapter.sendPrompt('ping');
+    await adapter.stop();
+    first.stderr.write('connect ECONNREFUSED 127.0.0.1:18789\n');
+    first.emit('close', 1);
+    await done;
+
+    expect(capturedArgs).toHaveLength(1);
   });
 });
 
@@ -295,10 +427,15 @@ describe('OpenClawAdapter — listSessions', () => {
         { sessionId: 'sess-abc', key: 'my-session', updatedAt: 1700000000000 },
       ],
     };
-    const execFileFn = async () => ({ stdout: JSON.stringify(cliResponse) });
+    const captured: string[][] = [];
+    const execFileFn = async (_bin: string, args: string[]) => {
+      captured.push(args);
+      return { stdout: JSON.stringify(cliResponse) };
+    };
     const adapter = new OpenClawAdapter({ bin: 'openclaw', execFileFn: execFileFn as never });
 
     const sessions = await adapter.listSessions();
+    expect(captured[0]).toContain('--all-agents');
     expect(sessions).toHaveLength(1);
     expect(sessions[0].id).toBe('sess-abc');
     expect(sessions[0].summary).toBe('my-session');
@@ -375,7 +512,7 @@ describe('OpenClawAdapter — per-message prompt options', () => {
     });
     await done;
     expect(capturedArgs[0]).toEqual([
-      'agent', '--local', '--json', '--session-id', expect.any(String), '-m', 'hi',
+      'agent', '--json', '--session-id', expect.any(String), '-m', 'hi',
       '--thinking', 'high',
       '--model', 'model',
     ]);
@@ -426,5 +563,40 @@ describe('OpenClawAdapter — isNativeSessionAvailable', () => {
   it('returns false when the session file does not exist on disk', async () => {
     const adapter = new OpenClawAdapter({ bin: 'openclaw' });
     expect(await adapter.isNativeSessionAvailable('nonexistent-session-id-xyz')).toBe(false);
+  });
+
+  it('finds sessions stored in OpenClaw 2026.11+ openclaw-agent.sqlite session_nodes', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'tierwyn-openclaw-test-'));
+    try {
+      const agentDir = join(home, 'agents', 'tierwyn-deadbeef1234', 'agent');
+      mkdirSync(agentDir, { recursive: true });
+      const db = new Database(join(agentDir, 'openclaw-agent.sqlite'));
+      db.exec('CREATE TABLE session_nodes (session_key TEXT PRIMARY KEY, current_session_id TEXT)');
+      db.prepare('INSERT INTO session_nodes (session_key, current_session_id) VALUES (?, ?)').run(
+        'agent:tierwyn-deadbeef1234:explicit:tierwyn-sqlite-sid',
+        'tierwyn-sqlite-sid',
+      );
+      db.close();
+
+      const adapter = new OpenClawAdapter({ bin: 'openclaw', openclawHome: home });
+      expect(await adapter.isNativeSessionAvailable('tierwyn-sqlite-sid')).toBe(true);
+      expect(await adapter.isNativeSessionAvailable('tierwyn-missing-sid')).toBe(false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('still finds legacy .jsonl sessions under agents/<id>/sessions/', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'tierwyn-openclaw-legacy-'));
+    try {
+      const sessionsDir = join(home, 'agents', 'main', 'sessions');
+      mkdirSync(sessionsDir, { recursive: true });
+      writeFileSync(join(sessionsDir, 'legacy-sid.jsonl'), '{}\n');
+
+      const adapter = new OpenClawAdapter({ bin: 'openclaw', openclawHome: home });
+      expect(await adapter.isNativeSessionAvailable('legacy-sid')).toBe(true);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

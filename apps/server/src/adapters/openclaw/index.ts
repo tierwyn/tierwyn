@@ -14,6 +14,7 @@ import { clampEffort, contextWindowOccupancy, computeContextWindowPct } from '@t
 import { withImagePathRefs } from '../../imageHelper.js';
 import { capForArgvSpawn } from '../../compaction/primingCap.js';
 import { safeNativeSessionId } from '../sessionId.js';
+import { openAgentSqliteReadonly } from '../agentSqlite.js';
 
 const execFileDefault = promisify(execFile);
 
@@ -41,6 +42,14 @@ function agentIdForCwd(cwd: string): string {
 const OPENCLAW_THINKING = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'adaptive', 'max', 'ultra']);
 const OPENCLAW_TIMEOUT = new Set(['120', '300', '600', '1800']);
 
+/** True when `openclaw agent` failed to reach a local Gateway before any run was
+ *  accepted — safe to retry once offline with `--local`. Never matches after a
+ *  run was accepted (`accepted run ...`) so a turn cannot execute twice. */
+function isGatewayUnreachableBeforeAccept(stderr: string): boolean {
+  if (!stderr || /accepted run\b/i.test(stderr)) return false;
+  return /ECONNREFUSED|gateway(?: is)? not running|gateway unreachable|failed to connect to gateway|not reachable|connect.*127\.0\.0\.1/i.test(stderr);
+}
+
 /** Append per-turn OpenClaw prompt-option flags after `-m` and before `--agent`/`--model`. */
 export function appendOpenClawPromptOptionArgs(args: string[], options?: PromptOptions | null, fallbackEffort?: string): void {
   const thinking = options?.['thinking'];
@@ -65,13 +74,16 @@ export class OpenClawAdapter implements AgentAdapter {
   private _cwd = '';
   private _agentId = '';
   private _seq = 0;
+  private _stopped = false;
   private readonly _bin: string;
+  private readonly _openclawHome: string;
   readonly _spawn: SpawnFn;
   private readonly _spawnFn: SpawnFn;
   private readonly _execFileFn: ExecFileFn;
 
-  constructor(opts: { spawn?: SpawnFn; spawnFn?: SpawnFn; execFileFn?: ExecFileFn; bin?: string } = {}) {
+  constructor(opts: { spawn?: SpawnFn; spawnFn?: SpawnFn; execFileFn?: ExecFileFn; bin?: string; openclawHome?: string } = {}) {
     this._bin = opts.bin ?? 'openclaw';
+    this._openclawHome = opts.openclawHome ?? join(homedir(), '.openclaw');
     const inner = opts.spawn ?? opts.spawnFn ?? spawn;
     this._spawn = (c, a, o) => inner(c, a, { ...o, stdio: ['ignore', 'pipe', 'pipe'], env: buildChildEnv(undefined, undefined, 'openclaw') });
     this._spawnFn = this._spawn;
@@ -135,18 +147,53 @@ export class OpenClawAdapter implements AgentAdapter {
     options?: PromptOptions,
   ): Promise<void> {
     // ponytail: no native image flag; @<tempPath> lets the model Read the file
+    this._stopped = false;
     this._emit({ type: 'status', payload: { status: 'running' } });
     const activeModel = model ?? this._model;
 
-    // One subprocess per turn. Same --session-id across turns → openclaw resumes
-    // context from ~/.openclaw/agents/<agentId>/sessions/<id>.jsonl automatically
-    // (agentId is 'main' unless _agentId below scopes it to this project's cwd).
+    // One subprocess per turn. Route through the running Gateway by default
+    // (OpenClaw 2026.11+ refuses `agent --local` while the Gateway owns state
+    // in ~/.openclaw). Same --session-id across turns resumes context across
+    // turns (scoped to _agentId when cwd registered an isolated agent).
     // Prompt options sit after base flags (-m) and before --agent/--model.
-    const args = ['agent', '--local', '--json', '--session-id', this._nativeSessionId, '-m', capForArgvSpawn(withImagePathRefs(text, attachments))];
+    const args = ['agent', '--json', '--session-id', this._nativeSessionId, '-m', capForArgvSpawn(withImagePathRefs(text, attachments))];
     appendOpenClawPromptOptionArgs(args, options, clampEffort('openclaw', effort ?? this._effort));
     if (this._agentId) args.push('--agent', this._agentId);
     if (activeModel) args.push('--model', activeModel);
 
+    let run = await this._runTurn(args);
+    if (run.spawnError) {
+      this._fail(run.spawnError.message);
+      return;
+    }
+
+    // Offline fallback: if no Gateway is running on this host and nothing was
+    // accepted yet, retry once with `--local` so headless/no-daemon installs
+    // keep working without double-executing a turn.
+    if (
+      !this._stopped
+      && run.code !== 0
+      && run.code !== null
+      && !run.out.trim()
+      && isGatewayUnreachableBeforeAccept(run.err)
+    ) {
+      const localArgs = ['agent', '--local', ...args.slice(1)];
+      run = await this._runTurn(localArgs);
+      if (run.spawnError) {
+        this._fail(run.spawnError.message);
+        return;
+      }
+    }
+
+    if (run.code !== 0 && run.code !== null) {
+      const lastErr = run.err.trim().split('\n').pop() ?? '';
+      this._fail(`openclaw exited with code ${run.code}${lastErr ? `: ${lastErr}` : ''}`);
+      return;
+    }
+    this._consumeResult(run.out, run.err);
+  }
+
+  private _runTurn(args: string[]): Promise<{ code: number | null; out: string; err: string; spawnError?: Error }> {
     const child = this._spawnFn(this._bin, args, { cwd: this._cwd || undefined });
     this._child = child;
 
@@ -156,18 +203,9 @@ export class OpenClawAdapter implements AgentAdapter {
     // openclaw writes config/plugin warnings to stderr — keep for fallback error text only
     child.stderr?.on('data', (d: Buffer) => { err += d; });
 
-    return new Promise<void>((resolve) => {
-      child.on('error', (e: Error) => { this._fail(e.message); resolve(); });
-      child.on('close', (code: number | null) => {
-        if (code !== 0 && code !== null) {
-          const lastErr = err.trim().split('\n').pop() ?? '';
-          this._fail(`openclaw exited with code ${code}${lastErr ? `: ${lastErr}` : ''}`);
-          resolve();
-          return;
-        }
-        this._consumeResult(out, err);
-        resolve();
-      });
+    return new Promise((resolve) => {
+      child.on('error', (e: Error) => { resolve({ code: null, out, err, spawnError: e }); });
+      child.on('close', (code: number | null) => { resolve({ code, out, err }); });
     });
   }
 
@@ -182,7 +220,16 @@ export class OpenClawAdapter implements AgentAdapter {
     }
 
     const data = json as Record<string, unknown>;
-    const meta = (data.meta ?? {}) as Record<string, unknown>;
+    if (typeof data.status === 'string' && data.status !== 'ok') {
+      const summary = typeof data.summary === 'string' && data.summary.trim() ? `: ${data.summary.trim()}` : '';
+      this._fail(`openclaw run ${data.status}${summary}`);
+      return;
+    }
+
+    // Gateway mode wraps `{ payloads, meta }` inside `{ runId, status, summary, result }`;
+    // offline `--local` mode emits `{ payloads, meta }` at the top level.
+    const body = (data.result && typeof data.result === 'object' ? data.result : data) as Record<string, unknown>;
+    const meta = (body.meta ?? {}) as Record<string, unknown>;
     const am = (meta.agentMeta ?? {}) as Record<string, unknown>;
 
     if (meta.aborted) {
@@ -191,8 +238,8 @@ export class OpenClawAdapter implements AgentAdapter {
     }
 
     const textOut = (meta.finalAssistantVisibleText as string | undefined)
-      ?? (Array.isArray(data.payloads)
-        ? (data.payloads as { text?: string }[]).map((p) => p.text ?? '').join('')
+      ?? (Array.isArray(body.payloads)
+        ? (body.payloads as { text?: string }[]).map((p) => p.text ?? '').join('')
         : '');
 
     const u = (am.usage ?? {}) as Record<string, number | undefined>;
@@ -220,6 +267,7 @@ export class OpenClawAdapter implements AgentAdapter {
   }
 
   async stop(): Promise<void> {
+    this._stopped = true;
     try {
       this._child?.kill('SIGTERM');
       this._emit({ type: 'status', payload: { status: 'idle' } });
@@ -253,7 +301,7 @@ export class OpenClawAdapter implements AgentAdapter {
   async listSessions(): Promise<{ id: string; summary: string; createdAt?: number }[]> {
     try {
       const { stdout } = await this._execFileFn(
-        this._bin, ['sessions', '--json', '--limit', '100'], { timeout: 10_000, maxBuffer: 4 * 1024 * 1024 },
+        this._bin, ['sessions', '--json', '--all-agents', '--limit', '100'], { timeout: 10_000, maxBuffer: 4 * 1024 * 1024 },
       );
       const data = JSON.parse(stdout) as Record<string, unknown>;
       return ((data.sessions ?? []) as Record<string, unknown>[]).map((s) => ({
@@ -270,19 +318,35 @@ export class OpenClawAdapter implements AgentAdapter {
     this._nativeSessionId = safeNativeSessionId(id) ?? this._nativeSessionId;
   }
 
-  // Same pattern as pi/antigravity: stat the on-disk session file so the UI's
-  // "resumable" pill reflects reality instead of always reading false (the
-  // default when this method is absent — see index.ts's `adapter.isNativeSessionAvailable?.()`).
-  // Sessions live under a per-agent dir (~/.openclaw/agents/<agentId>/sessions/)
-  // and this method is called on a fresh adapter with no cwd/_agentId context
-  // (see GET /conversations/:id/active-agent), so scan every registered agent
-  // rather than assuming 'main'.
+  // Same pattern as pi/antigravity/copilot: check on-disk session stores so the
+  // UI's "resumable" pill reflects reality. OpenClaw 2026.11+ stores sessions in
+  // SQLite (`~/.openclaw/agents/<agentId>/agent/openclaw-agent.sqlite`, table
+  // `session_nodes`); older versions stored `.jsonl` under `sessions/`. Scan
+  // every registered agent since this is called without cwd/_agentId context.
   async isNativeSessionAvailable(nativeSessionId: string): Promise<boolean> {
     if (!nativeSessionId) return false;
-    const agentsDir = join(homedir(), '.openclaw', 'agents');
+    const agentsDir = join(this._openclawHome, 'agents');
     try {
-      return readdirSync(agentsDir).some((agentId) =>
-        existsSync(join(agentsDir, agentId, 'sessions', `${nativeSessionId}.jsonl`)));
+      for (const agentId of readdirSync(agentsDir)) {
+        if (existsSync(join(agentsDir, agentId, 'sessions', `${nativeSessionId}.jsonl`))) {
+          return true;
+        }
+        const dbPath = join(agentsDir, agentId, 'agent', 'openclaw-agent.sqlite');
+        if (!existsSync(dbPath)) continue;
+        try {
+          const db = openAgentSqliteReadonly(dbPath, { busyMs: 250 });
+          try {
+            if (db.prepare('SELECT 1 FROM session_nodes WHERE current_session_id = ? LIMIT 1').get(nativeSessionId)) {
+              return true;
+            }
+          } finally {
+            db.close();
+          }
+        } catch {
+          // ignore unreadable/older sqlite store and continue scanning
+        }
+      }
+      return false;
     } catch {
       return false;
     }
