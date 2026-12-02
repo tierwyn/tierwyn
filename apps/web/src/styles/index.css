@@ -22045,7 +22045,6 @@ html[data-theme="light"] .mcp-status-popover {
   overflow-y: auto;
   padding-top: 8px;
   padding-right: 6px;
-  border-top: 1px solid var(--border);
   scrollbar-width: thin;
   scrollbar-color: var(--border-hi, rgba(255, 255, 255, 0.2)) transparent;
 }
