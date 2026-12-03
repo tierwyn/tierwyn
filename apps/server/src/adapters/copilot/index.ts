@@ -26,7 +26,7 @@ import { formatAcpPermissionChoices, pickAcpAutoAllow, type AcpPermissionOption 
 import { mapCopilotAcpUpdate, type CopilotAcpUsage } from './acpMapping.js';
 import { openAgentSqliteReadonly } from '../agentSqlite.js';
 import type {
-  AgentAdapter, SessionConfig, ResolvedMcpServer, Attachment, NormalisedEvent, ModelDescriptor, EffortLevel,
+  AgentAdapter, SessionConfig, ResolvedMcpServer, Attachment, NormalisedEvent, EffortLevel,
   OneShotOpts, OneShotResult, OneShotMode, PromptOptions, InteractionMode,
 } from '@tierwyn/shared';
 import { contextWindowOccupancy, computeContextWindowPct } from '@tierwyn/shared';
@@ -588,7 +588,8 @@ export class CopilotAdapter implements AgentAdapter {
     }
   }
 
-  async listModels(): Promise<ModelDescriptor[]> {
+  /** Copilot uses the statically seeded Fusion profile; live ACP model lists are not synced. */
+  async listModels() {
     return [];
   }
 

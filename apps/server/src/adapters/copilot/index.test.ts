@@ -481,9 +481,11 @@ describe('CopilotAdapter — stop / native session', () => {
     }
   });
 
-  it('listModels returns []', async () => {
-    const adapter = new CopilotAdapter({ bin: 'copilot', spawnFn: (() => makeChild()) as never });
+  it('does not pull ACP models for the statically seeded Fusion profile', async () => {
+    let spawns = 0;
+    const adapter = new CopilotAdapter({ bin: 'copilot', spawnFn: (() => { spawns++; return makeChild(); }) as never });
     expect(await adapter.listModels()).toEqual([]);
+    expect(spawns).toBe(0);
   });
 
   it('listSessions returns []', async () => {
