@@ -76,6 +76,7 @@ import { filterProfilesForProjectChats } from './grokBotProjectChats.js';
 import { decideSteerDispatch } from './steerSend.js';
 import { pickerEffortLevels } from './effortLevels.js';
 import { ConversationInfoModal } from './components/ConversationInfoModal.js';
+import { SubagentTimelineModal } from './components/SubagentTimelineModal.js';
 import { lsGet, lsSet, lsRemove } from './prefixedStorage.js';
 import {
   clampSidebarWidth,
@@ -815,6 +816,8 @@ function Shell({ onDeauthenticate }: ShellProps) {
   const [showCopyConversationModal, setShowCopyConversationModal] = useState(false);
   const [hideToolCalls, setHideToolCalls] = useState(readHideToolCalls);
   const [showConversationInfo, setShowConversationInfo] = useState(false);
+  const [timelineRootId, setTimelineRootId] = useState<string | null>(null);
+  const runningIdsSet = useMemo(() => new Set(activeConversationIds), [activeConversationIds]);
   const [themeColor, setThemeColor] = useState(getThemeColor);
   const [showAppearance, setShowAppearance] = useState(false);
   const appearanceRef = useRef<HTMLDivElement>(null);
@@ -4828,7 +4831,21 @@ function Shell({ onDeauthenticate }: ShellProps) {
           isConversationActive={effectiveStatus === 'running' || effectiveStatus === 'waiting'}
           forceInterruptedPromptIds={forceInterruptedPromptIds}
           onOpenFile={setBtwOpenFile}
+          onOpenSubagentTimeline={() => setTimelineRootId(conversation.id)}
           onClose={() => setShowConversationInfo(false)}
+        />
+      )}
+      {timelineRootId && (
+        <SubagentTimelineModal
+          rootConversationId={timelineRootId}
+          runningIds={runningIdsSet}
+          onOpenConversation={(id) => {
+            setTimelineRootId(null);
+            setShowConversationInfo(false);
+            void openConversationById(id);
+          }}
+          onClose={() => setTimelineRootId(null)}
+          overlayClassName="modal-overlay--stack-2"
         />
       )}
       {summaryModal && (

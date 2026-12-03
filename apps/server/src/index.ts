@@ -120,6 +120,7 @@ import { setCheckpointNodeHub } from './git/checkpointOps.js';
 import { originGuard } from './node/originGuard.js';
 import { replayTunnelRequest } from './node/tunnel.js';
 import { computeSubtreeTime } from './subtreeTime.js';
+import { computeSubtreeTimeline } from './subtreeTimeline.js';
 import { makeLoopbackStreamReplay } from './node/tunnelStream.js';
 import { RemoteAdapterProxy, createAdapterFor } from './node/proxyAdapter.js';
 import { sweepRemoteInStaging } from './node/artifacts.js';
@@ -1579,6 +1580,16 @@ app.get('/conversations/:id/subtree-time', async (req, res) => {
     res.json(await computeSubtreeTime(db, req.params.id));
   } catch (err) {
     console.error('[subtreeTime] failed to compute subtree time for', req.params.id, err);
+    res.status(500).json({ error: 'internal' });
+  }
+});
+
+app.get('/conversations/:id/subtree-timeline', async (req, res) => {
+  if (!getConversation(db, req.params.id)) return res.status(404).json({ error: 'not_found' });
+  try {
+    res.json(await computeSubtreeTimeline(db, req.params.id));
+  } catch (err) {
+    console.error('[subtreeTimeline] failed to compute subtree timeline for', req.params.id, err);
     res.status(500).json({ error: 'internal' });
   }
 });

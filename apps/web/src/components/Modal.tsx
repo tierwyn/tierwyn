@@ -1,4 +1,8 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
+
+// Mount-ordered stack: Escape closes only the topmost open Modal, so a stacked
+// modal (e.g. timeline over stats) returns to its opener instead of closing both.
+const escStack: object[] = [];
 import { createPortal } from 'react-dom';
 
 interface Props {
@@ -15,16 +19,25 @@ interface Props {
   subHeader?: ReactNode;
   /** Optional footer rendered outside modal-body pinned at the bottom. */
   footer?: ReactNode;
+  /** Optional accessible name on the dialog. */
+  ariaLabel?: string;
 }
 
-export function Modal({ title, onClose, children, className, overlayClassName, headerActions, subHeader, footer }: Props) {
+export function Modal({ title, onClose, children, className, overlayClassName, headerActions, subHeader, footer, ariaLabel }: Props) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useEffect(() => {
+    const token = {};
+    escStack.push(token);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && escStack[escStack.length - 1] === token) onCloseRef.current();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      escStack.splice(escStack.indexOf(token), 1);
+    };
+  }, []);
 
   return createPortal(
     <div
@@ -36,6 +49,9 @@ export function Modal({ title, onClose, children, className, overlayClassName, h
     >
       <div
         className={['modal-content', className].filter(Boolean).join(' ')}
+        role="dialog"
+        aria-modal="true"
+        aria-label={ariaLabel}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header modal-header--with-close">

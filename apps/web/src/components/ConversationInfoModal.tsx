@@ -21,6 +21,7 @@ export interface ConversationInfoModalProps {
   isConversationActive?: boolean;
   forceInterruptedPromptIds?: ReadonlySet<string>;
   onOpenFile?: (path: string, gallery?: string[]) => void;
+  onOpenSubagentTimeline?: () => void;
   onClose: () => void;
 }
 
@@ -31,6 +32,7 @@ export function ConversationInfoModal({
   isConversationActive = false,
   forceInterruptedPromptIds,
   onOpenFile,
+  onOpenSubagentTimeline,
   onClose,
 }: ConversationInfoModalProps) {
   const [activeTab, setActiveTab] = useState<'all' | 'overview' | 'turns' | 'tools' | 'files'>('all');
@@ -241,6 +243,16 @@ export function ConversationInfoModal({
                 <span className="turn-stat-hint">
                   Subagents: {formatElapsedMs(info.subagentTotalMs)}
                 </span>
+              )}
+              {onOpenSubagentTimeline && (
+                <button
+                  type="button"
+                  className="modal-btn modal-btn-secondary"
+                  style={{ marginTop: 6, alignSelf: 'flex-start', padding: '4px 10px', fontSize: 12 }}
+                  onClick={onOpenSubagentTimeline}
+                >
+                  Subagent timeline
+                </button>
               )}
             </div>
 

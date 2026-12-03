@@ -49,6 +49,7 @@ import { shouldPinOnContentResize } from '../transcriptScroll.js';
 import { answeredInteractionRequestIds } from '../interactionResolve.js';
 import { useSubtreeTime } from '../useSubtreeTime.js';
 import { SubagentStatsModal } from './SubagentStatsModal.js';
+import { SubagentTimelineModal } from './SubagentTimelineModal.js';
 import { RecalledMemoriesChip } from './RecalledMemoriesChip.js';
 import { splitTurnRecall, hasStreamedTurnContent } from '../memories.js';
 import { mainAgentEvents, type HelperRun } from '../subagents.js';
@@ -666,6 +667,7 @@ export function OutputPane({
     ? Math.max(0, subtreeSummary.selfMs - conversationTotalMs)
     : 0;
   const [breakdownOpen, setBreakdownOpen] = useState(false);
+  const [timelineOpen, setTimelineOpen] = useState(false);
   const activeIdsSet = useMemo(() => new Set(activeConversationIds ?? []), [activeConversationIds]);
 
   const findOpts = useMemo<FindOptions>(
@@ -1431,6 +1433,10 @@ export function OutputPane({
                 <button type="button" className="conversation-elapsed-stats-link" onClick={() => setBreakdownOpen(true)}>
                   Subagent stats ({subtreeSummary.descendantCount}{subtreeSummary.truncated ? '+' : ''})
                 </button>
+                <span className="conversation-elapsed-sep" aria-hidden="true"> · </span>
+                <button type="button" className="conversation-elapsed-stats-link" onClick={() => setTimelineOpen(true)}>
+                  Timeline
+                </button>
               </div>
             )}
             {breakdownOpen && subtreeSummary && (
@@ -1439,7 +1445,21 @@ export function OutputPane({
                 runningIds={activeIdsSet}
                 waitingMs={conversationWaitingMs}
                 onOpenConversation={onOpenConversation}
+                onOpenTimeline={() => setTimelineOpen(true)}
                 onClose={() => setBreakdownOpen(false)}
+              />
+            )}
+            {timelineOpen && conversationId && (
+              <SubagentTimelineModal
+                rootConversationId={subtreeSummary?.rootConversationId ?? conversationId}
+                runningIds={activeIdsSet}
+                onOpenConversation={(id) => {
+                  setTimelineOpen(false);
+                  setBreakdownOpen(false);
+                  onOpenConversation?.(id);
+                }}
+                onClose={() => setTimelineOpen(false)}
+                overlayClassName="modal-overlay--stack-2"
               />
             )}
           </div>

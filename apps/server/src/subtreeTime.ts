@@ -47,7 +47,8 @@ interface PreparedStmts {
 
 const dbStmts = new WeakMap<Database, PreparedStmts>();
 
-function getStatements(db: Database): PreparedStmts {
+/** Exported so subtreeTimeline can reuse the tree + sessions queries. */
+export function getStatements(db: Database): PreparedStmts {
   let stmts = dbStmts.get(db);
   if (!stmts) {
     stmts = {

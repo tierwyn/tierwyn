@@ -90,6 +90,7 @@ import type {
   RemoteHostView,
   SandboxSettings,
   SubtreeTimeSummary,
+  SubtreeTimeline,
   EffortPreference,
   KimiLoginRegion,
 } from '@tierwyn/shared';
@@ -500,6 +501,8 @@ export const api = {
     getJson<ConversationRulesResponse>(`/conversations/${id}/rules`),
   getSubtreeTime: (id: string, signal?: AbortSignal) =>
     getSubtreeTime(id, signal),
+  getSubtreeTimeline: (id: string, signal?: AbortSignal) =>
+    getSubtreeTimeline(id, signal),
   getProjectRules: (id: string) =>
     getJson<ProjectRulesResponse>(`/projects/${id}/rules`),
   listRulePresets: (projectId?: string) =>
@@ -2040,5 +2043,9 @@ export async function measureHealthLatency(signal?: AbortSignal): Promise<Health
 
 export function getSubtreeTime(conversationId: string, signal?: AbortSignal): Promise<SubtreeTimeSummary> {
   return getJson<SubtreeTimeSummary>(`/conversations/${encodeURIComponent(conversationId)}/subtree-time`, signal);
+}
+
+export function getSubtreeTimeline(conversationId: string, signal?: AbortSignal): Promise<SubtreeTimeline> {
+  return getJson<SubtreeTimeline>(`/conversations/${encodeURIComponent(conversationId)}/subtree-timeline`, signal);
 }
 

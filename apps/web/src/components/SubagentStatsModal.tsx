@@ -6,10 +6,11 @@ interface Props {
   runningIds: Set<string>;
   waitingMs: number | null;
   onOpenConversation?: (id: string) => void;
+  onOpenTimeline?: () => void;
   onClose: () => void;
 }
 
-export function SubagentStatsModal({ summary, runningIds, waitingMs, onOpenConversation, onClose }: Props) {
+export function SubagentStatsModal({ summary, runningIds, waitingMs, onOpenConversation, onOpenTimeline, onClose }: Props) {
   const subs = summary.nodes.filter((n) => n.depth > 0);
   const running = subs.filter((n) => runningIds.has(n.conversationId)).length;
   const ge = running > 0 ? '≥ ' : '';
@@ -26,7 +27,14 @@ export function SubagentStatsModal({ summary, runningIds, waitingMs, onOpenConve
     ['Max depth', String(maxDepth)],
   ];
   return (
-    <Modal title="Subagent stats" onClose={onClose} className="subagent-stats-modal">
+    <Modal
+      title="Subagent stats"
+      onClose={onClose}
+      className="subagent-stats-modal"
+      headerActions={onOpenTimeline ? (
+        <button type="button" className="modal-btn" onClick={onOpenTimeline}>Timeline</button>
+      ) : undefined}
+    >
       <dl className="subagent-stats-grid">
         {stats.map(([k, v]) => (
           <div key={k}><dt>{k}</dt><dd>{v}</dd></div>
