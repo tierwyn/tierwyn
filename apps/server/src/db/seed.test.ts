@@ -108,6 +108,18 @@ describe('seedCatalogue', () => {
     expect(names.map((r) => r.model_name)).toEqual(['claude-sonnet-4-6']);
   });
 
+  it('skips a seed profile whose (agent, model) is already held by another id instead of crashing boot', () => {
+    const db = freshDb();
+    seedCatalogue(db, [profile('copilot:other', 'copilot', 'other')]);
+    db.prepare(
+      `INSERT INTO agent_models (id, agent_id, model_name, label, provider, vision_flag, steer_flag, enabled_flag, description, source, created_at)
+       VALUES ('copilot:mine', 'copilot', 'fusion', 'Mine', NULL, 0, 0, 1, '', 'user', @now)`
+    ).run({ now: Date.now() });
+    seedCatalogue(db, [profile('copilot:fusion', 'copilot', 'fusion')]);
+    const rows = db.prepare("SELECT id, label, source FROM agent_models WHERE agent_id='copilot' AND id != 'copilot:other'").all();
+    expect(rows).toEqual([{ id: 'copilot:mine', label: 'Mine', source: 'user' }]);
+  });
+
   it('does not prune source=user or source=discovered rows when the seed profile is removed', () => {
     const db = freshDb();
     seedCatalogue(db, [

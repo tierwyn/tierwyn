@@ -81,7 +81,18 @@ export function seedCatalogue(db: Database, profiles?: AgentProfile[]): void {
          context_window = COALESCE(excluded.context_window, agent_models.context_window),
          source = 'seed'`
     );
+    // A row under a different id (operator-created, discovered, or renamed)
+    // already owns this (agent, model): it wins. Upserting would hit the
+    // (agent_id, model_name) unique index and crash boot.
+    const ownedElsewhere = db.prepare(
+      `SELECT id FROM agent_models WHERE agent_id = ? AND model_name = ? AND id != ?`
+    );
     for (const p of list) {
+      const holder = ownedElsewhere.get(p.agentType, p.model, p.id) as { id: string } | undefined;
+      if (holder) {
+        console.warn(`[seed] skipping ${p.id}: ${p.agentType}/${p.model} already held by ${holder.id}`);
+        continue;
+      }
       upsertModel.run({
         id: p.id,
         agent_id: p.agentType,
