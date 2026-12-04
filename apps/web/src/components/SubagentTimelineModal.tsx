@@ -447,7 +447,7 @@ export function SubagentTimelineModal({
         {timeline ? `Computed ${new Date(timeline.computedAt).toLocaleTimeString()}` : 'Loading…'}
         {anyTreeRunning ? ' · Live updating' : ''}
       </span>
-      <span>Click row to open · Click bar to open conversation · Ctrl+scroll to zoom</span>
+      <span className="tl-footer-hint">Click row to open · Click bar to open conversation · Ctrl+scroll to zoom</span>
     </div>
   );
 
@@ -466,7 +466,7 @@ export function SubagentTimelineModal({
       }
       onClose={onClose}
       className="subagent-timeline-modal"
-      overlayClassName={overlayClassName}
+      overlayClassName={['subagent-timeline-overlay', overlayClassName].filter(Boolean).join(' ')}
       ariaLabel="Subagent timeline"
       headerActions={
         <div className="turn-modal-header-badges">
@@ -675,7 +675,7 @@ export function SubagentTimelineModal({
                   </div>
                   <div className="tl-col-meta" role="gridcell">
                     <span className="tl-meta-turns">{n.turns}t</span>
-                    <span aria-hidden="true">&nbsp;·&nbsp;</span>
+                    <span className="tl-meta-sep" aria-hidden="true">&nbsp;·&nbsp;</span>
                     <span className="tl-meta-worked">{worked}</span>
                   </div>
                 </div>

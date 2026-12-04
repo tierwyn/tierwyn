@@ -23294,8 +23294,11 @@ html[data-theme="light"] .mcp-status-popover {
   width: min(1440px, calc(100vw - 32px)) !important;
   max-width: none !important;
   height: min(92vh, calc(100vh - 32px)) !important;
+  height: min(92dvh, calc(100dvh - 32px)) !important;
   max-height: calc(100vh - 32px) !important;
+  max-height: calc(100dvh - 32px) !important;
   padding: 0 !important;
+  gap: 0 !important;
   display: flex !important;
   flex-direction: column !important;
   overflow: hidden !important;
@@ -23305,20 +23308,35 @@ html[data-theme="light"] .mcp-status-popover {
   border-bottom: 1px solid var(--border);
   background: var(--surface-2);
   flex-shrink: 0;
+  min-width: 0;
+}
+.modal-content.subagent-timeline-modal .modal-header > span:first-child {
+  min-width: 0;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
 }
 .modal-content.subagent-timeline-modal .modal-header-actions {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex: 0 1 auto;
+}
+.modal-content.subagent-timeline-modal .turn-modal-header-badges {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 .modal-content.subagent-timeline-modal .turn-modal-badge--agent {
   max-width: 260px;
+  min-width: 0;
+  flex: 0 1 auto;
 }
 .modal-content.subagent-timeline-modal .modal-body {
   flex: 1;
   min-height: 0;
   padding: 0;
+  gap: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -23519,6 +23537,7 @@ html[data-theme="light"] .mcp-status-popover {
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  overflow: hidden;
 }
 .tl-axis-row .tl-col-tree,
 .tl-axis-row .tl-col-meta {
@@ -23753,21 +23772,111 @@ html[data-theme="light"] .tl-tooltip {
   .tl-kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .tl-legend { display: none; }
 }
-@media (max-width: 640px) {
-  .modal-content.subagent-timeline-modal {
-    width: 100vw !important;
-    height: 100dvh !important;
-    max-height: 100dvh !important;
-    border-radius: 0 !important;
+@media (max-width: 640px), (max-height: 540px) and (orientation: landscape) {
+  .modal-overlay.subagent-timeline-overlay {
+    padding: 0;
+    overflow: hidden;
+    align-items: stretch;
+    justify-content: stretch;
+    height: 100%;
+    max-height: 100dvh;
+    box-sizing: border-box;
   }
-  .tl-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .modal-content.subagent-timeline-modal {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 100% !important;
+    max-height: 100% !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    box-sizing: border-box !important;
+  }
+  .tl-kpi-toggle {
+    padding: 6px 12px;
+  }
+  .tl-toolbar {
+    padding: 6px 12px;
+    gap: 6px 8px;
+  }
+  .tl-seg button,
+  .tl-ghost {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+  .tl-footer {
+    padding: 8px calc(12px + env(safe-area-inset-right, 0px)) max(10px, calc(8px + env(safe-area-inset-bottom, 0px))) calc(12px + env(safe-area-inset-left, 0px));
+    gap: 6px 10px;
+    flex-wrap: wrap;
+    box-sizing: border-box;
+  }
+  .tl-footer-hint {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  :root { --tl-tree-w: 152px; --tl-meta-w: 76px; }
+  .modal-content.subagent-timeline-modal .modal-header {
+    flex-wrap: wrap;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) 8px calc(12px + env(safe-area-inset-left, 0px));
+    gap: 6px 10px;
+  }
+  .modal-content.subagent-timeline-modal .modal-header > span:first-child {
+    order: 1;
+    flex: 1 1 auto;
+  }
+  .modal-content.subagent-timeline-modal .modal-header-actions {
+    display: contents;
+  }
+  .modal-content.subagent-timeline-modal .modal-header .modal-close-btn {
+    order: 2;
+    flex-shrink: 0;
+    margin-left: auto;
+  }
+  .modal-content.subagent-timeline-modal .turn-modal-header-badges {
+    order: 3;
+    flex: 1 0 100%;
+    width: 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .modal-content.subagent-timeline-modal .turn-modal-badge--agent {
+    max-width: 100%;
+  }
+  .tl-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 8px 12px;
+  }
+  .tl-col-tree {
+    padding-left: calc(6px + min(var(--depth, 0), 4) * 10px);
+    padding-right: 4px;
+  }
+  .tl-axis-row .tl-col-tree {
+    padding-left: 8px;
+  }
+  .tl-row .tl-col-meta {
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-end;
+    gap: 1px;
+    padding: 0 8px;
+    font-size: 10.5px;
+    line-height: 1.2;
+  }
+  .tl-meta-sep {
+    display: none;
+  }
+  .tl-axis-row .tl-col-meta {
+    padding: 0 8px;
+    font-size: 9.5px;
+  }
 }
 @media (max-height: 540px) and (orientation: landscape) {
-  .modal-content.subagent-timeline-modal {
-    width: 100vw !important;
-    height: 100dvh !important;
-    max-height: 100dvh !important;
-    border-radius: 0 !important;
+  .modal-content.subagent-timeline-modal .modal-header {
+    padding: calc(6px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) 6px calc(12px + env(safe-area-inset-left, 0px));
   }
   .modal-content.subagent-timeline-modal .modal-body {
     overflow: auto;
@@ -23776,7 +23885,7 @@ html[data-theme="light"] .tl-tooltip {
   .tl-kpi-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
-    padding: 6px 14px;
+    padding: 6px 12px;
   }
   .tl-kpi-grid .turn-overview-card { padding: 4px 8px; gap: 1px; }
   .tl-viewport { min-height: 180px; }
