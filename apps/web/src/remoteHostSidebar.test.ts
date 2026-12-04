@@ -20,13 +20,13 @@ const base: RemoteHostView = {
 };
 
 describe('remoteHostSidebar', () => {
-  it('prefers detected hostname for label', () => {
-    expect(remoteHostSidebarLabel(base)).toBe('tierwyn-node-deb12');
+  it('uses host.name for label', () => {
+    expect(remoteHostSidebarLabel(base)).toBe('192.168.1.116');
     expect(remoteHostSidebarLabel({ ...base, hello: {} })).toBe('192.168.1.116');
   });
 
   it('shows the added-as name in meta and tooltip', () => {
-    expect(remoteHostAddedAs(base)).toBe('192.168.1.116');
+    expect(remoteHostAddedAs(base)).toBeUndefined();
     expect(remoteHostAddedAs({ ...base, hello: {} })).toBeUndefined();
     expect(remoteHostSidebarTooltip(base)).toBe('Added as: 192.168.1.116\nDescription: Debian test VM');
   });

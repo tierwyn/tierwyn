@@ -12,9 +12,9 @@ describe('remoteHostLabel', () => {
     expect(remoteHostLabel('h2', [{ id: 'h1', name: 'a' }, { id: 'h2', name: 'box' }])).toBe('box');
   });
 
-  it('prefers hello.hostname when present', () => {
+  it('uses host.name even when hello.hostname is present', () => {
     const hosts = [{ id: 'h2', name: 'box', hello: { hostname: 'node-prod-01' } }];
-    expect(remoteHostLabel('h2', hosts)).toBe('node-prod-01');
+    expect(remoteHostLabel('h2', hosts)).toBe('box');
   });
 
   it('returns the generic label for an unknown id', () => {

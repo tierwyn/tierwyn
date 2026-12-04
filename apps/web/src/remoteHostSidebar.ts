@@ -10,9 +10,9 @@ export function remoteHostDetectedName(host: HostLike): string | undefined {
   return h || undefined;
 }
 
-/** Primary sidebar / group label: detected hostname when known, else Settings name. */
+/** Primary sidebar / group label: the hub-configured host name. */
 export function remoteHostSidebarLabel(host: HostLike): string {
-  return remoteHostDetectedName(host) ?? host.name;
+  return host.name;
 }
 
 /** The IP / name the operator typed when adding the host — shown only when it differs from the label. */
