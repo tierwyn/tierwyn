@@ -26,7 +26,7 @@ describe('remoteHostSidebar', () => {
   });
 
   it('shows the added-as name in meta and tooltip', () => {
-    expect(remoteHostAddedAs(base)).toBeUndefined();
+    expect(remoteHostAddedAs(base)).toBe('tierwyn-node-deb12');
     expect(remoteHostAddedAs({ ...base, hello: {} })).toBeUndefined();
     expect(remoteHostSidebarTooltip(base)).toBe('Added as: 192.168.1.116\nDescription: Debian test VM');
   });

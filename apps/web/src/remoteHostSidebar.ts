@@ -15,10 +15,9 @@ export function remoteHostSidebarLabel(host: HostLike): string {
   return host.name;
 }
 
-/** The IP / name the operator typed when adding the host — shown only when it differs from the label. */
+/** Detected machine hostname, shown as the secondary line under the host name. */
 export function remoteHostAddedAs(host: HostLike): string | undefined {
-  const name = host.name?.trim();
-  return name && name !== remoteHostSidebarLabel(host) ? name : undefined;
+  return remoteHostDetectedName(host);
 }
 
 /** Native `title` tooltip for host headers and chips. */
