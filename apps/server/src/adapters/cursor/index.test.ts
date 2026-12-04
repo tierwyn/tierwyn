@@ -433,6 +433,35 @@ describe('CursorAdapter.sendPrompt', () => {
       .toBe('RetriableError: [resource_exhausted] Error');
   });
 
+  // Regression: live capture 2026-12-04 (prod, cursor-agent + Grok 4.6). A weekly
+  // quota stop writes `ActionRequiredError: Weekly usage limit reached. …` to
+  // stderr and exits with NO `result` frame (the CLI's own transcript ends with
+  // `{"type":"turn_ended","status":"error"}`). The error row reached the UI, but
+  // the close handler's no-result fallback then emitted `status: 'done'` — so the
+  // turn was never marked red, an auto-checkpoint was recorded, and the parent
+  // bridge saw a clean result.
+  it('ends the turn with status:error when a fatal stderr line exits without a result frame', async () => {
+    const child = fakeChild();
+    const adapter = new CursorAdapter({ spawnFn: () => child as never });
+    const events = collect(adapter);
+    await adapter.start({ sessionId: 'sx', conversationId: 'cx', cwd: '/tmp', model: 'grok-4.6', trustRepoConfig: true });
+    const done = adapter.sendPrompt('x');
+
+    child.stdout.write(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'abc' }) + '\n');
+    child.stdout.write(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'partial prose' }] } }) + '\n');
+    child.stderr.write('ActionRequiredError: Weekly usage limit reached. It resets in 2 days. Buy credits to keep going now, or upgrade your plan for more weekly usage.\n');
+    child.stderr.end();
+    child.stdout.end();
+    child.emit('close', 1);
+    await done;
+
+    expect(lastStatus(events)).toBe('error');
+    const statuses = events.filter((e) => e.type === 'status').map((e) => e.type === 'status' && e.payload.status);
+    expect(statuses).toEqual(['running', 'running', 'error']);
+    // The open assistant bubble still needs its closing boundary.
+    expect(events.some((e) => e.type === 'message' && e.payload.final === true)).toBe(true);
+  });
+
   it('surfaces a CLI model rejection instead of a silent empty turn', async () => {
     const child = fakeChild();
     const adapter = new CursorAdapter({ spawnFn: () => child as never });

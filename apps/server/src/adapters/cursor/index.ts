@@ -410,7 +410,14 @@ export class CursorAdapter implements AgentAdapter {
         if (!this._explicitFinish) {
           const contextWindowPct = this._refreshContextUsage();
           this._emit({ type: 'message', payload: { chunk: '', final: true } });
-          this._emit({ type: 'status', payload: { status: 'done', ...(contextWindowPct !== undefined ? { contextWindowPct } : {}) } });
+          // No `result` frame: a classified fatal stderr line (quota stop, auth
+          // expiry, model rejection) is the turn's real outcome — 'done' here
+          // marked quota-killed turns green and recorded an auto-checkpoint.
+          // A `result` frame, when present, keeps the final say.
+          this._emit({
+            type: 'status',
+            payload: { status: _fatalStderrEmitted ? 'error' : 'done', ...(contextWindowPct !== undefined ? { contextWindowPct } : {}) },
+          });
         }
         this._emitter.emit('end');
         this._child = null;
