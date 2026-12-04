@@ -53,6 +53,7 @@ import { lastSessionForConversation } from '../repositories/sessions.js';
 import { unlinkTtsWavPaths } from '../repositories/ttsRecordings.js';
 import { createAdapterFor } from '../node/proxyAdapter.js';
 import { catalogue } from '../catalogue.js';
+import { profileEnabledForProject } from '../profileEnabled.js';
 import { validateRunToken } from '../schedules/runTokens.js';
 import { peekSpawnToken } from '../spawn/tokens.js';
 import { getTemplate, listTemplates, getCompactionSettings, getGeneralSettings } from '../repositories/settings.js';
@@ -984,7 +985,8 @@ export function registerScheduleAgentRoutes(app: Express, deps: AgentDeps): void
       }
     }
     const profile = catalogue.getProfile(profileId);
-    if (!profile || !profile.enabled) {
+    // Host-aware: a hub-disabled profile the project's host explicitly selected is accepted (Phase B).
+    if (!profile || !profileEnabledForProject(profile, project, deps.remoteHostView)) {
       res.status(400).json({ error: 'profileId must reference an enabled catalogue profile' });
       return;
     }

@@ -487,6 +487,101 @@ describe('filterRolesForMode isAgentUsable', () => {
   });
 });
 
+describe('filterRolesForMode isProfileUsable', () => {
+  const template = {
+    name: 'team',
+    roles: [
+      { role: 'reviewer', profileId: 'claude-code:opus', when: 'review' },
+      { role: 'codex-impl', profileId: 'codex:gpt-5', when: 'implementation' },
+    ],
+  };
+  const resolve = (id: string) => id.split(':')[0];
+
+  it('omits roles whose profileId is not usable', () => {
+    const filtered = filterRolesForMode(
+      template, 'bypass', resolve, undefined, (id) => id !== 'codex:gpt-5',
+    );
+    expect(filtered.map((r) => r.role)).toEqual(['reviewer']);
+  });
+
+  it('does not require resolveAgentType', () => {
+    const filtered = filterRolesForMode(
+      template, 'bypass', undefined, undefined, (id) => id === 'claude-code:opus',
+    );
+    expect(filtered.map((r) => r.profileId)).toEqual(['claude-code:opus']);
+  });
+
+  it('fingerprint differs when a deselected profile is dropped', () => {
+    const usable = spawnFpPayload({
+      ...spawnFpBase,
+      template,
+      isProfileUsable: () => true,
+    });
+    const hidden = spawnFpPayload({
+      ...spawnFpBase,
+      template,
+      isProfileUsable: (id) => id !== 'codex:gpt-5',
+    });
+    expect(usable.r).toHaveLength(2);
+    expect(hidden.r).toEqual([['reviewer', 'claude-code:opus', 'review']]);
+    expect(makeFingerprint('spawn', usable)).not.toBe(makeFingerprint('spawn', hidden));
+  });
+
+  it('preamble roster omits a role whose profile is not usable', () => {
+    const out = buildDelegationPreamble({
+      template,
+      parentConversationId: 'C1',
+      spawnToken: 'tok',
+      port: 8787,
+      isProfileUsable: (id) => id !== 'codex:gpt-5',
+    });
+    expect(out).toContain('reviewer');
+    expect(out).toContain('claude-code:opus');
+    expect(out).not.toContain('codex-impl');
+    expect(out).not.toContain('codex:gpt-5');
+  });
+
+  it('a role dropped as unusable is reported as unavailable, never as a bypass-only (permission-mode) omission', () => {
+    const out = buildDelegationPreamble({
+      template,
+      parentConversationId: 'C1',
+      spawnToken: 'tok',
+      port: 8787,
+      parentInteractionMode: 'bypass',
+      isProfileUsable: (id) => id !== 'codex:gpt-5',
+    });
+    expect(out).not.toContain('bypass-only role');
+    expect(out).not.toContain("permission mode 'bypass'");
+    expect(out).toMatch(/_\(1 role omitted — .*(unavailable|not usable)/);
+  });
+
+  it('counts permission-gated and unusable omissions separately', () => {
+    const mixed = {
+      name: 'team',
+      roles: [
+        { role: 'reviewer', profileId: 'claude-code:opus', when: 'review' },
+        { role: 'Pi helper', profileId: 'pi:default', when: 'quick lookup' },          // bypass-only: hidden in 'prompt' mode
+        { role: 'codex-impl', profileId: 'codex:gpt-5', when: 'implementation' },    // deselected on host
+      ],
+    };
+    const out = buildDelegationPreamble({
+      template: mixed,
+      parentConversationId: 'C1',
+      spawnToken: 'tok',
+      port: 8787,
+      parentInteractionMode: 'prompt',
+      resolveAgentType: (id) => id.split(':')[0],
+      isProfileUsable: (id) => id !== 'codex:gpt-5',
+    });
+    expect(out).toContain('reviewer');
+    expect(out).not.toContain('Pi helper');
+    expect(out).not.toContain('codex-impl');
+    expect(out).toContain("1 bypass-only role omitted — parent conversation is in permission mode 'prompt'");
+    expect(out).not.toContain('2 bypass-only');
+    expect(out).toMatch(/_\(1 role omitted — .*(unavailable|not usable)/);
+  });
+});
+
 describe('buildDelegationStub', () => {
   const fullArgs = {
     template: {

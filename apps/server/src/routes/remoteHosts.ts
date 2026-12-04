@@ -3,13 +3,21 @@ import { dirname, isAbsolute } from 'path';
 import type { Express } from 'express';
 import type { Database } from 'better-sqlite3';
 import {
+  agentSupportsPermissionMode,
+  hostAgentAllowed,
   hostHasFeature,
+  hostOffersAgent,
   isRemoteCapableAgentType,
   isKimiLoginRegion,
   isRemoteLoginAgent,
+  parseHostSelection,
+  profileAvailableOnHost,
+  reconcileHostSelection,
   REMOTE_LOGIN_AGENTS,
   type AgentsInstallAllResponse,
   type AgentsInstallResult,
+  type AgentProfile,
+  type HostAgentSelection,
   type InstallAllMode,
   type InstallAllSkip,
   type AgentsLoginEvent,
@@ -17,7 +25,10 @@ import {
   type RemoteHostInstallState,
   type RemoteHostLoginState,
   type RemoteHostView,
+  type SelectionIssue,
 } from '@tierwyn/shared';
+import { catalogue } from '../catalogue.js';
+import { registry } from '../registry.js';
 import type { LoginRateLimiter } from '../auth/rateLimit.js';
 import {
   createPendingHost,
@@ -99,6 +110,7 @@ export function disconnectedHostView(row: RemoteHostRow): RemoteHostView {
     ...(row.description ? { description: row.description } : {}),
     allowAgentEnvSecrets: row.allowAgentEnvSecrets,
     createdAt: row.createdAt,
+    selection: row.agentSelection,
   };
 }
 
@@ -248,6 +260,90 @@ function uniqueNameError(e: unknown): boolean {
   return code === 'SQLITE_CONSTRAINT_UNIQUE' || String(e).includes('UNIQUE');
 }
 
+function queryFlag(v: unknown): boolean {
+  const s = Array.isArray(v) ? v[0] : v;
+  return s === '1' || s === 'true';
+}
+
+function queryString(v: unknown): string | undefined {
+  const s = Array.isArray(v) ? v[0] : v;
+  return typeof s === 'string' && s ? s : undefined;
+}
+
+type HostSelectionLookup = {
+  hasAgent(t: string): boolean;
+  profile(id: string): Pick<AgentProfile, 'agentType' | 'model'> | undefined;
+  listProfiles?(): AgentProfile[];
+};
+
+function defaultSelectionLookup(): HostSelectionLookup {
+  return {
+    hasAgent: (t) => registry.has(t),
+    profile: (id) => {
+      const p = catalogue.getProfile(id);
+      return p ? { agentType: p.agentType, model: p.model } : undefined;
+    },
+    listProfiles: () => catalogue.listAllProfiles(),
+  };
+}
+
+function isStringArray(v: unknown): v is string[] {
+  return Array.isArray(v) && v.every((x) => typeof x === 'string');
+}
+
+function isProfileMap(v: unknown): v is Record<string, string[]> {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
+  return Object.values(v).every(isStringArray);
+}
+
+/** Strict request-body shape. `parseHostSelection` fails open; this does not. */
+function parseAgentSelectionBody(raw: unknown): { ok: true; value: HostAgentSelection | null } | { ok: false } {
+  if (raw === null) return { ok: true, value: null };
+  if (typeof raw !== 'object' || Array.isArray(raw)) return { ok: false };
+  const obj = raw as { agents?: unknown; profiles?: unknown };
+  if (obj.agents !== undefined && !isStringArray(obj.agents)) return { ok: false };
+  if (obj.profiles !== undefined && !isProfileMap(obj.profiles)) return { ok: false };
+  return { ok: true, value: parseHostSelection(raw)! };
+}
+
+function hostHasHelloAgents(hello: Partial<NodeHello>): boolean {
+  const agents = hello.agents;
+  return !!agents && Object.keys(agents).length > 0;
+}
+
+function selectionHttpError(issues: SelectionIssue[]): { error: string; code: string } {
+  const first = issues.find((i) => i.hard) ?? issues[0];
+  const code = first.code;
+  if (code === 'agent_not_allowed_on_host') {
+    return { error: `run \`tierwyn node allow ${first.agentType}\` on the host first`, code };
+  }
+  if (code === 'agent_not_remote') {
+    return { error: `${first.agentType} cannot run on a remote host`, code };
+  }
+  if (code === 'unknown_agent') {
+    return { error: `unknown agent type: ${first.agentType}`, code };
+  }
+  if (code === 'profiles_for_unselected_agent') {
+    return { error: `profiles given for unselected agent ${first.agentType}`, code };
+  }
+  if (code === 'unknown_profile') {
+    return { error: `unknown profile ${first.profileId ?? ''}`.trim(), code };
+  }
+  return { error: code, code };
+}
+
+function enrollAgentIssues(agents: string[], lookup: HostSelectionLookup): SelectionIssue[] {
+  const issues: SelectionIssue[] = [];
+  for (const type of agents) {
+    if (type === 'grok-bot') {
+      issues.push({ code: 'agent_not_remote', agentType: type, hard: true });
+    } else if (!lookup.hasAgent(type)) {
+      issues.push({ code: 'unknown_agent', agentType: type, hard: true });
+    }
+  }
+  return issues;
+}
+
 export function registerNodeEnrollRoute(
   app: Express,
   deps: { db: () => Database; rateLimiter: LoginRateLimiter; now?: () => number },
@@ -294,8 +390,15 @@ export function registerNodeEnrollRoute(
   });
 }
 
-function decorateHost(db: Database, view: RemoteHostView): RemoteHostView {
-  return { ...view, sidecarAdvisories: sidecarHostAdvisories(db, view) } as RemoteHostView;
+function decorateHost(db: Database, view: RemoteHostView, lookup: HostSelectionLookup): RemoteHostView {
+  const drift = view.state === 'connected' && view.selection != null
+    ? reconcileHostSelection(view.selection, view.hello, lookup)
+    : undefined;
+  return {
+    ...view,
+    sidecarAdvisories: sidecarHostAdvisories(db, view),
+    ...(drift ? { selectionDrift: drift } : {}),
+  } as RemoteHostView;
 }
 
 export function registerRemoteHostRoutes(
@@ -308,9 +411,12 @@ export function registerRemoteHostRoutes(
     broadcast?: (host: RemoteHostView) => void;
     /** Stop parked sessions on this host (toggle flips change its vault access). */
     reapParkedForHost?: (hostId: string) => Promise<void>;
+    /** Catalogue/registry lookup for selection reconcile. Tests inject a stub. */
+    lookup?: HostSelectionLookup;
   },
 ): { pushHost(hostId: string): void; applyLoginEvent(hostId: string, ev: AgentsLoginEvent): void } {
   const { hub } = deps;
+  const lookup = deps.lookup ?? defaultSelectionLookup();
   const viewed = (row: RemoteHostRow) => {
     const now = (deps.now ?? Date.now)();
     const base = hub.view(row);
@@ -339,7 +445,7 @@ export function registerRemoteHostRoutes(
       ...(batch ? { installBatch: { running: true, remaining: [...batch] } } : {}),
       ...(enrollIps.get(row.id) ? { enrollIp: enrollIps.get(row.id)! } : {}),
       ...(bound.length ? { boundProjects: bound } : {}),
-    });
+    }, lookup);
   };
 
   function pushHost(hostId: string): void {
@@ -365,9 +471,25 @@ export function registerRemoteHostRoutes(
     // Opt-in. HTTP enroll pages cannot auto-trust even if the body asks — the
     // token rode plaintext.
     const autoTrust = !insecureOrigin && req.body?.autoTrust === true;
+    let enrollSelection: HostAgentSelection | undefined;
+    if (req.body?.agents !== undefined) {
+      if (!isStringArray(req.body.agents)) {
+        res.status(400).json({ error: 'agents must be a string array', code: 'invalid_agent_selection' });
+        return;
+      }
+      const issues = enrollAgentIssues(req.body.agents, lookup);
+      if (issues.length) {
+        const { error, code } = selectionHttpError(issues);
+        res.status(400).json({ error, code, issues });
+        return;
+      }
+      enrollSelection = { agents: req.body.agents };
+    }
     let host: RemoteHostRow;
     try {
-      host = createPendingHost(deps.db(), name, hashToken(token), expiresAt, autoTrust);
+      host = createPendingHost(deps.db(), name, hashToken(token), expiresAt, autoTrust, {
+        ...(enrollSelection ? { agentSelection: enrollSelection } : {}),
+      });
     } catch (e) {
       if (uniqueNameError(e)) {
         res.status(409).json({ error: 'host name already exists' });
@@ -383,6 +505,33 @@ export function registerRemoteHostRoutes(
       : oneLinerGithub;
     res.json({
       host: viewed(host), token, oneLiner, oneLinerGithub, packageAvailable, insecureOrigin, expiresAt,
+    });
+  });
+
+  app.get('/remote-hosts/:id/profiles', (req, res) => {
+    const row = getRemoteHost(deps.db(), req.params.id);
+    if (!row) { res.status(404).json({ error: 'no such host' }); return; }
+    const view = viewed(row);
+    const sel = view.selection ?? null;
+    const includeUnselected = queryFlag(req.query.includeUnselected) || queryFlag(req.query.forEditor);
+    const keepProfileId = queryString(req.query.keepProfileId);
+    const all = lookup.listProfiles?.() ?? catalogue.listAllProfiles();
+    const rows = all.filter((p) => {
+      if (keepProfileId && p.id === keepProfileId) return true;
+      if (p.agentType === 'grok-bot') return false;
+      if (includeUnselected) return hostAgentAllowed(view.hello.agents?.[p.agentType]);
+      return hostOffersAgent(p.agentType, view.hello, sel);
+    });
+    res.json({
+      profiles: rows.map((p) => {
+        const avail = profileAvailableOnHost(p, view);
+        return {
+          ...p,
+          permissionCapable: agentSupportsPermissionMode(p.agentType),
+          ...(!p.enabled ? { hostOnly: true as const } : {}),
+          ...(!avail.ok ? { unavailable: avail.reason } : {}),
+        };
+      }),
     });
   });
 
@@ -413,7 +562,44 @@ export function registerRemoteHostRoutes(
   app.patch('/remote-hosts/:id', (req, res) => {
     const host = getRemoteHost(deps.db(), req.params.id);
     if (!host) { res.status(404).json({ error: 'no such host' }); return; }
-    const body = (req.body ?? {}) as { name?: unknown; allowMcpSecrets?: unknown; disabled?: unknown; description?: unknown; allowAgentEnvSecrets?: unknown };
+    const body = (req.body ?? {}) as {
+      name?: unknown;
+      allowMcpSecrets?: unknown;
+      disabled?: unknown;
+      description?: unknown;
+      allowAgentEnvSecrets?: unknown;
+      agentSelection?: unknown;
+    };
+
+    let nextSelection: HostAgentSelection | null | undefined;
+    let selectionWarnings: SelectionIssue[] = [];
+    if (Object.prototype.hasOwnProperty.call(body, 'agentSelection')) {
+      const parsed = parseAgentSelectionBody(body.agentSelection);
+      if (!parsed.ok) {
+        res.status(400).json({ error: 'invalid agentSelection', code: 'invalid_agent_selection' });
+        return;
+      }
+      nextSelection = parsed.value;
+      if (nextSelection != null) {
+        if (!hostHasHelloAgents(host.hello)) {
+          res.status(409).json({
+            error: 'connect and trust the host first',
+            code: 'host_not_ready',
+            issues: [],
+          });
+          return;
+        }
+        const issues = reconcileHostSelection(nextSelection, host.hello, lookup);
+        const hard = issues.filter((i) => i.hard);
+        if (hard.length) {
+          const { error, code } = selectionHttpError(hard);
+          res.status(400).json({ error, code, issues: hard });
+          return;
+        }
+        selectionWarnings = issues.filter((i) => !i.hard);
+      }
+    }
+
     if (body.disabled === true) {
       setRemoteHostStatus(deps.db(), host.id, 'disabled');
       // Best-effort: wipe the node's env store before it loses the link.
@@ -423,7 +609,13 @@ export function registerRemoteHostRoutes(
     } else if (body.disabled === false && host.status === 'disabled') {
       setRemoteHostStatus(deps.db(), host.id, 'trusted');
     }
-    const patch: { name?: string; allowMcpSecrets?: boolean; description?: string | null; allowAgentEnvSecrets?: boolean } = {};
+    const patch: {
+      name?: string;
+      allowMcpSecrets?: boolean;
+      description?: string | null;
+      allowAgentEnvSecrets?: boolean;
+      agentSelection?: HostAgentSelection | null;
+    } = {};
     if (typeof body.name === 'string') {
       const name = body.name.trim();
       if (!name) { res.status(400).json({ error: 'name required' }); return; }
@@ -438,10 +630,15 @@ export function registerRemoteHostRoutes(
     } else if (body.description === null) {
       patch.description = null;
     }
+    if (nextSelection !== undefined) patch.agentSelection = nextSelection;
     // A flip (not a same-value write) must push/clear env on the node, then
     // reap parked sessions whose host just gained/lost the vault.
     const toggled = patch.allowAgentEnvSecrets !== undefined && patch.allowAgentEnvSecrets !== host.allowAgentEnvSecrets;
-    if (patch.name !== undefined || patch.allowMcpSecrets !== undefined || patch.description !== undefined || patch.allowAgentEnvSecrets !== undefined) {
+    if (
+      patch.name !== undefined || patch.allowMcpSecrets !== undefined
+      || patch.description !== undefined || patch.allowAgentEnvSecrets !== undefined
+      || patch.agentSelection !== undefined
+    ) {
       try {
         updateRemoteHost(deps.db(), host.id, patch);
       } catch (e) {
@@ -452,7 +649,12 @@ export function registerRemoteHostRoutes(
         throw e;
       }
     }
-    res.json({ host: viewed(getRemoteHost(deps.db(), host.id)!) });
+    const updated = viewed(getRemoteHost(deps.db(), host.id)!);
+    if (nextSelection !== undefined) {
+      res.json({ ok: true, warnings: selectionWarnings, host: updated });
+    } else {
+      res.json({ host: updated });
+    }
     pushHost(host.id);
     if (toggled) {
       void Promise.resolve()

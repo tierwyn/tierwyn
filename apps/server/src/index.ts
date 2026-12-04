@@ -556,6 +556,7 @@ jobScheduler = new JobScheduler({
   sweepTimers: createConversationTimerSweep({
     getDb: () => db,
     handlePrompt: (input) => sessionManager.handlePrompt(input),
+    remoteHostView: viewRemoteHost,
     onPendingHandoffConsumed: (conversationId) => consumePendingHandoff(conversationId),
   }),
   // Usage-limit watcher layer-2 drain rides the same poll (notify-only).
@@ -798,7 +799,7 @@ registerScheduleAgentRoutes(app, {
 
 // Agent self-timers — bearer-only, so mounted before requireAuth. Operator
 // timers stay on the cookie routes registered further down.
-registerAgentSelfTimerRoutes(app, { getDb: () => db });
+registerAgentSelfTimerRoutes(app, { getDb: () => db, remoteHosts: { view: viewRemoteHost } });
 
 const globalTaskDeps = {
   getDb: () => db,
@@ -1123,7 +1124,7 @@ registerBtwRoutes(app, {
 
 // Per-conversation prompt timers (cookie auth via requireAuth above). The sweep
 // that delivers them is wired into JobScheduler.sweepTimers, not here.
-registerConversationTimerRoutes(app, { getDb: () => db });
+registerConversationTimerRoutes(app, { getDb: () => db, remoteHosts: { view: viewRemoteHost } });
 registerGlobalTaskRoutes(app, globalTaskDeps);
 registerOperatorMemoryRoutes(app, memoryRouteDeps);
 

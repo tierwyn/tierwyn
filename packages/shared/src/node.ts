@@ -121,6 +121,104 @@ export function hostHasFeature(hello: Pick<NodeHello, 'features'> | undefined, f
   return Array.isArray(hello?.features) && hello.features.includes(f);
 }
 
+/**
+ * Operator-chosen agent/model set for one Remote Host (hub DB column `remote_hosts.agent_selection`).
+ * A missing selection is today's behaviour: offer everything the host allows. The selection only
+ * narrows; the node's `allowedAgents` stays the host-side security ceiling.
+ */
+export interface HostAgentSelection {
+  /** Agent types offered on this host. Omitted = every type the host advertises as allowed. `[]` = nothing is offered. */
+  agents?: string[];
+  /** Per agent type: profile ids (`<agentType>:<model>`) offered. Missing key = every enabled hub profile of that type. */
+  profiles?: Record<string, string[]>;
+}
+
+/**
+ * Read a stored (JSON text column) or incoming (request body) selection, keeping only `agents: string[]`
+ * and `profiles: Record<string, string[]>`. Unknown keys and non-string entries are dropped. A value that
+ * cannot be understood at all becomes `null`, i.e. fails open to "offer everything" (with a warning).
+ */
+export function parseHostSelection(raw: unknown): HostAgentSelection | null {
+  let value: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      console.warn('[hostSelection] unreadable agent_selection JSON; treating as no selection');
+      return null;
+    }
+  }
+  if (value == null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    console.warn('[hostSelection] agent_selection is not an object; treating as no selection');
+    return null;
+  }
+  const { agents, profiles } = value as { agents?: unknown; profiles?: unknown };
+  const out: HostAgentSelection = {};
+  if (Array.isArray(agents)) out.agents = agents.filter((a): a is string => typeof a === 'string');
+  if (typeof profiles === 'object' && profiles !== null && !Array.isArray(profiles)) {
+    const kept: Record<string, string[]> = {};
+    for (const [agentType, ids] of Object.entries(profiles)) {
+      if (Array.isArray(ids)) kept[agentType] = ids.filter((id): id is string => typeof id === 'string');
+    }
+    out.profiles = kept;
+  }
+  return out;
+}
+
+/** Node-side permission for an agent: `allowed` when the node sends it; old nodes predate the field, so `installed` stands in. */
+export function hostAgentAllowed(info: NodeAgentInfo | undefined): boolean {
+  return info?.allowed ?? info?.installed ?? false;
+}
+
+/**
+ * Whether a Remote Host offers an agent type to its projects: the node must allow it, the hub
+ * selection (when present) must name it, and grok-bot is never remote. Install and login state are
+ * deliberately not consulted here; that is drift (`profileAvailableOnHost`), not selection.
+ */
+export function hostOffersAgent(type: string, hello: Partial<NodeHello>, sel: HostAgentSelection | null): boolean {
+  if (type === 'grok-bot') return false;
+  if (!hostAgentAllowed(hello.agents?.[type])) return false;
+  if (sel?.agents != null && !sel.agents.includes(type)) return false;
+  return true;
+}
+
+/** Whether a Remote Host offers a hub catalogue profile: its agent type is offered and `profiles[agentType]` (when present) names it. */
+export function hostOffersProfile(
+  p: Pick<AgentProfile, 'id' | 'agentType'>,
+  hello: Partial<NodeHello>,
+  sel: HostAgentSelection | null,
+): boolean {
+  if (!hostOffersAgent(p.agentType, hello, sel)) return false;
+  const ids = sel?.profiles?.[p.agentType];
+  if (ids != null && !ids.includes(p.id)) return false;
+  return true;
+}
+
+/**
+ * Phase B (per-host selection, D9 option B): is a hub catalogue row treated as *enabled* for `host`?
+ *
+ * A row that is enabled hub-wide is enabled everywhere. A row the operator switched off hub-wide
+ * (fresh installs seed every agent disabled) counts as enabled for one host only when that host's
+ * selection **explicitly** names its id in `profiles[agentType]` and the host offers it
+ * (`hostOffersProfile`: the node allows the agent and `agents` names it). "All models" — a missing
+ * `profiles[agentType]` key — never enables a disabled row, or every disabled seed row would light up.
+ *
+ * Enablement only. Install / login / model drift and connectivity are `profileAvailableOnHost`'s job,
+ * so those keep their precise reasons. No host (hub project) or no selection = `profile.enabled`.
+ */
+export function profileEnabledForHost(
+  profile: Pick<AgentProfile, 'id' | 'agentType' | 'enabled'>,
+  host?: Pick<RemoteHostView, 'selection' | 'hello'>,
+): boolean {
+  if (profile.enabled) return true;
+  if (host == null || host.selection == null) return false;
+  const sel = host.selection;
+  const ids = sel.profiles?.[profile.agentType];
+  if (ids == null || !ids.includes(profile.id)) return false;
+  return hostOffersProfile(profile, host.hello, sel);
+}
+
 /** Manual login command + optional vault env for Settings → Remote Hosts chip titles. */
 export const AGENT_LOGIN_HINTS: Record<string, { cmd: string; env?: string }> = {
   'grok-build': { cmd: 'grok login', env: 'XAI_API_KEY' },
@@ -576,23 +674,72 @@ export interface RemoteHostView {
   enrollIp?: string;
   /** Projects whose `remote_host_id` is this host. Delete 409s until they are unbound. */
   boundProjects?: { id: string; name: string }[];
+  /** Hub-side agent/model selection. `undefined` = not populated by this hub; `null` = no selection, offer everything the host allows. */
+  selection?: HostAgentSelection | null;
+  /** `reconcileHostSelection` against the latest hello, connected hosts only. Drift never rewrites `selection`. */
+  selectionDrift?: SelectionIssue[];
+}
+
+/**
+ * `GET /remote-hosts/:id/profiles` — catalogue rows whose type the host offers.
+ * `?includeUnselected=1` (alias `?forEditor=1`) returns every allowed non-grok-bot agent.
+ * `?keepProfileId=` appends that catalogue row when it would otherwise be omitted.
+ */
+export type HostScopedProfile = AgentProfile & {
+  permissionCapable: boolean;
+  hostOnly?: true;
+  unavailable?: ProfileHostUnavailableReason;
+};
+
+export interface HostProfilesResponse {
+  profiles: HostScopedProfile[];
+}
+
+export type SelectionIssueCode =
+  | 'unknown_agent' | 'agent_not_remote' | 'agent_not_allowed_on_host' | 'profiles_for_unselected_agent'
+  | 'unknown_profile' | 'agent_not_installed' | 'agent_not_logged_in' | 'model_not_on_host';
+
+/** One problem a stored selection has against the host's hello or the hub catalogue. */
+export interface SelectionIssue {
+  code: SelectionIssueCode;
+  agentType: string;
+  profileId?: string;
+  /** Hard issues can never work on this host and fail a save with 400; the rest come back as warnings. */
+  hard: boolean;
 }
 
 export type ProfileHostUnavailableReason =
   | 'host_disconnected'
   | 'agent_not_installed'
   | 'model_not_on_host'
-  | 'agent_not_remote';
+  | 'agent_not_remote'
+  | 'not_selected_for_host'
+  | 'agent_not_allowed'
+  | 'agent_not_logged_in';
 
 export function profileAvailableOnHost(
-  profile: Pick<AgentProfile, 'agentType' | 'model'>,
-  host: Pick<RemoteHostView, 'state' | 'hello'> | undefined,
+  profile: Pick<AgentProfile, 'agentType' | 'model'> & { id?: string },
+  host: Pick<RemoteHostView, 'state' | 'hello' | 'selection'> | undefined,
 ): { ok: true } | { ok: false; reason: ProfileHostUnavailableReason } {
   if (profile.agentType === 'grok-bot') return { ok: false, reason: 'agent_not_remote' };
   if (!host || host.state !== 'connected') return { ok: false, reason: 'host_disconnected' };
-  if (!host.hello.agents?.[profile.agentType]?.installed) {
-    return { ok: false, reason: 'agent_not_installed' };
+  const sel = host.selection;
+  if (sel != null) {
+    if (sel.agents != null && !sel.agents.includes(profile.agentType)) {
+      return { ok: false, reason: 'not_selected_for_host' };
+    }
+    if (profile.id != null) {
+      const ids = sel.profiles?.[profile.agentType];
+      if (ids != null && !ids.includes(profile.id)) {
+        return { ok: false, reason: 'not_selected_for_host' };
+      }
+    }
   }
+  const info = host.hello.agents?.[profile.agentType];
+  // Explicit `allowed: false` only. Old nodes omit the field; missing CLI stays agent_not_installed (D7).
+  if (info?.allowed === false) return { ok: false, reason: 'agent_not_allowed' };
+  if (!info?.installed) return { ok: false, reason: 'agent_not_installed' };
+  // `loggedIn === false` is warning-only (operator override): do not block session start or spawn.
   const models = host.hello.models?.[profile.agentType];
   if (models && models.length > 0) {
     const want = profile.model.toLowerCase();
@@ -601,4 +748,66 @@ export function profileAvailableOnHost(
     }
   }
   return { ok: true };
+}
+
+export function reconcileHostSelection(
+  sel: HostAgentSelection,
+  hello: Partial<NodeHello>,
+  lookup: { hasAgent(t: string): boolean; profile(id: string): Pick<AgentProfile, 'agentType' | 'model'> | undefined },
+): SelectionIssue[] {
+  const issues: SelectionIssue[] = [];
+  const seen = new Set<string>();
+  const push = (issue: SelectionIssue) => {
+    const key = `${issue.code}\0${issue.agentType}\0${issue.profileId ?? ''}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    issues.push(issue);
+  };
+
+  const named = new Set<string>([...(sel.agents ?? []), ...Object.keys(sel.profiles ?? {})]);
+  for (const type of named) {
+    const inAgents = sel.agents != null && sel.agents.includes(type);
+    const inProfiles = sel.profiles != null && Object.prototype.hasOwnProperty.call(sel.profiles, type);
+
+    if (type === 'grok-bot') {
+      push({ code: 'agent_not_remote', agentType: type, hard: true });
+      continue;
+    }
+
+    if (inAgents || (sel.agents == null && inProfiles)) {
+      if (!lookup.hasAgent(type)) {
+        push({ code: 'unknown_agent', agentType: type, hard: true });
+      } else if (!hostAgentAllowed(hello.agents?.[type])) {
+        push({ code: 'agent_not_allowed_on_host', agentType: type, hard: true });
+      } else {
+        const info = hello.agents?.[type];
+        if (!info?.installed) push({ code: 'agent_not_installed', agentType: type, hard: false });
+        if (info?.loggedIn === false) push({ code: 'agent_not_logged_in', agentType: type, hard: false });
+      }
+    }
+
+    if (inProfiles && sel.agents != null && !sel.agents.includes(type)) {
+      push({ code: 'profiles_for_unselected_agent', agentType: type, hard: true });
+    }
+  }
+
+  for (const [type, ids] of Object.entries(sel.profiles ?? {})) {
+    if (type === 'grok-bot') continue;
+    for (const id of ids) {
+      const p = lookup.profile(id);
+      if (!p || p.agentType !== type) {
+        push({ code: 'unknown_profile', agentType: type, profileId: id, hard: true });
+        continue;
+      }
+      const models = hello.models?.[type];
+      if (models && models.length > 0) {
+        const want = p.model.toLowerCase();
+        if (!models.some((m) => m.toLowerCase() === want)) {
+          push({ code: 'model_not_on_host', agentType: type, profileId: id, hard: false });
+        }
+      }
+    }
+  }
+
+  return issues;
 }

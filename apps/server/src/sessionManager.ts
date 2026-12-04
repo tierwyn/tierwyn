@@ -113,6 +113,7 @@ import type { LimitCandidate } from './schedules/usageLimitWatcher.js';
 import type { ResolvedCapabilityProfile, ResolvedMcpServer } from '@tierwyn/shared';
 import { resolveSessionMcp, type ResolveResult } from './mcp/resolve.js';
 import { getRemoteHost, remoteHostIdFor } from './repositories/remoteHosts.js';
+import { profileEnabledForProject } from './profileEnabled.js';
 
 type UsageEstimate = (text: string) => number;
 const INFLIGHT_USAGE_DEBOUNCE_MS = 3000;
@@ -542,7 +543,7 @@ interface Deps {
 
 function assertProfileAvailableOnHost(
   project: NonNullable<ReturnType<typeof getProject>>,
-  profile: Pick<AgentProfile, 'agentType' | 'model' | 'label'>,
+  profile: Pick<AgentProfile, 'id' | 'agentType' | 'model' | 'label'>,
   view?: (hostId: string) => RemoteHostView | undefined,
 ): void {
   if (!project.remoteHostId) return;
@@ -870,6 +871,12 @@ export class SessionManager {
     return !!s && !s.abortController.signal.aborted && s.injectable === true;
   }
 
+  /** Live (or last-known) view of a remote host — the same lookup the session-start
+   *  gates use, exposed for wake paths that only hold the manager (mesh delivery). */
+  remoteHostView(hostId: string): RemoteHostView | undefined {
+    return this.deps.remoteHosts?.view(hostId);
+  }
+
   activeSessions(): SessionRecord[] {
     // Filter out aborted records: stopSession aborts the signal at trip time,
     // but the Map entry only disappears when the adapter emits 'end'. If the
@@ -958,7 +965,10 @@ export class SessionManager {
       catalogue.load(db);
       profile = catalogue.getProfile(input.profileId);
     }
-    if (!profile || !profile.enabled || profile.agentType !== input.agent) {
+    // Project lookup precedes the enable gate: a row the project's host explicitly selected counts
+    // as enabled there even when it is off hub-wide (Phase B). Error order is unchanged.
+    const project = getProject(db, input.projectId);
+    if (!profile || !profileEnabledForProject(profile, project, this.deps.remoteHosts?.view) || profile.agentType !== input.agent) {
       throw new Error(`Unknown or disabled profile: ${input.profileId}`);
     }
     // Reject bypass-only agents only in full 'prompt' mode (tool permission round-trip).
@@ -969,7 +979,6 @@ export class SessionManager {
         `Agent ${profile.label} does not support permission mode '${effectiveMode}' — use a capable agent (claude-code, codex, or hermes)`,
       );
     }
-    const project = getProject(db, input.projectId);
     if (!project) throw new Error(`Unknown project: ${input.projectId}`);
     if (isProjectMoving(project.id)) throw new Error(PROJECT_MOVING_ERROR);
     assertProfileAvailableOnHost(project, profile, this.deps.remoteHosts?.view);
@@ -1646,6 +1655,12 @@ export class SessionManager {
             : undefined,
           designations: listDesignationCatalogue(db),
           isAgentUsable: (t: string) => t !== 'grok-bot' || grokBotUsable(this.deps.grokBotStatus?.()),
+          isProfileUsable: hubProject.remoteHostId
+            ? (id: string) => {
+                const p = catalogue.getProfile(id);
+                return !!p && profileAvailableOnHost(p, this.deps.remoteHosts?.view(hubProject.remoteHostId!)).ok;
+              }
+            : undefined,
           selfTimer: selfTimerAllowed(AGENT_SELF_TIMERS, isRoot)
             ? { conversationId: conv.id, isChild: !isRoot }
             : undefined,
@@ -1792,10 +1807,11 @@ export class SessionManager {
       catalogue.load(db);
       profile = catalogue.getProfile(input.profileId);
     }
-    if (!profile || !profile.enabled || profile.agentType !== input.agent) {
+    // See handlePrompt: project lookup precedes the host-aware enable gate (Phase B).
+    const project = getProject(db, input.projectId);
+    if (!profile || !profileEnabledForProject(profile, project, this.deps.remoteHosts?.view) || profile.agentType !== input.agent) {
       throw new Error(`Unknown or disabled profile: ${input.profileId}`);
     }
-    const project = getProject(db, input.projectId);
     if (!project) throw new Error(`Unknown project: ${input.projectId}`);
     if (isProjectMoving(project.id)) throw new Error(PROJECT_MOVING_ERROR);
     assertProfileAvailableOnHost(project, profile, this.deps.remoteHosts?.view);
@@ -3321,7 +3337,7 @@ export class SessionManager {
     }
 
     const profile = catalogue.getProfile(last.agentModelId);
-    if (!profile?.enabled || profile.agentType !== last.agentId) {
+    if (!profile || !profileEnabledForProject(profile, getProject(db, parent.projectId), this.deps.remoteHosts?.view) || profile.agentType !== last.agentId) {
       this.recordUndeliverableNotify(parentConversationId, meta);
       return;
     }
@@ -3389,7 +3405,7 @@ export class SessionManager {
 
     const overrideId = meta.profileId;
     const profile = catalogue.getProfile(overrideId ?? last.agentModelId);
-    if (!profile?.enabled) return 'dropped';
+    if (!profile || !profileEnabledForProject(profile, getProject(db, target.projectId), this.deps.remoteHosts?.view)) return 'dropped';
     if (!overrideId && profile.agentType !== last.agentId) return 'dropped';
 
     // Only a cross-agent switch needs a handoff; a same-agent model change keeps native resume.
@@ -3470,7 +3486,7 @@ export class SessionManager {
     // Risk #4 — pre-validate before returning 'new_turn' so autoSent:true is honest
     // and a bad client-supplied ctx cannot throw async after the HTTP response.
     const profile = catalogue.getProfile(profileId!);
-    if (!profile?.enabled || profile.agentType !== agent) return 'dropped';
+    if (!profile || !profileEnabledForProject(profile, getProject(db, conv.projectId), this.deps.remoteHosts?.view) || profile.agentType !== agent) return 'dropped';
     const effectiveMode = effectiveInteractionMode(db, conversationId);
     if (interactionModeRequiresPermissionCapable(effectiveMode) && !agentSupportsPermissionMode(profile.agentType)) {
       return 'dropped';

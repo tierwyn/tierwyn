@@ -56,6 +56,7 @@ export function filterRolesForMode(
   parentInteractionMode?: 'bypass' | 'questions' | 'prompt',
   resolveAgentType?: (profileId: string) => string | undefined,
   isAgentUsable?: (agentType: string) => boolean,
+  isProfileUsable?: (profileId: string) => boolean,
 ): SpawnTemplateRole[] {
   const permissionGated = interactionModeRequiresPermissionCapable(parentInteractionMode);
   let roles = template.roles;
@@ -68,6 +69,9 @@ export function filterRolesForMode(
       if (!t) return true;
       return isAgentUsable(t);
     });
+  }
+  if (isProfileUsable) {
+    roles = roles.filter((r) => isProfileUsable(r.profileId));
   }
   return roles;
 }
@@ -124,6 +128,8 @@ export function spawnFpPayload(args: {
   designations?: string[];
   /** Drop roles whose resolved agent type is not usable (e.g. grok-bot down). */
   isAgentUsable?: (agentType: string) => boolean;
+  /** Drop roles whose profile is not usable on this host (deselected / not allowed). */
+  isProfileUsable?: (profileId: string) => boolean;
   selfTimer?: { conversationId: string; isChild: boolean };
   globalTasks?: { conversationId: string; isChild: boolean };
   /** Operator rules view; undefined when none apply. */
@@ -152,7 +158,7 @@ export function spawnFpPayload(args: {
   ss?: 'project' | 'all';
   ssc?: 1;
 } {
-  const filtered = filterRolesForMode(args.template, args.parentInteractionMode, args.resolveAgentType, args.isAgentUsable);
+  const filtered = filterRolesForMode(args.template, args.parentInteractionMode, args.resolveAgentType, args.isAgentUsable, args.isProfileUsable);
   return {
     t: args.template.name,
     r: filtered.map((r) => [r.role, r.profileId, r.when]),
@@ -381,6 +387,7 @@ export function buildDelegationPreamble(args: {
   /** Current designation catalogue. Omitted = no chip teaching. */
   designations?: string[];
   isAgentUsable?: (agentType: string) => boolean;
+  isProfileUsable?: (profileId: string) => boolean;
   selfTimer?: { conversationId: string; isChild: boolean };
   globalTasks?: { conversationId: string; isChild: boolean };
   /** When true, append the HTTP save/search instruction (setting on + profile grant). */
@@ -392,13 +399,18 @@ export function buildDelegationPreamble(args: {
   const { template, parentConversationId, spawnToken, port, spawnApprovalRequired = false,
     parentInteractionMode, resolveAgentType, parentProfileLabel, scheduleCreate,
     selfConversationId, selfParentConversationId, plugins, usage = false,
-    meshAwareness = 'off', meshMessaging = 'off', designations, isAgentUsable, selfTimer, globalTasks,
+    meshAwareness = 'off', meshMessaging = 'off', designations, isAgentUsable, isProfileUsable, selfTimer, globalTasks,
     memoryEnabled, operatorRules, searchScope } = args;
 
 
   // ponytail: filter bypass-only roles only in full 'prompt' mode
-  const filteredRoles = filterRolesForMode(template, parentInteractionMode, resolveAgentType, isAgentUsable);
-  const omittedCount = template.roles.length - filteredRoles.length;
+  // Two omission causes, reported separately: permission-gated (parent mode) vs not usable right
+  // now (agent down / model not offered on this host). Counting them together misreported every
+  // host-deselected role as a "bypass-only" omission.
+  const permissionKept = filterRolesForMode(template, parentInteractionMode, resolveAgentType);
+  const filteredRoles = filterRolesForMode(template, parentInteractionMode, resolveAgentType, isAgentUsable, isProfileUsable);
+  const permissionOmitted = template.roles.length - permissionKept.length;
+  const unavailableOmitted = permissionKept.length - filteredRoles.length;
 
   const roster = filteredRoles
     .map((r) => `- **${r.role}** (${r.profileId}) — use when: ${r.when}`)
@@ -426,9 +438,13 @@ export function buildDelegationPreamble(args: {
   return [
     'You can delegate sub-tasks to other agents. Available delegates:',
     roster,
-    ...(omittedCount > 0 ? [
+    ...(permissionOmitted > 0 ? [
       '',
-      `_(${omittedCount} bypass-only role${omittedCount > 1 ? 's' : ''} omitted — parent conversation is in permission mode '${parentInteractionMode}' and only permission-capable agents are available for delegation.)_`,
+      `_(${permissionOmitted} bypass-only role${permissionOmitted > 1 ? 's' : ''} omitted — parent conversation is in permission mode '${parentInteractionMode}' and only permission-capable agents are available for delegation.)_`,
+    ] : []),
+    ...(unavailableOmitted > 0 ? [
+      '',
+      `_(${unavailableOmitted} role${unavailableOmitted > 1 ? 's' : ''} omitted — not usable in this conversation right now: the agent is not running or its model is not offered on this host.)_`,
     ] : []),
     '',
     '**Roster lock:** the list above is a hard allow-list, enforced server-side. Spawn only a **role** or `profileId` / `X-Spawn-Profile` from this list. Do not invent roles, reuse profile ids from other conversations, or retry with a different profile hoping it is accepted.',

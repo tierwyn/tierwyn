@@ -9,6 +9,7 @@ import { createConversation, setConversationPendingHandoffMode } from '../reposi
 import { createSession } from '../repositories/sessions.js';
 import { createTimer, getTimer } from '../repositories/conversationTimers.js';
 import { createSpawnEdge } from '../repositories/spawnEdges.js';
+import { createPendingHost } from '../repositories/remoteHosts.js';
 import { catalogue } from '../catalogue.js';
 import { seedDefaultSettings, seedCatalogue, enableAllAgents } from '../db/seed.js';
 import { updateCompactionSettings } from '../repositories/settings.js';
@@ -128,6 +129,31 @@ describe('conversation timer sweep', () => {
 
     expect(getTimer(db, timer.id)?.error).toMatch(/profile/i);
     expect(handlePrompt).not.toHaveBeenCalled();
+  });
+
+  // Phase B (D9 option B): the timer profile is switched off hub-wide; the project's host selects it.
+  it('delivers a timer whose profile is hub-disabled but host-selected on a remote project', async () => {
+    const host = createPendingHost(db, 'box', 'tok', NOW);
+    const rp = createProject(db, { name: 'rp', rootPath: '/tmp/rp', remoteHostId: host.id });
+    const rConv = createConversation(db, { projectId: rp.id, title: 'R' }).id;
+    createTimer(db, { conversationId: rConv, prompt: 'run the tests', profileId: PROFILE_ID, fireAtMs: NOW, createdAt: NOW - 1 });
+    const handlePrompt = vi.fn(async () => 'session-1');
+    const sweep = createConversationTimerSweep({
+      getDb: () => db,
+      handlePrompt,
+      getProfile: (id) => (id === PROFILE_ID ? { ...PROFILE, enabled: false } : undefined),
+      remoteHostView: (id) => (id === host.id ? {
+        id: host.id, name: 'box', state: 'connected',
+        hello: { agents: { 'claude-code': { installed: true, methods: [], allowed: true } }, models: { 'claude-code': [] } },
+        selection: { agents: ['claude-code'], profiles: { 'claude-code': [PROFILE_ID] } },
+        allowMcpSecrets: true, createdAt: NOW,
+      } : undefined),
+    });
+
+    await sweep(NOW);
+
+    expect(handlePrompt).toHaveBeenCalledTimes(1);
+    expect(handlePrompt.mock.calls[0][0]).toMatchObject({ projectId: rp.id, conversationId: rConv, profileId: PROFILE_ID });
   });
 
   it('fails a timer whose agent is disabled in the live catalogue', async () => {

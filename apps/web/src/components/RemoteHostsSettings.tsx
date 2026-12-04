@@ -1,8 +1,22 @@
 import { copyText } from '../clipboard';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { hostHasFeature, type KimiLoginRegion, type RemoteHostState, type RemoteHostView } from '@tierwyn/shared';
-import { api } from '../api.js';
-import { pickOneLiner, remoteSelectableTypes, withAgentFlags } from '../remoteHostsOneLiner.js';
+import { hostHasFeature, type AgentProfile, type KimiLoginRegion, type RemoteHostState, type RemoteHostView, type SelectionIssue } from '@tierwyn/shared';
+import { api, ApiError } from '../api.js';
+import {
+  agentMatchesQuery,
+  bulkSetMatchingModels,
+  countMatchingModels,
+  draftFromHost,
+  driftUnavailableCount,
+  firstDriftAgentType,
+  hasInvalidRegexTerm,
+  hostRunsOnSummary,
+  profileMatchesQuery,
+  removeUnknownProfile,
+  selectionFromDraft,
+  type HostSelectionDraft,
+} from '../hostSelectionDraft.js';
+import { pickOneLiner, remoteSelectableTypes, withAgentFlags, type AgentFlagMode } from '../remoteHostsOneLiner.js';
 import {
   agentLoginAvailable, descriptionPatch, hostDeleteConfirm, inFlightLogins, loginAgentLabel, loginFor, loginResumeKey, loginResumeMessage,
   notLoggedInTitle, remoteHostAgentRows, remoteUpdateAction, shouldShowLoginModal, shouldShowLoginResume,
@@ -11,6 +25,7 @@ import {
 import { AgentLoginModalFor } from './AgentLoginModalFor.js';
 import { KimiRegionModal } from './KimiRegionModal.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
+import { Modal } from './Modal.js';
 import { SelectDropdown } from './SelectDropdown.js';
 import { sidecarAdvisoryText, type SidecarHostAdvisory } from '../sidecarAdvisoryText.js';
 import { installSourceLabel } from '../remoteHostInstallLabel.js';
@@ -178,6 +193,511 @@ function AgentCell({ host, busy, onInstall, onLogin }: {
   );
 }
 
+function warningCopy(issue: SelectionIssue): string {
+  switch (issue.code) {
+    case 'agent_not_logged_in': return `${issue.agentType} selected but not logged in.`;
+    case 'agent_not_installed': return `${issue.agentType} selected but not installed.`;
+    case 'model_not_on_host': return `${issue.profileId ?? issue.agentType} not reported by host.`;
+    case 'unknown_profile': return `${issue.profileId ?? 'profile'} is not in the hub catalogue.`;
+    case 'agent_not_allowed_on_host': return `run \`tierwyn node allow ${issue.agentType}\` on the host first`;
+    default: return `${issue.agentType}: ${issue.code.replace(/_/g, ' ')}`;
+  }
+}
+
+function HostAgentsModelsModal({
+  host,
+  profiles,
+  busy,
+  focusAgent,
+  onClose,
+  onHostUpdated,
+  onInstall,
+  onLogin,
+}: {
+  host: RemoteHostView;
+  profiles: AgentProfile[];
+  busy: boolean;
+  focusAgent: string | null;
+  onClose: () => void;
+  onHostUpdated: (host: RemoteHostView, warnings: SelectionIssue[]) => void;
+  onInstall: (hostId: string, agentType: string) => void;
+  onLogin: (hostId: string, agentType: string) => void;
+}): ReactNode {
+  const [draft, setDraft] = useState<HostSelectionDraft>(() => draftFromHost(host, profiles));
+  const [warnings, setWarnings] = useState<SelectionIssue[]>(host.selectionDrift ?? []);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [filter, setFilter] = useState('');
+  const [hostCatalogue, setHostCatalogue] = useState<AgentProfile[] | null>(null);
+  const selectionKey = JSON.stringify(host.selection ?? null);
+  const driftKey = JSON.stringify(host.selectionDrift ?? []);
+  const helloKey = JSON.stringify({ a: host.hello.agents, m: host.hello.models });
+  const catalogue = hostCatalogue ?? profiles;
+  const isBusy = busy || saving;
+
+  useEffect(() => {
+    let cancelled = false;
+    api.listRemoteHostProfiles(host.id, { includeUnselected: true })
+      .then((rows) => { if (!cancelled) setHostCatalogue(rows); })
+      .catch(() => { if (!cancelled) setHostCatalogue(null); });
+    return () => { cancelled = true; };
+  }, [host.id, helloKey]);
+
+  useEffect(() => {
+    setDraft(draftFromHost(host, catalogue));
+    setSaveError(null);
+  }, [host.id, selectionKey, helloKey, catalogue]);
+
+  useEffect(() => {
+    if (host.selectionDrift !== undefined) setWarnings(host.selectionDrift);
+  }, [driftKey]);
+
+  useEffect(() => {
+    if (!focusAgent) return;
+    const t = setTimeout(() => {
+      document.getElementById(`rh-sel-${host.id}-${focusAgent}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 30);
+    return () => clearTimeout(t);
+  }, [focusAgent, host.id]);
+
+  const patchDraft = (next: HostSelectionDraft) => {
+    setDraft(next);
+    setSavedNotice(null);
+  };
+
+  const save = async (
+    selection = selectionFromDraft(draft),
+    opts: { keepOpen?: boolean } = {},
+  ) => {
+    setSaveError(null);
+    setSavedNotice(null);
+    setSaving(true);
+    try {
+      const r = await api.patchRemoteHost(host.id, { agentSelection: selection });
+      onHostUpdated(r.host, r.warnings);
+      setWarnings(r.warnings);
+      if (!opts.keepOpen && r.warnings.length === 0) {
+        onClose();
+      } else if (r.warnings.length > 0) {
+        setSavedNotice('Saved with warnings — review below or close when ready.');
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setSaveError(message);
+      if (err instanceof ApiError && err.issues?.length) setWarnings(err.issues);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const removeUnknown = (profileId: string) => {
+    void save(removeUnknownProfile(host.selection, profileId), { keepOpen: true });
+  };
+
+  const allowedAgents = draft.agents.filter((a) => a.allowed);
+  const selectedAllowedCount = allowedAgents.filter((a) => a.checked).length;
+  const trimmedFilter = filter.trim();
+  const regexFallback = trimmedFilter.length > 0 && hasInvalidRegexTerm(trimmedFilter);
+  const visibleAgents = draft.agents.filter((row) => agentMatchesQuery(row, trimmedFilter));
+  const activeAgents = visibleAgents.filter((a) => !a.disabled);
+  const disabledAgents = visibleAgents.filter((a) => a.disabled);
+  const matchStats = countMatchingModels(draft, trimmedFilter);
+  const renderedAgentTypes = new Set(draft.agents.map((a) => a.type));
+  const orphanWarnings = warnings.filter((w) => !renderedAgentTypes.has(w.agentType));
+
+  const renderIssue = (w: SelectionIssue, agentType: string) => (
+    <div key={`${w.code}:${w.profileId ?? ''}`} className={`rh-sel-issue ${w.hard ? 'error' : 'warn'}`}>
+      <span className="rh-sel-issue-text">{warningCopy(w)}</span>
+      <span className="rh-sel-issue-actions">
+        {w.code === 'agent_not_logged_in' && agentLoginAvailable(host, agentType) && (
+          <button type="button" className="rh-chip install" disabled={isBusy} onClick={() => onLogin(host.id, agentType)}>
+            Log in ▸
+          </button>
+        )}
+        {w.code === 'agent_not_installed' && (
+          <button type="button" className="rh-chip install" disabled={isBusy} onClick={() => onInstall(host.id, agentType)}>
+            Install ▸
+          </button>
+        )}
+        {w.code === 'unknown_profile' && w.profileId && (
+          <button type="button" className="rh-chip-remove rh-sel-unknown-remove" disabled={isBusy} onClick={() => removeUnknown(w.profileId!)}>
+            Remove
+          </button>
+        )}
+      </span>
+    </div>
+  );
+
+  const renderAgentCard = (row: HostSelectionDraft['agents'][number]) => {
+    const rowWarnings = warnings.filter((w) => w.agentType === row.type);
+    const pickedCount = row.profiles.filter((p) => p.checked).length;
+    const isFocused = focusAgent === row.type;
+    const filteredProfiles = trimmedFilter
+      ? row.profiles.filter((p) => profileMatchesQuery(p, row, trimmedFilter))
+      : row.profiles;
+    const setAgentFilteredChecked = (checked: boolean) => {
+      const ids = new Set(filteredProfiles.map((p) => p.id));
+      patchDraft({
+        ...draft,
+        agents: draft.agents.map((a) => a.type !== row.type ? a : {
+          ...a,
+          profiles: a.profiles.map((x) => ids.has(x.id) ? { ...x, checked } : x),
+        }),
+      });
+    };
+    return (
+      <div
+        key={row.type}
+        id={`rh-sel-${host.id}-${row.type}`}
+        className={`rh-sel-card${row.checked ? ' checked' : ''}${row.disabled ? ' disabled' : ''}${isFocused ? ' focused' : ''}`}
+      >
+        <div className="rh-sel-card-head">
+          <div className="rh-sel-card-left">
+            <label className="rh-sel-agent-toggle">
+              <input
+                type="checkbox"
+                className="rh-sel-checkbox"
+                checked={row.checked}
+                disabled={isBusy || row.disabled}
+                onChange={(e) => patchDraft({
+                  ...draft,
+                  agents: draft.agents.map((a) => a.type === row.type ? { ...a, checked: e.target.checked } : a),
+                })}
+              />
+              <span className="rh-sel-agent-name">{row.label}</span>
+            </label>
+            {row.status === 'ready' && <span className="rh-chip ready">ready</span>}
+            {row.status === 'not_logged_in' && <span className="rh-chip warn">not logged in</span>}
+            {row.status === 'not_installed' && <span className="rh-chip muted">not installed</span>}
+            {row.hint && <code className="rh-sel-allow-hint">{row.hint}</code>}
+          </div>
+
+          {row.checked && !row.disabled && (
+            <div className="rh-sel-models-toggle" role="radiogroup" aria-label={`Models for ${row.label}`}>
+              <label className={`rh-sel-pill-radio${row.modelsMode === 'all' ? ' active' : ''}`}>
+                <input
+                  type="radio"
+                  className="rh-sel-sr-input"
+                  name={`rh-sel-models-${host.id}-${row.type}`}
+                  checked={row.modelsMode === 'all'}
+                  disabled={isBusy}
+                  onChange={() => patchDraft({
+                    ...draft,
+                    agents: draft.agents.map((a) => a.type === row.type ? { ...a, modelsMode: 'all' } : a),
+                  })}
+                />
+                All models
+              </label>
+              <label className={`rh-sel-pill-radio${row.modelsMode === 'pick' ? ' active' : ''}`}>
+                <input
+                  type="radio"
+                  className="rh-sel-sr-input"
+                  name={`rh-sel-models-${host.id}-${row.type}`}
+                  checked={row.modelsMode === 'pick'}
+                  disabled={isBusy}
+                  onChange={() => patchDraft({
+                    ...draft,
+                    agents: draft.agents.map((a) => a.type === row.type ? { ...a, modelsMode: 'pick' } : a),
+                  })}
+                />
+                Pick models…
+                {row.modelsMode === 'pick' && row.profiles.length > 0 && (
+                  <span className="rh-sel-count">{pickedCount}/{row.profiles.length}</span>
+                )}
+              </label>
+            </div>
+          )}
+        </div>
+
+        {row.checked && !row.disabled && row.modelsMode === 'pick' && (
+          <div className="rh-sel-models-section">
+            {filteredProfiles.length > 1 && (
+              <div className="rh-sel-models-bulk-bar">
+                <button
+                  type="button"
+                  className="rh-sel-link-btn"
+                  disabled={isBusy || filteredProfiles.every((p) => p.checked)}
+                  onClick={() => setAgentFilteredChecked(true)}
+                >
+                  {trimmedFilter ? 'Include matching' : 'Include all'}
+                </button>
+                <button
+                  type="button"
+                  className="rh-sel-link-btn"
+                  disabled={isBusy || filteredProfiles.every((p) => !p.checked)}
+                  onClick={() => setAgentFilteredChecked(false)}
+                >
+                  {trimmedFilter ? 'Exclude matching' : 'Exclude all'}
+                </button>
+              </div>
+            )}
+            <div className="rh-sel-models-grid">
+              {row.profiles.length === 0 ? (
+                <span className="rh-sel-muted">No catalogue models for this agent.</span>
+              ) : filteredProfiles.length === 0 ? (
+                <span className="rh-sel-muted">No models match &ldquo;{trimmedFilter}&rdquo;.</span>
+              ) : filteredProfiles.map((p) => (
+                <label
+                  key={p.id}
+                  className={`rh-sel-model-chip${p.checked ? ' checked' : ''}${p.unknown ? ' unknown' : ''}${p.hostOnly ? ' host-only' : ''}`}
+                >
+                  <input
+                    type="checkbox"
+                    className="rh-sel-sr-input"
+                    checked={p.checked}
+                    disabled={isBusy}
+                    onChange={(e) => patchDraft({
+                      ...draft,
+                      agents: draft.agents.map((a) => a.type !== row.type ? a : {
+                        ...a,
+                        profiles: a.profiles.map((x) => x.id === p.id ? { ...x, checked: e.target.checked } : x),
+                      }),
+                    })}
+                  />
+                  <span className="rh-sel-model-check" aria-hidden="true">{p.checked ? '✓' : ''}</span>
+                  <span className="rh-sel-model-label">{p.label}</span>
+                  {p.hostOnly && (
+                    <span className="rh-sel-tag host-only" title="Hub-disabled; enabled for this host only">
+                      host only
+                    </span>
+                  )}
+                  {!p.reportedByHost && !p.unknown && (
+                    <span className="rh-sel-tag muted" title="Not reported by this host">
+                      not reported by host
+                    </span>
+                  )}
+                  {p.unknown && (
+                    <button
+                      type="button"
+                      className="rh-chip-remove rh-sel-unknown-remove"
+                      disabled={isBusy}
+                      onClick={(e) => { e.preventDefault(); e.stopPropagation(); removeUnknown(p.id); }}
+                    >
+                      Remove
+                    </button>
+                  )}
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {rowWarnings.length > 0 && (
+          <div className="rh-sel-card-issues">
+            {rowWarnings.map((w) => renderIssue(w, row.type))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <Modal
+      title={(
+        <span className="rh-sel-modal-title">
+          <span>Agents & models</span>
+          <span className="rh-sel-modal-host">{host.name}</span>
+        </span>
+      )}
+      ariaLabel={`Configure agents and models for ${host.name}`}
+      className="rh-sel-modal"
+      onClose={onClose}
+      subHeader={(
+        <div className="rh-sel-subheader">
+          <div className="rh-sel-segmented" role="radiogroup" aria-label="Agent selection mode">
+            <label className={`rh-sel-seg-option${draft.mode === 'everything' ? ' active' : ''}`}>
+              <input
+                type="radio"
+                className="rh-sel-sr-input"
+                name={`rh-sel-mode-${host.id}`}
+                checked={draft.mode === 'everything'}
+                disabled={isBusy}
+                onChange={() => patchDraft({ ...draft, mode: 'everything' })}
+              />
+              <span className="rh-sel-seg-title">All allowed</span>
+              <span className="rh-sel-seg-desc">Offer everything the host allows</span>
+            </label>
+            <label className={`rh-sel-seg-option${draft.mode === 'choose' ? ' active' : ''}`}>
+              <input
+                type="radio"
+                className="rh-sel-sr-input"
+                name={`rh-sel-mode-${host.id}`}
+                checked={draft.mode === 'choose'}
+                disabled={isBusy}
+                onChange={() => patchDraft({ ...draft, mode: 'choose' })}
+              />
+              <span className="rh-sel-seg-title">Choose</span>
+              <span className="rh-sel-seg-desc">Pick specific agents and models</span>
+            </label>
+          </div>
+
+          {draft.mode === 'choose' && (
+            <div className="rh-sel-toolbar">
+              <div className="rh-sel-toolbar-meta">
+                <span className="rh-sel-toolbar-count">
+                  {selectedAllowedCount} of {allowedAgents.length} allowed selected
+                </span>
+                <div className="rh-sel-toolbar-btns">
+                  <button
+                    type="button"
+                    className="rh-sel-link-btn"
+                    disabled={isBusy || allowedAgents.length === 0}
+                    onClick={() => patchDraft({
+                      ...draft,
+                      agents: draft.agents.map((a) => a.allowed ? { ...a, checked: true } : a),
+                    })}
+                  >
+                    Select all allowed
+                  </button>
+                  <button
+                    type="button"
+                    className="rh-sel-link-btn"
+                    disabled={isBusy}
+                    onClick={() => patchDraft({
+                      ...draft,
+                      agents: draft.agents.map((a) => ({ ...a, checked: false })),
+                    })}
+                  >
+                    Clear all
+                  </button>
+                </div>
+              </div>
+              <div className="rh-sel-search-row">
+                <input
+                  type="search"
+                  className={`modal-input rh-sel-search${regexFallback ? ' rh-sel-search--fallback' : ''}`}
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                  placeholder="Search agents or models… (multi-term, regex)"
+                  aria-label="Search agents or models (multi-term, regex)"
+                />
+                <span className="rh-sel-match-count">
+                  {matchStats.total} {matchStats.total === 1 ? 'model' : 'models'}
+                  {trimmedFilter ? ' matching' : ''}
+                </span>
+                {regexFallback && (
+                  <span
+                    className="rh-sel-regex-hint"
+                    title="Invalid regex syntax — matching as literal text"
+                  >
+                    literal match
+                  </span>
+                )}
+                <div className="rh-sel-bulk-btns">
+                  <button
+                    type="button"
+                    className="rh-sel-bulk-btn"
+                    disabled={isBusy || matchStats.total === 0 || matchStats.excluded === 0}
+                    title="Include all matching models across allowed agents"
+                    onClick={() => patchDraft(bulkSetMatchingModels(draft, trimmedFilter, true))}
+                  >
+                    Include matching
+                  </button>
+                  <button
+                    type="button"
+                    className="rh-sel-bulk-btn"
+                    disabled={isBusy || matchStats.total === 0 || matchStats.included === 0}
+                    title="Exclude all matching models across allowed agents (switches All models to Pick models… as needed)"
+                    onClick={() => patchDraft(bulkSetMatchingModels(draft, trimmedFilter, false))}
+                  >
+                    Exclude matching
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      footer={(
+        <div className="rh-sel-modal-footer">
+          {saveError && <div className="error rh-sel-footer-error">{saveError}</div>}
+          {!saveError && savedNotice && <div className="rh-sel-footer-notice">{savedNotice}</div>}
+          <div className="rh-sel-footer-actions">
+            <button
+              type="button"
+              className="modal-btn"
+              disabled={isBusy || (draft.mode === 'everything' && host.selection == null)}
+              title="Reset this host to offer everything the host allows"
+              onClick={() => { void save(null); }}
+            >
+              Reset to all
+            </button>
+            <div className="rh-sel-footer-right">
+              <button type="button" className="modal-btn" disabled={saving} onClick={onClose}>
+                Cancel
+              </button>
+              <button type="button" className="modal-btn primary" disabled={isBusy} onClick={() => { void save(); }}>
+                {saving ? 'Saving…' : 'Save'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    >
+      {draft.mode === 'everything' ? (
+        <div className="rh-sel-all-overview">
+          <p className="rh-sel-all-copy">
+            All agents allowed on <strong>{host.name}</strong> and their hub-enabled models are automatically offered in the picker.
+          </p>
+          {allowedAgents.length === 0 ? (
+            <div className="rh-sel-empty-warn">No agents are currently allowed on this host.</div>
+          ) : (
+            <div className="rh-sel-all-grid">
+              {allowedAgents.map((a) => (
+                <div key={a.type} className="rh-sel-all-item">
+                  <span className="rh-sel-agent-name">{a.label}</span>
+                  {a.status === 'ready' && <span className="rh-chip ready">ready</span>}
+                  {a.status === 'not_logged_in' && <span className="rh-chip warn">not logged in</span>}
+                  {a.status === 'not_installed' && <span className="rh-chip muted">not installed</span>}
+                </div>
+              ))}
+            </div>
+          )}
+          {warnings.length > 0 && (
+            <div className="rh-sel-card-issues">
+              {warnings.map((w) => renderIssue(w, w.agentType))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="rh-sel-cards-wrap">
+          {draft.agents.every((a) => !a.checked || !a.allowed) && (
+            <div className="rh-sel-empty-warn">Nothing is offered on this host.</div>
+          )}
+
+          {visibleAgents.length === 0 ? (
+            <div className="rh-sel-muted">No agents or models match &ldquo;{filter.trim()}&rdquo;.</div>
+          ) : (
+            <>
+              {activeAgents.length > 0 && (
+                <div className="rh-sel-cards">
+                  {activeAgents.map(renderAgentCard)}
+                </div>
+              )}
+
+              {disabledAgents.length > 0 && (
+                <div className="rh-sel-disabled-group">
+                  <div className="rh-sel-group-label">Not allowed on host</div>
+                  <div className="rh-sel-cards">
+                    {disabledAgents.map(renderAgentCard)}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {orphanWarnings.length > 0 && (
+            <div className="rh-sel-card-issues">
+              {orphanWarnings.map((w) => renderIssue(w, w.agentType))}
+            </div>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
 function updateStatus(host: RemoteHostView): ReactNode {
   const u = host.update;
   if (!u) return null;
@@ -215,9 +735,10 @@ function hostMeta(host: RemoteHostView): string {
 interface Props {
   hosts: RemoteHostView[];
   onHostsChange: React.Dispatch<React.SetStateAction<RemoteHostView[]>>;
+  profiles?: AgentProfile[];
 }
 
-export function RemoteHostsSettings({ hosts, onHostsChange }: Props) {
+export function RemoteHostsSettings({ hosts, onHostsChange, profiles = [] }: Props) {
   const [name, setName] = useState('');
   const [autoTrust, setAutoTrust] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -231,6 +752,7 @@ export function RemoteHostsSettings({ hosts, onHostsChange }: Props) {
     packageAvailable: boolean;
     insecureOrigin: boolean;
     expiresAt: number;
+    agentFlags: AgentFlagMode;
   } | null>(null);
   const [fromGithub, setFromGithub] = useState(false);
   const [upToDateIds, setUpToDateIds] = useState<Record<string, boolean>>({});
@@ -244,6 +766,8 @@ export function RemoteHostsSettings({ hosts, onHostsChange }: Props) {
   const [loginLoadKeys, setLoginLoadKeys] = useState<Set<string>>(() => new Set());
   const [loginOpened, setLoginOpened] = useState<Set<string>>(() => new Set());
   const [loginDismissed, setLoginDismissed] = useState<Set<string>>(() => new Set());
+  const [openSelectionFor, setOpenSelectionFor] = useState<string | null>(null);
+  const [focusSelectionAgent, setFocusSelectionAgent] = useState<string | null>(null);
 
   const anyInstalling = hosts.some((h) =>
     h.installs?.some((i) => i.running) || h.update?.running || h.installBatch?.running === true || h.logins?.some((l) => l.running) === true);
@@ -251,6 +775,10 @@ export function RemoteHostsSettings({ hosts, onHostsChange }: Props) {
   // Initial fetch on mount: heals the gaps that push doesn't cover — enroll,
   // trust, delete from another tab, and latestVersion/behind/sidecarAdvisories
   // after background probes. The push mechanism keeps the tab live after mount.
+  useEffect(() => {
+    api.listAgents().then(setAgentTypes).catch(() => { /* control falls back to Later/All */ });
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     api.listRemoteHosts().then((res) => {
@@ -347,12 +875,15 @@ export function RemoteHostsSettings({ hosts, onHostsChange }: Props) {
       .filter(([, i]) => i.allowed && i.installable && (!i.installed || i.behind === true))
       .map(([type]) => type);
 
-  const run = useCallback(async (id: string, fn: () => Promise<RemoteHostView | void>) => {
+  const run = useCallback(async (id: string, fn: () => Promise<RemoteHostView | { host: RemoteHostView } | void>) => {
     setBusyId(id);
     setError(null);
     try {
-      const host = await fn();
-      if (host) onHostsChange((cur) => upsertHost(cur, host));
+      const result = await fn();
+      if (result) {
+        const host = 'hello' in result ? result : result.host;
+        onHostsChange((cur) => upsertHost(cur, host));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -366,7 +897,12 @@ export function RemoteHostsSettings({ hosts, onHostsChange }: Props) {
     if (!trimmed) return;
     setError(null);
     try {
-      const created = await api.createRemoteHost(trimmed, autoTrust);
+      const agentFlags: AgentFlagMode = agentMode === 'selected' ? picked : agentMode;
+      const created = await api.createRemoteHost(
+        trimmed,
+        autoTrust,
+        agentMode === 'selected' && picked.length ? picked : undefined,
+      );
       onHostsChange((cur) => upsertHost(cur, created.host));
       setEnroll({
         hostId: created.host.id,
@@ -375,12 +911,12 @@ export function RemoteHostsSettings({ hosts, onHostsChange }: Props) {
         packageAvailable: created.packageAvailable,
         insecureOrigin: created.insecureOrigin,
         expiresAt: created.expiresAt,
+        agentFlags,
       });
       setFromGithub(!created.packageAvailable);
+      setName('');
       setAgentMode('later');
       setPicked([]);
-      api.listAgents().then(setAgentTypes).catch(() => { /* control falls back to Later/All */ });
-      setName('');
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -391,12 +927,13 @@ export function RemoteHostsSettings({ hosts, onHostsChange }: Props) {
   const shown = enroll
     ? withAgentFlags(
         pickOneLiner({ oneLiner: enroll.oneLiner, oneLinerGithub: enroll.oneLinerGithub }, fromGithub),
-        agentMode === 'selected' ? picked : agentMode,
+        enroll.agentFlags,
       )
     : '';
   const enrollHost = enroll ? hosts.find((h) => h.id === enroll.hostId) : undefined;
   const selectable = remoteSelectableTypes(agentTypes);
   const deleteConfirm = deleteTarget ? hostDeleteConfirm(deleteTarget) : null;
+  const selectionHost = openSelectionFor ? hosts.find((h) => h.id === openSelectionFor) ?? null : null;
 
   const copyOneLiner = async () => {
     if (!enroll) return;
@@ -437,6 +974,61 @@ export function RemoteHostsSettings({ hosts, onHostsChange }: Props) {
         Auto-trust lets whoever redeems this token first run agents immediately. Leave off to approve the host&apos;s key fingerprint manually.
       </p>
 
+      <div style={{ fontSize: 13, display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', margin: '0 0 8px' }}>
+        <span>Agents on this host:</span>
+        <button
+          type="button"
+          className={`modal-btn${agentMode === 'later' ? ' primary' : ''}`}
+          onClick={() => { setAgentMode('later'); setPicked([]); }}
+        >
+          Choose later
+        </button>
+        <button
+          type="button"
+          className={`modal-btn${agentMode === 'all' ? ' primary' : ''}`}
+          onClick={() => { setAgentMode('all'); setPicked([]); }}
+        >
+          All agents
+        </button>
+        {selectable.length > 0 && (
+          <SelectDropdown
+            multiple
+            searchable
+            options={selectable.map((t) => ({ value: t, label: t }))}
+            value={agentMode === 'selected' ? picked : []}
+            placeholder="Choose agents…"
+            onChange={(v) => { setPicked(v as string[]); setAgentMode((v as string[]).length ? 'selected' : 'later'); }}
+          />
+        )}
+      </div>
+      {agentMode === 'selected' && picked.length > 0 && (
+        <div style={{ fontSize: 13, display: 'flex', flexWrap: 'wrap', gap: 8, margin: '4px 0' }}>
+          {picked.map((t) => (
+            <span key={t} className="rh-chip">
+              {t}
+              <button
+                type="button"
+                className="rh-chip-remove"
+                aria-label={`Remove ${t}`}
+                onClick={() => {
+                  const next = picked.filter((x) => x !== t);
+                  setPicked(next);
+                  if (!next.length) setAgentMode('later');
+                }}
+              >×</button>
+            </span>
+          ))}
+        </div>
+      )}
+      {agentMode === 'all' && (
+        <div style={{ fontSize: 13, margin: '4px 0' }}>
+          <span className="rh-chip ready">All agents</span>
+        </div>
+      )}
+      {agentMode === 'selected' && picked.length > 0 && (
+        <p className="rh-enroll-seed-hint">Also sets what this host offers in the picker.</p>
+      )}
+
       {enroll && (
         <div className="rh-enroll">
           <div className="settings-card-title">Enrollment one-liner (shown once)</div>
@@ -467,56 +1059,8 @@ export function RemoteHostsSettings({ hosts, onHostsChange }: Props) {
               {' '}tierwyn node update --from-hub --allow-http.
             </p>
           ) : null}
-          <div style={{ fontSize: 13, display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', margin: '6px 0' }}>
-            <span>Agents on this host:</span>
-            <button
-              type="button"
-              className={`modal-btn${agentMode === 'later' ? ' primary' : ''}`}
-              onClick={() => { setAgentMode('later'); setPicked([]); }}
-            >
-              Choose later
-            </button>
-            <button
-              type="button"
-              className={`modal-btn${agentMode === 'all' ? ' primary' : ''}`}
-              onClick={() => { setAgentMode('all'); setPicked([]); }}
-            >
-              All agents
-            </button>
-            {selectable.length > 0 && (
-              <SelectDropdown
-                multiple
-                searchable
-                options={selectable.map((t) => ({ value: t, label: t }))}
-                value={agentMode === 'selected' ? picked : []}
-                placeholder="Choose agents…"
-                onChange={(v) => { setPicked(v as string[]); setAgentMode((v as string[]).length ? 'selected' : 'later'); }}
-              />
-            )}
-          </div>
-          {agentMode === 'selected' && picked.length > 0 && (
-            <div style={{ fontSize: 13, display: 'flex', flexWrap: 'wrap', gap: 8, margin: '4px 0' }}>
-              {picked.map((t) => (
-                <span key={t} className="rh-chip">
-                  {t}
-                  <button
-                    type="button"
-                    className="rh-chip-remove"
-                    aria-label={`Remove ${t}`}
-                    onClick={() => {
-                      const next = picked.filter((x) => x !== t);
-                      setPicked(next);
-                      if (!next.length) setAgentMode('later');
-                    }}
-                  >×</button>
-                </span>
-              ))}
-            </div>
-          )}
-          {agentMode === 'all' && (
-            <div style={{ fontSize: 13, margin: '4px 0' }}>
-              <span className="rh-chip ready">All agents</span>
-            </div>
+          {Array.isArray(enroll.agentFlags) && enroll.agentFlags.length > 0 && (
+            <p className="rh-enroll-seed-hint">Also sets what this host offers in the picker.</p>
           )}
           <div className="rh-enroll-actions">
             <button type="button" className="modal-btn" onClick={() => { void copyOneLiner(); }}>
@@ -552,6 +1096,7 @@ export function RemoteHostsSettings({ hosts, onHostsChange }: Props) {
             const batchRunning = host.installBatch?.running === true;
             const { source, id: sourceId } = installSourceLabel(host.hello);
             const supported = hostHasFeature(host.hello, 'agent_env');
+            const driftN = host.state === 'connected' ? driftUnavailableCount(host.selectionDrift) : 0;
             return (
               <div
                 key={host.id}
@@ -564,6 +1109,18 @@ export function RemoteHostsSettings({ hosts, onHostsChange }: Props) {
                       <span className={dotClass(host.state)} title={host.state} />
                       <span className="rh-status-label">{host.state}</span>
                     </span>
+                    {driftN > 0 && (
+                      <button
+                        type="button"
+                        className="rh-chip warn"
+                        onClick={() => {
+                          setOpenSelectionFor(host.id);
+                          setFocusSelectionAgent(firstDriftAgentType(host.selectionDrift) ?? null);
+                        }}
+                      >
+                        {driftN} selected unavailable
+                      </button>
+                    )}
                   </div>
                   {descEdit?.id === host.id ? (
                     <input
@@ -624,6 +1181,34 @@ export function RemoteHostsSettings({ hosts, onHostsChange }: Props) {
                   <div className="rh-section">
                     <div className="rh-section-label">Agents</div>
                     <AgentCell host={host} busy={busyId === host.id} onInstall={installAgent} onLogin={loginAgent} />
+                    <div className="rh-sel-summary-bar">
+                      <div className="rh-sel-summary-info">
+                        <span className="rh-sel-summary-label">Agents & models</span>
+                        <span className={`rh-sel-mode-badge${host.selection != null ? ' custom' : ''}`}>
+                          {host.selection == null ? 'All allowed' : 'Custom'}
+                        </span>
+                        <span className="rh-sel-summary-text">
+                          {host.selection != null && host.selection.agents?.length === 0
+                            ? 'Nothing offered'
+                            : profiles.length > 0
+                              ? hostRunsOnSummary(host, profiles).text
+                              : host.selection == null
+                                ? 'Offering everything the host allows'
+                                : `${host.selection.agents?.length ?? 0} agents selected`}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="modal-btn rh-sel-configure-btn"
+                        disabled={busyId === host.id}
+                        onClick={() => {
+                          setOpenSelectionFor(host.id);
+                          setFocusSelectionAgent(null);
+                        }}
+                      >
+                        Configure agents & models…
+                      </button>
+                    </div>
                   </div>
 
                   <div className="rh-section">
@@ -755,6 +1340,24 @@ export function RemoteHostsSettings({ hosts, onHostsChange }: Props) {
             );
           })}
         </div>
+      )}
+
+      {selectionHost && (
+        <HostAgentsModelsModal
+          host={selectionHost}
+          profiles={profiles}
+          busy={busyId === selectionHost.id}
+          focusAgent={focusSelectionAgent}
+          onClose={() => {
+            setOpenSelectionFor(null);
+            setFocusSelectionAgent(null);
+          }}
+          onHostUpdated={(next) => {
+            onHostsChange((cur) => upsertHost(cur, next));
+          }}
+          onInstall={installAgent}
+          onLogin={loginAgent}
+        />
       )}
 
       {kimiPrompt && (

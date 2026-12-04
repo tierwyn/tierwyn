@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'crypto';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
@@ -10,11 +10,13 @@ import {
   deleteRemoteHost,
   getRemoteHost,
   keyFingerprint,
+  listRemoteHosts,
   redeemEnrollToken,
   remoteHostIdFor,
   saveHello,
+  updateRemoteHost,
 } from './remoteHosts.js';
-import type { NodeHello } from '@tierwyn/shared';
+import type { HostAgentSelection, NodeHello } from '@tierwyn/shared';
 
 function fresh() {
   const db = new Database(':memory:');
@@ -135,5 +137,94 @@ describe('remoteHosts repository', () => {
     expect(a.endsWith('=')).toBe(false);
     const raw = createHash('sha256').update(Buffer.from(key, 'base64')).digest('base64').replace(/=+$/, '');
     expect(a).toBe(`SHA256:${raw}`);
+  });
+
+  // remote_hosts.agent_selection (migration 2). SQL NULL = no selection, the
+  // pre-feature default; anything else is JSON read through `parseHostSelection`.
+  describe('agentSelection', () => {
+    const full: HostAgentSelection = {
+      agents: ['codex', 'claude-code'],
+      profiles: { codex: ['codex:gpt-5', 'codex:o3'] },
+    };
+    const rawSelection = (db: Database.Database, id: string) =>
+      (db.prepare('SELECT agent_selection FROM remote_hosts WHERE id = ?').get(id) as { agent_selection: string | null })
+        .agent_selection;
+
+    it('a new pending host has no selection, stored as SQL NULL', () => {
+      const db = fresh();
+      const host = createPendingHost(db, 'nosel', 'h', Date.now() + 60_000);
+      expect(host.agentSelection).toBeNull();
+      expect(rawSelection(db, host.id)).toBeNull();
+    });
+
+    it('round-trips null', () => {
+      const db = fresh();
+      const host = createPendingHost(db, 'nullsel', 'h', Date.now() + 60_000, true, { agentSelection: null });
+      expect(host.agentSelection).toBeNull();
+      expect(rawSelection(db, host.id)).toBeNull();
+    });
+
+    it('round-trips { agents: [] } — "nothing offered" is a selection, not NULL', () => {
+      const db = fresh();
+      const host = createPendingHost(db, 'none', 'h', Date.now() + 60_000, true, { agentSelection: { agents: [] } });
+      expect(host.agentSelection).toEqual({ agents: [] });
+      expect(JSON.parse(rawSelection(db, host.id)!)).toEqual({ agents: [] });
+    });
+
+    it('round-trips a full selection through create, get, list and redeem', () => {
+      const db = fresh();
+      const host = createPendingHost(db, 'full', 'h', Date.now() + 60_000, true, { agentSelection: full });
+      expect(host.agentSelection).toEqual(full);
+      expect(getRemoteHost(db, host.id)?.agentSelection).toEqual(full);
+      expect(listRemoteHosts(db).map((h) => h.agentSelection)).toEqual([full]);
+      // D4 enroll seed: redeem rewrites the row (status, key, hello) without touching the selection.
+      expect(redeemEnrollToken(db, 'h', Date.now(), enroll)?.agentSelection).toEqual(full);
+      expect(getRemoteHost(db, host.id)?.agentSelection).toEqual(full);
+    });
+
+    it('updateRemoteHost sets, then clears with null', () => {
+      const db = fresh();
+      const host = createPendingHost(db, 'upd', 'h', Date.now() + 60_000);
+      expect(updateRemoteHost(db, host.id, { agentSelection: full })?.agentSelection).toEqual(full);
+      expect(getRemoteHost(db, host.id)?.agentSelection).toEqual(full);
+      expect(updateRemoteHost(db, host.id, { agentSelection: null })?.agentSelection).toBeNull();
+      expect(getRemoteHost(db, host.id)?.agentSelection).toBeNull();
+      expect(rawSelection(db, host.id)).toBeNull();
+    });
+
+    it('leaves the column untouched when the patch has no agentSelection', () => {
+      const db = fresh();
+      const host = createPendingHost(db, 'keep', 'h', Date.now() + 60_000);
+      // A newer hub stored a field this hub does not know (D7 forward compat). The mapper
+      // drops it on read, so an unrelated edit must not write the narrowed value back.
+      const bytes = '{"agents":["codex"],"futureField":1}';
+      db.prepare('UPDATE remote_hosts SET agent_selection = ? WHERE id = ?').run(bytes, host.id);
+
+      updateRemoteHost(db, host.id, { name: 'renamed', description: 'd', allowMcpSecrets: false, allowAgentEnvSecrets: true });
+      expect(rawSelection(db, host.id)).toBe(bytes);
+      expect(getRemoteHost(db, host.id)).toMatchObject({
+        name: 'renamed', description: 'd', allowMcpSecrets: false, allowAgentEnvSecrets: true,
+        agentSelection: { agents: ['codex'] },
+      });
+
+      updateRemoteHost(db, host.id, { agentSelection: undefined });
+      expect(rawSelection(db, host.id)).toBe(bytes);
+    });
+
+    it('a corrupt column value reads as null', () => {
+      const db = fresh();
+      const host = createPendingHost(db, 'corrupt', 'h', Date.now() + 60_000, true, { agentSelection: full });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        for (const bad of ['{not json', '[]', '42', '"codex"']) {
+          db.prepare('UPDATE remote_hosts SET agent_selection = ? WHERE id = ?').run(bad, host.id);
+          expect(getRemoteHost(db, host.id)?.agentSelection, bad).toBeNull();
+          expect(listRemoteHosts(db)[0].agentSelection, bad).toBeNull();
+        }
+        expect(warn).toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
+    });
   });
 });

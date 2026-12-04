@@ -1,14 +1,16 @@
 import type { Database } from 'better-sqlite3';
 import type {
-  AgentProfile, EffortLevel, PromptAttachment, PromptOptions, SubagentNotifyMeta, TimerHandoffOverride,
+  AgentProfile, EffortLevel, PromptAttachment, PromptOptions, RemoteHostView, SubagentNotifyMeta, TimerHandoffOverride,
 } from '@tierwyn/shared';
 import { clampEffort, sanitisePromptOptions } from '@tierwyn/shared';
 import { catalogue } from '../catalogue.js';
 import { getConversation } from '../repositories/conversations.js';
+import { getProject } from '../repositories/projects.js';
 import { lastSessionForConversation } from '../repositories/sessions.js';
 import { getCompactionSettings } from '../repositories/settings.js';
 import { claimDueTimers, setTimerError } from '../repositories/conversationTimers.js';
 import { getEdgeByChild } from '../repositories/spawnEdges.js';
+import { profileEnabledForProject } from '../profileEnabled.js';
 
 /** The subset of SessionManager.PromptInput a timer needs. Every snapshot field
  *  is optional and SPREAD conditionally — an explicit `undefined` would make the
@@ -37,6 +39,9 @@ export interface ConversationTimerSweepDeps {
   handlePrompt: (input: TimerPromptInput) => Promise<unknown>;
   /** Injected in tests; defaults to the live catalogue. */
   getProfile?: (profileId: string) => AgentProfile | undefined;
+  /** Live (or last-known) view of a remote host. Fire-time accepts a hub-disabled profile the
+   *  conversation's host explicitly selected (per-host selection, Phase B). */
+  remoteHostView?: (hostId: string) => RemoteHostView | undefined;
   onPendingHandoffConsumed?: (conversationId: string) => void;
 }
 
@@ -89,7 +94,7 @@ export function createConversationTimerSweep(
           continue;
         }
         const profile = getProfile(timer.profileId);
-        if (!profile || !profile.enabled) {
+        if (!profile || !profileEnabledForProject(profile, getProject(db, conversation.projectId), deps.remoteHostView)) {
           setTimerError(db, timer.id, `profile unavailable: ${timer.profileId}`);
           continue;
         }

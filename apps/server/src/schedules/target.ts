@@ -3,6 +3,7 @@ import type { ExecutionMode, Project, RemoteHostView, Workdir } from '@tierwyn/s
 import {
   agentTakesBarePrompt,
   profileAvailableOnHost,
+  profileEnabledForHost,
   REMOTE_AGENTS_PROJECT_ID,
   SCHEDULE_INHERIT_PROFILE_ID,
 } from '@tierwyn/shared';
@@ -193,7 +194,9 @@ export function validateScheduleTarget(db: Database, input: ScheduleTargetInput)
     }
   } else {
     const profile = catalogue.getProfile(input.profileId);
-    if (!profile || !profile.enabled) {
+    // Host-aware enable gate (Phase B): a hub-disabled row the project's host explicitly selected
+    // is a valid target. `hostView` is only ever passed for remote projects; elsewhere this is `profile.enabled`.
+    if (!profile || !profileEnabledForHost(profile, input.project.remoteHostId ? input.hostView : undefined)) {
       return { ok: false, status: 400, error: `unknown or disabled profile: ${input.profileId}` };
     }
 
@@ -431,7 +434,7 @@ export function validateScheduleTargetPatch(
   // Profile identity / Remote Agents / enabled — always when profileId key present
   // or when we need a label for bare change-checks.
   if (relevantChanged || stepsKeyPresent) {
-    if (!postProfile || !postProfile.enabled) {
+    if (!postProfile || !profileEnabledForHost(postProfile, project.remoteHostId ? hostView : undefined)) {
       return { ok: false, status: 400, error: `unknown or disabled profile: ${effProfileId}` };
     }
     if (project.id === REMOTE_AGENTS_PROJECT_ID && postProfile.agentType !== 'grok-bot') {

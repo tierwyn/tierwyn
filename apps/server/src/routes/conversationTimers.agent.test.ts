@@ -9,9 +9,10 @@ import { createProject } from '../repositories/projects.js';
 import { createConversation, createScheduleHomeConversation } from '../repositories/conversations.js';
 import { createSession } from '../repositories/sessions.js';
 import { createTimer, listPendingTimers } from '../repositories/conversationTimers.js';
+import { createPendingHost } from '../repositories/remoteHosts.js';
 import { updateCompactionSettings } from '../repositories/settings.js';
 import { issueSpawnToken, CONVERSATION_CAPABILITIES } from '../spawn/tokens.js';
-import type { AgentSelfTimersMode } from '@tierwyn/shared';
+import type { AgentSelfTimersMode, RemoteHostView } from '@tierwyn/shared';
 import { registerAgentSelfTimerRoutes } from './conversationTimers.js';
 
 const PROFILE_ID = 'claude-code:test-model';
@@ -24,6 +25,7 @@ let convA: string;
 let convB: string;
 let convChild: string;
 let mode: AgentSelfTimersMode;
+const hostViews = new Map<string, RemoteHostView>();
 
 function seedProfile(): void {
   db.prepare(
@@ -68,10 +70,12 @@ beforeEach(() => {
   mode = 'level0';
   app = express();
   app.use(express.json());
+  hostViews.clear();
   registerAgentSelfTimerRoutes(app, {
     getDb: () => db,
     now: () => NOW,
     selfTimersMode: () => mode,
+    remoteHosts: { view: (id) => hostViews.get(id) },
   });
 });
 
@@ -133,6 +137,26 @@ describe('POST /conversations/:id/timers/agent', () => {
     expect(res.status).toBe(201);
     expect(res.body.timer.prompt).not.toContain(t);
     expect(res.body.timer.prompt).toContain('[REDACTED]');
+  });
+
+  // Phase B (D9 option B): the session profile is hub-disabled but the project's host selects it.
+  it('201 on a remote project for a hub-disabled profile the host explicitly selected', async () => {
+    db.prepare('UPDATE agent_models SET enabled_flag = 0 WHERE id = ?').run(PROFILE_ID);
+    catalogue.load(db);
+    const host = createPendingHost(db, 'box', 'tok', NOW);
+    const project = createProject(db, { name: 'remote', rootPath: '/tmp/r', remoteHostId: host.id });
+    const conv = createConversation(db, { projectId: project.id, title: 'R' }).id;
+    createSession(db, { id: 'sess-r', conversationId: conv, agentId: 'claude-code', agentModelId: PROFILE_ID });
+    hostViews.set(host.id, {
+      id: host.id, name: 'box', state: 'connected',
+      hello: { agents: { 'claude-code': { installed: true, methods: [], allowed: true } }, models: { 'claude-code': [] } },
+      selection: { agents: ['claude-code'], profiles: { 'claude-code': [PROFILE_ID] } },
+      allowMcpSecrets: true, createdAt: NOW,
+    });
+    const t = issueSpawnToken(conv, 'sess-r', CONVERSATION_CAPABILITIES);
+    const res = await call('POST', url(conv), { text: 'retry build', fireInMs: 30 * 60_000 }, auth(t));
+    expect(res.status).toBe(201);
+    expect(res.body.timer.profileId).toBe(PROFILE_ID);
   });
 
   it('401 without / with dead bearer', async () => {

@@ -663,3 +663,67 @@ describe('validateScheduleTarget host availability (Task 11)', () => {
     expect(r).toEqual({ ok: true, profileId: SCHEDULE_INHERIT_PROFILE_ID });
   });
 });
+
+// Phase B (D9 option B): a catalogue row the operator switched off hub-wide is a valid schedule
+// target on a host that explicitly selects it — and only there.
+describe('validateScheduleTarget host-only enable (Phase B)', () => {
+  function disableClaudeHubWide(): void {
+    db.prepare('UPDATE agent_models SET enabled_flag = 0 WHERE id = ?').run(CLAUDE);
+    catalogue.load(db);
+  }
+  function remoteProject() {
+    const host = createPendingHost(db, 'box', `tok-${Math.random()}`, Date.now() + 60_000);
+    return createProject(db, { name: 'rp', rootPath: '/tmp/rp', remoteHostId: host.id });
+  }
+  /** Connected host whose selection names CLAUDE explicitly under profiles['claude-code']. */
+  const selecting = (): RemoteHostView => ({
+    ...hostView(),
+    selection: { agents: ['claude-code'], profiles: { 'claude-code': [CLAUDE] } },
+  });
+
+  it('create accepts a hub-disabled profile the host explicitly selected', () => {
+    disableClaudeHubWide();
+    const r = validateScheduleTarget(db, {
+      project: remoteProject(), executionMode: 'spawn_child', profileId: CLAUDE, hostView: selecting(),
+    });
+    expect(r).toEqual({ ok: true, profileId: CLAUDE });
+  });
+
+  it('create still rejects it on a hub project', () => {
+    disableClaudeHubWide();
+    const r = validateScheduleTarget(db, { project: project(), executionMode: 'spawn_child', profileId: CLAUDE });
+    expect(r).toMatchObject({ ok: false, status: 400, error: `unknown or disabled profile: ${CLAUDE}` });
+  });
+
+  it('create rejects it when the host offers all models but does not name it', () => {
+    disableClaudeHubWide();
+    const r = validateScheduleTarget(db, {
+      project: remoteProject(), executionMode: 'spawn_child', profileId: CLAUDE,
+      hostView: { ...hostView(), selection: { agents: ['claude-code'] } },
+    });
+    expect(r).toMatchObject({ ok: false, status: 400, error: `unknown or disabled profile: ${CLAUDE}` });
+  });
+
+  it('PATCH accepts moving a job onto a hub-disabled profile the host explicitly selected', () => {
+    disableClaudeHubWide();
+    const r = validateScheduleTargetPatch(db, {
+      project: remoteProject(),
+      job: { profileId: 'claude-code:sonnet-4.6', executionMode: 'spawn_child', boundConversationId: null, workdir: 'shared', agentMayComplete: false },
+      storedSteps: [{ title: 'Scaffold', body: 'Create files' }],
+      patch: { profileId: CLAUDE },
+      hostView: selecting(),
+    });
+    expect(r).toEqual({ ok: true, profileId: CLAUDE });
+  });
+
+  it('PATCH still rejects it on a hub project', () => {
+    disableClaudeHubWide();
+    const r = validateScheduleTargetPatch(db, {
+      project: project(),
+      job: { profileId: 'claude-code:sonnet-4.6', executionMode: 'spawn_child', boundConversationId: null, workdir: 'shared', agentMayComplete: false },
+      storedSteps: [{ title: 'Scaffold', body: 'Create files' }],
+      patch: { profileId: CLAUDE },
+    });
+    expect(r).toMatchObject({ ok: false, status: 400, error: `unknown or disabled profile: ${CLAUDE}` });
+  });
+});

@@ -3308,7 +3308,7 @@ export function SettingsModal({
 
             {tab === 'mcp' && <McpServerSettings />}
 
-            {tab === 'remoteHosts' && <RemoteHostsSettings hosts={remoteHosts} onHostsChange={onRemoteHostsChange} />}
+            {tab === 'remoteHosts' && <RemoteHostsSettings hosts={remoteHosts} onHostsChange={onRemoteHostsChange} profiles={profiles} />}
 
             {tab === 'mesh' && compaction && (
               <MeshSettings settings={compaction} onSave={saveCompaction} />

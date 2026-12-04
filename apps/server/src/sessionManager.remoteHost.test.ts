@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { EventEmitter } from 'events';
 import { hostname as osHostname } from 'os';
@@ -10,9 +10,10 @@ import { catalogue } from './catalogue.js';
 import { registry } from './registry.js';
 import { setDb } from './db/index.js';
 import { createProject } from './repositories/projects.js';
-import { createConversation } from './repositories/conversations.js';
+import { createConversation, setConversationTemplate } from './repositories/conversations.js';
+import { createSession } from './repositories/sessions.js';
 import { createPendingHost } from './repositories/remoteHosts.js';
-import { updateGeneralSettings } from './repositories/settings.js';
+import { saveTemplate, updateGeneralSettings } from './repositories/settings.js';
 import { SessionManager } from './sessionManager.js';
 
 class FakeAdapter implements AgentAdapter {
@@ -75,7 +76,29 @@ function sessionCount(db: Database, conversationId: string): number {
     .get(conversationId) as { c: number }).c;
 }
 
-function connectedView(id: string, installed: boolean, features: ('trust_repo_config' | any)[] = ['trust_repo_config']): RemoteHostView {
+const SONNET = 'claude-code:sonnet-4.6';
+
+/** Switch a catalogue row off hub-wide and reload — the Phase B "host only" precondition. */
+function disableHubWide(db: Database, id: string): void {
+  db.prepare('UPDATE agent_models SET enabled_flag = 0 WHERE id = ?').run(id);
+  catalogue.load(db);
+}
+
+/** A connected host whose selection names `profileId` explicitly under `profiles[type]`. */
+function hostOnlyView(hostId: string, profileId: string, agentType = 'claude-code'): RemoteHostView {
+  return connectedView(hostId, true, ['trust_repo_config'], {
+    selection: { agents: [agentType], profiles: { [agentType]: [profileId] } },
+    agents: { [agentType]: { installed: true, methods: [], allowed: true } },
+  });
+}
+
+function connectedView(
+  id: string,
+  installed: boolean,
+  features: ('trust_repo_config' | any)[] = ['trust_repo_config'],
+  over: Partial<RemoteHostView> & { agents?: RemoteHostView['hello']['agents'] } = {},
+): RemoteHostView {
+  const { agents, hello, ...rest } = over;
   return {
     id,
     name: 'box',
@@ -84,12 +107,14 @@ function connectedView(id: string, installed: boolean, features: ('trust_repo_co
       hostname: 'rh-t14-host',
       os: 'linux',
       listenPort: 9999,
-      agents: { 'claude-code': { installed, methods: [] } },
+      agents: agents ?? { 'claude-code': { installed, methods: [] } },
       models: { 'claude-code': [] },
       features,
+      ...hello,
     },
     allowMcpSecrets: true,
     createdAt: Date.now(),
+    ...rest,
   };
 }
 
@@ -175,6 +200,165 @@ describe('SessionManager remote host', () => {
     await expect(sm.handlePrompt(prompt(remoteProject.id, remoteConv.id)))
       .rejects.toThrow(/not available on host: agent_not_installed/);
     expect(sessionCount(db, remoteConv.id)).toBe(0);
+  });
+
+  it('rejects not_selected_for_host when the agent type is deselected', async () => {
+    const { db, host, remoteProject, remoteConv, views, sm } = setup();
+    views.set(host.id, connectedView(host.id, true, ['trust_repo_config'], {
+      selection: { agents: ['codex'] },
+      agents: { 'claude-code': { installed: true, methods: [], allowed: true } },
+    }));
+    await expect(sm.handlePrompt(prompt(remoteProject.id, remoteConv.id)))
+      .rejects.toThrow(/not available on host: not_selected_for_host/);
+    expect(sessionCount(db, remoteConv.id)).toBe(0);
+  });
+
+  it('rejects not_selected_for_host when profiles[type] omits the profile id', async () => {
+    const { db, host, remoteProject, remoteConv, views, sm } = setup();
+    views.set(host.id, connectedView(host.id, true, ['trust_repo_config'], {
+      selection: { agents: ['claude-code'], profiles: { 'claude-code': ['claude-code:opus-4.8'] } },
+      agents: { 'claude-code': { installed: true, methods: [], allowed: true } },
+    }));
+    await expect(sm.handlePrompt(prompt(remoteProject.id, remoteConv.id)))
+      .rejects.toThrow(/not available on host: not_selected_for_host/);
+    expect(sessionCount(db, remoteConv.id)).toBe(0);
+  });
+
+  // Phase B (D9 option B): a catalogue row the operator switched off hub-wide is usable on a
+  // host that explicitly selects it — and only there.
+  describe('host-only enable (Phase B)', () => {
+    it('handlePrompt accepts a hub-disabled profile the host explicitly selected', async () => {
+      const { db, host, remoteProject, remoteConv, views, remoteCalls, sm } = setup();
+      disableHubWide(db, SONNET);
+      views.set(host.id, hostOnlyView(host.id, SONNET));
+      await sm.handlePrompt(prompt(remoteProject.id, remoteConv.id));
+      expect(remoteCalls.some((c) => c.host === host.id && c.type === 'claude-code')).toBe(true);
+      expect(sessionCount(db, remoteConv.id)).toBe(1);
+    });
+
+    it('handleCommand accepts a hub-disabled profile the host explicitly selected', async () => {
+      const { db, host, remoteProject, remoteConv, views, remoteCalls, sm } = setup();
+      disableHubWide(db, SONNET);
+      views.set(host.id, hostOnlyView(host.id, SONNET));
+      await sm.handleCommand({
+        projectId: remoteProject.id, conversationId: remoteConv.id,
+        agent: 'claude-code', model: 'claude-sonnet-4-6', profileId: SONNET, name: 'help',
+      });
+      expect(remoteCalls.some((c) => c.host === host.id && c.type === 'claude-code')).toBe(true);
+    });
+
+    it('"All models" does not enable a hub-disabled profile: only an explicit profiles[type] entry does', async () => {
+      const { db, host, remoteProject, remoteConv, views, sm } = setup();
+      disableHubWide(db, SONNET);
+      views.set(host.id, connectedView(host.id, true, ['trust_repo_config'], {
+        selection: { agents: ['claude-code'] },
+        agents: { 'claude-code': { installed: true, methods: [], allowed: true } },
+      }));
+      await expect(sm.handlePrompt(prompt(remoteProject.id, remoteConv.id)))
+        .rejects.toThrow(/Unknown or disabled profile/);
+      expect(sessionCount(db, remoteConv.id)).toBe(0);
+    });
+
+    it('the same hub-disabled profile is still rejected on a hub project', async () => {
+      const { db, localProject, localConv, remoteCalls, sm } = setup();
+      disableHubWide(db, SONNET);
+      await expect(sm.handlePrompt(prompt(localProject.id, localConv.id)))
+        .rejects.toThrow(/Unknown or disabled profile/);
+      expect(sessionCount(db, localConv.id)).toBe(0);
+      expect(remoteCalls).toEqual([]);
+    });
+
+    it('a parent on a hub-disabled, host-selected profile still receives a child notify as a fresh turn', async () => {
+      const { db, host, remoteProject, remoteConv, views, sm } = setup();
+      disableHubWide(db, SONNET);
+      views.set(host.id, hostOnlyView(host.id, SONNET));
+      createSession(db, { id: 's-prior', conversationId: remoteConv.id, agentId: 'claude-code', agentModelId: SONNET });
+      const hp = vi.spyOn(sm, 'handlePrompt').mockResolvedValue('s-notify');
+      sm.notifyParentSubagentResult(remoteConv.id, 'child result', { role: 'impl', childConversationId: 'child-x' });
+      await vi.waitFor(() => expect(hp).toHaveBeenCalledWith(expect.objectContaining({
+        projectId: remoteProject.id, conversationId: remoteConv.id, profileId: SONNET, source: 'subagent_notify',
+      })));
+    });
+
+    it('messageDescendant wakes a child running a hub-disabled, host-selected profile', async () => {
+      const { db, host, remoteProject, remoteConv, views, sm } = setup();
+      disableHubWide(db, SONNET);
+      views.set(host.id, hostOnlyView(host.id, SONNET));
+      const child = createConversation(db, { projectId: remoteProject.id, title: 'child', parentConversationId: remoteConv.id });
+      createSession(db, { id: 's-child', conversationId: child.id, agentId: 'claude-code', agentModelId: SONNET });
+      const hp = vi.spyOn(sm, 'handlePrompt').mockResolvedValue('s-wake');
+      expect(sm.messageDescendant(child.id, 'resume', { replyTo: remoteConv.id })).toBe('new_turn');
+      await vi.waitFor(() => expect(hp).toHaveBeenCalledWith(expect.objectContaining({
+        conversationId: child.id, profileId: SONNET, source: 'parent_message',
+      })));
+    });
+
+    it('autoSendTranscript falls back to the last session profile when it is hub-disabled but host-selected', async () => {
+      const { db, host, remoteProject, remoteConv, views, sm } = setup();
+      disableHubWide(db, SONNET);
+      views.set(host.id, hostOnlyView(host.id, SONNET));
+      createSession(db, { id: 's-prior', conversationId: remoteConv.id, agentId: 'claude-code', agentModelId: SONNET });
+      const hp = vi.spyOn(sm, 'handlePrompt').mockResolvedValue('s-dictate');
+      expect(sm.autoSendTranscript(remoteConv.id, 'dictated text', null)).toBe('new_turn');
+      await vi.waitFor(() => expect(hp).toHaveBeenCalledWith(expect.objectContaining({
+        conversationId: remoteConv.id, profileId: SONNET, text: 'dictated text',
+      })));
+    });
+  });
+
+  it('rejects agent_not_allowed when the node sends allowed: false', async () => {
+    const { db, host, remoteProject, remoteConv, views, sm } = setup();
+    views.set(host.id, connectedView(host.id, true, ['trust_repo_config'], {
+      agents: { 'claude-code': { installed: true, methods: [], allowed: false } },
+    }));
+    await expect(sm.handlePrompt(prompt(remoteProject.id, remoteConv.id)))
+      .rejects.toThrow(/not available on host: agent_not_allowed/);
+    expect(sessionCount(db, remoteConv.id)).toBe(0);
+  });
+
+  it('loggedIn: false does not block session start', async () => {
+    const { db, host, remoteProject, remoteConv, views, remoteCalls, sm } = setup();
+    views.set(host.id, connectedView(host.id, true, ['trust_repo_config'], {
+      agents: { 'claude-code': { installed: true, methods: [], allowed: true, loggedIn: false } },
+    }));
+    await sm.handlePrompt(prompt(remoteProject.id, remoteConv.id));
+    expect(remoteCalls.some((c) => c.host === host.id && c.type === 'claude-code')).toBe(true);
+    expect(sessionCount(db, remoteConv.id)).toBe(1);
+  });
+
+  it('delegation roster omits deselected roles on a remote project and keeps them on a hub project', async () => {
+    const { db, host, remoteProject, remoteConv, localProject, localConv, views, prompts, sm } = setup();
+    db.prepare('UPDATE agent_models SET max_concurrent_spawns = 1, max_grandchild_spawns = 1 WHERE id = ?')
+      .run('claude-code:sonnet-4.6');
+    catalogue.load(db);
+    saveTemplate(db, {
+      name: 'host-roster',
+      roles: [
+        { role: 'reviewer-alpha', profileId: 'claude-code:sonnet-4.6', when: 'review' },
+        { role: 'codex-impl', profileId: 'codex:gpt-5.5', when: 'implementation' },
+      ],
+    });
+    setConversationTemplate(db, remoteConv.id, 'host-roster');
+    setConversationTemplate(db, localConv.id, 'host-roster');
+    views.set(host.id, connectedView(host.id, true, ['trust_repo_config'], {
+      selection: { agents: ['claude-code'] },
+      agents: {
+        'claude-code': { installed: true, methods: [], allowed: true },
+        codex: { installed: true, methods: [], allowed: true },
+      },
+    }));
+
+    await sm.handlePrompt(prompt(remoteProject.id, remoteConv.id));
+    const remoteText = prompts.splice(0).join('\n');
+    expect(remoteText).toContain('reviewer-alpha');
+    expect(remoteText).not.toContain('codex-impl');
+    expect(remoteText).not.toContain('codex:gpt-5.5');
+
+    await sm.handlePrompt(prompt(localProject.id, localConv.id));
+    const localText = prompts.join('\n');
+    expect(localText).toContain('reviewer-alpha');
+    expect(localText).toContain('codex-impl');
+    expect(localText).toContain('codex:gpt-5.5');
   });
 
   it('rejects untrusted remote project when host lacks trust_repo_config feature', async () => {

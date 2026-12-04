@@ -54,6 +54,11 @@ export class ProfileCatalogue {
     return [...this.profiles.values()].filter((p) => p.enabled);
   }
 
+  /** Every catalogue row, including hub-disabled seed rows (Phase B host-only enable). */
+  listAllProfiles(): AgentProfile[] {
+    return [...this.profiles.values()];
+  }
+
   getProfile(id: string): AgentProfile | undefined {
     return this.profiles.get(id);
   }

@@ -8,6 +8,7 @@ import { migrations } from '../db/migrations/index.js';
 import { seedCatalogue, enableAllAgents, seedCommands, seedDefaultSettings } from '../db/seed.js';
 import { catalogue } from '../catalogue.js';
 import { createProject } from '../repositories/projects.js';
+import { createPendingHost } from '../repositories/remoteHosts.js';
 import {
   createConversation, getConversation, setConversationCapabilityProfile,
   setConversationPermissionMode, setConversationSandbox,
@@ -168,6 +169,34 @@ describe('POST /projects/:projectId/schedules/agent', () => {
     expect(body.status).toBe('active'); // D3: one-shot active when approval is off
     expect(body.job.createdBy).toBe('agent');
     revokeSpawnTokensForSession('sess-child');
+  });
+
+  // Phase B (D9 option B): a catalogue row the operator switched off hub-wide is schedulable in a
+  // project bound to a host that explicitly selects it — and only there.
+  it('201 on a remote project for a hub-disabled profile the host explicitly selected', async () => {
+    const db = getDb();
+    db.prepare('UPDATE agent_models SET enabled_flag = 0 WHERE id = ?').run(profileId);
+    catalogue.load(db);
+    const type = profileId.split(':')[0];
+    const host = createPendingHost(db, 'box', 'tok', Date.now() + 60_000);
+    const project = createProject(db, { name: 'remote', rootPath: '/tmp/r', remoteHostId: host.id });
+    const conv = createConversation(db, { projectId: project.id, title: 'r' }).id;
+    createSession(db, { id: 'sess-r', conversationId: conv, agentId: type, agentModelId: profileId });
+    remoteHostView = (id) => (id === host.id ? {
+      id: host.id, name: 'box', state: 'connected',
+      hello: { agents: { [type]: { installed: true, methods: [], allowed: true } }, models: { [type]: [] } },
+      selection: { agents: [type], profiles: { [type]: [profileId] } },
+      allowMcpSecrets: true, createdAt: Date.now(),
+    } : undefined);
+    await new Promise<void>((r) => server.close(() => r()));
+    const app = mountApp();
+    await new Promise<void>((r) => { server = app.listen(0, '127.0.0.1', () => r()); });
+    base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const tok = issueSpawnToken(conv, 'sess-r');
+    const res = await postAgent(agentBody({ profileId }), { token: tok, projectId: project.id });
+    expect(res.status).toBe(201);
+    const body = await res.json() as { job: { profileId: string } };
+    expect(body.job.profileId).toBe(profileId);
   });
 
   it('stamps the creating conversation capability_profile onto the job', async () => {

@@ -151,6 +151,22 @@ describe('scheduleProfilesFor', () => {
     expect(r.hostName).toBe('node-a');
   });
 
+  it('remote-host project hides host-deselected profiles (not_selected_for_host) and counts hiddenForHost', () => {
+    const h: RemoteHostView = {
+      ...host({ installed: ['claude-code', 'pi'] }),
+      selection: { agents: ['claude-code'] },
+    };
+    const r = scheduleProfilesFor({
+      project: project({ remoteHostId: h.id }),
+      profiles: [CLAUDE, PI],
+      hosts: [h],
+      grokBotInProjectChats: false,
+    });
+    expect(r.profiles.map((p) => p.id)).toEqual(['claude-code:opus-4.8']);
+    expect(r.hiddenForHost).toBe(1);
+    expect(r.hostName).toBe('node-a');
+  });
+
   it('disconnected host hides all profiles', () => {
     const h = host({ state: 'disconnected', installed: ['claude-code', 'pi'] });
     const r = scheduleProfilesFor({
@@ -222,5 +238,63 @@ describe('scheduleProfilesFor', () => {
     expect(r.grokBotWarning).toBe(
       'Grok Bot app is not running — it will be started on demand when the job fires (if autostart allows).',
     );
+  });
+
+  it('includes an explicitly selected host-only row from hostProfiles', () => {
+    const off = {
+      ...profile({
+        id: 'codex:gpt-5.1',
+        agentType: 'codex',
+        model: 'gpt-5.1',
+        enabled: false,
+      }),
+      hostOnly: true as const,
+    };
+    const h = host({
+      installed: ['codex'],
+      hello: {
+        agents: { codex: { installed: true, methods: [] } },
+        models: { codex: ['gpt-5.1'] },
+      },
+      selection: { agents: ['codex'], profiles: { codex: [off.id] } },
+    });
+    const r = scheduleProfilesFor({
+      project: project({ remoteHostId: h.id }),
+      profiles: [CLAUDE],
+      hostProfiles: [off],
+      hosts: [h],
+      grokBotInProjectChats: false,
+    });
+    expect(r.profiles.map((p) => p.id)).toEqual([off.id]);
+    expect(r.hiddenForHost).toBe(1); // CLAUDE not on this host
+  });
+
+  it('does not offer a host-only row that is not explicitly selected', () => {
+    const off = {
+      ...profile({
+        id: 'codex:gpt-5.1',
+        agentType: 'codex',
+        model: 'gpt-5.1',
+        enabled: false,
+      }),
+      hostOnly: true as const,
+    };
+    const on = profile({ id: 'codex:gpt-5', agentType: 'codex', model: 'gpt-5', label: 'GPT-5' });
+    const h = host({
+      installed: ['codex'],
+      hello: {
+        agents: { codex: { installed: true, methods: [] } },
+        models: { codex: ['gpt-5', 'gpt-5.1'] },
+      },
+      selection: { agents: ['codex'] },
+    });
+    const r = scheduleProfilesFor({
+      project: project({ remoteHostId: h.id }),
+      profiles: [on],
+      hostProfiles: [on, off],
+      hosts: [h],
+      grokBotInProjectChats: false,
+    });
+    expect(r.profiles.map((p) => p.id)).toEqual([on.id]);
   });
 });

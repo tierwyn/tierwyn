@@ -109,11 +109,14 @@ ok(/port:\s*4173/.test(readFileSync(join(root, 'apps/web/vite.config.ts'), 'utf8
 // monorepo_workspaces  (package.json:12)
 ok(JSON.stringify(rootPkg.workspaces) === JSON.stringify(['apps/server', 'apps/web', 'packages/shared']),
   `fact monorepo_workspaces: package.json:12 is now ${JSON.stringify(rootPkg.workspaces)}`);
-// latest_registered_migration_version = 1 (everything squashed into 001_baseline.sql at release).
-// next_migration_version = 2. Content pins, not line numbers.
+// latest_registered_migration_version = 2 (001_baseline.sql + 002_remote_host_agent_selection.sql).
+// next_migration_version = 3. Content pins, not line numbers.
 const migIndex = readFileSync(join(root, 'apps/server/src/db/migrations/index.ts'), 'utf8');
-ok((migIndex.match(/\{ version: \d+,/g) ?? []).length === 1 && /\{ version: 1, sql: readFileSync\(join\(here, '001_baseline\.sql'\)/.test(migIndex) && /next new migration must be \*\*2\*\*/.test(migIndex),
-  'fact latest_registered_migration_version: index.ts no longer registers exactly 001_baseline.sql with next migration 2');
+ok((migIndex.match(/\{ version: \d+,/g) ?? []).length === 2
+  && /\{ version: 1, sql: readFileSync\(join\(here, '001_baseline\.sql'\)/.test(migIndex)
+  && /\{ version: 2, sql: readFileSync\(join\(here, '002_remote_host_agent_selection\.sql'\)/.test(migIndex)
+  && /next new migration must be \*\*3\*\*/.test(migIndex),
+  'fact latest_registered_migration_version: index.ts no longer registers exactly 001_baseline.sql + 002_remote_host_agent_selection.sql with next migration 3');
 // shared_package_name = @tierwyn/shared  (packages/shared/package.json:2)
 const sharedPkg = JSON.parse(readFileSync(join(root, 'packages/shared/package.json'), 'utf8'));
 ok(sharedPkg.name === '@tierwyn/shared',

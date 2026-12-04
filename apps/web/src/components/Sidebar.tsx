@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from 'react-dom';
 import type { Project, Conversation, AgentStatus, SpawnTemplate, AgentProfile, ScheduleJob, ScheduleRun, Workdir, ScheduleKind, SchedulePack, CreateScheduleJobRequest, GrokBotLifecycleState, GrokBotLifecycleStatus, CapabilityProfile, RemoteHostView, ProjectBrowseRoots, SandboxPath, SandboxSetting, SandboxSettings, ExecutionMode, PendingHandoffMode } from '@tierwyn/shared';
 import { formatDateTimeInTimezone, collectKnownTags, matchesTagQuery, suggestTags, validateSchedulePack, REMOTE_AGENTS_PROJECT_ID, BUILTIN_DESIGNATIONS, BUILTIN_CAPABILITY_PROFILES, normaliseTags, MAX_TAGS, MAX_TAG_LENGTH, isCloneUrlAllowed, SCHEDULE_INHERIT_PROFILE_ID } from '@tierwyn/shared';
+import { hostRunsOnSummary } from '../hostSelectionDraft.js';
 import { remotePathHint, repoNameFromUrl, type PathHint } from '../remotePathHint.js';
 import { remoteHostMatchesSearch, remoteHostSidebarLabel, remoteHostSidebarTooltip } from '../remoteHostSidebar.js';
 import { PINNED_PROJECT_ID, pinnedPseudoProject, collectPinnedConversations, groupPinnedItems, type PinnedListItem } from '../pinned.js';
@@ -201,6 +202,8 @@ interface Props {
   /** Full lifecycle snapshot for schedule-modal usability hints (D3). */
   grokBotStatus?: GrokBotLifecycleStatus | null;
   remoteHosts?: RemoteHostView[];
+  /** Enabled hub catalogue rows; used for the New Project Runs on summary. */
+  profiles?: AgentProfile[];
   sidebarWidth?: number;
   onSidebarWidthChange?: (newW: number) => void;
   shellRef?: React.RefObject<HTMLDivElement | null>;
@@ -486,6 +489,7 @@ export function Sidebar({
   grokBotInProjectChats = false,
   grokBotStatus = null,
   remoteHosts = [],
+  profiles = [],
   sidebarWidth,
   onSidebarWidthChange,
   shellRef,
@@ -1443,6 +1447,7 @@ export function Sidebar({
   const [confirmDeletePack, setConfirmDeletePack] = useState<SchedulePack | null>(null);
   const [deletePackBusy, setDeletePackBusy] = useState(false);
   const [createScheduleProfiles, setCreateScheduleProfiles] = useState<AgentProfile[]>([]);
+  const [createScheduleHostProfiles, setCreateScheduleHostProfiles] = useState<AgentProfile[]>([]);
   const [newScheduleSourceConv, setNewScheduleSourceConv] = useState<Conversation | null>(null);
   const [newScheduleExecutionMode, setNewScheduleExecutionMode] = useState<ExecutionMode>('spawn_child');
   const [newScheduleBoundConversationId, setNewScheduleBoundConversationId] = useState('');
@@ -1880,16 +1885,34 @@ export function Sidebar({
     openCreateSchedule(project, { conversation });
   }, [openCreateSchedule]);
 
+  const scheduleTargetForHost = projects.find((p) => p.id === newScheduleProjectId);
+  const scheduleHostId = scheduleTargetForHost?.remoteHostId;
+  const scheduleHostSelectionKey = JSON.stringify(
+    remoteHosts.find((h) => h.id === scheduleHostId)?.selection ?? null,
+  );
+  useEffect(() => {
+    if (!scheduleHostId) {
+      setCreateScheduleHostProfiles([]);
+      return;
+    }
+    let cancelled = false;
+    api.listRemoteHostProfiles(scheduleHostId)
+      .then((rows) => { if (!cancelled) setCreateScheduleHostProfiles(rows); })
+      .catch(() => { if (!cancelled) setCreateScheduleHostProfiles([]); });
+    return () => { cancelled = true; };
+  }, [scheduleHostId, scheduleHostSelectionKey]);
+
   const scheduleProfileOffer = useMemo(() => scheduleProfilesFor({
     project: projects.find((p) => p.id === newScheduleProjectId),
     profiles: createScheduleProfiles,
+    hostProfiles: createScheduleHostProfiles,
     hosts: remoteHosts,
     grokBotInProjectChats,
     grokBotStatus,
-  }), [projects, newScheduleProjectId, createScheduleProfiles, remoteHosts, grokBotInProjectChats, grokBotStatus]);
+  }), [projects, newScheduleProjectId, createScheduleProfiles, createScheduleHostProfiles, remoteHosts, grokBotInProjectChats, grokBotStatus]);
 
   const offeredScheduleProfiles = scheduleProfileOffer.profiles;
-  const scheduleTargetProject = projects.find((p) => p.id === newScheduleProjectId);
+  const scheduleTargetProject = scheduleTargetForHost;
   const scheduleProjectIsRemoteAgents = isRemoteAgentsProject(newScheduleProjectId);
   const selectedCreateProfileForOffer = offeredScheduleProfiles.find((p) => p.id === newScheduleProfileId)
     ?? createScheduleProfiles.find((p) => p.id === newScheduleProfileId);
@@ -5765,6 +5788,10 @@ export function Sidebar({
                     <option key={h.id} value={h.id}>{h.name}</option>
                   ))}
                 </select>
+                {newProjectHostId ? (() => {
+                  const chosen = remoteHosts.find((h) => h.id === newProjectHostId);
+                  return chosen ? <div className="modal-hint">{hostRunsOnSummary(chosen, profiles).text}</div> : null;
+                })() : null}
               </div>
               <div className="modal-field">
                 <label className="modal-label">Clone from URL (optional)</label>

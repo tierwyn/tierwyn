@@ -11,7 +11,7 @@ import { migrations } from '../db/migrations/index.js';
 import { createProject } from '../repositories/projects.js';
 import { requireAuth } from '../auth/middleware.js';
 import { LoginRateLimiter } from '../auth/rateLimit.js';
-import type { NodeHello } from '@tierwyn/shared';
+import type { AgentProfile, NodeHello } from '@tierwyn/shared';
 import { saveHello, type RemoteHostRow } from '../repositories/remoteHosts.js';
 import { initVaultKey, vaultSet } from '../plugins/vault.js';
 import { AGENT_VAULT_ID } from '../secrets/mcpRedact.js';
@@ -57,7 +57,18 @@ function writeManifest(dir: string, buildId = 'pkg-build-id') {
   }));
 }
 
-function boot(opts: { now?: () => number; hub?: ReturnType<typeof stubHub>; packageDir?: string; broadcast?: (host: any) => void; reapParkedForHost?: (hostId: string) => Promise<void> } = {}) {
+function boot(opts: {
+  now?: () => number;
+  hub?: ReturnType<typeof stubHub>;
+  packageDir?: string;
+  broadcast?: (host: any) => void;
+  reapParkedForHost?: (hostId: string) => Promise<void>;
+    lookup?: {
+      hasAgent(t: string): boolean;
+      profile(id: string): { agentType: string; model: string } | undefined;
+      listProfiles?(): AgentProfile[];
+    };
+} = {}) {
   const db = new Database(':memory:');
   db.pragma('foreign_keys = ON');
   runMigrations(db, migrations);
@@ -79,6 +90,7 @@ function boot(opts: { now?: () => number; hub?: ReturnType<typeof stubHub>; pack
     // Missing dir: tests must not pick up a real dist/node-package from the worktree.
     packageDir: opts.packageDir ?? join(tmpdir(), 'tierwyn-no-pkg-test'),
     reapParkedForHost: opts.reapParkedForHost,
+    lookup: opts.lookup,
   });
   return { db, app, hub, pushHost: ret?.pushHost, applyLoginEvent: ret?.applyLoginEvent };
 }
@@ -2302,3 +2314,476 @@ describe('POST /remote-hosts/:id/agents/:type/login', () => {
     expect(await hostLogin(app, id)).toMatchObject({ codeSubmitted: true });
   });
 });
+
+const SEL_LOOKUP = {
+  hasAgent: (t: string) => ['claude-code', 'codex', 'cursor', 'hermes', 'pi'].includes(t),
+  profile: (id: string) => {
+    const rows: Record<string, { agentType: string; model: string }> = {
+      'claude-code:sonnet': { agentType: 'claude-code', model: 'sonnet' },
+      'codex:gpt-5': { agentType: 'codex', model: 'gpt-5' },
+      'codex:o3': { agentType: 'codex', model: 'o3' },
+      'hermes:pro': { agentType: 'hermes', model: 'pro' },
+      'cursor:x': { agentType: 'cursor', model: 'x' },
+      'pi:default': { agentType: 'pi', model: 'default' },
+      'codex:gpt-5.1': { agentType: 'codex', model: 'gpt-5.1' },
+    };
+    return rows[id];
+  },
+};
+
+const SEL_HELLO = {
+  hostname: 'node-a',
+  os: 'linux',
+  arch: 'x64',
+  agents: {
+    'claude-code': { installed: true, methods: [], allowed: true, loggedIn: true },
+    codex: { installed: true, methods: [], allowed: true, loggedIn: true },
+    cursor: { installed: false, methods: [], allowed: true },
+    hermes: { installed: true, methods: [], allowed: false },
+  },
+  models: { codex: ['gpt-5', 'o3'] },
+};
+
+function connectedSelHub() {
+  return {
+    view: (row: RemoteHostRow) => ({ ...disconnectedHostView(row), state: 'connected' as const }),
+    disconnect: vi.fn(),
+    refresh: vi.fn(async () => { throw new Error('not connected'); }),
+    isConnected: vi.fn(() => true),
+  };
+}
+
+async function enrollReady(app: express.Express, name: string, hello: Record<string, unknown> = SEL_HELLO): Promise<string> {
+  const created = await createHost(app, name);
+  const en = await call(app, 'POST', '/node/enroll', {
+    token: created.json.token,
+    publicKey: ed25519SpkiB64(),
+    hubOrigin: 'https://hub.example',
+    hello,
+  });
+  await call(app, 'POST', `/remote-hosts/${en.json.hostId}/trust`);
+  return en.json.hostId as string;
+}
+
+function selBoot(opts: Parameters<typeof boot>[0] = {}) {
+  return boot({ lookup: SEL_LOOKUP, ...opts });
+}
+
+describe('PATCH /remote-hosts/:id agentSelection (D5)', () => {
+  it('409 host_not_ready when the host has never sent a hello with agents', async () => {
+    const { app } = selBoot();
+    const created = await createHost(app, 'sel-pending');
+    const res = await call(app, 'PATCH', `/remote-hosts/${created.json.host.id}`, {
+      agentSelection: { agents: ['codex'] },
+    });
+    expect(res.status).toBe(409);
+    expect(res.json.code).toBe('host_not_ready');
+    expect(res.json.error).toMatch(/connect and trust the host first/i);
+    const listed = await call(app, 'GET', '/remote-hosts');
+    expect(listed.json.hosts[0].selection).toBeNull();
+  });
+
+  it('400 agent_not_remote when grok-bot is in agents or profiles', async () => {
+    const { app } = selBoot();
+    const id = await enrollReady(app, 'sel-grok');
+    const agents = await call(app, 'PATCH', `/remote-hosts/${id}`, {
+      agentSelection: { agents: ['grok-bot'] },
+    });
+    expect(agents.status).toBe(400);
+    expect(agents.json.code).toBe('agent_not_remote');
+    expect(agents.json.issues).toEqual([
+      expect.objectContaining({ code: 'agent_not_remote', agentType: 'grok-bot', hard: true }),
+    ]);
+
+    const profiles = await call(app, 'PATCH', `/remote-hosts/${id}`, {
+      agentSelection: { profiles: { 'grok-bot': ['grok-bot:default'] } },
+    });
+    expect(profiles.status).toBe(400);
+    expect(profiles.json.code).toBe('agent_not_remote');
+  });
+
+  it('400 unknown_agent when the hub registry does not have the type', async () => {
+    const { app } = selBoot();
+    const id = await enrollReady(app, 'sel-unknown-agent');
+    const res = await call(app, 'PATCH', `/remote-hosts/${id}`, {
+      agentSelection: { agents: ['nope'] },
+    });
+    expect(res.status).toBe(400);
+    expect(res.json.code).toBe('unknown_agent');
+    expect(res.json.issues).toEqual([
+      expect.objectContaining({ code: 'unknown_agent', agentType: 'nope', hard: true }),
+    ]);
+  });
+
+  it('400 agent_not_allowed_on_host when the node disallows the type', async () => {
+    const { app } = selBoot();
+    const id = await enrollReady(app, 'sel-disallow');
+    const res = await call(app, 'PATCH', `/remote-hosts/${id}`, {
+      agentSelection: { agents: ['hermes'] },
+    });
+    expect(res.status).toBe(400);
+    expect(res.json.code).toBe('agent_not_allowed_on_host');
+    expect(res.json.error).toMatch(/tierwyn node allow hermes/);
+    expect(res.json.issues).toEqual([
+      expect.objectContaining({ code: 'agent_not_allowed_on_host', agentType: 'hermes', hard: true }),
+    ]);
+  });
+
+  it('400 profiles_for_unselected_agent when a profiles key is outside agents', async () => {
+    const { app } = selBoot();
+    const id = await enrollReady(app, 'sel-orphan-profiles');
+    const res = await call(app, 'PATCH', `/remote-hosts/${id}`, {
+      agentSelection: { agents: ['codex'], profiles: { hermes: ['hermes:pro'] } },
+    });
+    expect(res.status).toBe(400);
+    expect(res.json.code).toBe('profiles_for_unselected_agent');
+    expect(res.json.issues).toEqual([
+      expect.objectContaining({ code: 'profiles_for_unselected_agent', agentType: 'hermes', hard: true }),
+    ]);
+  });
+
+  it('400 unknown_profile when the id is missing or its agentType does not match the key', async () => {
+    const { app } = selBoot();
+    const id = await enrollReady(app, 'sel-unknown-profile');
+    const missing = await call(app, 'PATCH', `/remote-hosts/${id}`, {
+      agentSelection: { agents: ['codex'], profiles: { codex: ['codex:missing'] } },
+    });
+    expect(missing.status).toBe(400);
+    expect(missing.json.code).toBe('unknown_profile');
+    expect(missing.json.issues).toEqual([
+      expect.objectContaining({ code: 'unknown_profile', agentType: 'codex', profileId: 'codex:missing', hard: true }),
+    ]);
+
+    const mismatch = await call(app, 'PATCH', `/remote-hosts/${id}`, {
+      agentSelection: { agents: ['codex'], profiles: { codex: ['claude-code:sonnet'] } },
+    });
+    expect(mismatch.status).toBe(400);
+    expect(mismatch.json.code).toBe('unknown_profile');
+  });
+
+  it('200 with warnings when the agent is allowed but not installed', async () => {
+    const { app } = selBoot();
+    const id = await enrollReady(app, 'sel-not-installed');
+    const res = await call(app, 'PATCH', `/remote-hosts/${id}`, {
+      agentSelection: { agents: ['cursor'] },
+    });
+    expect(res.status).toBe(200);
+    expect(res.json.ok).toBe(true);
+    expect(res.json.warnings).toEqual([
+      expect.objectContaining({ code: 'agent_not_installed', agentType: 'cursor', hard: false }),
+    ]);
+    const listed = await call(app, 'GET', '/remote-hosts');
+    expect(listed.json.hosts[0].selection).toEqual({ agents: ['cursor'] });
+  });
+
+  it('200 with warnings when loggedIn is false (warning-only, Decision 3)', async () => {
+    const { app } = selBoot();
+    const id = await enrollReady(app, 'sel-logged-out', {
+      ...SEL_HELLO,
+      agents: {
+        ...SEL_HELLO.agents,
+        codex: { installed: true, methods: [], allowed: true, loggedIn: false },
+      },
+    });
+    const res = await call(app, 'PATCH', `/remote-hosts/${id}`, {
+      agentSelection: { agents: ['codex'] },
+    });
+    expect(res.status).toBe(200);
+    expect(res.json.ok).toBe(true);
+    expect(res.json.warnings).toEqual([
+      expect.objectContaining({ code: 'agent_not_logged_in', agentType: 'codex', hard: false }),
+    ]);
+  });
+
+  it('200 with warnings when a selected model is missing from hello.models', async () => {
+    const { app } = selBoot();
+    const id = await enrollReady(app, 'sel-model-missing', {
+      ...SEL_HELLO,
+      models: { codex: ['o3'] },
+    });
+    const res = await call(app, 'PATCH', `/remote-hosts/${id}`, {
+      agentSelection: { agents: ['codex'], profiles: { codex: ['codex:gpt-5'] } },
+    });
+    expect(res.status).toBe(200);
+    expect(res.json.ok).toBe(true);
+    expect(res.json.warnings).toEqual([
+      expect.objectContaining({
+        code: 'model_not_on_host',
+        agentType: 'codex',
+        profileId: 'codex:gpt-5',
+        hard: false,
+      }),
+    ]);
+  });
+
+  it('PATCH null clears a stored selection', async () => {
+    const { app } = selBoot();
+    const id = await enrollReady(app, 'sel-clear');
+    await call(app, 'PATCH', `/remote-hosts/${id}`, { agentSelection: { agents: ['codex'] } });
+    const res = await call(app, 'PATCH', `/remote-hosts/${id}`, { agentSelection: null });
+    expect(res.status).toBe(200);
+    expect(res.json.ok).toBe(true);
+    expect(res.json.warnings).toEqual([]);
+    const listed = await call(app, 'GET', '/remote-hosts');
+    expect(listed.json.hosts[0].selection).toBeNull();
+  });
+
+  it('rejects a malformed agentSelection shape instead of failing open', async () => {
+    const { app } = selBoot();
+    const id = await enrollReady(app, 'sel-malformed');
+    const asString = await call(app, 'PATCH', `/remote-hosts/${id}`, {
+      agentSelection: { agents: 'codex' },
+    });
+    expect(asString.status).toBe(400);
+    expect(asString.json.code).toBe('invalid_agent_selection');
+
+    const mixed = await call(app, 'PATCH', `/remote-hosts/${id}`, {
+      agentSelection: { agents: ['codex', 7] },
+    });
+    expect(mixed.status).toBe(400);
+    expect(mixed.json.code).toBe('invalid_agent_selection');
+
+    const listed = await call(app, 'GET', '/remote-hosts');
+    expect(listed.json.hosts[0].selection).toBeNull();
+  });
+
+  it('PATCH broadcasts remote_host_status with the new selection', async () => {
+    const broadcast = vi.fn();
+    const { app } = selBoot({ broadcast });
+    const id = await enrollReady(app, 'sel-broadcast');
+    broadcast.mockClear();
+    const res = await call(app, 'PATCH', `/remote-hosts/${id}`, {
+      agentSelection: { agents: ['codex'] },
+    });
+    expect(res.status).toBe(200);
+    expect(broadcast).toHaveBeenCalledTimes(1);
+    expect(broadcast.mock.calls[0][0].id).toBe(id);
+    expect(broadcast.mock.calls[0][0].selection).toEqual({ agents: ['codex'] });
+  });
+});
+
+describe('RemoteHostView selection + selectionDrift (D6)', () => {
+  it('GET includes selection: null when nothing is stored', async () => {
+    const { app } = selBoot();
+    await createHost(app, 'sel-view-null');
+    const listed = await call(app, 'GET', '/remote-hosts');
+    expect(listed.json.hosts[0].selection).toBeNull();
+    expect(listed.json.hosts[0].selectionDrift).toBeUndefined();
+  });
+
+  it('selectionDrift is present for a connected host with loggedIn:false on a selected agent', async () => {
+    const { app } = selBoot({ hub: connectedSelHub() as never });
+    const id = await enrollReady(app, 'sel-drift-on', {
+      ...SEL_HELLO,
+      agents: {
+        ...SEL_HELLO.agents,
+        codex: { installed: true, methods: [], allowed: true, loggedIn: false },
+      },
+    });
+    await call(app, 'PATCH', `/remote-hosts/${id}`, { agentSelection: { agents: ['codex'] } });
+    const listed = await call(app, 'GET', '/remote-hosts');
+    const host = listed.json.hosts.find((h: { id: string }) => h.id === id);
+    expect(host.state).toBe('connected');
+    expect(host.selection).toEqual({ agents: ['codex'] });
+    expect(host.selectionDrift).toEqual([
+      expect.objectContaining({ code: 'agent_not_logged_in', agentType: 'codex', hard: false }),
+    ]);
+  });
+
+  it('selectionDrift is absent for a disconnected host even when the stored selection would drift', async () => {
+    const { app } = selBoot();
+    const id = await enrollReady(app, 'sel-drift-off', {
+      ...SEL_HELLO,
+      agents: {
+        ...SEL_HELLO.agents,
+        codex: { installed: true, methods: [], allowed: true, loggedIn: false },
+      },
+    });
+    await call(app, 'PATCH', `/remote-hosts/${id}`, { agentSelection: { agents: ['codex'] } });
+    const listed = await call(app, 'GET', '/remote-hosts');
+    const host = listed.json.hosts.find((h: { id: string }) => h.id === id);
+    expect(host.state).not.toBe('connected');
+    expect(host.selection).toEqual({ agents: ['codex'] });
+    expect(host.selectionDrift).toBeUndefined();
+  });
+});
+
+describe('POST /remote-hosts agents seed (D4)', () => {
+  it('stores selection={agents} when the body names registry agents', async () => {
+    const { app } = selBoot();
+    const created = await call(app, 'POST', '/remote-hosts', { name: 'sel-seed', agents: ['codex', 'claude-code'] });
+    expect(created.status).toBe(200);
+    expect(created.json.host.selection).toEqual({ agents: ['codex', 'claude-code'] });
+    const listed = await call(app, 'GET', '/remote-hosts');
+    expect(listed.json.hosts[0].selection).toEqual({ agents: ['codex', 'claude-code'] });
+  });
+
+  it('omits a stored selection when agents is not sent', async () => {
+    const { app } = selBoot();
+    const created = await call(app, 'POST', '/remote-hosts', { name: 'sel-noseed' });
+    expect(created.status).toBe(200);
+    expect(created.json.host.selection).toBeNull();
+  });
+
+  it('400 when agents includes grok-bot or an unknown type (no hello yet)', async () => {
+    const { app } = selBoot();
+    const grok = await call(app, 'POST', '/remote-hosts', { name: 'sel-seed-grok', agents: ['grok-bot'] });
+    expect(grok.status).toBe(400);
+    expect(grok.json.code).toBe('agent_not_remote');
+
+    const unknown = await call(app, 'POST', '/remote-hosts', { name: 'sel-seed-unknown', agents: ['nope'] });
+    expect(unknown.status).toBe(400);
+    expect(unknown.json.code).toBe('unknown_agent');
+
+    const listed = await call(app, 'GET', '/remote-hosts');
+    expect(listed.json.hosts).toEqual([]);
+  });
+
+  it('400 when agents is not a string array', async () => {
+    const { app } = selBoot();
+    const res = await call(app, 'POST', '/remote-hosts', { name: 'sel-seed-shape', agents: 'codex' });
+    expect(res.status).toBe(400);
+    expect(res.json.code).toBe('invalid_agent_selection');
+  });
+});
+
+function stubProfile(id: string, agentType: string, model: string, enabled = true): AgentProfile {
+  return { id, agentType, model, label: id, description: '', vision: false, steer: false, enabled };
+}
+
+const SEL_CATALOGUE: AgentProfile[] = [
+  stubProfile('claude-code:sonnet', 'claude-code', 'sonnet'),
+  stubProfile('codex:gpt-5', 'codex', 'gpt-5'),
+  stubProfile('codex:o3', 'codex', 'o3'),
+  stubProfile('codex:gpt-5.1', 'codex', 'gpt-5.1', false),
+  stubProfile('hermes:pro', 'hermes', 'pro'),
+  stubProfile('cursor:x', 'cursor', 'x'),
+  stubProfile('pi:default', 'pi', 'default'),
+  stubProfile('grok-bot:default', 'grok-bot', 'default'),
+];
+
+const SEL_LOOKUP_WITH_LIST = {
+  ...SEL_LOOKUP,
+  listProfiles: () => SEL_CATALOGUE,
+};
+
+describe('GET /remote-hosts/:id/profiles (Task 9)', () => {
+  it('404s an unknown host', async () => {
+    const { app } = boot({ lookup: SEL_LOOKUP_WITH_LIST });
+    const res = await call(app, 'GET', '/remote-hosts/no-such/profiles');
+    expect(res.status).toBe(404);
+    expect(res.json.error).toMatch(/no such host/i);
+  });
+
+  it('lists offered-type catalogue rows, stamps hostOnly on hub-disabled, omits unoffered types', async () => {
+    const { app } = boot({ lookup: SEL_LOOKUP_WITH_LIST, hub: connectedSelHub() as never });
+    const id = await enrollReady(app, 'sel-host-profiles');
+    const res = await call(app, 'GET', `/remote-hosts/${id}/profiles`);
+    expect(res.status).toBe(200);
+    const rows = res.json.profiles as AgentProfile[];
+    const ids = rows.map((p) => p.id).sort();
+    expect(ids).toEqual(['claude-code:sonnet', 'codex:gpt-5', 'codex:gpt-5.1', 'codex:o3', 'cursor:x']);
+    expect(rows.find((p) => p.id === 'codex:gpt-5.1')).toMatchObject({
+      enabled: false,
+      hostOnly: true,
+      permissionCapable: true,
+    });
+    expect(rows.find((p) => p.id === 'codex:gpt-5')).toMatchObject({
+      enabled: true,
+      permissionCapable: true,
+    });
+    expect(rows.find((p) => p.id === 'codex:gpt-5')).not.toHaveProperty('hostOnly');
+    expect(ids).not.toContain('hermes:pro');
+    expect(ids).not.toContain('pi:default');
+    expect(ids).not.toContain('grok-bot:default');
+  });
+
+  it('narrows to selection.agents and stamps unavailable for not-installed / disconnected', async () => {
+    const { app } = boot({ lookup: SEL_LOOKUP_WITH_LIST, hub: connectedSelHub() as never });
+    const id = await enrollReady(app, 'sel-host-profiles-narrow');
+    await call(app, 'PATCH', `/remote-hosts/${id}`, { agentSelection: { agents: ['codex'] } });
+    const narrowed = await call(app, 'GET', `/remote-hosts/${id}/profiles`);
+    expect(narrowed.status).toBe(200);
+    expect(narrowed.json.profiles.map((p: AgentProfile) => p.id).sort()).toEqual([
+      'codex:gpt-5', 'codex:gpt-5.1', 'codex:o3',
+    ]);
+
+    const cursorHost = await enrollReady(app, 'sel-host-profiles-cursor');
+    await call(app, 'PATCH', `/remote-hosts/${cursorHost}`, { agentSelection: { agents: ['cursor'] } });
+    const cursorRows = await call(app, 'GET', `/remote-hosts/${cursorHost}/profiles`);
+    expect(cursorRows.json.profiles).toEqual([
+      expect.objectContaining({ id: 'cursor:x', unavailable: 'agent_not_installed' }),
+    ]);
+
+    const { app: offlineApp } = boot({ lookup: SEL_LOOKUP_WITH_LIST, hub: stubHub() as never });
+    const created = await createHost(offlineApp, 'sel-never-hello');
+    const pending = await call(offlineApp, 'GET', `/remote-hosts/${created.json.host.id}/profiles`);
+    expect(pending.status).toBe(200);
+    expect(pending.json.profiles).toEqual([]);
+
+    const trustedOffline = await enrollReady(offlineApp, 'sel-trusted-offline');
+    const off = await call(offlineApp, 'GET', `/remote-hosts/${trustedOffline}/profiles`);
+    expect(off.status).toBe(200);
+    expect(off.json.profiles.length).toBeGreaterThan(0);
+    expect(off.json.profiles.every((p: { unavailable?: string }) => p.unavailable === 'host_disconnected')).toBe(true);
+  });
+
+  it('?includeUnselected=1 returns allowed agents even when they are not in selection (editor catalogue)', async () => {
+    const { app } = boot({ lookup: SEL_LOOKUP_WITH_LIST, hub: connectedSelHub() as never });
+    const id = await enrollReady(app, 'sel-host-profiles-editor');
+    await call(app, 'PATCH', `/remote-hosts/${id}`, { agentSelection: { agents: ['codex'] } });
+
+    const narrowed = await call(app, 'GET', `/remote-hosts/${id}/profiles`);
+    expect(narrowed.json.profiles.map((p: AgentProfile) => p.id).sort()).toEqual([
+      'codex:gpt-5', 'codex:gpt-5.1', 'codex:o3',
+    ]);
+
+    const editor = await call(app, 'GET', `/remote-hosts/${id}/profiles?includeUnselected=1`);
+    expect(editor.status).toBe(200);
+    const ids = editor.json.profiles.map((p: AgentProfile) => p.id).sort();
+    expect(ids).toEqual(['claude-code:sonnet', 'codex:gpt-5', 'codex:gpt-5.1', 'codex:o3', 'cursor:x']);
+    expect(ids).not.toContain('hermes:pro');
+    expect(ids).not.toContain('pi:default');
+    expect(ids).not.toContain('grok-bot:default');
+  });
+
+  it('?forEditor=1 is an alias of includeUnselected', async () => {
+    const { app } = boot({ lookup: SEL_LOOKUP_WITH_LIST, hub: connectedSelHub() as never });
+    const id = await enrollReady(app, 'sel-host-profiles-for-editor');
+    await call(app, 'PATCH', `/remote-hosts/${id}`, { agentSelection: { agents: ['codex'] } });
+    const a = await call(app, 'GET', `/remote-hosts/${id}/profiles?includeUnselected=1`);
+    const b = await call(app, 'GET', `/remote-hosts/${id}/profiles?forEditor=1`);
+    expect(b.status).toBe(200);
+    expect(b.json.profiles.map((p: AgentProfile) => p.id).sort()).toEqual(
+      a.json.profiles.map((p: AgentProfile) => p.id).sort(),
+    );
+  });
+
+  it('?keepProfileId= includes a hub-disabled row whose agent is no longer selected', async () => {
+    const { app } = boot({ lookup: SEL_LOOKUP_WITH_LIST, hub: connectedSelHub() as never });
+    const id = await enrollReady(app, 'sel-host-profiles-keep');
+    await call(app, 'PATCH', `/remote-hosts/${id}`, { agentSelection: { agents: ['claude-code'] } });
+
+    const without = await call(app, 'GET', `/remote-hosts/${id}/profiles`);
+    expect(without.json.profiles.map((p: AgentProfile) => p.id)).toEqual(['claude-code:sonnet']);
+
+    const kept = await call(app, 'GET', `/remote-hosts/${id}/profiles?keepProfileId=codex%3Agpt-5.1`);
+    expect(kept.status).toBe(200);
+    const rows = kept.json.profiles as Array<AgentProfile & { hostOnly?: true; unavailable?: string }>;
+    expect(rows.map((p) => p.id).sort()).toEqual(['claude-code:sonnet', 'codex:gpt-5.1']);
+    expect(rows.find((p) => p.id === 'codex:gpt-5.1')).toMatchObject({
+      enabled: false,
+      hostOnly: true,
+      unavailable: 'not_selected_for_host',
+    });
+  });
+
+  it('?keepProfileId= of an unknown id is ignored', async () => {
+    const { app } = boot({ lookup: SEL_LOOKUP_WITH_LIST, hub: connectedSelHub() as never });
+    const id = await enrollReady(app, 'sel-host-profiles-keep-miss');
+    const res = await call(app, 'GET', `/remote-hosts/${id}/profiles?keepProfileId=nope%3Amissing`);
+    expect(res.status).toBe(200);
+    expect(res.json.profiles.map((p: AgentProfile) => p.id)).not.toContain('nope:missing');
+  });
+});
+

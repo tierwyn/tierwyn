@@ -140,6 +140,30 @@ function attachRoster(conversationId: string, profileId: string, role = 'impl', 
 const onRoster = () => catalogue.listProfiles()[0].id;
 const offRoster = () => catalogue.listProfiles()[1].id;
 
+const HOST_ONLY_PROFILE = 'claude-code:sonnet-4.6';
+
+/** Switch a catalogue row off hub-wide and reload — the Phase B "host only" precondition. */
+function disableHubWide(id: string): void {
+  getDb().prepare('UPDATE agent_models SET enabled_flag = 0 WHERE id = ?').run(id);
+  catalogue.load(getDb());
+}
+
+/** Connected host whose selection names HOST_ONLY_PROFILE explicitly under profiles[type]. */
+function hostOnlyView(hostId: string): RemoteHostView {
+  return {
+    id: hostId,
+    name: 'box',
+    state: 'connected',
+    hello: {
+      agents: { 'claude-code': { installed: true, methods: [], allowed: true } },
+      models: { 'claude-code': [] },
+    },
+    selection: { agents: ['claude-code'], profiles: { 'claude-code': [HOST_ONLY_PROFILE] } },
+    allowMcpSecrets: true,
+    createdAt: Date.now(),
+  };
+}
+
 describe('POST /spawn', () => {
   it('401 without a token', async () => {
     const res = await post({ parentConversationId: parentId, profileId: 'x', prompt: 'hi' }, '');
@@ -187,6 +211,104 @@ describe('POST /spawn', () => {
     const res = await post({ parentConversationId: parent, profileId, prompt: 'hi' });
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: 'not available on host', reason: 'agent_not_installed' });
+  });
+
+  it('spawn into remote project with deselected agent → 400 not_selected_for_host', async () => {
+    const db = getDb();
+    const host = createPendingHost(db, 'box', 'tok', Date.now() + 60_000);
+    const project = createProject(db, { name: 'remote', rootPath: '/tmp/r', remoteHostId: host.id });
+    const parent = createConversation(db, { projectId: project.id, title: 'rp' }).id;
+    const profileId = 'claude-code:sonnet-4.6';
+    attachRoster(parent, profileId);
+    hostViews.set(host.id, {
+      id: host.id,
+      name: 'box',
+      state: 'connected',
+      hello: {
+        agents: { 'claude-code': { installed: true, methods: [], allowed: true } },
+        models: { 'claude-code': [] },
+      },
+      selection: { agents: ['codex'] },
+      allowMcpSecrets: true,
+      createdAt: Date.now(),
+    });
+    const res = await post({ parentConversationId: parent, profileId, prompt: 'hi' });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'not available on host', reason: 'not_selected_for_host' });
+    expect(spawnChildIds(parent)).toEqual([]);
+  });
+
+  it('spawn into remote project with allowed:false → 400 agent_not_allowed', async () => {
+    const db = getDb();
+    const host = createPendingHost(db, 'box', 'tok', Date.now() + 60_000);
+    const project = createProject(db, { name: 'remote', rootPath: '/tmp/r', remoteHostId: host.id });
+    const parent = createConversation(db, { projectId: project.id, title: 'rp' }).id;
+    const profileId = 'claude-code:sonnet-4.6';
+    attachRoster(parent, profileId);
+    hostViews.set(host.id, {
+      id: host.id,
+      name: 'box',
+      state: 'connected',
+      hello: {
+        agents: { 'claude-code': { installed: true, methods: [], allowed: false } },
+        models: { 'claude-code': [] },
+      },
+      allowMcpSecrets: true,
+      createdAt: Date.now(),
+    });
+    const res = await post({ parentConversationId: parent, profileId, prompt: 'hi' });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'not available on host', reason: 'agent_not_allowed' });
+    expect(spawnChildIds(parent)).toEqual([]);
+  });
+
+  it('spawn into remote project with loggedIn:false is allowed', async () => {
+    const db = getDb();
+    const host = createPendingHost(db, 'box', 'tok', Date.now() + 60_000);
+    const project = createProject(db, { name: 'remote', rootPath: '/tmp/r', remoteHostId: host.id });
+    const parent = createConversation(db, { projectId: project.id, title: 'rp' }).id;
+    const profileId = 'claude-code:sonnet-4.6';
+    attachRoster(parent, profileId);
+    hostViews.set(host.id, {
+      id: host.id,
+      name: 'box',
+      state: 'connected',
+      hello: {
+        agents: { 'claude-code': { installed: true, methods: [], allowed: true, loggedIn: false } },
+        models: { 'claude-code': [] },
+      },
+      allowMcpSecrets: true,
+      createdAt: Date.now(),
+    });
+    const spy = vi.spyOn(mgr, 'handlePrompt').mockResolvedValue('s1');
+    const res = await post({ parentConversationId: parent, profileId, prompt: 'hi', wait: false });
+    expect(res.status).toBe(200);
+    expect(await res.json()).not.toMatchObject({ reason: 'agent_not_logged_in' });
+    spy.mockRestore();
+  });
+
+  // Phase B (D9 option B): a catalogue row the operator switched off hub-wide is spawnable on a
+  // host that explicitly selects it — and only there.
+  it('spawn into remote project with a hub-disabled, host-selected profile → 200', async () => {
+    const db = getDb();
+    disableHubWide(HOST_ONLY_PROFILE);
+    const host = createPendingHost(db, 'box', 'tok', Date.now() + 60_000);
+    const project = createProject(db, { name: 'remote', rootPath: '/tmp/r', remoteHostId: host.id });
+    const parent = createConversation(db, { projectId: project.id, title: 'rp' }).id;
+    attachRoster(parent, HOST_ONLY_PROFILE);
+    hostViews.set(host.id, hostOnlyView(host.id));
+    const spy = vi.spyOn(mgr, 'handlePrompt').mockResolvedValue('s1');
+    const res = await post({ parentConversationId: parent, profileId: HOST_ONLY_PROFILE, prompt: 'hi', wait: false });
+    expect(res.status).toBe(200);
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ projectId: project.id, profileId: HOST_ONLY_PROFILE }));
+  });
+
+  it('spawn on a hub project with a hub-disabled profile → still 400 unknown or disabled', async () => {
+    disableHubWide(HOST_ONLY_PROFILE);
+    attachRoster(parentId, HOST_ONLY_PROFILE);
+    const res = await post({ parentConversationId: parentId, profileId: HOST_ONLY_PROFILE, prompt: 'hi' });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain('unknown or disabled profile');
   });
 
   it('remote-host spawn worktree falls back to shared with workdirNote', async () => {
@@ -2124,6 +2246,21 @@ describe('POST /spawn/:childId/message (downward talk-back)', () => {
     const res = await message(l1.id, { parentConversationId: parentId, text: 'x', profileId: 'no-such-profile' });
     expect(res.status).toBe(400);
     expect((await res.json() as { error: string }).error).toBe('profile unavailable: no-such-profile');
+  });
+
+  it('profile override to a hub-disabled, host-selected profile on a remote project → 200 (Phase B)', async () => {
+    const db = getDb();
+    disableHubWide(HOST_ONLY_PROFILE);
+    const host = createPendingHost(db, 'box', 'tok', Date.now() + 60_000);
+    const project = createProject(db, { name: 'remote', rootPath: '/tmp/r', remoteHostId: host.id });
+    const rParent = createConversation(db, { projectId: project.id, title: 'rp' }).id;
+    const rChild = createConversation(db, { projectId: project.id, title: 'rc', parentConversationId: rParent }).id;
+    attachRoster(rParent, HOST_ONLY_PROFILE);
+    hostViews.set(host.id, hostOnlyView(host.id));
+    const desc = vi.spyOn(mgr, 'messageDescendant').mockReturnValue('new_turn');
+    const res = await message(rChild, { parentConversationId: rParent, text: 'go', profileId: HOST_ONLY_PROFILE });
+    expect(res.status).toBe(200);
+    expect(desc).toHaveBeenCalledWith(rChild, expect.any(String), expect.objectContaining({ profileId: HOST_ONLY_PROFILE }));
   });
 
   it('cookie caller with an off-roster profile → 200', async () => {

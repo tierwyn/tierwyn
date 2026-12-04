@@ -132,4 +132,16 @@ describe('catalogue from sqlite', () => {
     cat.load(db);
     expect(cat.getProfile(id.id)?.enabled).toBe(false);
   });
+
+  it('listAllProfiles includes hub-disabled seed rows that listProfiles hides', () => {
+    const db = new Database(':memory:');
+    runMigrations(db, migrations);
+    seedCatalogue(db);
+    const cat = new ProfileCatalogue();
+    cat.load(db);
+    expect(cat.listProfiles()).toEqual([]);
+    const all = cat.listAllProfiles();
+    expect(all.length).toBeGreaterThan(0);
+    expect(all.every((p) => p.enabled === false)).toBe(true);
+  });
 });

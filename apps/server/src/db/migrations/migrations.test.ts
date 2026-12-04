@@ -415,4 +415,68 @@ describe('baseline schema', () => {
       expect(col).toMatchObject({ type: 'TEXT', notnull: 0 });
     });
   });
+
+  // Migration 2 — the first post-squash migration. Per-host agent/model selection
+  // (packages/shared `HostAgentSelection`). NULL = no selection = the pre-feature
+  // behaviour, byte-for-byte; that default is the migration-safety oracle.
+  describe('002 remote_hosts.agent_selection', () => {
+    type Col = { name: string; type: string; notnull: number; dflt_value: string | null };
+    const col = (db: Database.Database) =>
+      (db.prepare('PRAGMA table_info(remote_hosts)').all() as Col[]).find((c) => c.name === 'agent_selection');
+    const versions = (db: Database.Database) =>
+      (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as { version: number }[])
+        .map((r) => r.version);
+
+    it('adds a nullable TEXT column with no default', () => {
+      const db = fresh();
+      expect(col(db)).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null });
+      db.prepare("INSERT INTO remote_hosts (id, name, created_at, updated_at) VALUES ('h1', 'box', 1, 1)").run();
+      expect(db.prepare('SELECT agent_selection FROM remote_hosts WHERE id = ?').get('h1'))
+        .toEqual({ agent_selection: null });
+    });
+
+    // runMigrations skips stamped versions, so this is what an install that stopped
+    // at the squash sees on its next start: only 002 runs, over the live rows.
+    it('applies on a DB stamped {1}, leaving pre-existing rows NULL and intact', () => {
+      const db = new Database(':memory:');
+      db.pragma('foreign_keys = ON');
+      runMigrations(db, migrations.filter((m) => m.version === 1));
+      expect(versions(db)).toEqual([1]);
+      expect(col(db)).toBeUndefined();
+      db.prepare(
+        "INSERT INTO remote_hosts (id, name, status, description, created_at, updated_at) VALUES ('h1', 'box', 'trusted', 'keep me', 7, 8)",
+      ).run();
+      db.prepare(
+        "INSERT INTO projects (id, name, root_path, remote_host_id, created_at) VALUES ('p1', 'P', '/p', 'h1', 1)",
+      ).run();
+      db.prepare('UPDATE schema_migrations SET applied_at = 12345 WHERE version = 1').run();
+
+      runMigrations(db, migrations);
+
+      expect(versions(db)).toContain(2);
+      expect(col(db)).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null });
+      // Only the missing migration ran: the baseline's own stamp is untouched.
+      expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 1').get())
+        .toEqual({ applied_at: 12345 });
+      expect(db.prepare(
+        'SELECT id, name, status, description, agent_selection, created_at, updated_at FROM remote_hosts',
+      ).all()).toEqual([
+        { id: 'h1', name: 'box', status: 'trusted', description: 'keep me', agent_selection: null, created_at: 7, updated_at: 8 },
+      ]);
+      expect(db.prepare('SELECT remote_host_id FROM projects WHERE id = ?').get('p1'))
+        .toEqual({ remote_host_id: 'h1' });
+    });
+
+    it('is a no-op once stamped (ADD COLUMN would fail on a second run)', () => {
+      const db = fresh();
+      const snap = () => JSON.stringify(db.prepare(
+        'SELECT type, name, sql FROM sqlite_master ORDER BY type, name'
+      ).all());
+      const before = snap();
+      const stamped = versions(db);
+      runMigrations(db, migrations);
+      expect(snap()).toBe(before);
+      expect(versions(db)).toEqual(stamped);
+    });
+  });
 });

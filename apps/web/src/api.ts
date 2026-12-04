@@ -88,6 +88,9 @@ import type {
   ConversationRulesResponse,
   ProjectRulesResponse,
   RemoteHostView,
+  HostAgentSelection,
+  HostScopedProfile,
+  SelectionIssue,
   SandboxSettings,
   SubtreeTimeSummary,
   SubtreeTimeline,
@@ -132,7 +135,7 @@ export class UnauthorizedError extends Error {
  * branch (`unmerged` / `dirty` → show the force checkbox, `node_update_required` → upgrade hint).
  */
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number, readonly code?: string) {
+  constructor(message: string, readonly status: number, readonly code?: string, readonly issues?: SelectionIssue[]) {
     super(message);
     this.name = 'ApiError';
   }
@@ -195,14 +198,18 @@ async function patchJson<T>(path: string, body: unknown): Promise<T> {
   if (r.status === 401) throw new UnauthorizedError(path);
   if (!r.ok) {
     let detail = '';
+    let code: string | undefined;
+    let issues: SelectionIssue[] | undefined;
     try {
-      const payload = await r.json() as { error?: string; installHint?: string };
+      const payload = await r.json() as { error?: string; installHint?: string; code?: string; issues?: SelectionIssue[] };
       detail = payload.error ?? '';
+      code = payload.code;
+      issues = payload.issues;
       if (payload.installHint) {
         detail = detail ? `${detail} — ${payload.installHint}` : payload.installHint;
       }
     } catch { /* ignore */ }
-    throw new Error(detail || `PATCH ${path} -> ${r.status}`);
+    throw new ApiError(detail || `PATCH ${path} -> ${r.status}`, r.status, code, issues);
   }
   return r.json() as Promise<T>;
 }
@@ -419,7 +426,16 @@ export const api = {
     ),
   listRemoteHosts: () =>
     getJson<{ hosts: RemoteHostView[] }>('/remote-hosts').then((r) => r.hosts),
-  createRemoteHost: (name: string, autoTrust = false) =>
+  listRemoteHostProfiles: (id: string, opts?: { includeUnselected?: boolean; keepProfileId?: string }) => {
+    const q = new URLSearchParams();
+    if (opts?.includeUnselected) q.set('includeUnselected', '1');
+    if (opts?.keepProfileId) q.set('keepProfileId', opts.keepProfileId);
+    const qs = q.toString();
+    return getJson<{ profiles: HostScopedProfile[] }>(
+      `/remote-hosts/${id}/profiles${qs ? `?${qs}` : ''}`,
+    ).then((r) => r.profiles);
+  },
+  createRemoteHost: (name: string, autoTrust = false, agents?: string[]) =>
     postJson<{
       host: RemoteHostView;
       token: string;
@@ -428,11 +444,19 @@ export const api = {
       packageAvailable: boolean;
       insecureOrigin: boolean;
       expiresAt: number;
-    }>('/remote-hosts', { name, autoTrust }),
+    }>('/remote-hosts', { name, autoTrust, ...(agents && agents.length ? { agents } : {}) }),
   trustRemoteHost: (id: string) =>
     postJson<{ host: RemoteHostView }>(`/remote-hosts/${id}/trust`, {}).then((r) => r.host),
-  patchRemoteHost: (id: string, patch: { name?: string; allowMcpSecrets?: boolean; allowAgentEnvSecrets?: boolean; disabled?: boolean; description?: string | null }) =>
-    patchJson<{ host: RemoteHostView }>(`/remote-hosts/${id}`, patch).then((r) => r.host),
+  patchRemoteHost: (id: string, patch: {
+    name?: string;
+    allowMcpSecrets?: boolean;
+    allowAgentEnvSecrets?: boolean;
+    disabled?: boolean;
+    description?: string | null;
+    agentSelection?: HostAgentSelection | null;
+  }) =>
+    patchJson<{ host: RemoteHostView; ok?: true; warnings?: SelectionIssue[] }>(`/remote-hosts/${id}`, patch)
+      .then((r) => ({ host: r.host, warnings: r.warnings ?? [] })),
   refreshRemoteHost: (id: string) =>
     postJson<{ host: RemoteHostView }>(`/remote-hosts/${id}/refresh`, {}).then((r) => r.host),
   installRemoteAgent: (id: string, agentType: string) =>

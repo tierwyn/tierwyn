@@ -9,12 +9,15 @@ import {
   agentTakesBarePrompt,
   grokBotUsable,
   profileAvailableOnHost,
+  profileEnabledForHost,
 } from '@tierwyn/shared';
 import { isRemoteAgentsProject } from './remoteAgentsProfile.js';
 
 export interface ScheduleProfilesInput {
   project: Project | undefined;
   profiles: AgentProfile[];               // enabled /profiles rows
+  /** Host-scoped catalogue (GET /remote-hosts/:id/profiles), including host-only rows. */
+  hostProfiles?: AgentProfile[];
   hosts: RemoteHostView[];
   grokBotInProjectChats: boolean;
   grokBotStatus?: GrokBotLifecycleStatus | null;
@@ -49,10 +52,19 @@ export function forcedExecutionMode(
   return null;
 }
 
-export function scheduleProfilesFor(input: ScheduleProfilesInput): ScheduleProfilesResult {
-  const { project, profiles, hosts, grokBotInProjectChats, grokBotStatus } = input;
+function mergeHostProfiles(hub: AgentProfile[], host: AgentProfile[] | undefined): AgentProfile[] {
+  if (!host?.length) return hub;
+  const byId = new Map(hub.map((p) => [p.id, p]));
+  for (const p of host) {
+    if (!byId.has(p.id)) byId.set(p.id, p);
+  }
+  return [...byId.values()];
+}
 
-  let list = profiles.filter((p) => p.id !== GROK_DEFAULT);
+export function scheduleProfilesFor(input: ScheduleProfilesInput): ScheduleProfilesResult {
+  const { project, profiles, hostProfiles, hosts, grokBotInProjectChats, grokBotStatus } = input;
+
+  let list = mergeHostProfiles(profiles, hostProfiles).filter((p) => p.id !== GROK_DEFAULT);
 
   if (isRemoteAgentsProject(project?.id)) {
     list = list.filter((p) => p.agentType === 'grok-bot');
@@ -72,6 +84,11 @@ export function scheduleProfilesFor(input: ScheduleProfilesInput): ScheduleProfi
     }
     const kept: AgentProfile[] = [];
     for (const p of list) {
+      const hostOnly = Boolean((p as { hostOnly?: boolean }).hostOnly) || !p.enabled;
+      if (hostOnly && (!host || !profileEnabledForHost(p, host))) {
+        hiddenForHost += 1;
+        continue;
+      }
       if (profileAvailableOnHost(p, host).ok) kept.push(p);
       else hiddenForHost += 1;
     }

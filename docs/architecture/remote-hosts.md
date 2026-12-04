@@ -64,7 +64,7 @@ The hub stores only the public key. The private key never leaves the node.
 
 2. On the remote host, as the node user, paste the one-liner.
 
-   Settings can append the agent flag for you (Agents on this host: Choose later / All agents / Selected, client-side string building only; the node enforces). Enroll with a flag **replaces** `allowedAgents`; without a flag it keeps the prior list. All other `node.json` fields (`listenPort`, `maxSessions`, `artifactsMaxAgeDays`, `allowSelfUpdate`, unknown keys) are preserved on re-enroll. Bad names are rejected before the single-use token is spent. `--all-agents` writes the explicit list of every node-capable type at that moment (no wildcard; `grok-bot` is never included); same capability class as any allowed agent, but wider reach (a compromised hub could Install ▸ any allowed installable type); prefer `--agents` for the CLIs you actually use.
+   Settings can append the agent flag for you (Agents on this host: Choose later / All agents / Selected; builds the node's `--agents` flag client-side and the node enforces it, and **Selected** also seeds the hub-side selection, § Agents & models per host). Enroll with a flag **replaces** `allowedAgents`; without a flag it keeps the prior list. All other `node.json` fields (`listenPort`, `maxSessions`, `artifactsMaxAgeDays`, `allowSelfUpdate`, unknown keys) are preserved on re-enroll. Bad names are rejected before the single-use token is spent. `--all-agents` writes the explicit list of every node-capable type at that moment (no wildcard; `grok-bot` is never included); same capability class as any allowed agent, but wider reach (a compromised hub could Install ▸ any allowed installable type); prefer `--agents` for the CLIs you actually use.
 
    Node.js 24 LTS recommended on the host (22.13 minimum).
 
@@ -197,15 +197,86 @@ The login state is a credential probe, not validation; an expired token still re
 | kiro | `$XDG_DATA_HOME/kiro-cli/data.sqlite3` or `~/.local/share/kiro-cli/data.sqlite3` (`auth_kv`) | `KIRO_API_KEY` | all |
 | antigravity | OS keyring; marker `$XDG_CONFIG_HOME/antigravity/credential-user-scope` or `~/.config/antigravity/credential-user-scope` | — | all |
 
-The hub catalogue stays global; the model picker greys profiles the host did not advertise as installed.
+The hub catalogue stays global; the model picker greys profiles the host did not advertise as installed. Which of those profiles a host *offers* its projects is a separate hub-side layer: see § Agents & models per host.
 
 systemd user units do not inherit the login `PATH`. Create `~/.config/tierwyn/node/node.env` (mode `0600`) with a `PATH=` that includes `~/.local/bin` and `~/.npm-global/bin` (write expanded paths). The unit template always has optional `EnvironmentFile=-%h/.config/tierwyn/node/node.env` (the leading `-` means the file may be missing). `tierwyn node setup` re-renders the live unit from the template, so do not hand-edit `EnvironmentFile=` there; put PATH in `node.env`.
 
 ---
 
+## Agents & models per host
+
+`allowedAgents` on the host is a **security ceiling** the node enforces (`session.create` refusal). The hub adds a separate, narrower layer on top: an operator-chosen **selection** per host, stored hub-side in `remote_hosts.agent_selection` (migration 2) as JSON `{ agents?: string[]; profiles?: Record<string, string[]> }`. A host **offers** an agent type when the node allows it **and** the selection names it (a missing `agents` list means every allowed type), and offers a catalogue profile (`<agentType>:<model>`) when `profiles[agentType]` is absent or names its id. `grok-bot` is never remote. The hub selection can only narrow inside `allowedAgents` and can never widen it. **It is not a security boundary**: it is product policy (what the operator wants offered in the picker), enforced hub-side with a clearer error before the node would refuse. An empty `agents: []` is valid and offers nothing.
+
+**No selection (`NULL`) is the default** and behaves exactly as before: every allowed type and every hub-enabled profile of those types is offered. The selection is **per host**, and projects bind per host (§ Runs on), so there is no per-project or per-conversation override; projects that need different sets on one machine get a second host entry.
+
+### Editor: Settings → Remote Hosts
+
+Each host row has an **Agents & models** disclosure, collapsed by default:
+
+- **Offer everything the host allows** (default; saves `null`) or **Choose**.
+- With **Choose**: one checkbox per agent type the node allows, followed by its existing status chip (ready / not logged in / not installed). Types the node does not allow are listed disabled with the hint `tierwyn node allow <type>`.
+- Under each checked agent: **All models** (default; no `profiles[type]` key) or **Pick models…**, a checklist of the hub profiles for that type.
+- **Save**. Nothing is sent until you click it.
+
+`PATCH /remote-hosts/:id` with `agentSelection` (cookie-only, like every `/remote-hosts*` mutation) validates the draft against the host's **last-known `hello`**, so it works while the node is offline:
+
+| Condition | Result |
+|---|---|
+| Malformed body (not an object, `agents` not a string array, `profiles` not a map of string arrays) | 400 `invalid_agent_selection` |
+| Host never sent a `hello` with agents (`pending` / `enrolled`) | 409 `host_not_ready`: connect and trust the host first |
+| `grok-bot` named | 400 `agent_not_remote` |
+| Agent type unknown to the hub registry | 400 `unknown_agent` |
+| Agent not `allowed` on the host (old node: not `installed`) | 400 `agent_not_allowed_on_host`: run `tierwyn node allow <type>` on the host first |
+| `profiles` key for an agent not in `agents` | 400 `profiles_for_unselected_agent` |
+| Profile id unknown to the catalogue, or its `agentType` is not the key | 400 `unknown_profile` |
+| Agent allowed but not installed, `loggedIn === false`, or model not in `hello.models[type]` | **200**, saved, returned as `warnings` |
+
+Hard errors answer `{ error, code, issues }` and show inline in red. A successful save answers `{ ok: true, warnings, host }` (a name-only PATCH still answers `{ host }`) and broadcasts `remote_host_status`; warnings show in amber under the affected agent ("codex selected but not logged in." with **Log in**, "… selected but not installed." with **Install ▸**, "<id> not reported by host."). Warnings are deliberately not rejections: the usual flow is select first, then click **Install ▸** or **Log in** on the same row. `agentSelection: null` clears the selection. **Install ▸** and **Log in** still apply to allowed-but-unselected agents, and their 400 text ("add X to allowedAgents in node.json on the host first") is unchanged.
+
+### Drift
+
+**Drift never rewrites the stored selection**; only an operator **Save** changes it, so a host mid-reinstall or re-login keeps its configuration. Whenever the hub builds a host view (connect `hello`, **Refresh**, the login re-probe on list, any selection PATCH) it reconciles the selection against the latest `hello` and the catalogue. A **connected** host with a selection carries `selectionDrift` on the `remote_host_status` broadcast; an offline host hides it (its last-known `hello` is not re-evaluated). The host row shows an amber pill **N selected unavailable** that opens the disclosure scrolled to the first affected agent.
+
+| Drift event | Stored selection | Model picker | Send / spawn | Host row |
+|---|---|---|---|---|
+| Node offline | unchanged | greyed "host offline" | `host_disconnected` | existing offline state; drift list hidden |
+| Agent uninstalled | unchanged | greyed "not installed on host" | `agent_not_installed` | amber pill; chip offers **Install ▸** |
+| Login lost (`loggedIn === false`) | unchanged | still selectable | **allowed**: warning only | amber pill; chip offers **Log in** |
+| `tierwyn node disallow X` | unchanged | greyed "not allowed on host" | `agent_not_allowed` | amber pill + hint `tierwyn node allow X` |
+| Model gone from `hello.models` | unchanged | greyed "model not on host" | `model_not_on_host` | amber pill |
+| Profile deleted from the hub catalogue | unchanged (dangling id) | not listed | n/a | amber pill `unknown_profile`, with a **Remove** action that saves the selection without that id |
+
+**Not being logged in never blocks a send.** The login state in `hello` goes stale (the operator logs in on the box, the hub still holds the old `hello`), so `agent_not_logged_in` is a warning everywhere it appears: the drift pill, save `warnings`, and the Runs on summary. The shared guard does not return it, session start and spawn proceed, and the hub does **not** re-probe `agents.loginStatus` on a send; **Refresh** or the next list rebuilds the state.
+
+Enforcement is the shared guard `profileAvailableOnHost` (`packages/shared/src/node.ts`), checked in a fixed order: `agent_not_remote`, `host_disconnected`, `not_selected_for_host`, `agent_not_allowed` (explicit `allowed: false` only), `agent_not_installed`, `model_not_on_host`. Every caller gets the new reasons without a change of its own:
+
+- **Session start** and **spawn** for a remote project fail before any session row exists: a send throws `Profile <label> not available on host: <reason>`, and `POST /spawn` answers 400 `{ error: 'not available on host', reason }`.
+- **Schedules** (target resolution and dispatch) and **sidecar** one-shots check the same way; the sidecar check is agent-level (no profile id), so a per-model deselection does not apply to it.
+- The **delegation roster** (`spawn/preamble.ts` `filterRolesForMode`) drops roles whose profile the host cannot run, for remote projects only, so the preamble stops teaching roles the host cannot run.
+- The **model picker** in a remote chat *hides* deselected profiles (`not_selected_for_host`) instead of greying them, with one exception: the chat's selected profile is kept and greyed "not offered on host", so an existing chat never silently switches agent. Drift reasons are greyed with the labels in the table.
+
+A deselect does not kill or reap live or parked sessions; the next session start in that conversation fails with that reason.
+
+### Runs on summary and the enroll seed
+
+- **New Project → Runs on** shows a one-line read-only summary under the chosen host, e.g. "4 agents · 11 models offered · 1 unavailable". It counts hub-enabled profiles the host offers; "unavailable" counts those not installed or otherwise failing the guard (`loggedIn === false` is warning-only and still selectable). It has no editor.
+- The **enroll** dialog's *Agents on this host* picker already builds `--agents a,b,c` for the node. Picking **Selected** now also sends that list on `POST /remote-hosts` (`agents: string[]`), stored as `selection = { agents }` on the pending row, so hub and host start out matching ("Also sets what this host offers in the picker."). **All agents** and **Choose later** store no selection. The seed is validated against the hub registry only (no `hello` yet; `grok-bot` and unknown names are rejected) and is sent with **Add host**; a pending host answers a selection PATCH with 409 `host_not_ready`, so change it later in the editor once the host has connected.
+
+### Old nodes, old clients
+
+No node protocol change and no new `NodeFeature`: the feature reads `hello` fields that already exist. Old nodes that omit `allowed` are judged by `installed`, so a missing CLI stays "not installed", never "not allowed". A stored selection keeps only `agents: string[]` and `profiles: Record<string, string[]>` (unknown keys and non-string entries are dropped); unreadable JSON reads as no selection (fail-open, with a console warning). `selection` and `selectionDrift` are optional on the host view, so an old web client ignores them.
+
+### Host-only models
+
+Fresh installs seed every agent disabled hub-wide, and enabling an agent hub-side requires its binary on the hub. To use an agent the **host** has and the hub does not, without touching the hub: in **Choose** mode, **Pick models…** also lists catalogue rows that are disabled hub-wide, tagged **host only** (plus "not reported by host" when the model is missing from `hello.models`). Tick one and **Save**, and for that host's projects only the row counts as enabled. The rule (`profileEnabledForHost`): a row disabled hub-wide is enabled for a host only when the selection **explicitly** names its id in `profiles[agentType]`. **All models** never enables a disabled row, or every disabled seed row would light up. Hub projects, other hosts, `GET /profiles`, usage stamping and template validation keep the hub `enabled` flag; every gate that knows a project (session start, spawn, mesh delivery, conversation timers, schedules) goes through one helper, `profileEnabledForProject`.
+
+The model picker for a remote project is sourced from `GET /remote-hosts/:id/profiles`: every catalogue row whose type the host offers, including hub-disabled ones (marked `hostOnly: true`), each with `permissionCapable` and an `unavailable` reason when the guard fails. The picker shows a `hostOnly` row only when the host's selection enables it. `?includeUnselected=1` (alias `?forEditor=1`) is the Settings editor catalogue: every allowed non-`grok-bot` agent on the host, so a newly checked agent still has models to pick. `?keepProfileId=<id>` appends that row when it would otherwise be omitted (an existing chat whose profile was later deselected stays greyed instead of switching agent).
+
+---
+
 ## Runs on
 
-Binding is **per project only**. Create the project with **Runs on** set to the host (or omit for this server). Conversations in that project spawn adapters on the node. There is no per-conversation override.
+Binding is **per project only**. Create the project with **Runs on** set to the host (or omit for this server). Conversations in that project spawn adapters on the node. There is no per-conversation override. The host's **Agents & models** selection (§ Agents & models per host) decides which agent types and models its projects offer; New Project shows a one-line summary of it under the chosen host.
 
 ---
 

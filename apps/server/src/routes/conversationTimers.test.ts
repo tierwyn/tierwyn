@@ -10,10 +10,11 @@ import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
 import { createProject } from '../repositories/projects.js';
 import { createConversation } from '../repositories/conversations.js';
+import { createPendingHost } from '../repositories/remoteHosts.js';
 import { claimDueTimers } from '../repositories/conversationTimers.js';
 import { catalogue } from '../catalogue.js';
 import { registerConversationTimerRoutes } from './conversationTimers.js';
-import { TIMER_MAX_PROMPT_CHARS } from '@tierwyn/shared';
+import { TIMER_MAX_PROMPT_CHARS, type RemoteHostView } from '@tierwyn/shared';
 
 const PROFILE_ID = 'claude-code:test-model';
 const PI_PROFILE_ID = 'pi:test-model';
@@ -23,6 +24,7 @@ let db: Database.Database;
 let app: express.Express;
 let convA: string;
 let convB: string;
+const hostViews = new Map<string, RemoteHostView>();
 
 function seedProfile(): void {
   db.prepare(
@@ -55,7 +57,8 @@ beforeEach(() => {
 
   app = express();
   app.use(express.json());
-  registerConversationTimerRoutes(app, { getDb: () => db, now: () => NOW });
+  hostViews.clear();
+  registerConversationTimerRoutes(app, { getDb: () => db, now: () => NOW, remoteHosts: { view: (id) => hostViews.get(id) } });
 });
 
 afterEach(() => {
@@ -527,3 +530,46 @@ async function call(
     server.close();
   }
 }
+
+// Phase B (D9 option B): a catalogue row the operator switched off hub-wide is schedulable in a
+// project bound to a host that explicitly selects it — and only there.
+describe('host-only enable (Phase B)', () => {
+  /** PROFILE_ID off hub-wide; a conversation on a remote project whose host names PROFILE_ID. */
+  function remoteTimerConversation(): string {
+    db.prepare('UPDATE agent_models SET enabled_flag = 0 WHERE id = ?').run(PROFILE_ID);
+    catalogue.load(db);
+    const host = createPendingHost(db, 'box', 'tok', NOW);
+    const project = createProject(db, { name: 'remote', rootPath: '/tmp/r', remoteHostId: host.id });
+    hostViews.set(host.id, {
+      id: host.id, name: 'box', state: 'connected',
+      hello: { agents: { 'claude-code': { installed: true, methods: [], allowed: true } }, models: { 'claude-code': [] } },
+      selection: { agents: ['claude-code'], profiles: { 'claude-code': [PROFILE_ID] } },
+      allowMcpSecrets: true, createdAt: NOW,
+    });
+    return createConversation(db, { projectId: project.id, title: 'R' }).id;
+  }
+
+  it('POST accepts a hub-disabled profile the conversation host explicitly selected', async () => {
+    const conv = remoteTimerConversation();
+    const res = await call('POST', `/conversations/${conv}/timers`, { ...body, fireInMs: 90_000 });
+    expect(res.status).toBe(201);
+    expect(res.body.timer.profileId).toBe(PROFILE_ID);
+  });
+
+  it('POST still rejects it on a hub project', async () => {
+    db.prepare('UPDATE agent_models SET enabled_flag = 0 WHERE id = ?').run(PROFILE_ID);
+    catalogue.load(db);
+    const res = await call('POST', `/conversations/${convA}/timers`, { ...body, fireInMs: 90_000 });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain('unknown or disabled profile');
+  });
+
+  it('PATCH accepts moving a timer onto a hub-disabled profile the host explicitly selected', async () => {
+    const conv = remoteTimerConversation();
+    const created = await call('POST', `/conversations/${conv}/timers`, { prompt: 'x', profileId: PI_PROFILE_ID, fireInMs: 90_000 });
+    expect(created.status).toBe(201);
+    const res = await call('PATCH', `/conversations/${conv}/timers/${created.body.timer.id}`, { profileId: PROFILE_ID });
+    expect(res.status).toBe(200);
+    expect(res.body.timer.profileId).toBe(PROFILE_ID);
+  });
+});

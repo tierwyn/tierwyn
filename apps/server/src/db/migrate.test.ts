@@ -64,10 +64,14 @@ describe('runMigrations', () => {
     migrations.slice(1).forEach((m, i) => expect(m.version).toBeGreaterThan(migrations[i].version));
   });
 
-  it('is a no-op on a DB already stamped with the baseline', () => {
+  // An empty DB stamped {1} stood in for "nothing left to run" while the baseline was the
+  // whole chain. Later migrations ALTER real tables, so the stand-in has to be stamped with
+  // every registered version to keep meaning the same thing.
+  it('is a no-op on a DB already stamped with every migration', () => {
     const db = new Database(':memory:');
     db.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)');
-    db.prepare('INSERT INTO schema_migrations VALUES (1, 0)').run();
+    const stamp = db.prepare('INSERT INTO schema_migrations VALUES (?, 0)');
+    migrations.forEach((m) => stamp.run(m.version));
     runMigrations(db, migrations);
     expect(db.prepare("SELECT COUNT(*) c FROM sqlite_master WHERE name <> 'schema_migrations'").get()).toEqual({ c: 0 });
   });

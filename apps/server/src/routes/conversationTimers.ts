@@ -10,12 +10,15 @@ import {
   type PromptOptions,
   type AgentSelfTimersMode, type CreateAgentSelfTimerResponse,
   type PendingTimersResponse,
+  type RemoteHostView,
   PENDING_TIMERS_LIST_CAP,
   agentDeferCapError, selfTimerAllowed,
 } from '@tierwyn/shared';
 import { catalogue } from '../catalogue.js';
 import { helpHint } from '../spawn/agentHelp.js';
 import { getConversation, isPolicyRoot } from '../repositories/conversations.js';
+import { getProject } from '../repositories/projects.js';
+import { profileEnabledForProject } from '../profileEnabled.js';
 import {
   createTimer, getTimer, listPendingTimers, cancelTimer, updateTimer,
   getPendingNonOperatorTimer, listAllPendingTimerSummaries,
@@ -32,6 +35,9 @@ interface Deps {
   getDb: () => Database;
   /** Injected in tests for deterministic bounds checks. */
   now?: () => number;
+  /** Live (or last-known) view of a remote host. Gates accept a hub-disabled profile the
+   *  conversation's host explicitly selected (per-host selection, Phase B). */
+  remoteHosts?: { view(hostId: string): RemoteHostView | undefined };
 }
 
 
@@ -77,9 +83,10 @@ export function registerConversationTimerRoutes(app: Express, deps: Deps): void 
 
     // Profile is snapshotted at create time from the composer selection. It is
     // re-resolved at fire time — this check only rejects obvious garbage now.
+    // Host-aware: a hub-disabled profile the conversation's host explicitly selected is accepted (Phase B).
     const profileId = typeof input.profileId === 'string' ? input.profileId : '';
     const profile = profileId ? catalogue.getProfile(profileId) : undefined;
-    if (!profile || !profile.enabled) {
+    if (!profile || !profileEnabledForProject(profile, getProject(db, conversation.projectId), deps.remoteHosts?.view)) {
       res.status(400).json({ error: `unknown or disabled profile: ${profileId || '(missing)'}` }); return;
     }
 
@@ -173,7 +180,9 @@ export function registerConversationTimerRoutes(app: Express, deps: Deps): void 
     if ('profileId' in input && input.profileId !== undefined) {
       const profileId = typeof input.profileId === 'string' ? input.profileId : '';
       const profile = profileId ? catalogue.getProfile(profileId) : undefined;
-      if (!profile || !profile.enabled) {
+      // Host-aware: a hub-disabled profile the conversation's host explicitly selected is accepted (Phase B).
+      const conversation = getConversation(db, timer.conversationId);
+      if (!profile || !profileEnabledForProject(profile, conversation ? getProject(db, conversation.projectId) : undefined, deps.remoteHosts?.view)) {
         res.status(400).json({ error: `unknown or disabled profile: ${profileId || '(missing)'}` });
         return;
       }
@@ -240,7 +249,7 @@ const FORBIDDEN_SELF_TIMER_FIELDS = ['profileId', 'role', 'prompt', 'effort', 'o
  *  The caller may only wake ITSELF: token conversation must equal :id. */
 export function registerAgentSelfTimerRoutes(
   app: Express,
-  deps: { getDb: () => Database; now?: () => number; selfTimersMode?: () => AgentSelfTimersMode },
+  deps: Pick<Deps, 'getDb' | 'now' | 'remoteHosts'> & { selfTimersMode?: () => AgentSelfTimersMode },
 ): void {
   const now = (): number => (deps.now ? deps.now() : Date.now());
   const mode = deps.selfTimersMode ?? (() => AGENT_SELF_TIMERS);
@@ -291,7 +300,7 @@ export function registerAgentSelfTimerRoutes(
     const profileId = getSession(db, entry.sessionId)?.agentModelId
       ?? lastSessionForConversation(db, conversation.id)?.agentModelId;
     const profile = profileId ? catalogue.getProfile(profileId) : undefined;
-    if (!profileId || !profile || !profile.enabled) {
+    if (!profileId || !profile || !profileEnabledForProject(profile, getProject(db, conversation.projectId), deps.remoteHosts?.view)) {
       res.status(400).json({ error: 'no current profile to schedule onto', ...helpHint('timer') }); return;
     }
 

@@ -122,13 +122,8 @@ export function createScheduleDispatch(
       deps.onComplete(run.id, { status: 'failed', stepUpdated: false, error });
     };
 
-    const resolved = resolveJobProfile(db, job);
-    if (!resolved.ok) {
-      fail(resolved.error);
-      return;
-    }
-    const profile = resolved.profile;
-
+    // Project first: profile resolution is host-aware (Phase B), so it needs the project's
+    // host view. A hub-disabled row the host explicitly selected resolves instead of failing.
     const project = getProject(db, job.projectId);
     if (!project) {
       fail('project not found');
@@ -138,6 +133,17 @@ export function createScheduleDispatch(
       fail(PROJECT_MOVING_ERROR);
       return;
     }
+
+    const resolved = resolveJobProfile(
+      db,
+      job,
+      project.remoteHostId ? deps.remoteHostView?.(project.remoteHostId) : undefined,
+    );
+    if (!resolved.ok) {
+      fail(resolved.error);
+      return;
+    }
+    const profile = resolved.profile;
 
     // Defensive: legacy spawn_child grok rows created before Task 8.
     if (profile.agentType === 'grok-bot' && job.executionMode === 'spawn_child') {

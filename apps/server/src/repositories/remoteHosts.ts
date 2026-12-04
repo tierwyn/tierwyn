@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'crypto';
 import type { Database } from 'better-sqlite3';
-import type { NodeHello } from '@tierwyn/shared';
+import { parseHostSelection, type HostAgentSelection, type NodeHello } from '@tierwyn/shared';
 
 export interface RemoteHostRow {
   id: string;
@@ -17,6 +17,8 @@ export interface RemoteHostRow {
   enrollExpiresAt?: number;
   createdAt: number;
   updatedAt: number;
+  /** Hub-side agent/model selection (D1/D2). `null` = none stored: offer everything the host allows. */
+  agentSelection: HostAgentSelection | null;
 }
 
 interface Row {
@@ -35,6 +37,7 @@ interface Row {
   allow_agent_env_secrets: number;
   created_at: number;
   updated_at: number;
+  agent_selection: string | null;
 }
 
 /** Display-only release semver. Keep a short non-empty string; drop anything else. */
@@ -55,6 +58,11 @@ function parseHello(raw: string): Partial<NodeHello> {
   }
 }
 
+/** `agent_selection` column encoding: SQL NULL for no selection, JSON text otherwise. */
+function encodeSelection(sel: HostAgentSelection | null | undefined): string | null {
+  return sel == null ? null : JSON.stringify(sel);
+}
+
 function toHost(r: Row): RemoteHostRow {
   return {
     id: r.id,
@@ -71,6 +79,7 @@ function toHost(r: Row): RemoteHostRow {
     ...(r.enroll_expires_at != null ? { enrollExpiresAt: r.enroll_expires_at } : {}),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
+    agentSelection: parseHostSelection(r.agent_selection),
   };
 }
 
@@ -80,13 +89,14 @@ export function createPendingHost(
   tokenHash: string,
   expiresAt: number,
   autoTrust = true,
+  opts: { agentSelection?: HostAgentSelection | null } = {},
 ): RemoteHostRow {
   const now = Date.now();
   const id = randomUUID();
   db.prepare(
-    `INSERT INTO remote_hosts (id, name, status, enroll_token_hash, enroll_expires_at, auto_trust, created_at, updated_at)
-     VALUES (?, ?, 'pending', ?, ?, ?, ?, ?)`,
-  ).run(id, name, tokenHash, expiresAt, autoTrust ? 1 : 0, now, now);
+    `INSERT INTO remote_hosts (id, name, status, enroll_token_hash, enroll_expires_at, auto_trust, created_at, updated_at, agent_selection)
+     VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?)`,
+  ).run(id, name, tokenHash, expiresAt, autoTrust ? 1 : 0, now, now, encodeSelection(opts.agentSelection));
   return getRemoteHost(db, id)!;
 }
 
@@ -136,7 +146,13 @@ export function setRemoteHostStatus(db: Database, id: string, status: RemoteHost
 export function updateRemoteHost(
   db: Database,
   id: string,
-  patch: { name?: string; allowMcpSecrets?: boolean; description?: string | null; allowAgentEnvSecrets?: boolean },
+  patch: {
+    name?: string;
+    allowMcpSecrets?: boolean;
+    description?: string | null;
+    allowAgentEnvSecrets?: boolean;
+    agentSelection?: HostAgentSelection | null;
+  },
 ): RemoteHostRow | undefined {
   const existing = getRemoteHost(db, id);
   if (!existing) return undefined;
@@ -144,9 +160,21 @@ export function updateRemoteHost(
   const allow = patch.allowMcpSecrets ?? existing.allowMcpSecrets;
   const description = patch.description === undefined ? (existing.description ?? null) : patch.description;
   const allowEnv = patch.allowAgentEnvSecrets ?? existing.allowAgentEnvSecrets;
+  // Three-valued: `null` clears, an object replaces, `undefined` leaves the column alone. The
+  // mapper reads through `parseHostSelection`, so writing the parsed value back would drop any
+  // field a newer hub stored (D7 forward compat).
+  const setSelection = patch.agentSelection !== undefined;
   db.prepare(
-    'UPDATE remote_hosts SET name = ?, allow_mcp_secrets = ?, description = ?, allow_agent_env_secrets = ?, updated_at = ? WHERE id = ?',
-  ).run(name, allow ? 1 : 0, description, allowEnv ? 1 : 0, Date.now(), id);
+    `UPDATE remote_hosts
+        SET name = ?, allow_mcp_secrets = ?, description = ?, allow_agent_env_secrets = ?,
+            agent_selection = CASE WHEN ? THEN ? ELSE agent_selection END,
+            updated_at = ?
+      WHERE id = ?`,
+  ).run(
+    name, allow ? 1 : 0, description, allowEnv ? 1 : 0,
+    setSelection ? 1 : 0, setSelection ? encodeSelection(patch.agentSelection) : null,
+    Date.now(), id,
+  );
   return getRemoteHost(db, id);
 }
 

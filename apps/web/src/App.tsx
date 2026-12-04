@@ -57,7 +57,7 @@ import { FileModal } from './components/FileModal.js';
 import { Modal } from './components/Modal.js';
 import { ConfirmDialog } from './components/ConfirmDialog.js';
 import { collectHelpers, helpersSignature, latestTodos, runningHelperCount } from './subagents';
-import { BARE_PROMPT_ADAPTERS, slashCommandUnsupportedMessage, ttsSummarizeConfigured, DEFAULT_EFFORT, resolveEffortForModel, REMOTE_AGENTS_PROJECT_ID, promptOptionsFor, sanitisePromptOptions, sessionBoundOptions, stripCommandIncompatibleOptions, agentSupportsPermissionMode, type InteractionMode, type PromptOptions, type AgentStatus, type Project, type Conversation, type NormalisedEvent, type HandoffMode, type HandoffOverride, type PendingHandoffMode, type Handoff, type SpawnTemplate, type Summary, type TtsRecording, type VoiceTtsSettings, type TtsProvider, type BtwQuery, type BtwUpdatedFrame, type SpawnRequestRow, type SpawnRequestUpdatedFrame, type Checkpoint, type CheckpointsUpdatedFrame, type GitCommitDraftUpdatedFrame, type ScheduleUpdatedFrame, type ConversationsChangedFrame, type Workdir, type EffortLevel, type EffortPreference, type GrokBotLifecycleStatus, type GlobalTasksSettings, type GlobalTaskCounts, type GlobalTaskUpdatedFrame, type RemoteHostView, type SandboxSetting, type SandboxSettings, SANDBOX_SETTINGS_DEFAULTS } from '@tierwyn/shared';
+import { BARE_PROMPT_ADAPTERS, slashCommandUnsupportedMessage, ttsSummarizeConfigured, DEFAULT_EFFORT, resolveEffortForModel, REMOTE_AGENTS_PROJECT_ID, promptOptionsFor, sanitisePromptOptions, sessionBoundOptions, stripCommandIncompatibleOptions, agentSupportsPermissionMode, type InteractionMode, type PromptOptions, type AgentStatus, type AgentProfile, type Project, type Conversation, type NormalisedEvent, type HandoffMode, type HandoffOverride, type PendingHandoffMode, type Handoff, type SpawnTemplate, type Summary, type TtsRecording, type VoiceTtsSettings, type TtsProvider, type BtwQuery, type BtwUpdatedFrame, type SpawnRequestRow, type SpawnRequestUpdatedFrame, type Checkpoint, type CheckpointsUpdatedFrame, type GitCommitDraftUpdatedFrame, type ScheduleUpdatedFrame, type ConversationsChangedFrame, type Workdir, type EffortLevel, type EffortPreference, type GrokBotLifecycleStatus, type GlobalTasksSettings, type GlobalTaskCounts, type GlobalTaskUpdatedFrame, type RemoteHostView, type SandboxSetting, type SandboxSettings, SANDBOX_SETTINGS_DEFAULTS } from '@tierwyn/shared';
 import { sandboxControlState } from './sandboxControl.js';
 import { loadSticky, saveSticky, clearSticky } from './promptOptionsSticky.js';
 import { pickSeedProfile } from './profileSeed.js';
@@ -70,7 +70,7 @@ import type { EffortSessionState } from './components/EffortPill.js';
 import type { SessionBadgeFromDot } from './statusDot.js';
 import { isWrappingUp, resolveEffectiveStatus } from './effectiveStatus.js';
 import { isRemoteAgentsProject, resolveConversationProfile } from './remoteAgentsProfile.js';
-import { remoteProfileAvailability } from './remoteProfileAvailability.js';
+import { filterChatProfilesForHost, remoteProfileAvailability } from './remoteProfileAvailability.js';
 import { applyGrokBotStatus, grokBotEnabledFromProfiles, isGrokBotChat, statusBanner } from './grokBotStatus.js';
 import { filterProfilesForProjectChats } from './grokBotProjectChats.js';
 import { decideSteerDispatch } from './steerSend.js';
@@ -335,6 +335,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
   const transcriptGenerationRef = useRef<number>(0);
   const [grokBotStatus, setGrokBotStatus] = useState<GrokBotLifecycleStatus | null>(null);
   const [remoteHosts, setRemoteHosts] = useState<RemoteHostView[]>([]);
+  const [hostProfiles, setHostProfiles] = useState<AgentProfile[] | null>(null);
   const grokOnDemandAtRef = useRef(0);
   /** Mid-turn steer confirmed before session_started — flush once the id arrives. */
   const deferredSteerRef = useRef<{
@@ -2436,13 +2437,44 @@ function Shell({ onDeauthenticate }: ShellProps) {
     setShowCopyConversationModal(false);
   }, [events]);
 
+  const hostForCurrent = useMemo(() => {
+    const id = project?.remoteHostId;
+    if (!id) return undefined;
+    return remoteHosts.find((h) => h.id === id);
+  }, [project?.remoteHostId, remoteHosts]);
+
+  const hostSelectionKey = JSON.stringify(hostForCurrent?.selection ?? null);
+  useEffect(() => {
+    const id = hostForCurrent?.id;
+    if (!id) {
+      setHostProfiles(null);
+      return;
+    }
+    let cancelled = false;
+    api.listRemoteHostProfiles(id, selectedProfileId ? { keepProfileId: selectedProfileId } : undefined)
+      .then((rows) => { if (!cancelled) setHostProfiles(rows); })
+      .catch(() => { if (!cancelled) setHostProfiles(null); });
+    return () => { cancelled = true; };
+  }, [hostForCurrent?.id, hostSelectionKey, catalogueVersion, selectedProfileId]);
+
   const chatProfiles = useMemo(
-    () => filterProfilesForProjectChats(profiles, {
-      projectId: conversation?.projectId ?? project?.id,
-      grokBotInProjectChats,
-      grokBotStatus,
-    }),
-    [profiles, conversation?.projectId, project?.id, grokBotInProjectChats, grokBotStatus],
+    () => {
+      const baseProfiles = hostProfiles
+        ? (selectedProfileId && !hostProfiles.some((p) => p.id === selectedProfileId)
+            ? [...hostProfiles, ...profiles.filter((p) => p.id === selectedProfileId)]
+            : hostProfiles)
+        : profiles;
+      return filterChatProfilesForHost(
+        filterProfilesForProjectChats(baseProfiles, {
+          projectId: conversation?.projectId ?? project?.id,
+          grokBotInProjectChats,
+          grokBotStatus,
+        }),
+        hostForCurrent,
+        selectedProfileId,
+      );
+    },
+    [profiles, hostProfiles, conversation?.projectId, project?.id, grokBotInProjectChats, grokBotStatus, hostForCurrent, selectedProfileId],
   );
 
   const selectedProfile = useMemo(
@@ -2479,11 +2511,6 @@ function Shell({ onDeauthenticate }: ShellProps) {
     void api.getSandboxSupport().then(setSandboxSupport).catch(() => {});
   }, [connState, catalogueVersion]);
 
-  const hostForCurrent = useMemo(() => {
-    const id = project?.remoteHostId;
-    if (!id) return undefined;
-    return remoteHosts.find((h) => h.id === id);
-  }, [project?.remoteHostId, remoteHosts]);
   const sandboxState = useMemo(
     () => sandboxControlState({
       agentType: selectedProfile?.agentType,
@@ -4059,6 +4086,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
         grokBotInProjectChats={grokBotInProjectChats}
         grokBotStatus={grokBotStatus}
         remoteHosts={remoteHosts}
+        profiles={profiles}
         selectedJobId={selectedJobId}
         onSelectJob={onSelectScheduleJob}
         onMainTabChange={onMainTabChange}

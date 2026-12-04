@@ -1196,4 +1196,40 @@ describe('createScheduleDispatch: remote host availability (Task 11)', () => {
     expect(afterConvCount).toBe(beforeConvCount);
     expect(listRunsForJob(db, job.id)[0].conversationId).toBeFalsy();
   });
+
+  // Phase B (D9 option B): the job profile is switched off hub-wide; the project's host selects it.
+  it('a hub-disabled, host-selected profile fires on a connected host', async () => {
+    db.prepare('UPDATE agent_models SET enabled_flag = 0 WHERE id = ?').run(PROFILE);
+    catalogue.load(db);
+    const { createPendingHost } = await import('../repositories/remoteHosts.js');
+    const host = createPendingHost(db, 'box', 'tok', Date.now() + 60_000);
+    const rProj = createProject(db, { name: 'rp', rootPath: '/tmp/rp', remoteHostId: host.id });
+    const rHome = createConversation(db, { projectId: rProj.id, title: '⏱ job home', kind: 'schedule_home' }).id;
+    seedJob({ projectId: rProj.id, homeConversationId: rHome });
+
+    const sessionManager = makeSessionManager();
+    const handlePrompt = vi.spyOn(sessionManager, 'handlePrompt').mockResolvedValue('s1');
+    const dispatchTick = createScheduleDispatch({
+      sessionManager,
+      getDb: () => db,
+      onComplete: () => {},
+      remoteHostView: () => ({
+        id: host.id,
+        name: 'box',
+        state: 'connected',
+        hello: {
+          agents: { 'claude-code': { installed: true, methods: [], allowed: true } },
+          models: { 'claude-code': ['claude-opus-4-8'] },
+        },
+        selection: { agents: ['claude-code'], profiles: { 'claude-code': [PROFILE] } },
+        allowMcpSecrets: true,
+        createdAt: Date.now(),
+      }),
+    });
+    await new JobScheduler({ getDb: () => db, dispatchTick }).tickOnce();
+
+    await vi.waitFor(() => expect(handlePrompt).toHaveBeenCalledWith(expect.objectContaining({
+      projectId: rProj.id, profileId: PROFILE,
+    })));
+  });
 });

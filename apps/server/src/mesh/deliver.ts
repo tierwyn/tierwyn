@@ -3,6 +3,8 @@ import { getDb } from '../db/index.js';
 import { getConversation, isDescendedFrom } from '../repositories/conversations.js';
 import { lastSessionForConversation } from '../repositories/sessions.js';
 import { catalogue } from '../catalogue.js';
+import { getProject } from '../repositories/projects.js';
+import { profileEnabledForProject } from '../profileEnabled.js';
 import type { MeshAuditDecision } from './edges.js';
 import { queuePeerMessage, dropMailbox } from './mailbox.js';
 
@@ -64,7 +66,7 @@ async function wakeAsNewTurn(
   const last = lastSessionForConversation(db, targetConversationId);
   if (!target || !last?.agentId || !last.agentModelId) return false;
   const profile = catalogue.getProfile(last.agentModelId);
-  if (!profile?.enabled || profile.agentType !== last.agentId) return false;
+  if (!profile || !profileEnabledForProject(profile, getProject(db, target.projectId), (id) => sessionManager.remoteHostView(id)) || profile.agentType !== last.agentId) return false;
   await sessionManager.reapParkedSessions(targetConversationId);
   // Bypass only when the target is strictly below the sender. Siblings and
   // (D8) the sender's parent keep the target's own interactionMode — pinning

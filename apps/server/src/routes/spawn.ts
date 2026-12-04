@@ -28,6 +28,7 @@ import { redactAll } from '../secrets/redactAll.js';
 import { canMessage } from '../mesh/policy.js';
 import { deliverLateral } from '../mesh/deliver.js';
 import { insertMeshAudit } from '../mesh/edges.js';
+import { profileEnabledForProject } from '../profileEnabled.js';
 import { autoMintPeerRing } from '../mesh/autoEdges.js';
 import {
   createSpawnRequest, getSpawnRequest, listPendingForConversation, listAllPending,
@@ -260,9 +261,11 @@ async function dispatchSpawnInner(
     if (!profileId) { res.status(400).json({ error: 'profileId or role required', ...helpHint('spawn') }); return; }
   }
   const profile = catalogue.getProfile(profileId);
-  if (!profile || !profile.enabled) { res.status(400).json({ error: `unknown or disabled profile: ${profileId}` }); return; }
-
+  // Project lookup precedes the enable gate: a row the project's host explicitly selected counts as
+  // enabled there even when it is off hub-wide (Phase B). Availability is checked right after.
   const parentProject = getProject(db, parent.projectId);
+  if (!profile || !profileEnabledForProject(profile, parentProject, deps.remoteHosts?.view)) { res.status(400).json({ error: `unknown or disabled profile: ${profileId}` }); return; }
+
   if (parentProject?.remoteHostId) {
     const avail = profileAvailableOnHost(profile, deps.remoteHosts?.view(parentProject.remoteHostId));
     if (!avail.ok) {
@@ -1078,7 +1081,7 @@ export function registerSpawnRoutes(app: Express, deps: Deps): void {
       let effectiveProfileId = resolved.profileId;
       if (effectiveProfileId) {
         const profile = catalogue.getProfile(effectiveProfileId);
-        if (!profile || !profile.enabled) {
+        if (!profile || !profileEnabledForProject(profile, getProject(db, child.projectId), deps.remoteHosts?.view)) {
           messageErr(res, 400, { error: `profile unavailable: ${effectiveProfileId}` }); return;
         }
         const parentMode = effectiveInteractionMode(db, parentConversationId);

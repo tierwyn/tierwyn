@@ -25,6 +25,14 @@ describe('remote hosts web wiring', () => {
     expect(api).toMatch(/createProject: \(name: string, rootPath: string, remoteHostId\?: string, cloneUrl\?: string/);
     expect(api).toContain('...(remoteHostId ? { remoteHostId } : {})');
     expect(api).toContain('...(cloneUrl ? { cloneUrl } : {})');
+    expect(api).toContain('agentSelection?:');
+    expect(api).toContain('warnings?:');
+    expect(api).toMatch(/createRemoteHost: \(name: string, autoTrust = false, agents\?: string\[\]\)/);
+    expect(api).toContain('...(agents && agents.length ? { agents } : {})');
+    expect(api).toContain('listRemoteHostProfiles');
+    expect(api).toContain('/remote-hosts/${id}/profiles');
+    expect(api).toContain('includeUnselected');
+    expect(api).toContain('keepProfileId');
   });
 
   it('dispatches remote_host_status next to grokbot_status', () => {
@@ -105,8 +113,8 @@ describe('remote hosts web wiring', () => {
     expect(panel).toContain('searchable');
     expect(panel).toContain('rh-chip-remove');
     expect(panel).not.toContain('rh-agent-mode');
-    expect(panel).not.toContain('type="radio"');
-    expect(panel).not.toContain('type="checkbox"');
+    expect(panel).toContain('type="radio"');
+    expect(panel).toContain('type="checkbox"');
     expect(panel).toContain('Allow MCP secrets');
     expect(panel).toContain('hostDeleteConfirm');
     expect(panel).toContain('deleteTarget');
@@ -119,6 +127,34 @@ describe('remote hosts web wiring', () => {
     expect(sidebar).toContain('This server');
     expect(sidebar).toContain('host-chip');
     expect(sidebar).toContain('api.createProject(name, rootPath, newProjectHostId || undefined, cloneUrl, !cloneUrl)');
+    expect(sidebar).toContain('hostRunsOnSummary');
+    expect(sidebar).toContain('newProjectHostId');
+    expect(sidebar).toContain('listRemoteHostProfiles');
+    expect(sidebar).toContain('hostProfiles:');
+  });
+
+  it('Settings Remote Hosts editor, drift pill, enroll seed, and unknown_profile Remove', () => {
+    const panel = src('./components/RemoteHostsSettings.tsx');
+    const settings = src('./components/SettingsModal.tsx');
+    expect(panel).toContain('draftFromHost');
+    expect(panel).toContain('selectionFromDraft');
+    expect(panel).toContain('Agents & models');
+    expect(panel).toContain('Offer everything the host allows');
+    expect(panel).toContain('selected unavailable');
+    expect(panel).toContain('Also sets what this host offers in the picker.');
+    expect(panel).toContain('agentMode === \'selected\' && picked.length ? picked');
+    expect(panel).toContain('removeUnknownProfile');
+    expect(panel).toContain("api.patchRemoteHost(host.id, { agentSelection:");
+    expect(panel).toContain('unknown_profile');
+    expect(settings).toContain('<RemoteHostsSettings hosts={remoteHosts} onHostsChange={onRemoteHostsChange} profiles={profiles}');
+    expect(panel).toContain('listRemoteHostProfiles');
+    expect(panel).toContain('includeUnselected: true');
+    expect(panel).toContain('host only');
+    expect(panel).toContain('agentFlags');
+    expect(panel).toMatch(/setName\(''\);\s*setAgentMode\('later'\);\s*setPicked\(\[\]\)/);
+    expect(panel).not.toMatch(/setDraft\(draftFromHost\(host, profiles\)\);\s*setWarnings\(host\.selectionDrift \?\? \[\]\);/);
+    expect(panel).toMatch(/useEffect\(\(\) => \{[\s\S]*setDraft\(draftFromHost\([\s\S]*\}\s*,\s*\[host\.id/);
+    expect(panel).not.toMatch(/setWarnings\(host\.selectionDrift \?\? \[\]\)/);
   });
 
   it('greys unavailable picker entries with the reason label', () => {
@@ -130,6 +166,10 @@ describe('remote hosts web wiring', () => {
     expect(bar).toContain('unavailable={unavailable}');
     const app = src('./App.tsx');
     expect(app).toContain('remoteProfileAvailability');
+    expect(app).toContain('filterChatProfilesForHost');
+    expect(app).toContain('listRemoteHostProfiles');
+    expect(app).toContain('keepProfileId: selectedProfileId');
+    expect(app).toContain('[hostForCurrent?.id, hostSelectionKey, catalogueVersion, selectedProfileId]');
     expect(app).toContain('onRemoteHostStatus');
   });
 
