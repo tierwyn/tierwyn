@@ -108,6 +108,8 @@ describe('remote hosts web wiring', () => {
     expect(panel).toContain('5000');
     expect(panel).toContain('onHostsChange((cur) =>');
     expect(panel).toContain('descriptionPatch');
+    expect(panel).toContain('namePatch');
+    expect(panel).toContain('rh-name-input');
     expect(panel).toContain('rh-card-description');
     expect(panel).toContain('<SelectDropdown');
     expect(panel).toContain('searchable');

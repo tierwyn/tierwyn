@@ -18,7 +18,7 @@ import {
 } from '../hostSelectionDraft.js';
 import { pickOneLiner, remoteSelectableTypes, withAgentFlags, type AgentFlagMode } from '../remoteHostsOneLiner.js';
 import {
-  agentLoginAvailable, descriptionPatch, hostDeleteConfirm, inFlightLogins, loginAgentLabel, loginFor, loginResumeKey, loginResumeMessage,
+  agentLoginAvailable, descriptionPatch, namePatch, hostDeleteConfirm, inFlightLogins, loginAgentLabel, loginFor, loginResumeKey, loginResumeMessage,
   notLoggedInTitle, remoteHostAgentRows, remoteUpdateAction, shouldShowLoginModal, shouldShowLoginResume,
   type RemoteHostAgentRow,
 } from '../remoteHostAgents.js';
@@ -745,6 +745,8 @@ export function RemoteHostsSettings({ hosts, onHostsChange, profiles = [] }: Pro
   const [busyId, setBusyId] = useState<string | null>(null);
   const [descEdit, setDescEdit] = useState<{ id: string; value: string } | null>(null);
   const descDoneRef = useRef(false);
+  const [nameEdit, setNameEdit] = useState<{ id: string; value: string } | null>(null);
+  const nameDoneRef = useRef(false);
   const [enroll, setEnroll] = useState<{
     hostId: string;
     oneLiner: string;
@@ -1104,7 +1106,47 @@ export function RemoteHostsSettings({ hosts, onHostsChange, profiles = [] }: Pro
               >
                 <div className="rh-card-header">
                   <div className="rh-card-title-group">
-                    <span className="rh-card-title">{host.name}</span>
+                    {nameEdit?.id === host.id ? (
+                      <input
+                        className="modal-input rh-name-input"
+                        aria-label="Host name"
+                        value={nameEdit.value}
+                        maxLength={100}
+                        autoFocus
+                        onChange={(e) => setNameEdit({ id: host.id, value: e.target.value })}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            nameDoneRef.current = true;
+                            const patch = namePatch(host.name, nameEdit.value);
+                            setNameEdit(null);
+                            if (patch !== undefined) void run(host.id, () => api.patchRemoteHost(host.id, { name: patch }));
+                          }
+                          if (e.key === 'Escape') {
+                            nameDoneRef.current = true;
+                            setNameEdit(null);
+                            e.stopPropagation();
+                            e.nativeEvent.stopImmediatePropagation();
+                          }
+                        }}
+                        onBlur={() => {
+                          if (nameDoneRef.current) return;
+                          nameDoneRef.current = true;
+                          const patch = namePatch(host.name, nameEdit.value);
+                          setNameEdit(null);
+                          if (patch !== undefined) void run(host.id, () => api.patchRemoteHost(host.id, { name: patch }));
+                        }}
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        className="rh-card-title rh-card-title-btn"
+                        title="Rename host"
+                        aria-label={`Rename host ${host.name}`}
+                        onClick={() => { nameDoneRef.current = false; setNameEdit({ id: host.id, value: host.name }); }}
+                      >
+                        {host.name}
+                      </button>
+                    )}
                     <span className="rh-status-badge">
                       <span className={dotClass(host.state)} title={host.state} />
                       <span className="rh-status-label">{host.state}</span>

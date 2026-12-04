@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   agentLoginAvailable,
   descriptionPatch,
+  namePatch,
   hostDeleteConfirm,
   inFlightLogins,
   loginAgentLabel,
@@ -451,4 +452,10 @@ describe('descriptionPatch', () => {
   it('returns undefined when both empty', () => expect(descriptionPatch(undefined, '  ')).toBeUndefined());
   it('returns null to clear', () => expect(descriptionPatch('a', '  ')).toBeNull());
   it('returns trimmed value', () => expect(descriptionPatch('a', 'b')).toBe('b'));
+});
+
+describe('namePatch', () => {
+  it('returns undefined when unchanged', () => expect(namePatch('a', ' a ')).toBeUndefined());
+  it('returns undefined when empty', () => expect(namePatch('a', '   ')).toBeUndefined());
+  it('returns trimmed value', () => expect(namePatch('a', ' b ')).toBe('b'));
 });

@@ -1057,6 +1057,20 @@ describe('PATCH /remote-hosts/:id description', () => {
   });
 });
 
+describe('PATCH name', () => {
+  it('409 on duplicate name, 400 on blank', async () => {
+    const { app } = boot();
+    await createHost(app, 'dup-a');
+    const b = await createHost(app, 'dup-b');
+    const id = b.json.host.id as string;
+    const dup = await call(app, 'PATCH', `/remote-hosts/${id}`, { name: 'dup-a' });
+    expect(dup.status).toBe(409);
+    expect(dup.json.error).toBe('host name already exists');
+    const blank = await call(app, 'PATCH', `/remote-hosts/${id}`, { name: '   ' });
+    expect(blank.status).toBe(400);
+  });
+});
+
 describe('pushHost / broadcast', () => {
   it('POST .../refresh calls broadcast spy with host containing updated hello', async () => {
     const broadcast = vi.fn();

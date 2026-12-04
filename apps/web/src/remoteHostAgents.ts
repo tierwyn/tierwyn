@@ -192,6 +192,12 @@ export function hostDeleteConfirm(host: Pick<RemoteHostView, 'name' | 'boundProj
   };
 }
 
+/** Trimmed new name, or undefined when empty or unchanged (empty = cancel, the server would 400). */
+export function namePatch(current: string, draft: string): string | undefined {
+  const trimmed = draft.trim();
+  return trimmed === '' || trimmed === current.trim() ? undefined : trimmed;
+}
+
 export function descriptionPatch(
   current: string | undefined,
   draft: string,

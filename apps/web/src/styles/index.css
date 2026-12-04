@@ -11552,6 +11552,9 @@ html[data-theme="light"] .settings-tab.active {
   color: var(--text-1);
   letter-spacing: -0.01em;
 }
+.rh-card-title-btn { background: none; border: 0; padding: 0; color: inherit; line-height: inherit; cursor: text; text-align: left; }
+.rh-card-title-btn:hover { text-decoration: underline dotted; }
+.rh-name-input { font-family: var(--ui); font-size: 15px; font-weight: 600; padding: 1px 4px; line-height: inherit; min-width: 12ch; max-width: 100%; }
 .rh-status-badge {
   display: inline-flex;
   align-items: center;
