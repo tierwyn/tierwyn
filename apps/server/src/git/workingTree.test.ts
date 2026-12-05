@@ -704,7 +704,17 @@ describe('restoreFileToHead', () => {
 describe('branch delete + worktree remove', () => {
   let base: string; // mkdtemp dir; repo = <base>/repo, worktrees are siblings under <base> so afterEach removes everything
   let repo: string;
-  const git = (args: string[], cwd = repo) => execFileSync('git', args, { cwd, encoding: 'utf8' });
+  const git = (args: string[], cwd = repo) => execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'test',
+      GIT_AUTHOR_EMAIL: 't@test.com',
+      GIT_COMMITTER_NAME: 'test',
+      GIT_COMMITTER_EMAIL: 't@test.com',
+    },
+  });
   const hasBranch = (name: string, cwd = repo) => {
     try { git(['show-ref', '--verify', '--quiet', `refs/heads/${name}`], cwd); return true; } catch { return false; }
   };
