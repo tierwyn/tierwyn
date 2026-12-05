@@ -7,6 +7,100 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-05
+
+### Added
+- Remote Hosts: choose which agents and models each host offers, rename a host by clicking its card title, and see the detected hostname under the configured name.
+- Per-turn Gantt timeline for a conversation and all its descendants.
+- Branch and worktree management: modals to delete branches and remove worktrees, with guard warnings. These also work on projects bound to remote hosts.
+- Memories modal: multi-select bulk actions, search across the whole tab, consistent row actions, and a pinned header with a scrolling list.
+- Search box for the MCP server registry in Settings.
+- Interval schedules accept an optional time of day. Runs stay on the same clock time across DST changes. Supported in the UI, in agent-created jobs, in operator edits, and in schedule packs.
+- New plugins: `gemini-music` (Google Lyria music generation) and `gemini-video` (Gemini Omni video generation).
+- Interactive login for Kiro and Kimi (device flow) and Antigravity (paste-back code), on the hub and on remote hosts. Kimi adds a region picker (global kimi.ai or mainland kimi.com).
+- Claude Code:
+  - Context-usage breakdown in the Usage panel.
+  - Send a running helper to the background.
+  - Native compaction now shows in the transcript and in the context %.
+  - Live slash-command list that includes MCP skills and project `.claude/skills`.
+  - Per-turn `auto` permission mode.
+  - Soft interrupt that stops the turn without ending the session.
+  - MCP needs-auth chip that explains `claude mcp login` and Reconnect.
+- Codex:
+  - Per-turn reasoning effort up to `max`.
+  - Live context % during a turn.
+  - Native helper snapshots.
+  - `requestUserInput` shown as question cards.
+  - Skills in the command picker.
+  - Live MCP status chip.
+  - Native `/compact` with compaction cards.
+  - Write-through install of MCP servers into native config.
+- GitHub Copilot: new ACP transport (now the default) with permission cards and soft cancel. Registry MCP servers can now be injected.
+- Antigravity: new ACP transport with permission cards and soft cancel, `xhigh`/`max` effort, and helper snapshots.
+- OpenCode and KiloCode: moved to the ACP transport, with context %, permission cards, and child-session helpers.
+- Cursor:
+  - Context % and per-category context breakdown.
+  - Per-turn effort.
+  - Per-turn `--plugin-dir` option.
+  - Skills from `~/.agents/skills` and the plugin skill cache.
+- Hermes: messages can be injected mid-turn, "allow for session" labels on approvals, `delegate_task` helpers, and per-conversation reasoning effort.
+- Qwen Code: plan, auto-edit and auto modes, with plan cards and task helpers.
+- Grok Build: `plan` and `acceptEdits` permission modes.
+- Kiro: live MCP status chip.
+- Kimi Code 2.x: plan mode, relabelled yolo/auto modes, and a native MCP viewer with write-through.
+- OpenClaw: `xhigh`/`adaptive`/`ultra` thinking levels and composer effort.
+- Composer: a non-default Permission Mode is highlighted, and active overrides show on the `+ More` button and on the closed mobile bar.
+- New Conversation modal: prompts to pick a roster when creating a depth-0 conversation without one selected, and labels the field `Delegation template / Roster` across conversation modals.
+
+### Changed
+- Claude Code:
+  - Agent SDK upgraded to 0.3.332.
+  - The `claude` on PATH is used when it is at least the bundled version.
+  - MCP servers are delivered through the SDK `initialize` step, falling back to argv for older CLIs.
+- OpenClaw turns go through the running Gateway and fall back to `--local` when no Gateway is listening.
+- Kiro ACP client upgraded to V3.
+- Copilot seeds only the Fusion model and no longer probes for models over ACP.
+- Permission Mode now sits at the top of the `+ More` menu. The attachment strip sits above the model picker on desktop and in the mobile sheet.
+
+### Fixed
+- Cursor:
+  - Fatal exits with no result now end the turn as an error.
+  - Model rejections are now shown instead of a silent empty turn.
+- Pasted attachments backed by a local file are kept in conversation drafts.
+- Subagent timeline layout works on mobile and in landscape.
+- Remote host cards prefer the hub-configured name over the detected hostname.
+- Seeding skips a profile whose agent and model are already held by another profile id.
+- Memories modal no longer flickers or shows empty tabs when switching tabs, and rows no longer shrink.
+- Antigravity login detection trusts agy's newest log over the marker file.
+- Antigravity no longer reports duplicate file changes, and effort is now wired on the ACP path.
+- Prompt options:
+  - No longer reset before the first send.
+  - Cleared defaults now apply correctly.
+  - Mid-turn and live model switches now pick them up.
+- Antigravity's terminal sandbox is locked mid-turn and kept across sends.
+- Interaction cards wrap long text and show an Approval or Question header.
+- Kimi, Qwen and Kiro restore the conversation's mode after a per-turn permission override.
+- Codex:
+  - A parked session is closed and restarted when effort changes.
+  - A parked session keeps its effort when a prompt omits it.
+- A conversation permission change now replaces the Claude Code per-turn override.
+- Claude Code:
+  - The live command list is ignored when the picker shows a different agent.
+  - Zero-token task-notification results are ignored.
+- Interval schedules keep their time of day across DST gaps.
+- `tierwyn node setup` fails fast when no systemd user session is available.
+
+### Security
+- Permission changes fail closed:
+  - If a tighter mode cannot be applied live, the in-flight turn is stopped.
+  - If an ACP agent cannot leave an elevated mode, its process is killed.
+  - Adapters that cannot apply a policy now raise an error instead of continuing silently.
+- ACP auto-allow, unknown ACP methods, and unrecognised Codex server requests are now rejected.
+- Pi is treated as bypass-only and is no longer listed as permission-capable.
+- Removing a Codex MCP entry refuses a symlinked config, and each project gets its own `CODEX_HOME`.
+- Login processes no longer open a browser on the host, and Kiro, Kimi and Antigravity login banners are redacted.
+- Deleting a worktree that has another worktree nested inside it is refused.
+
 ## [0.1.2] - 2026-11-22
 
 ### Performance

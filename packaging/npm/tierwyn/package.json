@@ -1,6 +1,6 @@
 {
   "name": "tierwyn",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Tierwyn installer CLI — global launcher for Tierwyn, a meta-harness for coding agents",
   "license": "MIT",
   "repository": {
