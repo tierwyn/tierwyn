@@ -198,9 +198,9 @@ describe('MCP routes', () => {
     expect(mcpControl).toHaveBeenCalledWith('x', 'disable');
   });
 
-  it('native view: 400 unknown agent, note for kimi', async () => {
+  it('native view: 400 unknown agent, note for deepseek', async () => {
     expect((await call('GET', '/mcp/native?agentType=nope')).status).toBe(400);
-    expect((await call('GET', '/mcp/native?agentType=kimi')).body).toEqual({ entries: [], note: 'not readable (ACP injection only)' });
+    expect((await call('GET', '/mcp/native?agentType=deepseek')).body).toEqual({ entries: [], note: 'not applicable' });
   });
 
   it('happy path install (claude-code, user scope): 200, masked entry, secret value nowhere in responses', async () => {
@@ -228,8 +228,8 @@ describe('MCP routes', () => {
   it('native install 400s: non-writable, bad scope, missing projectId, http into qwen, secrets without copySecrets, disabled server, unknown server', async () => {
     await call('POST', '/mcp/servers', server1);
 
-    // Non-writable agent (codex)
-    expect((await call('POST', '/mcp/native/codex', { serverId: 'everything', scope: 'user' })).status).toBe(400);
+    // Non-writable agent (hermes)
+    expect((await call('POST', '/mcp/native/hermes', { serverId: 'everything', scope: 'user' })).status).toBe(400);
 
     // Bad scope
     expect((await call('POST', '/mcp/native/claude-code', { serverId: 'everything', scope: 'invalid' })).status).toBe(400);

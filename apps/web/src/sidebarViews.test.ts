@@ -316,7 +316,7 @@ describe('sidebarViews pure logic', () => {
       expect(groups[0].projects).toEqual([pHub]);
 
       expect(groups[1].key).toBe('h1');
-      expect(groups[1].label).toBe('build-box-01');
+      expect(groups[1].label).toBe('Build Box');
       expect(groups[1].host?.id).toBe('h1');
       expect(groups[1].state).toBe('connected');
       expect(groups[1].projects).toEqual([pBox1, pBox2]);

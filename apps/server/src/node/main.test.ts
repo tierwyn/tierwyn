@@ -376,6 +376,9 @@ describe('buildHello', () => {
       'agents.login.copilot',
       'agents.login.grok',
       'agents.login.cursor',
+      'agents.login.kiro',
+      'agents.login.kimi',
+      'agents.login.antigravity',
       'agents.loginStatus',
     ]);
     expect(hello.features).toContain('agents.login');

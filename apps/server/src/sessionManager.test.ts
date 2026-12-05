@@ -1683,21 +1683,21 @@ describe('SessionManager prompt-event effort persistence (D7/B4)', () => {
     expect((prompt!.payload as { effort?: string }).effort).toBe('xhigh');
   });
 
-  it('omits unsupported effort on antigravity when a raw max is requested (clampEffort)', async () => {
-    // Client normally sends resolveEffort'd values (max→high before the wire).
+  it('omits unsupported effort on grok-build when a raw max is requested (clampEffort)', async () => {
+    // Client normally sends resolveEffort'd values (max→xhigh before the wire).
     // Server clampEffort is defense-in-depth: unsupported levels are omitted so
     // the audit pill never claims a level the adapter did not receive.
-    // Ceiling fallback (max→high) is tested on resolveEffort in packages/shared.
+    // Ceiling fallback (max→xhigh) is tested on resolveEffort in packages/shared.
     // codex accepts every EffortLevel since 0.171 (turn/start.effort), so the
-    // clamp is exercised on a 3-level adapter.
+    // clamp is exercised on a 4-level adapter (grok-build: low..xhigh).
     const { db, projectId, conversationId } = boot();
-    insertProfile(db, 'antigravity:clamp', 'antigravity', 'gemini-flash');
+    insertProfile(db, 'grok-build:clamp', 'grok-build', 'grok-4.6');
     catalogue.load(db);
-    registry.register('antigravity', () => new FakeAdapter());
+    registry.register('grok-build', () => new FakeAdapter());
     const mgr = new SessionManager({ broadcast: () => {} });
     await mgr.handlePrompt({
-      projectId, conversationId, agent: 'antigravity',
-      model: 'gemini-flash', profileId: 'antigravity:clamp', text: 'hello',
+      projectId, conversationId, agent: 'grok-build',
+      model: 'grok-4.6', profileId: 'grok-build:clamp', text: 'hello',
       effort: 'max',
     });
     await new Promise((r) => setTimeout(r, 20));

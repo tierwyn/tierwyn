@@ -18,6 +18,7 @@ import { TIMER_MAX_PROMPT_CHARS, type RemoteHostView } from '@tierwyn/shared';
 
 const PROFILE_ID = 'claude-code:test-model';
 const PI_PROFILE_ID = 'pi:test-model';
+const DS_PROFILE_ID = 'deepseek:test-model';
 const NOW = 1_800_000_000_000;
 
 let db: Database.Database;
@@ -43,6 +44,14 @@ function seedProfile(): void {
     `INSERT INTO agent_models (id, agent_id, model_name, label, enabled_flag, created_at)
      VALUES (?, 'pi', 'test-model', 'Pi Test', 1, ?)`,
   ).run(PI_PROFILE_ID, NOW);
+  db.prepare(
+    `INSERT INTO agents (id, type, label, created_at)
+     VALUES ('deepseek', 'deepseek', 'DeepSeek', ?)`,
+  ).run(NOW);
+  db.prepare(
+    `INSERT INTO agent_models (id, agent_id, model_name, label, enabled_flag, created_at)
+     VALUES (?, 'deepseek', 'test-model', 'DS Test', 1, ?)`,
+  ).run(DS_PROFILE_ID, NOW);
   catalogue.load(db);
 }
 
@@ -380,10 +389,10 @@ describe('PATCH /conversations/:id/timers/:timerId', () => {
   it('re-clamps effort when profileId changes to an agent that does not support it', async () => {
     const t = await pendingTimer({ effort: 'xhigh' });
     const res = await call('PATCH', `/conversations/${convA}/timers/${t.id}`, {
-      profileId: PI_PROFILE_ID,
+      profileId: DS_PROFILE_ID, // pi supports xhigh now; deepseek rejects it
     });
     expect(res.status).toBe(200);
-    expect(res.body.timer.profileId).toBe(PI_PROFILE_ID);
+    expect(res.body.timer.profileId).toBe(DS_PROFILE_ID);
     expect(res.body.timer.effort).toBeNull();
   });
 

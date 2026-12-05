@@ -17,15 +17,20 @@ describe('steerClass', () => {
   });
 
   it('maps soft-cancel adapters to force when steer is on', () => {
-    expect(steerClass('hermes', true)).toBe('force');
     expect(steerClass('grok-build', true)).toBe('force');
     expect(steerClass('qwen', true)).toBe('force');
   });
 
+  it('maps hermes to live (live inject + soft cancel)', () => {
+    expect(steerClass('hermes', true)).toBe('live');
+    expect(forceMechanism('hermes')).toBe('soft');
+  });
+
   it('maps hard-stop adapters to force (Interrupt & Send via kill+reinject)', () => {
+    // opencode/kilocode/antigravity/copilot are also soft-cancel (soft wins in forceMechanism).
     for (const agent of ['cursor', 'opencode', 'kilocode', 'antigravity', 'openclaw', 'copilot']) {
       expect(HARD_STOP_ADAPTERS.has(agent)).toBe(true);
-      expect(forceMechanism(agent)).toBe('hard');
+      expect(forceMechanism(agent)).toBe(['cursor', 'openclaw'].includes(agent) ? 'hard' : 'soft');
       // Catalogue may advertise steer:false (no soft mid-turn inject) — still force.
       expect(steerClass(agent, true)).toBe('force');
       expect(steerClass(agent, false)).toBe('force');

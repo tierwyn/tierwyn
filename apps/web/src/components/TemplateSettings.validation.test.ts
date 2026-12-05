@@ -247,10 +247,10 @@ describe('sanitizeRoleForProfile', () => {
     ).effort).toBe('max');
   });
 
-  it('drops max for antigravity (agy levels are low/medium/high)', () => {
+  it('keeps max for antigravity (agy 1.5.19 levels run low…max)', () => {
     expect(sanitizeRoleForProfile(
       { ...withEffort, effort: 'max' },
       profile({ agentType: 'antigravity' }),
-    ).effort).toBeUndefined();
+    ).effort).toBe('max');
   });
 });
