@@ -82,9 +82,21 @@ Tierwyn is not a sandbox, but it can be configured for **permission-gated parent
 | `kiro` | ACP `session/request_permission` |
 | `qwen` | ACP `session/request_permission` |
 | `kimi` | ACP `session/request_permission` |
+| `opencode` / `kilocode` | ACP `session/request_permission`; `prompt` spawns with `OPENCODE_PERMISSION` / `KILO_PERMISSION` = ask (bound at spawn) |
+| `antigravity` | ACP `session/request_permission`; `prompt` uses a private agy config dir pinned to `request-review` (bound at spawn) |
+| `copilot` | ACP `session/request_permission` (default transport, `copilot --acp`); legacy JSONL transport is bypass-only |
 | `grok-bot` | desktop Allow once / Deny / Always allow cards via CDP |
 
-All other adapters (`pi`, `opencode`, `kilocode`, `cursor`, `antigravity`, `openclaw`, `copilot`, `deepseek`) ignore `interactionMode` and run bypass-equivalent regardless of the global setting. Copilot runs with `--allow-all` (which removes Copilot's CLI path/URL restriction outside the sandbox, aligning it with other bypass-mode adapters) alongside hardcoded `--deny-tool` rules for unattended git pushes, gh mutations, built-in GitHub MCP, and `.env` writes. The server stamps each `/profiles` row with a derived `permissionCapable` flag; the web picker greys these out (rather than hiding them, keeping the catalogue stable) and shows a "bypass only" badge when a permission mode is active.
+All other adapters (`pi`, `cursor`, `openclaw`, `deepseek`) ignore `interactionMode` and run bypass-equivalent regardless of the global setting. Copilot defaults to the ACP transport (`copilot --acp`): it never passes `--allow-all`, tool approvals arrive as `session/request_permission` cards in `prompt` mode, and hardcoded `--deny-tool` rules (`DENY_TOOLS`: unattended git pushes, gh mutations, built-in GitHub MCP, `.env` writes) still apply. `TIERWYN_COPILOT_TRANSPORT=jsonl` reverts to the legacy JSONL transport, which is bypass-equivalent (it runs with `--allow-all` — removing Copilot's CLI path/URL restriction outside the sandbox — plus the same `DENY_TOOLS`, with no interactive approvals). `readOnly` tool-policy turns also use the JSONL path, but pass `--available-tools view,grep,glob`, `--deny-tool=shell(*)`, and `--deny-tool=write` instead of `--allow-all`. The server stamps each `/profiles` row with a derived `permissionCapable` flag; the web picker greys bypass-only rows out (rather than hiding them, keeping the catalogue stable) and shows a "bypass only" badge when a permission mode is active.
+
+#### Fail-closed permission handling
+
+- **ACP auto-allow:** in `bypass` / `questions`, `pickAcpAutoAllow` (`adapters/acp/permissions.ts`) picks `allow_once`, then `allow_session` (or a kind-less `allow_once` option id). It never picks `allow_always` or an unknown option; if none match, the request is answered `cancelled`.
+- **Unknown agent→client requests are refused:** ACP clients answer any method they don't handle with JSON-RPC `-32601` (`method not supported`); codex answers unsupported server requests with `-32601`, never an implicit accept.
+- **Live mode switches throw when they can't take effect:** `setPermissionMode` throws when the live process can't enforce the new mode (claude-code: `canUseTool` is bound at query creation; opencode/kilocode: permission policy bound at spawn; antigravity: request-review dir bound at spawn or `session/set_mode` failed; kimi: mode not advertised; ACP `session/set_mode` errors propagate).
+- **Tightening stops the turn:** `SessionManager.applyConversationPermissionMode` catches the throw; if the new mode is stricter than the live session's (`bypass` < `questions` < `prompt`), it stops the in-flight session and reaps parked sessions (`applied: 'stopped'`). Otherwise parked sessions are reaped so the next turn respawns under the new mode.
+- **Unrestorable elevated modes kill the process:** after a turn that used a per-turn mode override, qwen, kimi, kiro and antigravity restore the conversation's mode; if the restore fails (or the turn stalled), they emit `could not restore permission mode; restarting agent` and kill the ACP process.
+
 
 ### Layer 2: Agent capability enforcement (Phase 4)
 
