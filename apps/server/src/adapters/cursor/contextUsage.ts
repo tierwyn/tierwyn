@@ -14,7 +14,7 @@
  */
 import { existsSync, readdirSync } from 'fs';
 import { join } from 'path';
-import Database from 'better-sqlite3';
+import { openAgentSqliteReadonly } from '../agentSqlite.js';
 
 export interface CursorContextCategory { id: string; label: string; tokens: number }
 export interface CursorContextSnapshot {
@@ -157,10 +157,10 @@ export function cursorChatStorePath(cursorHome: string, nativeSessionId: string)
 }
 
 export function readCursorContextUsage(storePath: string): CursorContextSnapshot | null {
-  let db: Database.Database | undefined;
+  let db: ReturnType<typeof openAgentSqliteReadonly> | undefined;
   try {
-    db = new Database(storePath, { readonly: true, fileMustExist: true });
-    const rows = db.prepare('SELECT data FROM blobs ORDER BY rowid DESC').all() as { data: Buffer }[];
+    db = openAgentSqliteReadonly(storePath);
+    const rows = db.prepare('SELECT data FROM blobs ORDER BY rowid DESC').all() as { data: Uint8Array }[];
     for (const row of rows) {
       if (!row.data) continue;
       const snap = parseCursorContextUsage(row.data);
