@@ -106,8 +106,9 @@ ok(/port:\s*5173/.test(readFileSync(join(root, 'apps/web/vite.config.ts'), 'utf8
 // preview_web_port = 4173  (apps/web/vite.config.ts)
 ok(/port:\s*4173/.test(readFileSync(join(root, 'apps/web/vite.config.ts'), 'utf8')),
   'fact preview_web_port: apps/web/vite.config.ts no longer sets port 4173');
-// monorepo_workspaces  (package.json:12)
-ok(JSON.stringify(rootPkg.workspaces) === JSON.stringify(['apps/server', 'apps/web', 'packages/shared']),
+// monorepo_workspaces  (package.json:12). Order matters: `npm run build --workspaces` follows it,
+// and shared must build first or apps/web bakes a stale TIERWYN_VERSION (0.2.0 release).
+ok(JSON.stringify(rootPkg.workspaces) === JSON.stringify(['packages/shared', 'apps/server', 'apps/web']),
   `fact monorepo_workspaces: package.json:12 is now ${JSON.stringify(rootPkg.workspaces)}`);
 // latest_registered_migration_version = 2 (001_baseline.sql + 002_remote_host_agent_selection.sql).
 // next_migration_version = 3. Content pins, not line numbers.
