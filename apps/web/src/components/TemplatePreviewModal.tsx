@@ -16,7 +16,7 @@ export function TemplatePreviewModal({ templates, profileLabels, selectedTemplat
     <div className="modal-overlay template-preview-overlay" onClick={onClose}>
       <div className="modal-content template-preview-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span>Delegation Templates</span>
+          <span>Delegation Templates / Rosters</span>
           <button type="button" className="usage-close" onClick={onClose} style={{ fontSize: '18px' }} aria-label="Close">×</button>
         </div>
         <div className="template-preview-body">

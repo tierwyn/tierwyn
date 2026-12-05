@@ -88,7 +88,7 @@ export function AddSubagentModal(props: {
 
           {templates.length > 0 && (
             <div className="modal-field">
-              <label className="modal-label">Delegation template</label>
+              <label className="modal-label">Delegation template / Roster</label>
               <SelectDropdown
                 options={[
                   { value: '', label: 'None (inherit/plain)' },

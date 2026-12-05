@@ -349,7 +349,7 @@ export function EditConversationModal({ conversation, profileLabels, knownTags: 
             </div>
             {!isRemoteAgent && templates.length > 0 && (
               <div className="modal-field">
-                <label className="modal-label">Delegation template</label>
+                <label className="modal-label">Delegation template / Roster</label>
                 <div className="template-dropdown-row">
                   <SelectDropdown
                     options={[

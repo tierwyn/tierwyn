@@ -64,6 +64,7 @@ import { TemplatePreviewModal } from './TemplatePreviewModal.js';
 import { SelectDropdown } from './SelectDropdown.js';
 import { ModelSelector } from './ModelSelector.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
+import { Modal } from './Modal.js';
 import { CronBuilderModal, describeCron } from './CronBuilderModal.js';
 import { TimezoneField } from './TimezonePickerModal.js';
 import { EditConversationModal } from './EditConversationModal.js';
@@ -85,6 +86,7 @@ import { findScheduleTreeConversation } from '../scheduleCalendar.js';
 import { bulkCountLabel, canPin, summariseBulkResults, summariseScheduleBulkResults } from '../bulkSelect.js';
 import { ShellAllowModal } from './ShellAllowModal.js';
 import { isGrokBotProject, isRemoteAgentsProject } from '../remoteAgentsProfile.js';
+import { shouldNudgeRoster } from '../rosterNudge.js';
 import { filterGrokBotProject, statusDotColor } from '../grokBotStatus.js';
 import { GrokBotIcon } from './GrokBotIcon.js';
 import { PinnedFolderIcon } from './PinnedFolderIcon.js';
@@ -1343,6 +1345,7 @@ export function Sidebar({
   const [createConvProject, setCreateConvProject] = useState<Project | null>(null);
   const [newConvTitle, setNewConvTitle] = useState('');
   const [newConvTemplate, setNewConvTemplate] = useState('');
+  const [rosterPromptOpen, setRosterPromptOpen] = useState(false);
   /** '' = per-role (no pin); otherwise 'shared' | 'worktree'. */
   const [newConvSpawnWorkdir, setNewConvSpawnWorkdir] = useState<'' | Workdir>('');
   const [newConvDesignation, setNewConvDesignation] = useState('');
@@ -1744,6 +1747,7 @@ export function Sidebar({
     setCreateConvTargetProject(project);
     setNewConvTitle('');
     setNewConvTemplate('');
+    setRosterPromptOpen(false);
     setNewConvSpawnWorkdir('');
     setNewConvDesignation('');
     setNewConvCapabilityProfile('');
@@ -2346,8 +2350,7 @@ export function Sidebar({
     setNewConvTagSuggestIdx(-1);
   };
 
-  const submitConversation = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeCreateConversation = async (templateOverride?: string) => {
     const targetProject = createConvTargetProject ?? createConvProject;
     if (!targetProject || !newConvTitle.trim() || createConvBusy) return;
     const creatingBot = isRemoteAgentsProject(targetProject.id);
@@ -2355,6 +2358,7 @@ export function Sidebar({
     // Create (without Enter) does not silently discard it.
     const pending = creatingBot ? { ok: true as const, tags: [] as string[] } : normaliseTags([...newConvTags, newConvTagDraft]);
     if (!pending.ok) { showAlert(pending.error, 'Error'); return; }
+    setRosterPromptOpen(false);
     setCreateConvBusy(true);
     try {
       const conv = creatingBot
@@ -2362,7 +2366,7 @@ export function Sidebar({
         : await api.createConversation(
           targetProject.id,
           newConvTitle.trim(),
-          newConvTemplate || undefined,
+          templateOverride || undefined,
           newConvSpawnWorkdir || undefined,
           undefined,
           newConvDesignation || undefined,
@@ -2377,6 +2381,24 @@ export function Sidebar({
     } finally {
       setCreateConvBusy(false);
     }
+  };
+
+  const submitConversation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetProject = createConvTargetProject ?? createConvProject;
+    if (!targetProject || !newConvTitle.trim() || createConvBusy) return;
+    const creatingBot = isRemoteAgentsProject(targetProject.id);
+    const pending = creatingBot ? { ok: true as const, tags: [] as string[] } : normaliseTags([...newConvTags, newConvTagDraft]);
+    if (!pending.ok) { showAlert(pending.error, 'Error'); return; }
+    if (shouldNudgeRoster({
+      templateCount: templates.length,
+      selectedTemplate: newConvTemplate,
+      isBotProject: creatingBot || isGrokBotProject(targetProject),
+    })) {
+      setRosterPromptOpen(true);
+      return;
+    }
+    await executeCreateConversation(newConvTemplate || undefined);
   };
 
   const togglePinConv = useCallback(async (project: Project, conv: Conversation, e: React.MouseEvent) => {
@@ -5974,11 +5996,11 @@ export function Sidebar({
               </div>
               {!creatingRemoteBot && templates.length > 0 && (
                 <div className="modal-field">
-                  <label className="modal-label">Delegation template (optional)</label>
+                  <label className="modal-label">Delegation template / Roster (optional)</label>
                   <div className="template-dropdown-row">
                     <SelectDropdown
                       options={[
-                        { value: '', label: 'None (no autonomous delegation)' },
+                        { value: '', label: 'None (no delegation — agents can only use native helpers)' },
                         ...templates.map((t) => ({ value: t.name, label: t.name })),
                       ]}
                       value={newConvTemplate}
@@ -6164,13 +6186,66 @@ export function Sidebar({
               </>)}
             </div>
             <div className="modal-footer">
-              <button type="button" className="modal-btn" onClick={() => setCreateConvProject(null)} disabled={createConvBusy}>Cancel</button>
+              <button type="button" className="modal-btn" onClick={() => { setRosterPromptOpen(false); setCreateConvProject(null); }} disabled={createConvBusy}>Cancel</button>
               <button type="submit" className="modal-btn primary" disabled={createConvBusy || !newConvTitle.trim()}>
                 {createConvBusy ? 'Creating…' : 'Create'}
               </button>
             </div>
           </form>
         </div>
+      )}
+
+      {createConvProject && rosterPromptOpen && (
+        <Modal
+          title="No roster selected"
+          overlayClassName="modal-overlay--stack-2"
+          onClose={() => { if (!createConvBusy) setRosterPromptOpen(false); }}
+          footer={(
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="modal-btn"
+                disabled={createConvBusy}
+                onClick={() => setRosterPromptOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="modal-btn"
+                disabled={createConvBusy}
+                onClick={() => { void executeCreateConversation(undefined); }}
+              >
+                Proceed without roster
+              </button>
+              <button
+                type="button"
+                className="modal-btn primary"
+                disabled={createConvBusy || !newConvTemplate}
+                onClick={() => { void executeCreateConversation(newConvTemplate); }}
+              >
+                Create with roster
+              </button>
+            </div>
+          )}
+        >
+          <p className="modal-hint" style={{ marginTop: 0, marginBottom: 12 }}>
+            Without a delegation template, agents in this chat can&apos;t spawn delegates (they will only use native helpers).
+          </p>
+          <div className="modal-field">
+            <label className="modal-label">Delegation template / Roster</label>
+            <SelectDropdown
+              options={[
+                { value: '', label: 'Select a roster…' },
+                ...templates.map((t) => ({ value: t.name, label: t.name })),
+              ]}
+              value={newConvTemplate}
+              onChange={setNewConvTemplate}
+              placement="bottom"
+              searchable
+            />
+          </div>
+        </Modal>
       )}
 
       {renameConvData && (
