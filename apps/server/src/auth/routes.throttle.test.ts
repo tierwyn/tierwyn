@@ -7,7 +7,7 @@ import { verifyPassword } from './password.js';
 
 vi.mock('./password.js', () => ({
   verifyPassword: vi.fn(async () => {
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => setTimeout(r, 300));
     return false;
   }),
 }));
