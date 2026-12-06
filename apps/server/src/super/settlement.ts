@@ -148,7 +148,7 @@ export async function deliverSuperNotify(
       await deps.sessionManager.handlePrompt({
         projectId: conv.projectId,
         conversationId: targetId,
-        agent: last.agentId,
+        agent: last.agentId!, // guarded above
         model: profile?.model ?? last.agentModelId!,
         profileId: last.agentModelId!,
         text,

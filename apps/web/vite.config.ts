@@ -45,6 +45,7 @@ const HTTP_ROUTES = [
   '/sandbox',
   '/mesh',
   '/memories',
+  '/super', // cookie-only operator routes; /agent/super/* stays unproxied
 ];
 // xfwd: append the real peer to X-Forwarded-For so the API's login/enroll rate
 // limiters key per client instead of collapsing every browser onto 127.0.0.1.

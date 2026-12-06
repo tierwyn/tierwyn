@@ -52,11 +52,13 @@ export function SuperAgentSettings({ onChanged }: Props) {
         api.listAgents().catch(() => [] as AgentProfile[]),
       ]);
       setSuperDto(settingsRes.super);
-      setSandboxReady(settingsRes.sandboxReady);
-      setNameDraft(settingsRes.super.name);
-      setExposure(sortExposureRows(exposureRes.rows));
+      setSandboxReady(settingsRes.sandboxReady ?? { ok: false, reason: 'not_checked' });
+      setNameDraft(settingsRes.super?.name ?? '');
+      const rawRows = Array.isArray(exposureRes?.rows) ? exposureRes.rows : [];
+      setExposure(sortExposureRows(rawRows));
+      const rawProfiles = Array.isArray(profilesRes) ? profilesRes : [];
       setProfiles(
-        profilesRes.filter((p): p is AgentProfile => 'agentType' in p && p.enabled && p.agentType === 'claude-code'),
+        rawProfiles.filter((p): p is AgentProfile => 'agentType' in p && p.enabled && p.agentType === 'claude-code'),
       );
       setError(null);
     } catch (err) {
@@ -96,7 +98,7 @@ export function SuperAgentSettings({ onChanged }: Props) {
         await putSuperGrant(row.projectId, target);
       }
       const exp = await getSuperExposure();
-      setExposure(sortExposureRows(exp.rows));
+      setExposure(sortExposureRows(Array.isArray(exp?.rows) ? exp.rows : []));
       onChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update grant');
@@ -108,7 +110,7 @@ export function SuperAgentSettings({ onChanged }: Props) {
     try {
       await revokeAllSuperGrants();
       const exp = await getSuperExposure();
-      setExposure(sortExposureRows(exp.rows));
+      setExposure(sortExposureRows(Array.isArray(exp?.rows) ? exp.rows : []));
       onChanged?.();
       setShowRevokeConfirm(false);
     } catch (err) {
@@ -122,307 +124,400 @@ export function SuperAgentSettings({ onChanged }: Props) {
     if (!superDto) return;
     const trimmed = newMask.trim();
     if (!trimmed) return;
-    if (superDto.settings.masks.includes(trimmed)) {
+    const currentMasks = Array.isArray(superDto.settings?.masks) ? superDto.settings.masks : [];
+    if (currentMasks.includes(trimmed)) {
       setNewMask('');
       return;
     }
     setNewMask('');
     void patchSuper({
-      settings: { masks: [...superDto.settings.masks, trimmed] },
+      settings: { masks: [...currentMasks, trimmed] },
     });
   };
 
   const handleRemoveMask = (idx: number) => {
     if (!superDto) return;
-    const next = superDto.settings.masks.filter((_, i) => i !== idx);
+    const currentMasks = Array.isArray(superDto.settings?.masks) ? superDto.settings.masks : [];
+    const next = currentMasks.filter((_, i) => i !== idx);
     void patchSuper({ settings: { masks: next } });
   };
 
   if (!superDto) {
     return (
       <div className="settings-section">
-        {error ? <p className="field-error">{error}</p> : <p className="muted">Loading Super Agent settings…</p>}
+        <div className="settings-section-title">Super Agent</div>
+        <div className="settings-card">
+          <div className="settings-card-body">
+            {error ? <p className="field-error">{error}</p> : <p className="modal-hint">Loading Super Agent settings…</p>}
+          </div>
+        </div>
       </div>
     );
   }
 
   const s = superDto.settings;
+  const masks = Array.isArray(s?.masks) ? s.masks : [];
+  const alwaysMasks = Array.isArray(SUPER_ALWAYS_MASKS) ? SUPER_ALWAYS_MASKS : [];
 
   return (
     <div className="settings-section super-agent-settings">
+      <div className="settings-section-title">Super Agent</div>
       {error && <p className="field-error">{error}</p>}
 
-      <div className="settings-row">
-        <div className="settings-row-label">
-          <strong>Enable Super Agent</strong>
-          <div className="settings-row-desc">
-            {sandboxReady.ok
-              ? 'Run the Overseer in an isolated sandbox with read-only access to granted projects.'
-              : `Disabled: ${sandboxReady.reason ?? 'sandbox unavailable'}`}
+      <div className="settings-card">
+        <div className="settings-card-header">
+          <div className="settings-card-title-group">
+            <span className="settings-card-title">General</span>
           </div>
         </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={superDto.enabled}
-          disabled={!sandboxReady.ok && !superDto.enabled}
-          className={`toggle-switch${superDto.enabled ? ' on' : ''}`}
-          onClick={() => {
-            void patchSuper({ enabled: !superDto.enabled });
-          }}
-        />
-      </div>
-
-      <div className="settings-row">
-        <div className="settings-row-label">
-          <label htmlFor="super-name">Display name</label>
-        </div>
-        <input
-          id="super-name"
-          type="text"
-          value={nameDraft}
-          onChange={(e) => setNameDraft(e.target.value)}
-          onBlur={() => {
-            const trimmed = nameDraft.trim();
-            if (trimmed && trimmed !== superDto.name) {
-              void patchSuper({ name: trimmed });
-            } else {
-              setNameDraft(superDto.name);
-            }
-          }}
-        />
-      </div>
-
-      <div className="settings-row">
-        <div className="settings-row-label">
-          <label htmlFor="super-profile">Model (claude-code)</label>
-        </div>
-        <select
-          id="super-profile"
-          value={superDto.profileId ?? ''}
-          onChange={(e) => {
-            void patchSuper({ profileId: e.target.value || null });
-          }}
-        >
-          <option value="">Default</option>
-          {profiles.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.label}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <h4>Limits</h4>
-      <div className="settings-grid">
-        <label>
-          Max open requests
-          <input
-            type="number"
-            min={1}
-            max={50}
-            value={s.limits.maxOpenRequests}
-            onChange={(e) => {
-              const v = parseInt(e.target.value, 10);
-              if (!isNaN(v)) void patchSuper({ settings: { limits: { ...s.limits, maxOpenRequests: v } } });
-            }}
-          />
-        </label>
-        <label>
-          Max open per project
-          <input
-            type="number"
-            min={1}
-            max={20}
-            value={s.limits.maxOpenPerProject}
-            onChange={(e) => {
-              const v = parseInt(e.target.value, 10);
-              if (!isNaN(v)) void patchSuper({ settings: { limits: { ...s.limits, maxOpenPerProject: v } } });
-            }}
-          />
-        </label>
-        <label>
-          Max projects per card
-          <input
-            type="number"
-            min={1}
-            max={20}
-            value={s.limits.maxProjectsPerCard}
-            onChange={(e) => {
-              const v = parseInt(e.target.value, 10);
-              if (!isNaN(v)) void patchSuper({ settings: { limits: { ...s.limits, maxProjectsPerCard: v } } });
-            }}
-          />
-        </label>
-        <label>
-          Max self-proposed / day
-          <input
-            type="number"
-            min={0}
-            max={100}
-            value={s.limits.maxSelfProposedPerDay}
-            onChange={(e) => {
-              const v = parseInt(e.target.value, 10);
-              if (!isNaN(v)) void patchSuper({ settings: { limits: { ...s.limits, maxSelfProposedPerDay: v } } });
-            }}
-          />
-        </label>
-        <label>
-          Quota floor (%)
-          <input
-            type="number"
-            min={0}
-            max={100}
-            value={s.limits.quotaFloorPct}
-            onChange={(e) => {
-              const v = parseInt(e.target.value, 10);
-              if (!isNaN(v)) void patchSuper({ settings: { limits: { ...s.limits, quotaFloorPct: v } } });
-            }}
-          />
-        </label>
-      </div>
-
-      <h4>Timing</h4>
-      <div className="settings-grid">
-        <label>
-          Stuck timeout (h, 0 = never)
-          <input
-            type="number"
-            min={0}
-            max={168}
-            value={s.stuckTimeoutHours}
-            onChange={(e) => {
-              const v = parseInt(e.target.value, 10);
-              if (!isNaN(v)) void patchSuper({ settings: { stuckTimeoutHours: v } });
-            }}
-          />
-        </label>
-        <label>
-          Card TTL (h)
-          <input
-            type="number"
-            min={1}
-            max={720}
-            value={s.cardTtlHours}
-            onChange={(e) => {
-              const v = parseInt(e.target.value, 10);
-              if (!isNaN(v)) void patchSuper({ settings: { cardTtlHours: v } });
-            }}
-          />
-        </label>
-        <label>
-          Continue window (days)
-          <input
-            type="number"
-            min={1}
-            max={90}
-            value={s.continueWithinDays}
-            onChange={(e) => {
-              const v = parseInt(e.target.value, 10);
-              if (!isNaN(v)) void patchSuper({ settings: { continueWithinDays: v } });
-            }}
-          />
-        </label>
-      </div>
-
-      <h4>Masks</h4>
-      <p className="settings-row-desc">Always masked: {SUPER_ALWAYS_MASKS.join(', ')}</p>
-      <div className="masks-list">
-        {s.masks.map((m, idx) => (
-          <div key={`${m}-${idx}`} className="mask-row">
-            <code>{m}</code>
-            <button type="button" className="btn-ghost btn-sm" onClick={() => handleRemoveMask(idx)}>
-              Remove
+        <div className="settings-card-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="settings-row">
+            <div className="settings-row-label">
+              <strong>Enable Super Agent</strong>
+              <div className="settings-row-desc">
+                {sandboxReady.ok
+                  ? 'Run the Overseer in an isolated sandbox with read-only access to granted projects.'
+                  : `Disabled: ${sandboxReady.reason ?? 'sandbox unavailable'}`}
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={superDto.enabled}
+              disabled={!sandboxReady.ok && !superDto.enabled}
+              className={`toggle-switch${superDto.enabled ? ' on' : ''}`}
+              onClick={() => {
+                void patchSuper({ enabled: !superDto.enabled });
+              }}
+            >
+              <span className="toggle-knob" />
             </button>
           </div>
-        ))}
-        <div className="mask-add-row">
-          <input
-            type="text"
-            placeholder="Add mask glob (e.g. *.pem)"
-            value={newMask}
-            onChange={(e) => setNewMask(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                handleAddMask();
-              }
-            }}
-          />
-          <button type="button" className="btn-secondary btn-sm" onClick={handleAddMask}>
-            Add
-          </button>
+
+          <div className="settings-grid-2">
+            <div className="modal-field">
+              <label className="modal-label" htmlFor="super-name">Display name</label>
+              <input
+                id="super-name"
+                type="text"
+                className="modal-input"
+                value={nameDraft}
+                onChange={(e) => setNameDraft(e.target.value)}
+                onBlur={() => {
+                  const trimmed = nameDraft.trim();
+                  if (trimmed && trimmed !== superDto.name) {
+                    void patchSuper({ name: trimmed });
+                  } else {
+                    setNameDraft(superDto.name);
+                  }
+                }}
+              />
+            </div>
+
+            <div className="modal-field">
+              <label className="modal-label" htmlFor="super-profile">Model (claude-code)</label>
+              <select
+                id="super-profile"
+                className="modal-input"
+                value={superDto.profileId ?? ''}
+                onChange={(e) => {
+                  void patchSuper({ profileId: e.target.value || null });
+                }}
+              >
+                <option value="">Default</option>
+                {profiles.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row-label">
+              <strong>Kill switch</strong>
+              <div className="settings-row-desc">Immediately halt all Super Agent activity.</div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={s.killSwitch}
+              className={`toggle-switch${s.killSwitch ? ' on' : ''}`}
+              onClick={() => {
+                void patchSuper({ settings: { killSwitch: !s.killSwitch } });
+              }}
+            >
+              <span className="toggle-knob" />
+            </button>
+          </div>
         </div>
       </div>
 
-      <div className="settings-row">
-        <div className="settings-row-label">
-          <strong>Kill switch</strong>
-          <div className="settings-row-desc">Immediately halt all Super Agent activity.</div>
+      <div className="settings-card">
+        <div className="settings-card-header">
+          <div className="settings-card-title-group">
+            <span className="settings-card-title">Limits</span>
+          </div>
         </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={s.killSwitch}
-          className={`toggle-switch${s.killSwitch ? ' on' : ''}`}
-          onClick={() => {
-            void patchSuper({ settings: { killSwitch: !s.killSwitch } });
-          }}
-        />
+        <div className="settings-card-body">
+          <div className="settings-grid-2">
+            <div className="modal-field">
+              <label className="modal-label" htmlFor="super-limit-open">Max open requests</label>
+              <input
+                id="super-limit-open"
+                type="number"
+                className="modal-input"
+                min={1}
+                max={50}
+                value={s.limits.maxOpenRequests}
+                onChange={(e) => {
+                  const v = parseInt(e.target.value, 10);
+                  if (!isNaN(v)) void patchSuper({ settings: { limits: { ...s.limits, maxOpenRequests: v } } });
+                }}
+              />
+            </div>
+            <div className="modal-field">
+              <label className="modal-label" htmlFor="super-limit-project">Max open per project</label>
+              <input
+                id="super-limit-project"
+                type="number"
+                className="modal-input"
+                min={1}
+                max={20}
+                value={s.limits.maxOpenPerProject}
+                onChange={(e) => {
+                  const v = parseInt(e.target.value, 10);
+                  if (!isNaN(v)) void patchSuper({ settings: { limits: { ...s.limits, maxOpenPerProject: v } } });
+                }}
+              />
+            </div>
+            <div className="modal-field">
+              <label className="modal-label" htmlFor="super-limit-card">Max projects per card</label>
+              <input
+                id="super-limit-card"
+                type="number"
+                className="modal-input"
+                min={1}
+                max={20}
+                value={s.limits.maxProjectsPerCard}
+                onChange={(e) => {
+                  const v = parseInt(e.target.value, 10);
+                  if (!isNaN(v)) void patchSuper({ settings: { limits: { ...s.limits, maxProjectsPerCard: v } } });
+                }}
+              />
+            </div>
+            <div className="modal-field">
+              <label className="modal-label" htmlFor="super-limit-self">Max self-proposed / day</label>
+              <input
+                id="super-limit-self"
+                type="number"
+                className="modal-input"
+                min={0}
+                max={100}
+                value={s.limits.maxSelfProposedPerDay}
+                onChange={(e) => {
+                  const v = parseInt(e.target.value, 10);
+                  if (!isNaN(v)) void patchSuper({ settings: { limits: { ...s.limits, maxSelfProposedPerDay: v } } });
+                }}
+              />
+            </div>
+            <div className="modal-field">
+              <label className="modal-label" htmlFor="super-limit-quota">Quota floor (%)</label>
+              <input
+                id="super-limit-quota"
+                type="number"
+                className="modal-input"
+                min={0}
+                max={100}
+                value={s.limits.quotaFloorPct}
+                onChange={(e) => {
+                  const v = parseInt(e.target.value, 10);
+                  if (!isNaN(v)) void patchSuper({ settings: { limits: { ...s.limits, quotaFloorPct: v } } });
+                }}
+              />
+            </div>
+          </div>
+        </div>
       </div>
 
-      <div className="settings-row" style={{ marginTop: 16 }}>
-        <h4>Project Exposure</h4>
-        <button
-          type="button"
-          className="btn-danger btn-sm"
-          onClick={() => setShowRevokeConfirm(true)}
-        >
-          Revoke all grants
-        </button>
+      <div className="settings-card">
+        <div className="settings-card-header">
+          <div className="settings-card-title-group">
+            <span className="settings-card-title">Timing</span>
+          </div>
+        </div>
+        <div className="settings-card-body">
+          <div className="settings-grid-2">
+            <div className="modal-field">
+              <label className="modal-label" htmlFor="super-timing-stuck">Stuck timeout (h, 0 = never)</label>
+              <input
+                id="super-timing-stuck"
+                type="number"
+                className="modal-input"
+                min={0}
+                max={168}
+                value={s.stuckTimeoutHours}
+                onChange={(e) => {
+                  const v = parseInt(e.target.value, 10);
+                  if (!isNaN(v)) void patchSuper({ settings: { stuckTimeoutHours: v } });
+                }}
+              />
+            </div>
+            <div className="modal-field">
+              <label className="modal-label" htmlFor="super-timing-ttl">Card TTL (h)</label>
+              <input
+                id="super-timing-ttl"
+                type="number"
+                className="modal-input"
+                min={1}
+                max={720}
+                value={s.cardTtlHours}
+                onChange={(e) => {
+                  const v = parseInt(e.target.value, 10);
+                  if (!isNaN(v)) void patchSuper({ settings: { cardTtlHours: v } });
+                }}
+              />
+            </div>
+            <div className="modal-field">
+              <label className="modal-label" htmlFor="super-timing-continue">Continue window (days)</label>
+              <input
+                id="super-timing-continue"
+                type="number"
+                className="modal-input"
+                min={1}
+                max={90}
+                value={s.continueWithinDays}
+                onChange={(e) => {
+                  const v = parseInt(e.target.value, 10);
+                  if (!isNaN(v)) void patchSuper({ settings: { continueWithinDays: v } });
+                }}
+              />
+            </div>
+          </div>
+        </div>
       </div>
 
-      <table className="exposure-table">
-        <thead>
-          <tr>
-            <th>Project</th>
-            <th>Host</th>
-            <th>Level</th>
-            <th>Host Opt-in</th>
-            <th>Masks</th>
-          </tr>
-        </thead>
-        <tbody>
-          {exposure.map((row) => {
-            const badge = exposureBadge(row);
-            return (
-              <tr key={row.projectId}>
-                <td>{row.projectName}</td>
-                <td>{row.hostName ?? 'Hub'}</td>
-                <td>
+      <div className="settings-card">
+        <div className="settings-card-header">
+          <div className="settings-card-title-group">
+            <span className="settings-card-title">Masks</span>
+          </div>
+        </div>
+        <div className="settings-card-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="modal-hint">Always masked: {alwaysMasks.join(', ')}</div>
+          {masks.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {masks.map((m, idx) => (
+                <div
+                  key={`${m}-${idx}`}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '4px 8px',
+                    borderRadius: 6,
+                    border: '1px solid var(--border)',
+                    background: 'var(--surface-2)',
+                  }}
+                >
+                  <code style={{ fontSize: 12 }}>{m}</code>
                   <button
                     type="button"
-                    className={`btn-sm exposure-level-${badge}`}
-                    disabled={row.blocked === 'host_opt_in'}
-                    onClick={() => {
-                      void handleCycleGrant(row);
-                    }}
+                    className="modal-btn"
+                    style={{ padding: '2px 6px', fontSize: 11 }}
+                    onClick={() => handleRemoveMask(idx)}
                   >
-                    {LEVEL_LABELS[badge]}
+                    Remove
                   </button>
-                  {row.blocked === 'host_opt_in' && (
-                    <div className="settings-row-desc">
-                      Blocked by host: enable Super access in Settings → Remote Hosts
-                    </div>
-                  )}
-                </td>
-                <td>{row.hostId === null ? 'N/A' : row.hostOptIn ? 'Enabled' : 'Disabled'}</td>
-                <td>masks apply</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="rh-add">
+            <input
+              type="text"
+              className="modal-input"
+              placeholder="Add mask glob (e.g. *.pem)"
+              value={newMask}
+              onChange={(e) => setNewMask(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleAddMask();
+                }
+              }}
+            />
+            <button type="button" className="modal-btn" onClick={handleAddMask}>
+              Add
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="settings-card">
+        <div className="settings-card-header">
+          <div className="settings-card-title-group">
+            <span className="settings-card-title">Project Exposure</span>
+          </div>
+          <button
+            type="button"
+            className="modal-btn danger"
+            onClick={() => setShowRevokeConfirm(true)}
+          >
+            Revoke all grants
+          </button>
+        </div>
+        <div className="settings-card-body">
+          {exposure.length === 0 ? (
+            <div className="modal-hint">No projects found.</div>
+          ) : (
+            <table className="exposure-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <thead>
+                <tr>
+                  <th style={{ textAlign: 'left', padding: '6px 8px' }}>Project</th>
+                  <th style={{ textAlign: 'left', padding: '6px 8px' }}>Host</th>
+                  <th style={{ textAlign: 'left', padding: '6px 8px' }}>Level</th>
+                  <th style={{ textAlign: 'left', padding: '6px 8px' }}>Host Opt-in</th>
+                  <th style={{ textAlign: 'left', padding: '6px 8px' }}>Masks</th>
+                </tr>
+              </thead>
+              <tbody>
+                {exposure.map((row) => {
+                  const badge = exposureBadge(row);
+                  return (
+                    <tr key={row.projectId}>
+                      <td style={{ padding: '6px 8px' }}>{row.projectName}</td>
+                      <td style={{ padding: '6px 8px' }}>{row.hostName ?? 'Hub'}</td>
+                      <td style={{ padding: '6px 8px' }}>
+                        <button
+                          type="button"
+                          className={`modal-btn exposure-level-${badge}`}
+                          disabled={row.blocked === 'host_opt_in'}
+                          onClick={() => {
+                            void handleCycleGrant(row);
+                          }}
+                        >
+                          {LEVEL_LABELS[badge]}
+                        </button>
+                        {row.blocked === 'host_opt_in' && (
+                          <div className="modal-hint">
+                            Blocked by host: enable Super access in Settings → Remote Hosts
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ padding: '6px 8px' }}>
+                        {row.hostId === null ? 'N/A' : row.hostOptIn ? 'Enabled' : 'Disabled'}
+                      </td>
+                      <td style={{ padding: '6px 8px' }}>masks apply</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
 
       {showRevokeConfirm && (
         <ConfirmDialog

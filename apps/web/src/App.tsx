@@ -2490,6 +2490,10 @@ function Shell({ onDeauthenticate }: ShellProps) {
     return () => { cancelled = true; };
   }, [hostForCurrent?.id, hostSelectionKey, catalogueVersion, selectedProfileId]);
 
+  // Declared before chatProfiles: its memo reads superProjectId during render (TDZ otherwise).
+  const [superBadgeByProject, setSuperBadgeByProject] = useState<Map<string, ExposureBadge>>(() => new Map());
+  const [superProjectId, setSuperProjectId] = useState<string | null>(null);
+
   const chatProfiles = useMemo(
     () => {
       const baseProfiles = hostProfiles
@@ -2512,11 +2516,9 @@ function Shell({ onDeauthenticate }: ShellProps) {
         selectedProfileId,
       );
     },
-    [profiles, hostProfiles, conversation?.projectId, project?.id, grokBotInProjectChats, grokBotStatus, hostForCurrent, selectedProfileId],
+    [profiles, hostProfiles, conversation?.projectId, project?.id, grokBotInProjectChats, grokBotStatus, hostForCurrent, selectedProfileId, superProjectId],
   );
 
-  const [superBadgeByProject, setSuperBadgeByProject] = useState<Map<string, ExposureBadge>>(() => new Map());
-  const [superProjectId, setSuperProjectId] = useState<string | null>(null);
 
   const refreshSuper = useCallback(async () => {
     try {
