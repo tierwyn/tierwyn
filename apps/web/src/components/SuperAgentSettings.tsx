@@ -78,8 +78,8 @@ export function SuperAgentSettings({ onChanged }: Props) {
     try {
       const res = await saveSuperSettings(patch);
       setSuperDto(res.super);
-      setSandboxReady(res.sandboxReady);
-      setNameDraft(res.super.name);
+      setSandboxReady(res.sandboxReady ?? { ok: false, reason: 'not_checked' });
+      setNameDraft(res.super?.name ?? '');
       onChanged?.();
       setError(null);
     } catch (err) {

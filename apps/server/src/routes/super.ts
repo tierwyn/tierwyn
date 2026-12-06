@@ -144,7 +144,7 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
       if (JSON.stringify(current.settings.masks) !== prevMasks) {
         await onSuperExposureChanged(db, deps);
       }
-      res.json({ super: current, droppedGrants });
+      res.json({ super: current, droppedGrants, sandboxReady: superSandboxReady() });
     } catch (e) {
       if (!sendErr(res, e)) throw e;
     }

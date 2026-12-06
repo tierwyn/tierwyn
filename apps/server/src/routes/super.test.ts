@@ -145,6 +145,17 @@ describe('super cookie routes', () => {
     expect(shownIds).toContain(superAgent.projectId);
   });
 
+  it('POST /settings/super returns sandboxReady so the settings UI cannot crash on save', async () => {
+    const res = await fetch(`${base}/settings/super`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileId: 'claude-code:sonnet-4.6' }),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json() as { sandboxReady?: { ok: boolean } };
+    expect(body.sandboxReady).toEqual(expect.objectContaining({ ok: expect.any(Boolean) }));
+  });
+
   it('PATCH /remote-hosts/:id {superAccess:true} persists and triggers a reap', async () => {
     const host = createPendingHost(getDb(), 'box', 'tok', Date.now() + 60_000);
     const res = await fetch(`${base}/remote-hosts/${host.id}`, {
