@@ -103,6 +103,7 @@ interface Deps {
   grokBotStatus?: () => GrokBotLifecycleStatus | undefined;
   remoteHosts?: { view(hostId: string): RemoteHostView | undefined };
   nodeHub?: GitNodeHub;
+  onSpawnEdge?: (parentConversationId: string) => void;
 }
 
 interface SpawnAuth {
@@ -472,6 +473,7 @@ async function dispatchSpawnInner(
     profileId,
     notifyParent: body.notifyParent ?? false,
   });
+  deps.onSpawnEdge?.(parent.id);
   // Auto-mint the mesh ring. Gated on meshMessaging inside autoMintPeerRing —
   // with the kill switch off this writes nothing at all.
   autoMintPeerRing(db, { parentId: parent.id, childId: child.id });

@@ -38,6 +38,8 @@ import { registerProjectMutationRoutes } from './routes/projects.js';
 import { registerSuperRoutes } from './routes/super.js';
 import { onSuperExposureChanged } from './super/lifecycle.js';
 import { dispatchWorkRequest } from './super/dispatch.js';
+import { SuperSettlementTracker, superStepIn, deliverSuperNotify } from './super/settlement.js';
+import { sweepStaleBridgeDirs, superBridgeRunRoot } from './super/bridge.js';
 import { createSuperUpdateScheduler, shouldPokeSuper } from './super/needsYou.js';
 import { registerProjectBrowseRoutes } from './routes/projectBrowse.js';
 import { registerRulePresetRoutes } from './routes/rulePresets.js';
@@ -331,7 +333,10 @@ function fanOpenClients(payload: object): void {
   if (shouldPokeSuper(payload)) superUpdates?.poke();
 }
 
-setTimersChangedListener((conversationIds) => fanOpenClients({ type: 'timers_changed', conversationIds }));
+setTimersChangedListener((conversationIds) => {
+  fanOpenClients({ type: 'timers_changed', conversationIds });
+  for (const id of conversationIds) superTracker?.noteActivity(id);
+});
 setConversationsChangedListener((c) => {
   fanOpenClients({ type: 'conversations_changed', ...c });
   // ponytail: purges every deleted id on each remote project in the batch; a missing shard is a no-op. Deleted projects lose their host binding first, so their shards wait for the P3 node age sweep.
@@ -357,6 +362,7 @@ function consumePendingHandoff(convId: string): void {
 let jobScheduler: JobScheduler;
 let nodeHub: NodeHub;
 let superUpdates: ReturnType<typeof createSuperUpdateScheduler> | undefined;
+let superTracker: SuperSettlementTracker | undefined;
 // Per-conversation status frame counter: lets a held terminal frame notice a newer status.
 const statusGen = new Map<string, number>();
 
@@ -370,6 +376,7 @@ const sessionManager = new SessionManager({
   grokBotStatus: () => grokSupervisor.status(),
   remoteHosts: { view: viewRemoteHost },
   dataDir,
+  onConversationActivity: (id) => superTracker?.noteActivity(id),
   broadcastAll: (frame) => fanOpenClients(frame),
   broadcast: (conversationId, frame) => {
     sessionHub.broadcast(conversationId, frame);
@@ -727,6 +734,7 @@ registerSpawnRoutes(app, {
   grokBotStatus: () => grokSupervisor.status(),
   remoteHosts: { view: viewRemoteHost },
   nodeHub: { link: (id) => nodeHub.link(id) },
+  onSpawnEdge: (parentId) => superTracker?.noteActivity(parentId),
 });
 // Shared agent-usage deps: insights routes use it directly; /agent/usage is the
 // unified builder (builtins + plugin providers, profiles stamped after the
@@ -881,6 +889,24 @@ superUpdates = createSuperUpdateScheduler({
   isLiveSession: (id) => sessionManager.getSession(id) !== undefined,
 });
 
+superTracker = new SuperSettlementTracker({
+  getDb: () => db,
+  probe: {
+    isLive: (id) => sessionManager.inFlightSessionForConversation(id) !== undefined,
+    hasPendingSteerWork: (id) => sessionManager.hasPendingSteerWork(id),
+  },
+  dispatch: {
+    sessionManager,
+    catalogue,
+    poke: (changed) => superUpdates?.poke(changed),
+    noteActivity: (id) => superTracker?.noteActivity(id),
+  },
+  deliver: {
+    sessionManager,
+    poke: (changed) => superUpdates?.poke(changed),
+  },
+});
+
 // Cookie-only remote host catalogue. NodeHub owns /ws/node (wired at attachAuthenticatedWss).
 const { pushHost, applyLoginEvent } = registerRemoteHostRoutes(app, {
   db: () => db,
@@ -900,8 +926,12 @@ registerSuperRoutes(app, {
     sessionManager,
     catalogue,
     poke: (changed) => superUpdates?.poke(changed),
-    noteActivity: () => {},
+    noteActivity: (id) => superTracker?.noteActivity(id),
   }, requestId, now),
+  deliverNotify: (req, kind) => deliverSuperNotify(db, {
+    sessionManager,
+    poke: (changed) => superUpdates?.poke(changed),
+  }, req, kind),
 });
 pushRemoteHost = pushHost;
 applyRemoteLoginEvent = applyLoginEvent;
@@ -1955,6 +1985,7 @@ socketServer.on('connection', (ws: WebSocket) => {
       return;
     }
     if (frame.type === 'steer') {
+      superStepIn(db, frame.conversationId);
       // A steer that carries a resume override consumes the staged + menu action.
       // A plain steer into a live turn keeps it for the next send.
       if (frame.handoffOverride) consumePendingHandoff(frame.conversationId);
@@ -2044,6 +2075,7 @@ socketServer.on('connection', (ws: WebSocket) => {
       return;
     }
     if (frame.type === 'prompt') {
+      superStepIn(db, frame.conversationId);
       sessionHub.subscribe(frame.conversationId, sendable);
       consumePendingHandoff(frame.conversationId);
       try {
@@ -2057,6 +2089,7 @@ socketServer.on('connection', (ws: WebSocket) => {
       }
     }
     if (frame.type === 'command') {
+      superStepIn(db, frame.conversationId);
       sessionHub.subscribe(frame.conversationId, sendable);
       consumePendingHandoff(frame.conversationId);
       try {
@@ -2101,6 +2134,8 @@ httpServer.listen(PORT, HOST, () => {
   const orphanShell = sessionManager.reconcileOrphanShellResults(db);
   if (orphanShell > 0) console.log(`[shell] reconciled ${orphanShell} orphaned shell result(s) from previous run`);
   grokSupervisor.start();
+  sweepStaleBridgeDirs(superBridgeRunRoot());
+  superTracker?.start();
   // Drop PORT/HOST from the process env AFTER bind so every agent subprocess
   // (and its MCP children, e.g. react-grab-mcp) inherits a clean env and cannot
   // listen on our port. When they do, tierwyn-prod crash-loops with EADDRINUSE
@@ -2115,6 +2150,7 @@ function shutdown() {
   if ((shutdown as unknown as { _fired?: boolean })._fired) return;
   (shutdown as unknown as { _fired?: boolean })._fired = true;
   stopDiscovery();
+  superTracker?.stop();
   disposeCatalogueLogin();
   pluginHost.deactivateAll();
   jobScheduler.stop();

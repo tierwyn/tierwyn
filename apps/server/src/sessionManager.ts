@@ -571,6 +571,8 @@ interface Deps {
   dataDir?: string;
   /** Test seam for Super sandbox launch. */
   prepareSuperLaunch?: typeof prepareSuperLaunch;
+  /** Super settlement: session end is activity on this conversation. */
+  onConversationActivity?: (conversationId: string) => void;
 }
 
 function assertProfileAvailableOnHost(
@@ -1332,6 +1334,7 @@ export class SessionManager {
       // Deferred peer messages land as the conversation's next turn (D4 reversed).
       void flushMeshMailbox(this, input.conversationId)
         .catch((e) => console.warn('[mesh] mailbox flush failed:', e));
+      this.deps.onConversationActivity?.(input.conversationId);
     };
 
     // Persist native_session_id the first time the adapter exposes it.
@@ -2200,6 +2203,7 @@ export class SessionManager {
       // Deferred peer messages land as the conversation's next turn (D4 reversed).
       void flushMeshMailbox(this, input.conversationId)
         .catch((e) => console.warn('[mesh] mailbox flush failed:', e));
+      this.deps.onConversationActivity?.(input.conversationId);
     };
 
     // Persist native_session_id the first time the adapter exposes it.
