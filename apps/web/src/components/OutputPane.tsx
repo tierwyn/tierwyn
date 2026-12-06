@@ -2,6 +2,7 @@ import { copyText } from '../clipboard';
 import { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, memo, Fragment } from 'react';
 import { formatElapsedMs, type NormalisedEvent, type PromptAttachment, type Handoff, type VoiceTtsSettings, type Checkpoint } from '@tierwyn/shared';
 import { EventItem } from './EventItem.js';
+import { promptOriginLabel } from '../promptOrigin.js';
 import { FileModal } from './FileModal.js';
 import { FilePreviewStrip } from './FilePreviewStrip.js';
 import { ImageAnnotator } from './ImageAnnotator.js';
@@ -2386,6 +2387,14 @@ const TurnBlock = memo(function TurnBlock({
                         ⏰ {(turn.prompt.event.payload as { schedule: { jobName: string } }).schedule.jobName}
                       </span>
                     )}
+                    {turn.prompt.event.type === 'prompt' && (() => {
+                      const originLabel = promptOriginLabel(turn.prompt.event.payload);
+                      return originLabel ? (
+                        <span className="effort-audit-pill" title={originLabel}>
+                          {originLabel}
+                        </span>
+                      ) : null;
+                    })()}
                   </div>
                   <div className="prompt-echo-header-right">
                     {currentLabelOrProfile && (
