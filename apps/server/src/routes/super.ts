@@ -240,7 +240,7 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
       const conversationId = typeof req.query.conversationId === 'string' ? req.query.conversationId : undefined;
       const allowed = status === 'proposed' || status === 'approved' || status === 'rejected' || status === 'expired'
         ? status : undefined;
-      res.json(listCards(db, row.id, { status: allowed, conversationId }));
+      res.json({ cards: listCards(db, row.id, { status: allowed, conversationId }) });
     } catch (e) {
       if (!sendErr(res, e)) throw e;
     }
