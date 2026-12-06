@@ -4721,21 +4721,27 @@ export function Sidebar({
           }
 
           return (
-            <div className="conversation-list conversation-list--recent">
-              {selecting && (
-                <div className="recent-select-bar" style={{ padding: '4px 8px' }}>
+            <div className="recent-group">
+              <div className="recent-group-header">
+                <span className="recent-group-title">
+                  {showArchived ? 'Archived conversations' : 'Recent conversations'}
+                </span>
+                <span className="recent-group-count">({pageLength})</span>
+                {selecting && (
                   <button
                     type="button"
                     className="project-select-all"
+                    style={{ marginLeft: 'auto' }}
                     onClick={(e) => { e.stopPropagation(); toggleSelectAllForProject(selectableIds); }}
                     disabled={selectableIds.length === 0}
                     aria-pressed={selectCheckState === 'on'}
                   >
                     {selectCheckState === 'on' ? 'Deselect all' : 'Select all'}
                   </button>
-                </div>
-              )}
-              {renderRows.map((r) => {
+                )}
+              </div>
+              <div className="conversation-list conversation-list--recent">
+                {renderRows.map((r) => {
                 const { c, depth } = r;
                 const kids = childrenByParent.get(c.id) ?? [];
                 const hasKids = kids.length > 0;
@@ -4814,6 +4820,7 @@ export function Sidebar({
                   onClick={(e) => { e.stopPropagation(); setRecentPage((p) => p + 1); }}
                 />
               )}
+              </div>
             </div>
           );
         };

@@ -7558,6 +7558,33 @@ body.sidebar-resizing .sidebar {
   color: var(--text-3);
   font-style: italic;
 }
+.recent-group {
+  margin-bottom: 8px;
+}
+.recent-group-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  user-select: none;
+  font-family: var(--ui);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--text-3);
+  text-transform: uppercase;
+}
+.recent-group-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recent-group-count {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-3);
+  flex-shrink: 0;
+}
 .recent-view-row-meta {
   display: inline-flex;
   align-items: center;
@@ -24540,7 +24567,14 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
 
 /* Super Agents sidebar group */
 .super-agents-group {
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.super-agents-group:last-child {
+  padding-bottom: 0;
   margin-bottom: 6px;
+  border-bottom: none;
 }
 
 .super-agents-header {
