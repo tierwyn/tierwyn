@@ -287,6 +287,7 @@ The agent's own tools run on the host. Hub-side surfaces for a remote project go
 | Surface | Remote project |
 |---|---|
 | Files browser / transcript file links | `files.list` / `files.read`; GET sets `X-Tierwyn-File-Writable: 1` when Settings file edits are on, the host advertises `files.write`, and the path passes write policy |
+| Super Agent read-only grep on this host's projects | `files.grep` (feature `files_grep`; Super bearer API proxies hub-side) |
 | File edits / git-diff editor | ✅ `files.write` (`PUT /files` → node RPC). Old node → 501 `remote host needs update` |
 | Git working-tree panel | read views + mutations over `git.call`, behind the host-scoped live-agent guard |
 | Git `create-worktree` | ✅ `git.worktree` (`addOperatorWorktree`). Old node → 501. Parent dir outside `roots` → 400 `worktree_outside_roots` |
@@ -332,6 +333,14 @@ This is **not** a boundary against the node's user: an unsandboxed agent running
 Env vars only; login files are not synced:
 - **Claude Code:** `ANTHROPIC_API_KEY` in the vault may switch Claude Code on those hosts to API billing; use `CLAUDE_CODE_OAUTH_TOKEN` to stay on a subscription.
 - **GitHub Copilot:** On remote or headless nodes where no desktop keyring exists, store `COPILOT_GITHUB_TOKEN` in the vault (Settings → Agents → Copilot → Encrypted environment). GitHub Copilot CLI requires a GitHub OAuth token (`gh auth token`, starting with `gho_`); raw Personal Access Tokens (`github_pat_` / `ghp_`) are rejected by Copilot's backend model endpoints (`api.individual.githubcopilot.com`). The adapter aliases the token to both `COPILOT_GITHUB_TOKEN` and `GH_TOKEN` for child processes.
+
+## Super Agent access
+
+Per-host **Super Agent access** (`superAccess`, column `super_access`, default **off**). With the toggle on, hub-side Super grants to projects bound to this host can take effect; with it off, exposure shows **blocked by host** and bearer file/search routes answer `blocked_by_host`. Cookie-only: `PATCH /remote-hosts/:id` with `{ "superAccess": true }` (Settings → Remote Hosts).
+
+Super never bind-mounts remote trees into its bwrap shape. Read-only access uses existing node verbs `files.list`, `files.read`, and read-only `git.call`, plus **`files.grep`** (hello feature `files_grep`). The hub enforces grant level, masks, and relative paths, then re-checks the node-reported realpath. Nodes without `files_grep` return **501** `node_update_required` for grep; update with `tierwyn node update`.
+
+Flipping `superAccess` changes the grant fingerprint and **reaps** live Super Agent sessions on the hub. Full operator guide: [super-agent.md](super-agent.md).
 
 ## Artifacts (P2a)
 

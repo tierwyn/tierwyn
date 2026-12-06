@@ -130,6 +130,14 @@ Note the one asymmetry this permits: a parent whose *running process* is still u
 
 Projects bound to a `tierwyn node` resolve the same chain, with capability from the node's hello (`sandbox.available`, policy, features). Node policy `require` forces on; a wanted-but-incapable combination behaves as above (soft off with notice when inherited, fail-closed when explicit). Custom paths reaching a node are gated by the node's policy and roots; see [`remote-hosts.md`](remote-hosts.md).
 
+## Super Agent shape
+
+The **Super Agent** (`claude-code` only) does **not** follow the conversation → project → global sandbox chain above. Each Super turn uses a dedicated **`super` bwrap profile** whenever the operator enables it, independent of Settings → Sandbox **global** default. Tierwyn refuses Super starts only when `bwrap`, `bwrap --unshare-net`, or the compiled `forwarder.mjs` bridge is missing—not when global sandbox is off.
+
+That shape always adds `--unshare-net`, binds hub granted project roots read-only with configurable secret masks, keeps the Super workspace under `<dataDir>/super/<id>/`, and injects proxy environment variables pointing at two per-session Unix sockets (HTTPS CONNECT allowlist + hub API path allowlist). Remote Host project trees are not bind-mounted; the Overseer reads them via `/agent/super/files/*` and node `files.grep`.
+
+Operator guide: [super-agent.md](super-agent.md). `tierwyn doctor` reports whether `bwrap --unshare-net` is available for Super.
+
 ## Quick reference
 
 | Question | Answer |

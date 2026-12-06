@@ -68,6 +68,7 @@ reachable from this index.
 - **[Prompt Collection](architecture/prompt-collection.md)**: saved prompts library
 - **[Remote Hosts](architecture/remote-hosts.md)**: `tierwyn node` daemon, hub-package vs GitHub install, enrollment, Trust, `node.json`, Runs on, P3 streaming tunnel / remote edit / worktrees / checkpoints / self-update
 - **[Agent sandbox (bwrap)](architecture/sandbox.md)**: bubblewrap isolation for agent CLIs: settings precedence, capability fail-closed paths, monotonic spawn inheritance, timing
+- **[Super Agent](architecture/super-agent.md)**: optional Overseer: grants, host opt-in, masks, cards, limits, settlement, CONNECT and hub path allowlists
 - **[Small Server Modules](architecture/server-modules.md)**: auth, shell, files, net, tts, secrets, and notifications utility modules: architecture, who calls them, and security boundaries
 
 ## Deployment & Operations

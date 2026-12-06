@@ -262,6 +262,7 @@ A live spawn token carries a **set** of independent capabilities (`spawn/tokens.
 | `mesh` | `POST /mesh/edges` (agent mint) and lateral `POST /spawn/:id/message`. Minted onto the session's existing set iff `meshMessaging !== 'off'` at mint time. Authorization still re-runs `canMessage()` / D9 on every call. |
 | `tasks` | `GET|POST /tasks/agent` (or `/conversations/:id/tasks/agent`) and `PATCH /tasks/agent/:taskId` (or `/conversations/:id/tasks/agent/:taskId`). Minted onto the session's existing set iff Global Tasks is enabled and the conversation is in scope (`scope='roots'` default: no parent; `'all'`: any conversation). Routes re-check **enabled** and **scope** on every request (`global_tasks_off` / `global_tasks_root_only`), so turning the feature off or narrowing scope takes effect immediately without waiting for a reissue. Own-conversation only (`cross_conversation` 403 when scoping to an explicit conversation id). `projectId` / `conversationId` / `sessionId` / `conversationTitle` are server-derived. Agent text is length-capped, passed through `redactSpawnTokens()`, and rendered as markdown only. At most 3 open tasks per conversation. Worst case of a prompt-injected agent is junk rows in one modal, which the operator deletes. |
 | `memory` | `/agent/memory*` routes (`GET /agent/memory`, `POST /agent/memory`, `POST /agent/memory/:id/supersede`). Minted wherever a token is minted unless the conversation's capability profile sets `memory: false`. Scoped strictly to the caller's own `projectId`. |
+| `super` | `/agent/super/*` routes only. Minted for conversations in the Super Agent system project (`SUPER_CAPABILITIES = {super, plugin}` with profile `super`). Never inherited by work-request or spawn conversations. |
 
 Two mints exist today: a spawn-capable conversation gets `{spawn, schedule, plugin, memory}` (plus `mesh` when messaging is on, plus `tasks` when Global Tasks is in scope, unless `memory: false` on the profile); every other token-carrying conversation gets `{schedule, plugin, memory}` (`CONVERSATION_CAPABILITIES`, plus `mesh` when messaging is on, plus `tasks` when in scope, unless `memory: false` on the profile). This preserves the historical `spawn ⊃ {schedule, plugin}` lattice while making each capability independently grantable. `schedule ↛ spawn` remains enforced at `validateSpawnToken`. `mesh ↛ spawn`. `tasks ↛ spawn`. `memory ↛ spawn`. Reissue and wake-path remint apply the same capability rule as session start (so a conversation whose template changed since its token was minted gets the token that rule now produces).
 
@@ -502,6 +503,46 @@ A **Remote Host** is another machine running `tierwyn node` (unit `tierwyn-node.
 
 ---
 
+## Super Agent
+
+Optional **Overseer** (`claude-code` in a dedicated system project). It observes **granted** projects read-only and may **request** work only through operator-approved cards. Operator guide: [docs/architecture/super-agent.md](docs/architecture/super-agent.md).
+
+### Token and capabilities
+
+Super sessions mint `{super, plugin}` with capability profile **`super`**: empty plugin allow-list, **usage** telemetry only, **no** `memory`, **no** spawn/schedule/mesh/tasks. The profile is fixed server-side; agents cannot widen it.
+
+The `super` capability authorizes `/agent/super/*` only (`superGuard` checks `entry.scope.has('super')`). Work-request conversations and spawn descendants **never** inherit `super`; they use the normal conversation capability set.
+
+### Isolation
+
+Super always runs in its own bwrap shape (`--unshare-net`), **not** gated on global Settings → Sandbox. Startup fails closed when bwrap, network-namespace bwrap, or the socket bridge is unavailable.
+
+| Layer | Behaviour |
+|---|---|
+| **CONNECT proxy** | Port 443 only; hostnames `api.anthropic.com`, `console.anthropic.com`, `platform.claude.com`, plus the hostname of `ANTHROPIC_BASE_URL` when set on the child env. Resolved IPs must be public (same class of checks as hub SSRF). Telemetry hosts denied; child env sets `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_AUTOUPDATER=1`. |
+| **Hub socket proxy** | Forwards only `GET`/`POST` paths starting with `/agent/super/`, `/agent/usage`, `/agent/help/`. Strips `Cookie` and `X-Forwarded-*`. Approval and settings routes are unreachable from the sandbox even when `AUTH_DISABLED=true` on a dev hub. |
+| **Hub file binds** | Granted hub project roots read-only; default masks (`.env*`, `*.pem`, …) plus non-editable `.git/config`; realpath re-check on reads. |
+| **Remote reads** | Grant + host `super_access` + masks; relative paths only; node `files.grep` / `files.read` realpath verified under project root. |
+
+No MCP on Super sessions (`disableNativeMcp`, registry none). No plugin capability invocation.
+
+### Operator-only controls
+
+Card **approve**, **reject**, grant edits, enable/disable, kill switch, and masks are **cookie-only**. Bearer callers cannot approve their own cards.
+
+`operator_asked` cards require `intentQuote` to match a substring of a genuine operator user prompt in the Super conversation (excludes schedule- and superRequest-sourced prompts); otherwise `intent_not_operator`.
+
+### Residual risks
+
+| Risk | Notes |
+|---|---|
+| **Data in model API requests** | Granted file and transcript content is sent to Anthropic (or `ANTHROPIC_BASE_URL`) inside the sandboxed CLI. Masks reduce secret exposure; they do not remove business logic or non-masked paths from the model context. |
+| **Cross-project text in cards** | Card prose may summarise work spanning multiple granted projects; the operator sees it in the approval UI—treat as untrusted narrative, not as standing instructions. |
+| **Prompt injection in notifies** | Settlement notify prose is UNTRUSTED-framed (`frameSubagentProse`); same residual as other bridged agent text. |
+| **Same-UID host** | Like other bwrap sessions, this is not a boundary against an unsandboxed same-user process on the hub reading bridge sockets or memory. |
+
+---
+
 ## Development vs production
 
 | | Dev (repo `.env`) | Prod (`/etc/tierwyn/prod.env`) |
@@ -544,7 +585,7 @@ Never commit `.env`, production env files, password hashes, or `SESSION_SECRET`.
 
 If you discover a vulnerability (auth bypass, spawn scope bug, path traversal in `/files`, etc.), report it privately to the repository maintainer rather than opening a public issue with exploit details. Please report vulnerabilities via [GitHub Private Vulnerability Reporting](https://github.com/tierwyn/tierwyn/security/advisories/new).
 
-Further reading: [CLAUDE.md](CLAUDE.md), [docs/architecture/cross-agent-spawn.md](docs/architecture/cross-agent-spawn.md), [docs/architecture/remote-hosts.md](docs/architecture/remote-hosts.md), [docs/deploy/deployment.md](docs/deploy/deployment.md).
+Further reading: [CLAUDE.md](CLAUDE.md), [docs/architecture/cross-agent-spawn.md](docs/architecture/cross-agent-spawn.md), [docs/architecture/remote-hosts.md](docs/architecture/remote-hosts.md), [docs/architecture/super-agent.md](docs/architecture/super-agent.md), [docs/deploy/deployment.md](docs/deploy/deployment.md).
 
 ---
 

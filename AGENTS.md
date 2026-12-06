@@ -70,7 +70,7 @@ Gotchas (full list in `CLAUDE.md`):
 - Adapters live in `apps/server/src/adapters/<agent-name>/`, implement `AgentAdapter`.
 - All agent output normalised to `NormalisedEvent` (`packages/shared/src/events.ts`).
 - WebSocket protocol: `ClientFrame` / `ServerFrame` (`packages/shared/src/protocol.ts`).
-- DB: SQLite via `better-sqlite3`, migrations in `apps/server/src/db/migrations/` (hand-registered in `index.ts`, not auto-discovered). Registered: `001_baseline.sql` (v1, the whole schema; every pre-release migration squashed into it at release), `002_remote_host_agent_selection.sql` (v2). Next new migration is **3**.
+- DB: SQLite via `better-sqlite3`, migrations in `apps/server/src/db/migrations/` (hand-registered in `index.ts`, not auto-discovered). Registered: `001_baseline.sql` (v1), `002_remote_host_agent_selection.sql` (v2), `003_super_foundation.sql` (v3), `004_super_requests.sql` (v4). Next new migration is **5**.
 
 - Scheduled jobs (tick prompt = template + current step + pipeline stages + optional pending context; one-shots auto-enabled, intervals opt-in, complete-job auto-archives): `apps/server/src/schedules/`, operator guide `docs/architecture/scheduled-jobs.md`.
 - Conversation descriptions (first-prompt one-liner; spawn title is role-only): `docs/architecture/conversation-descriptions.md`.
@@ -81,6 +81,7 @@ Gotchas (full list in `CLAUDE.md`):
 - Operator rules (project + ancestor-chain conversation instructions, cookie-only, 4 KiB cap): `docs/architecture/operator-rules.md`.
 - Remote Hosts (`tierwyn node`): hub `apps/server/src/node/nodeHub.ts` + node `main.ts`; dual install (hub package default vs GitHub git); operator guide `docs/architecture/remote-hosts.md`.
 - Agent sandbox (bwrap): optional per-CLI-process isolation, 6-tier precedence (conversation → project → matrix defaults → global), monotonic spawn pin (parent-on → child `'on'`; off → `NULL`), operator-only control plane; guide `docs/architecture/sandbox.md`.
+- Super Agent (Overseer): optional read-only observer + cookie-approved work cards; guide `docs/architecture/super-agent.md`.
 
 ## Commit convention
 
