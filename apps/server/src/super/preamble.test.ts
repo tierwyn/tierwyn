@@ -15,6 +15,7 @@ describe('buildSuperPreamble', () => {
     port: 8788,
     granted,
     settings: SUPER_SETTINGS_DEFAULTS,
+    context: '--- STATE.md ---\nStanding note\n--- END STATE.md ---',
   });
 
   it('identifies the Overseer and lists granted projects', () => {
@@ -22,6 +23,13 @@ describe('buildSuperPreamble', () => {
     expect(text).toContain('Atlas');
     expect(text).toContain('HubApp');
     expect(text).toContain('RemoteBox');
+  });
+
+  it('embeds the server-built context block and durable state rules', () => {
+    expect(text).toContain('Standing note');
+    expect(text).toContain('Durable state: your workspace is your memory');
+    expect(text).toContain('rewrite STATE.md');
+    expect(text).toContain('GET /agent/super/memories');
   });
 
   it('does not teach spawn or memory save', () => {

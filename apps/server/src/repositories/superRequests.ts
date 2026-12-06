@@ -367,6 +367,15 @@ export function markSteppedIn(db: Database, conversationIds: string[]): string[]
   return ids;
 }
 
+export interface SuperDecisionRow {
+  id: string;
+  superId: string;
+  kind: 'proposed' | 'approved' | 'rejected' | 'edited' | 'expired' | 'limit_hit' | 'settled' | 'stuck' | 'dispatched';
+  refId: string | null;
+  detail: string;
+  ts: number;
+}
+
 export function recordDecision(
   db: Database,
   superId: string,
@@ -377,6 +386,31 @@ export function recordDecision(
   db.prepare(
     'INSERT INTO super_decisions (id, super_id, kind, ref_id, detail, ts) VALUES (?, ?, ?, ?, ?, ?)',
   ).run(randomUUID(), superId, kind, refId, JSON.stringify(detail), Date.now());
+}
+
+export function listRecentDecisions(
+  db: Database,
+  superId: string,
+  limit: number,
+): SuperDecisionRow[] {
+  const rows = db.prepare(
+    'SELECT id, super_id, kind, ref_id, detail, ts FROM super_decisions WHERE super_id = ? ORDER BY ts DESC, rowid DESC LIMIT ?',
+  ).all(superId, limit) as {
+    id: string;
+    super_id: string;
+    kind: SuperDecisionRow['kind'];
+    ref_id: string | null;
+    detail: string;
+    ts: number;
+  }[];
+  return rows.map((r) => ({
+    id: r.id,
+    superId: r.super_id,
+    kind: r.kind,
+    refId: r.ref_id,
+    detail: r.detail,
+    ts: r.ts,
+  }));
 }
 
 export function countSelfProposedSince(

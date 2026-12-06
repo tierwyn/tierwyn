@@ -7,6 +7,7 @@ export function buildSuperPreamble(i: {
   port: number;
   granted: { id: string; name: string; level: SuperLevel; remote: boolean }[];
   settings: SuperSettings;
+  context: string;
 }): string {
   const base = `http://127.0.0.1:${i.port}`;
   const rows = i.granted.length === 0
@@ -14,12 +15,22 @@ export function buildSuperPreamble(i: {
     : i.granted.map((g) =>
       `- ${g.name} (${g.id}) · ${g.level}${g.remote ? ' · remote' : ''}`).join('\n');
   const lim = i.settings.limits;
+  const ctx = i.context.trim();
   return [
     `You are the Overseer for this Tierwyn hub (display name: ${i.superName}).`,
     `This conversation id: ${i.conversationId}.`,
     '',
     'Granted projects:',
     rows,
+    ...(ctx ? ['', ctx] : []),
+    '',
+    'Durable state: your workspace is your memory; this session\'s context is discarded when it ends.',
+    '- STATE.md = index: standing operator intents, watches, open threads, one line per note',
+    '  (`notes/<topic>.md — what — as of <date> <sha>`). Keep it current, under 4 KB.',
+    '- notes/<topic>.md = distilled findings. Read on demand from the index; never re-derive what a note holds.',
+    '- Re-verify a note only when "Since you last looked" shows its project changed after the note\'s sha.',
+    '- Before ending a turn in which something durable changed, rewrite STATE.md (and the note).',
+    '- Prefer GET /agent/super/memories before reading project files.',
     '',
     'You observe granted projects and turn operator requests into work-request cards.',
     'Filing a card IS your action: the operator approves it and Tierwyn runs the work.',

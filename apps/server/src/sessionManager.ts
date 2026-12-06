@@ -54,6 +54,7 @@ import { getSuper, getSuperByProjectId } from './repositories/super.js';
 import { grantedProjects, grantFingerprint } from './super/access.js';
 import { SuperError } from './super/errors.js';
 import { buildSuperPreamble, buildSuperStub } from './super/preamble.js';
+import { buildSuperContext } from './super/context.js';
 import { liveEdgeSetHash } from './mesh/edges.js';
 import { flushMeshMailbox } from './mesh/mailbox.js';
 import { globalTasksAllowed, profileAvailableOnHost, unionSandboxPaths, type RemoteHostView, type ResolvedSandbox, type SandboxPath, type SandboxSetting } from '@tierwyn/shared';
@@ -1069,12 +1070,15 @@ export class SessionManager {
     }
     if (!project) throw new Error(`Unknown project: ${input.projectId}`);
     assertSuperProjectTurn(db, project.id, profile.agentType, input.profileId);
+    const isSuper = !!getSuperByProjectId(db, project.id);
     if (isProjectMoving(project.id)) throw new Error(PROJECT_MOVING_ERROR);
     assertProfileAvailableOnHost(project, profile, this.deps.remoteHosts?.view);
     assertHostSupportsUntrustedProject(project, this.deps.remoteHosts?.view);
     const promptOptions = sanitisePromptOptions(input.agent, input.options);
     // ponytail: grok-bot owns its own context; a reset/handoff from our side is meaningless.
     const handoffOverride = BARE_PROMPT_ADAPTERS.has(input.agent) || !VALID_HANDOFF_OVERRIDES.has(input.handoffOverride as HandoffOverride) ? undefined : input.handoffOverride;
+    // ponytail: D2 idle limit 0: every Super *new session* starts fresh; a live turn is still steered.
+    const resumeOverride: HandoffOverride | undefined = isSuper ? 'fresh' : handoffOverride;
     // Schedule ticks are agent-authored templates re-sent every run; recall would repeat the same memory each tick.
     const noRecall = !!input.skipRecall || !!input.schedule;
 
@@ -1149,7 +1153,7 @@ export class SessionManager {
       // so this turn gets a fresh process with the new (or empty) flags.
       // Similarly, if the conversation's delegation template changed, reap
       // so the new turn gets a fresh process with the updated preamble & spawn token.
-      if (isSameProfile && isSameTemplate && !handoffOverride && promptOptionsEqual(promptOptions, parked.appliedOptions)) {
+      if (isSameProfile && isSameTemplate && !resumeOverride && promptOptionsEqual(promptOptions, parked.appliedOptions)) {
         adopt = parked;
       } else {
         await this.stopSession(parked.id);
@@ -1663,7 +1667,7 @@ export class SessionManager {
         // can't win the "last session" lookup and force a fresh native session.
         agentId: input.agent,
         excludeId: sessionId,
-        override: handoffOverride,
+        override: resumeOverride,
         priming: ARGV_PROMPT_ADAPTERS.has(input.agent) ? { framing: 'resume', maxBytes: ARGV_PRIMING_BYTES } : undefined,
         // Resolve the target adapter/model's context window from its live
         // listModels(). Returns Infinity on any failure so the auto-fallback
@@ -1769,6 +1773,16 @@ export class SessionManager {
               port,
               granted,
               settings: superRow.settings,
+              context: this.deps.dataDir
+                ? buildSuperContext({
+                  db,
+                  dataDir: this.deps.dataDir,
+                  superAgent: superRow,
+                  conversationId: conv.id,
+                  excludeSessionId: sessionId,
+                  now: Date.now(),
+                })
+                : '',
             })
             : buildSuperStub({ token: spawnToken, port, grantFp });
         }
@@ -1979,12 +1993,15 @@ export class SessionManager {
     if (profile.agentType !== 'grok-bot') input.model = profile.model;
     if (!project) throw new Error(`Unknown project: ${input.projectId}`);
     assertSuperProjectTurn(db, project.id, profile.agentType, input.profileId, input.name);
+    const isSuper = !!getSuperByProjectId(db, project.id);
     if (isProjectMoving(project.id)) throw new Error(PROJECT_MOVING_ERROR);
     assertProfileAvailableOnHost(project, profile, this.deps.remoteHosts?.view);
     assertHostSupportsUntrustedProject(project, this.deps.remoteHosts?.view);
     const promptOptions = sanitisePromptOptions(input.agent, stripCommandIncompatibleOptions(input.options));
     // ponytail: grok-bot owns its own context; a reset/handoff from our side is meaningless.
     const handoffOverride = BARE_PROMPT_ADAPTERS.has(input.agent) || !VALID_HANDOFF_OVERRIDES.has(input.handoffOverride as HandoffOverride) ? undefined : input.handoffOverride;
+    // ponytail: D2 idle limit 0: every Super *new session* starts fresh; a live turn is still steered.
+    const resumeOverride: HandoffOverride | undefined = isSuper ? 'fresh' : handoffOverride;
     const effectiveMode = effectiveInteractionMode(db, input.conversationId, input.interactionMode);
 
     let adoptedId: string | undefined;
@@ -2045,7 +2062,7 @@ export class SessionManager {
       // so this turn gets a fresh process with the new (or empty) flags.
       // Similarly, if the conversation's delegation template changed, reap
       // so the new turn gets a fresh process with the updated preamble & spawn token.
-      if (isSameProfile && isSameTemplate && !handoffOverride && promptOptionsEqual(promptOptions, parked.appliedOptions)) {
+      if (isSameProfile && isSameTemplate && !resumeOverride && promptOptionsEqual(promptOptions, parked.appliedOptions)) {
         adopt = parked;
       } else {
         await this.stopSession(parked.id);
@@ -2341,7 +2358,7 @@ export class SessionManager {
         estimate,
         agentId: input.agent,
         excludeId: sessionId,
-        override: handoffOverride,
+        override: resumeOverride,
         priming: ARGV_PROMPT_ADAPTERS.has(input.agent) ? { framing: 'resume', maxBytes: ARGV_PRIMING_BYTES } : undefined,
         getTargetContextWindow: async () => {
           try {

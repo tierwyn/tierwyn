@@ -8,6 +8,11 @@ export const DEFAULT_SUPER_MASKS: readonly string[] = ['.env*', '*.pem', '*.key'
 
 export const SUPER_ALWAYS_MASKS: readonly string[] = ['.git/config'];
 
+/** Injected cap for <workspace>/STATE.md (spec §10 L1). */
+export const SUPER_STATE_MAX_BYTES = 4096;
+/** Decisions shown in the fresh-start digest (D2). */
+export const SUPER_DIGEST_DECISIONS = 20;
+
 export interface SuperLimits {
   maxOpenRequests: number;
   maxOpenPerProject: number;
