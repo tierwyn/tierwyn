@@ -170,7 +170,7 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
     try {
       const db = deps.getDb();
       const row = requireDefault(db);
-      res.json(exposureRows(db, row.id, (id) => getRemoteHost(db, id)?.name ?? null));
+      res.json({ rows: exposureRows(db, row.id, (id) => getRemoteHost(db, id)?.name ?? null) });
     } catch (e) {
       if (!sendErr(res, e)) throw e;
     }

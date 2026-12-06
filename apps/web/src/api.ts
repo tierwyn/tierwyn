@@ -2093,8 +2093,10 @@ export function saveSuperSettings(patch: {
   return postJson<SuperSettingsResponse>('/settings/super', patch);
 }
 
-export function getSuperExposure(signal?: AbortSignal): Promise<{ rows: SuperExposureRow[] }> {
-  return getJson<{ rows: SuperExposureRow[] }>('/super/exposure', signal);
+export async function getSuperExposure(signal?: AbortSignal): Promise<{ rows: SuperExposureRow[] }> {
+  const raw = await getJson<SuperExposureRow[] | { rows: SuperExposureRow[] }>('/super/exposure', signal);
+  const rows = Array.isArray(raw) ? raw : (Array.isArray(raw?.rows) ? raw.rows : []);
+  return { rows };
 }
 
 export function putSuperGrant(projectId: string, level: SuperLevel): Promise<{ grant: SuperGrantDto }> {
