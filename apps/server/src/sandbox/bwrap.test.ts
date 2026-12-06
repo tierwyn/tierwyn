@@ -15,6 +15,8 @@ import {
   termSandboxChild,
   HOME_DENY,
   SYSTEM_DENY,
+  SUPER_SANDBOX_PROXY_SOCK,
+  SUPER_SANDBOX_HUB_SOCK,
 } from './bwrap.js';
 import { SANDBOX_PROFILES } from './profiles.js';
 
@@ -772,6 +774,118 @@ describe('termSandboxChild', () => {
     expect(killSpy).toHaveBeenCalledWith(-50, 'SIGKILL');
     killSpy.mockRestore();
     vi.useRealTimers();
+  });
+});
+
+describe('super shape', () => {
+  const WS = `${DATA}/super/s1`;
+  const PROJ = '/work/granted';
+  const MASKED_FILE = `${PROJ}/.env`;
+  const MASKED_DIR = `${PROJ}/data`;
+  const PROXY = '/run/tierwyn-super/s1/proxy.sock';
+  const HUB = '/run/tierwyn-super/s1/hub.sock';
+
+  const WITHOUT_SUPER_SNAPSHOT = [
+    '--die-with-parent', '--unshare-pid', '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp',
+    '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc',
+    '--tmpfs', HOME,
+    '--ro-bind', `${HOME}/.nvm`, `${HOME}/.nvm`, '--ro-bind', `${HOME}/.gitconfig`, `${HOME}/.gitconfig`,
+    '--ro-bind', K_ROOT, K_ROOT,
+    '--bind', `${HOME}/.npm`, `${HOME}/.npm`, '--bind', `${HOME}/.cache`, `${HOME}/.cache`,
+    '--bind', `${HOME}/.claude`, `${HOME}/.claude`,
+    '--bind', CWD, CWD,
+    '--bind', `${CWD}/.git`, `${CWD}/.git`,
+    '--ro-bind', `${CWD}/.git/config`, `${CWD}/.git/config`,
+    '--ro-bind', `${CWD}/.git/hooks`, `${CWD}/.git/hooks`,
+    '--tmpfs', DATA,
+    '--tmpfs', '/etc/tierwyn',
+    '--ro-bind', '/dev/null', `${K_ROOT}/.env`,
+    '--chdir', CWD, '--', 'agent',
+  ];
+
+  function superExists(p: string): boolean {
+    return fixturePaths().has(p)
+      || p === WS || p === PROJ || p === MASKED_FILE || p === MASKED_DIR
+      || p === PROXY || p === HUB;
+  }
+
+  function superInput(overrides: Partial<Parameters<typeof buildBwrapArgv>[0]> = {}) {
+    return baseInput({
+      cwd: WS,
+      exists: superExists,
+      superSandbox: {
+        workspace: WS,
+        roProjects: [{ root: PROJ, maskedFiles: [MASKED_FILE], maskedDirs: [MASKED_DIR] }],
+        proxySock: PROXY,
+        hubSock: HUB,
+      },
+      ...overrides,
+    });
+  }
+
+  it('without superSandbox argv is byte-identical to the pre-super snapshot', () => {
+    expect(buildBwrapArgv(baseInput())).toEqual(WITHOUT_SUPER_SNAPSHOT);
+  });
+
+  it('includes --unshare-net immediately after --unshare-pid', () => {
+    const argv = buildBwrapArgv(superInput());
+    const pid = argv.indexOf('--unshare-pid');
+    expect(pid).toBeGreaterThan(-1);
+    expect(argv[pid + 1]).toBe('--unshare-net');
+  });
+
+  it('does not throw when workspace is under the hub data dir', () => {
+    expect(() => buildBwrapArgv(superInput())).not.toThrow();
+  });
+
+  it('binds workspace after the dataDir tmpfs mask', () => {
+    const argv = buildBwrapArgv(superInput());
+    const dataMask = maskIndex(argv, DATA);
+    const wsBind = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === WS && argv[i + 2] === WS);
+    expect(dataMask).toBeGreaterThan(-1);
+    expect(wsBind).toBeGreaterThan(dataMask);
+  });
+
+  it('masks files after the project ro-bind', () => {
+    const argv = buildBwrapArgv(superInput());
+    const projRo = argv.findIndex((v, i) => v === '--ro-bind' && argv[i + 1] === PROJ && argv[i + 2] === PROJ);
+    const nullBind = argv.findIndex((v, i) => v === '--ro-bind' && argv[i + 1] === '/dev/null' && argv[i + 2] === MASKED_FILE);
+    const dirTmpfs = argv.findIndex((v, i) => v === '--tmpfs' && argv[i + 1] === MASKED_DIR);
+    expect(projRo).toBeGreaterThan(-1);
+    expect(nullBind).toBeGreaterThan(projRo);
+    expect(dirTmpfs).toBeGreaterThan(projRo);
+  });
+
+  it('binds sockets to the in-sandbox constants', () => {
+    const argv = buildBwrapArgv(superInput());
+    const proxy = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === PROXY && argv[i + 2] === SUPER_SANDBOX_PROXY_SOCK);
+    const hub = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === HUB && argv[i + 2] === SUPER_SANDBOX_HUB_SOCK);
+    expect(proxy).toBeGreaterThan(-1);
+    expect(hub).toBeGreaterThan(-1);
+  });
+
+  it('throws sandbox_path_denied for ~/.ssh as a project root', () => {
+    expect(() => buildBwrapArgv(superInput({
+      superSandbox: {
+        workspace: WS,
+        roProjects: [{ root: `${HOME}/.ssh`, maskedFiles: [], maskedDirs: [] }],
+        proxySock: PROXY,
+        hubSock: HUB,
+      },
+    }))).toThrow(SandboxError);
+    try {
+      buildBwrapArgv(superInput({
+        superSandbox: {
+          workspace: WS,
+          roProjects: [{ root: `${HOME}/.ssh`, maskedFiles: [], maskedDirs: [] }],
+          proxySock: PROXY,
+          hubSock: HUB,
+        },
+      }));
+    } catch (e) {
+      expect(e).toBeInstanceOf(SandboxError);
+      expect((e as SandboxError).code).toBe('sandbox_path_denied');
+    }
   });
 });
 

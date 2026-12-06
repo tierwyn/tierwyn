@@ -13,6 +13,17 @@ import { escalateKill } from '../adapters/escalateKill.js';
 
 export type SpawnLike = typeof spawn;
 
+export const SUPER_SANDBOX_SOCK_DIR = '/tmp/.tierwyn-super';
+export const SUPER_SANDBOX_PROXY_SOCK = `${SUPER_SANDBOX_SOCK_DIR}/proxy.sock`;
+export const SUPER_SANDBOX_HUB_SOCK = `${SUPER_SANDBOX_SOCK_DIR}/hub.sock`;
+
+export interface SuperBwrapSpec {
+  workspace: string;
+  roProjects: { root: string; maskedFiles: string[]; maskedDirs: string[] }[];
+  proxySock: string;
+  hubSock: string;
+}
+
 export type SandboxErrorCode =
   | 'sandbox_unavailable'
   | 'sandbox_unsupported_agent'
@@ -60,6 +71,8 @@ export interface BwrapInput {
   listDir?: (dir: string) => string[];
   /** Injectable for tests (default realpathSync; on throw, skip the arg). */
   realpath?: (p: string) => string;
+  /** Super Agent bwrap shape: netns, ro grants, rw workspace, socket binds. */
+  superSandbox?: SuperBwrapSpec;
 }
 
 export const HOME_DENY: readonly string[] = [
@@ -288,16 +301,38 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
     throw new SandboxError('sandbox_no_cwd', 'cwd must not be home or an ancestor of home');
   }
 
-  for (const d of deny) {
-    if (pathEqualOrInside(cwd, d)) {
-      throw new SandboxError('sandbox_no_cwd', 'cwd is inside a denied path');
+  const superSpec = i.superSandbox;
+  const superWorkspace = superSpec ? normAbs(superSpec.workspace) : undefined;
+  const skipCwdDeny = superWorkspace !== undefined && cwd === superWorkspace;
+
+  if (superSpec) {
+    for (const proj of superSpec.roProjects) {
+      const root = normAbs(proj.root);
+      if (root === '/') {
+        throw new SandboxError('sandbox_path_denied');
+      }
+      for (const rel of HOME_DENY) {
+        if (pathEqualOrInside(root, resolve(home, rel))) {
+          throw new SandboxError('sandbox_path_denied');
+        }
+      }
+    }
+  }
+
+  if (!skipCwdDeny) {
+    for (const d of deny) {
+      if (pathEqualOrInside(cwd, d)) {
+        throw new SandboxError('sandbox_no_cwd', 'cwd is inside a denied path');
+      }
     }
   }
 
   const argv: string[] = [];
   const boundSources: string[] = [];
 
-  argv.push('--die-with-parent', '--unshare-pid', '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp');
+  argv.push('--die-with-parent', '--unshare-pid');
+  if (superSpec) argv.push('--unshare-net');
+  argv.push('--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp');
 
   for (const d of SYSTEM_RO) {
     if (exists(d)) pushRo(argv, boundSources, d);
@@ -356,7 +391,9 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
     if (exists(p)) pushRw(argv, boundSources, p);
   }
 
-  pushRw(argv, boundSources, cwd);
+  if (!skipCwdDeny) {
+    pushRw(argv, boundSources, cwd);
+  }
 
   if (
     gitCommonDir
@@ -445,6 +482,21 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
     } else {
       argv.push('--tmpfs', d);
     }
+  }
+
+  if (superSpec) {
+    for (const proj of superSpec.roProjects) {
+      pushRo(argv, boundSources, proj.root);
+      for (const f of proj.maskedFiles) {
+        argv.push('--ro-bind', '/dev/null', normAbs(f));
+      }
+      for (const d of proj.maskedDirs) {
+        argv.push('--tmpfs', normAbs(d));
+      }
+    }
+    pushRw(argv, boundSources, superSpec.workspace);
+    argv.push('--bind', normAbs(superSpec.proxySock), SUPER_SANDBOX_PROXY_SOCK);
+    argv.push('--bind', normAbs(superSpec.hubSock), SUPER_SANDBOX_HUB_SOCK);
   }
 
   // ponytail: --flag=/path argv forms are not handled in Phase A.
