@@ -19,6 +19,8 @@ export interface RemoteHostRow {
   updatedAt: number;
   /** Hub-side agent/model selection (D1/D2). `null` = none stored: offer everything the host allows. */
   agentSelection: HostAgentSelection | null;
+  /** Cookie-only Super Agent opt-in for projects on this host. Default off. */
+  superAccess: boolean;
 }
 
 interface Row {
@@ -38,6 +40,7 @@ interface Row {
   created_at: number;
   updated_at: number;
   agent_selection: string | null;
+  super_access: number;
 }
 
 /** Display-only release semver. Keep a short non-empty string; drop anything else. */
@@ -80,6 +83,7 @@ function toHost(r: Row): RemoteHostRow {
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     agentSelection: parseHostSelection(r.agent_selection),
+    superAccess: r.super_access === 1,
   };
 }
 
@@ -152,6 +156,7 @@ export function updateRemoteHost(
     description?: string | null;
     allowAgentEnvSecrets?: boolean;
     agentSelection?: HostAgentSelection | null;
+    superAccess?: boolean;
   },
 ): RemoteHostRow | undefined {
   const existing = getRemoteHost(db, id);
@@ -160,6 +165,7 @@ export function updateRemoteHost(
   const allow = patch.allowMcpSecrets ?? existing.allowMcpSecrets;
   const description = patch.description === undefined ? (existing.description ?? null) : patch.description;
   const allowEnv = patch.allowAgentEnvSecrets ?? existing.allowAgentEnvSecrets;
+  const superAccess = patch.superAccess ?? existing.superAccess;
   // Three-valued: `null` clears, an object replaces, `undefined` leaves the column alone. The
   // mapper reads through `parseHostSelection`, so writing the parsed value back would drop any
   // field a newer hub stored (D7 forward compat).
@@ -167,11 +173,12 @@ export function updateRemoteHost(
   db.prepare(
     `UPDATE remote_hosts
         SET name = ?, allow_mcp_secrets = ?, description = ?, allow_agent_env_secrets = ?,
+            super_access = ?,
             agent_selection = CASE WHEN ? THEN ? ELSE agent_selection END,
             updated_at = ?
       WHERE id = ?`,
   ).run(
-    name, allow ? 1 : 0, description, allowEnv ? 1 : 0,
+    name, allow ? 1 : 0, description, allowEnv ? 1 : 0, superAccess ? 1 : 0,
     setSelection ? 1 : 0, setSelection ? encodeSelection(patch.agentSelection) : null,
     Date.now(), id,
   );

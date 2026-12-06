@@ -238,6 +238,9 @@ export function deleteProject(db: Database, id: string): DeleteProjectResult {
     try {
       db.prepare('DELETE FROM rule_presets WHERE project_id = ?').run(id);
     } catch { /* pre-migration 144 */ }
+    try {
+      db.prepare("DELETE FROM super_grants WHERE target_kind = 'project' AND target_id = ?").run(id);
+    } catch { /* pre-migration 003 */ }
     const info = db.prepare('DELETE FROM projects WHERE id = ?').run(id);
     return info.changes > 0;
   });

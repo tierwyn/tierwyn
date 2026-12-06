@@ -82,6 +82,7 @@ import { openDb, setDb } from './db/index.js';
 import { runMigrations } from './db/migrate.js';
 import { migrations } from './db/migrations/index.js';
 import { seedCatalogue, seedCommands, seedDefaultSettings, seedSchedulePacks, ensureRemoteAgentsProject, REMOTE_AGENTS_PROJECT_ID } from './db/seed.js';
+import { ensureDefaultSuper } from './repositories/super.js';
 import { SessionManager } from './sessionManager.js';
 import { liveAgentStatusForSession, hasOtherInFlightSession, resolveSteerTargetSessionId } from './liveStatus.js';
 import { buildActiveSessionsResponse } from './activeAgents.js';
@@ -236,6 +237,7 @@ seedCommands(db);
 seedDefaultSettings(db);
 seedSchedulePacks(db);
 ensureRemoteAgentsProject(db);
+ensureDefaultSuper(db, dataDir);
 setDb(db);
 setCatalogueContextWindowLookup((agentId, modelName) => {
   const row = db
