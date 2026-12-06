@@ -49,14 +49,14 @@ export function SuperAgentSettings({ onChanged }: Props) {
       const [settingsRes, exposureRes, profilesRes] = await Promise.all([
         getSuperSettings(),
         getSuperExposure(),
-        api.listProfiles().catch(() => [] as AgentProfile[]),
+        api.listAgents().catch(() => [] as AgentProfile[]),
       ]);
       setSuperDto(settingsRes.super);
       setSandboxReady(settingsRes.sandboxReady);
       setNameDraft(settingsRes.super.name);
       setExposure(sortExposureRows(exposureRes.rows));
       setProfiles(
-        profilesRes.filter((p) => p.enabled && p.agentType === 'claude-code'),
+        profilesRes.filter((p): p is AgentProfile => 'agentType' in p && p.enabled && p.agentType === 'claude-code'),
       );
       setError(null);
     } catch (err) {
@@ -427,7 +427,7 @@ export function SuperAgentSettings({ onChanged }: Props) {
       {showRevokeConfirm && (
         <ConfirmDialog
           title="Revoke all Super Agent grants?"
-          message="This will remove Super Agent access from all projects."
+          body="This will remove Super Agent access from all projects."
           confirmLabel={busyRevoke ? 'Revoking…' : 'Revoke all'}
           danger
           onConfirm={() => {
