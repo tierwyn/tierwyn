@@ -112,8 +112,7 @@ beforeEach(async () => {
   projectA = pA.id;
   upsertGrant(db, superId, projectA, 'request');
   convA = createConversation(db, { projectId: projectA, title: 'Alpha chat' }).id;
-  const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
-  convSuper = superConv.id;
+  convSuper = superAgent.conversationId!;
   const sess = createSession(db, {
     id: 'sess-super-cards',
     conversationId: convSuper,

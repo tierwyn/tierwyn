@@ -304,8 +304,8 @@ describe('super cookie routes', () => {
   });
 
   it('handlePrompt into a disabled Super project rejects with super_disabled', async () => {
-    const superAgent = ensureDefaultSuper(getDb(), dataDir);
-    const conv = createConversation(getDb(), { projectId: superAgent.projectId, title: 't' });
+    const superAgent = ensureDefaultSuper(getDb(), dataDir)!;
+    const convId = superAgent.conversationId!;
     class BareAdapter implements AgentAdapter {
       private emitter = new EventEmitter();
       streamEvents() { return this.emitter; }
@@ -320,7 +320,7 @@ describe('super cookie routes', () => {
     const sm = new SessionManager({ broadcast: () => {}, getDb } as never);
     await expect(sm.handlePrompt({
       projectId: superAgent.projectId,
-      conversationId: conv.id,
+      conversationId: convId,
       agent: 'claude-code',
       model: 'claude-sonnet',
       profileId: 'claude-code:sonnet-4.6',

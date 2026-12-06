@@ -38,7 +38,7 @@ export function superGuard(
   const db = deps.getDb();
   const conv = getConversation(db, entry.conversationId);
   const superAgent = conv ? getSuperByProjectId(db, conv.projectId) : undefined;
-  if (!conv || !superAgent) {
+  if (!conv || !superAgent || conv.id !== superAgent.conversationId) {
     decision(res, 403, 'not_super_conversation');
     return;
   }

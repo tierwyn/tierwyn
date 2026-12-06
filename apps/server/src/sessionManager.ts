@@ -93,12 +93,16 @@ type TokenEntitlement =
 function assertSuperProjectTurn(
   db: ReturnType<typeof getDb>,
   projectId: string,
+  conversationId: string,
   agentType: string,
   profileId: string,
   commandName?: string,
 ): void {
   const superRow = getSuperByProjectId(db, projectId);
   if (!superRow) return;
+  if (conversationId !== superRow.conversationId) {
+    throw new SuperError('not_super_conversation');
+  }
   if (!superRow.enabled) throw new SuperError('super_disabled');
   if (agentType !== 'claude-code') throw new SuperError('super_agent_type');
   if (!superRow.profileId) throw new SuperError('super_profile_required');
@@ -116,7 +120,11 @@ function tokenEntitlement(
 ): TokenEntitlement {
   if (!conv || agentTakesBarePrompt(agentType)) return { kind: 'none' };
   const superRow = getSuperByProjectId(db, conv.projectId);
-  if (superRow) return { kind: 'super', superId: superRow.id };
+  if (superRow) {
+    return conv.id === superRow.conversationId
+      ? { kind: 'super', superId: superRow.id }
+      : { kind: 'none' };
+  }
   if (conv.templateName && shouldInjectPreamble({
     depth: spawnPolicyDepth(db, conv.id), hasTemplate: true, maxDepth: MAX_SPAWN_DEPTH, profile,
   })) {
@@ -1069,7 +1077,7 @@ export class SessionManager {
       );
     }
     if (!project) throw new Error(`Unknown project: ${input.projectId}`);
-    assertSuperProjectTurn(db, project.id, profile.agentType, input.profileId);
+    assertSuperProjectTurn(db, project.id, input.conversationId, profile.agentType, input.profileId);
     const isSuper = !!getSuperByProjectId(db, project.id);
     if (isProjectMoving(project.id)) throw new Error(PROJECT_MOVING_ERROR);
     assertProfileAvailableOnHost(project, profile, this.deps.remoteHosts?.view);
@@ -1744,7 +1752,7 @@ export class SessionManager {
       // Native resume with an unchanged fingerprint gets a short stub + new Bearer.
       let delegationPreamble = '';
       let wantFp = '';
-      let build: ((mode: 'full' | 'stub') => string) | undefined;
+      let build: ((mode: 'full' | 'stub') => string | Promise<string>) | undefined;
       const conv = getConversation(db, input.conversationId);
       const facts = this.hostFactsFor(project);
       const port = facts.port;
@@ -1765,7 +1773,7 @@ export class SessionManager {
           }));
           const grantFp = grantFingerprint(db, superRow.id, superRow.settings.masks);
           wantFp = makeFingerprint('super', { v: 1, grantFp, limits: superRow.settings.limits });
-          build = (m) => m === 'full'
+          build = async (m) => m === 'full'
             ? buildSuperPreamble({
               superName: superRow.name,
               conversationId: conv.id,
@@ -1775,7 +1783,7 @@ export class SessionManager {
               settings: superRow.settings,
               globalKillSwitch: getSuperGlobalSettings(db).killSwitch,
               context: this.deps.dataDir
-                ? buildSuperContext({
+                ? await buildSuperContext({
                   db,
                   dataDir: this.deps.dataDir,
                   superAgent: superRow,
@@ -1900,7 +1908,7 @@ export class SessionManager {
           prev: lastPreambleFp(db, input.conversationId, { excludeId: sessionId }),
           resumeMode: plan.mode,
         });
-        delegationPreamble = build(mode);
+        delegationPreamble = await build(mode);
         try {
           setPreambleFp(db, sessionId, nextFp);
         } catch (err) {
@@ -1993,7 +2001,7 @@ export class SessionManager {
     }
     if (profile.agentType !== 'grok-bot') input.model = profile.model;
     if (!project) throw new Error(`Unknown project: ${input.projectId}`);
-    assertSuperProjectTurn(db, project.id, profile.agentType, input.profileId, input.name);
+    assertSuperProjectTurn(db, project.id, input.conversationId, profile.agentType, input.profileId, input.name);
     const isSuper = !!getSuperByProjectId(db, project.id);
     if (isProjectMoving(project.id)) throw new Error(PROJECT_MOVING_ERROR);
     assertProfileAvailableOnHost(project, profile, this.deps.remoteHosts?.view);

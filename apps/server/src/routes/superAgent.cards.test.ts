@@ -139,11 +139,10 @@ beforeEach(async () => {
     roles: [{ role: 'Antigravity Gemini 4 Neon', profileId: neonMed.id, when: 'ui' }],
   });
 
-  const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
-  superConvId = superConv.id;
+  superConvId = superAgent.conversationId!;
   const superSess = createSession(db, {
     id: 'sess-super',
-    conversationId: superConv.id,
+    conversationId: superConvId,
     agentId: 'claude-code',
     agentModelId: PROFILE_ID,
   });
@@ -153,7 +152,7 @@ beforeEach(async () => {
     sender: 'user',
     payload: { text: OPERATOR_TEXT },
   });
-  superToken = issueSpawnToken(superConv.id, superSess.id, SUPER_CAPABILITIES);
+  superToken = issueSpawnToken(superConvId, superSess.id, SUPER_CAPABILITIES);
 
   app = express();
   app.use(express.json());

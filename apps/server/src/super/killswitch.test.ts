@@ -114,7 +114,7 @@ describe('kill switch and disable end-to-end', () => {
     updateSuper(db, superId, { enabled: true, profileId: PROFILE_ID });
     projectA = createProject(db, { name: 'Alpha', rootPath: '/tmp/a' }).id;
     upsertGrant(db, superId, projectA, 'request');
-    requestingId = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' }).id;
+    requestingId = superAgent.conversationId!;
     superSessId = 'sess-super';
     createSession(db, { id: superSessId, conversationId: requestingId, agentId: 'claude-code', agentModelId: PROFILE_ID });
     appendEvent(db, {

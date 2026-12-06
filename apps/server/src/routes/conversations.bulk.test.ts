@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import express from 'express';
 import Database from 'better-sqlite3';
+import { mkdtempSync, rmSync } from 'fs';
+import { join } from 'path';
+import { tmpdir } from 'os';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
 import { seedCatalogue, seedDefaultSettings } from '../db/seed.js';
@@ -8,6 +11,7 @@ import { createProject } from '../repositories/projects.js';
 import {
   createConversation, createScheduleHomeConversation, getConversation,
 } from '../repositories/conversations.js';
+import { ensureDefaultSuper } from '../repositories/super.js';
 import { registerConversationBulkRoutes } from './conversationsBulk.js';
 
 type BulkResult = { id: string; ok: boolean; error?: string; skipped?: string };
@@ -378,5 +382,30 @@ describe('POST /conversations/bulk — pin / unpin', () => {
     expect(res.status).toBe(200);
     expect(resultFor(res.json, 'ghost')).toEqual({ id: 'ghost', ok: false, error: 'no such conversation' });
     expect(getConversation(db, c.id)?.pinned).toBe(true);
+  });
+});
+
+describe('POST /conversations/bulk — archive / Super inbox guard (M2)', () => {
+  it('refuses to archive a Super inbox with error super_inbox while archiving regular conversations', async () => {
+    const { db, app, projectA } = boot();
+    const dataDir = mkdtempSync(join(tmpdir(), 'tierwyn-bulk-super-'));
+    try {
+      const superAgent = ensureDefaultSuper(db, dataDir)!;
+      const superInboxId = superAgent.conversationId!;
+      const regular = createConversation(db, { projectId: projectA, title: 'regular' });
+
+      const res = await post(app, { action: 'archive', ids: [superInboxId, regular.id] });
+      expect(res.status).toBe(200);
+      expect(resultFor(res.json, superInboxId)).toEqual({
+        id: superInboxId,
+        ok: false,
+        error: 'super_inbox',
+      });
+      expect(resultFor(res.json, regular.id)).toEqual({ id: regular.id, ok: true });
+      expect(getConversation(db, superInboxId)?.archived).toBeFalsy();
+      expect(getConversation(db, regular.id)?.archived).toBe(true);
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
   });
 });

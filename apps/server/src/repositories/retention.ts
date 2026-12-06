@@ -37,7 +37,8 @@ export interface PurgeResult {
 /**
  * Conversations eligible for retention purge: chat-kind roots only, unpinned,
  * unarchived, idle (updated_at) for more than `retentionDays`. Schedule homes
- * are excluded by kind. Pin and archive are root-only; children follow their
+ * are excluded by kind, and Super Agent projects are excluded so idle Super
+ * inboxes are never purged. Pin and archive are root-only; children follow their
  * root and are deleted with it when the root expires. The `pinned = 0` /
  * `archived = 0` filters on this root query are sufficient — leftover flags
  * on a child row are ignored.
@@ -52,6 +53,7 @@ export function listPurgeCandidates(db: Database, retentionDays: number, now = D
         AND (pinned IS NULL OR pinned = 0)
         AND (archived IS NULL OR archived = 0)
         AND parent_conversation_id IS NULL
+        AND project_id NOT IN (SELECT project_id FROM super_agents)
         AND updated_at < ?
       ORDER BY updated_at ASC`,
   ).all(cutoff) as PurgeCandidate[];

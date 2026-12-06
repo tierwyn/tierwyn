@@ -6,7 +6,7 @@ import {
   SUPER_STATE_MAX_BYTES,
   type SuperAgentDto,
 } from '@tierwyn/shared';
-import { gitSync } from '../git/gitExec.js';
+import { gitAsync } from '../git/gitExec.js';
 import { getProject } from '../repositories/projects.js';
 import { superWorkspaceDir } from '../repositories/super.js';
 import { listRecentDecisions, listRequests } from '../repositories/superRequests.js';
@@ -165,10 +165,10 @@ function readStateMd(dataDir: string, superId: string): string {
   return lines.join('\n');
 }
 
-function projectGitDelta(rootPath: string, watermarkMs: number): string | null {
+async function projectGitDelta(rootPath: string, watermarkMs: number): Promise<string | null> {
   if (!existsSync(rootPath)) return '(root missing)';
   try {
-    const out = gitSync(
+    const out = await gitAsync(
       rootPath,
       ['log', `--since=@${Math.floor(watermarkMs / 1000)}`, '--format=%s', '-n', String(GIT_LOG_MAX_COMMITS)],
       { timeoutMs: GIT_LOG_TIMEOUT_MS },
@@ -187,7 +187,7 @@ function projectGitDelta(rootPath: string, watermarkMs: number): string | null {
   }
 }
 
-export function buildSuperContext(i: SuperContextInput): string {
+export async function buildSuperContext(i: SuperContextInput): Promise<string> {
   // ponytail: notes/ bounds (spec §10: <=64 files, <=8 KB each) not enforced yet; add a readdirSync check if bloat appears.
   const stateSection = readStateMd(i.dataDir, i.superAgent.id);
 
@@ -227,7 +227,14 @@ export function buildSuperContext(i: SuperContextInput): string {
       'SELECT COUNT(*) AS n FROM memories WHERE project_id = ? AND created_at > ?',
     );
 
-    for (const g of grants) {
+    // Run git deltas concurrently across non-remote granted projects so the
+    // hub event loop is never blocked and N repos don't add up sequentially.
+    const gitSummaries = await Promise.all(
+      grants.map((g) => (g.hostId ? Promise.resolve('(remote: git delta not checked)') : projectGitDelta(g.project.rootPath, watermark))),
+    );
+
+    for (let idx = 0; idx < grants.length; idx++) {
+      const g = grants[idx]!;
       const parts: string[] = [];
       const convCount = (convCountStmt.get(g.project.id, watermark) as { n: number }).n;
       if (convCount > 0) {
@@ -238,12 +245,8 @@ export function buildSuperContext(i: SuperContextInput): string {
         parts.push(`${convCount} conversation${convCount === 1 ? '' : 's'} updated: ${titles.join(', ')}${extra}`);
       }
 
-      if (g.hostId) {
-        parts.push('(remote: git delta not checked)');
-      } else {
-        const gitSummary = projectGitDelta(g.project.rootPath, watermark);
-        if (gitSummary) parts.push(gitSummary);
-      }
+      const gitSummary = gitSummaries[idx];
+      if (gitSummary) parts.push(gitSummary);
 
       const memCount = (memCountStmt.get(g.project.id, watermark) as { n: number }).n;
       if (memCount > 0) {

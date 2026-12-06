@@ -111,14 +111,14 @@ beforeEach(async () => {
   remoteProject = remote.id;
   upsertGrant(db, superAgent.id, remoteProject, 'observe');
 
-  const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+  const superConvId = superAgent.conversationId!;
   const superSess = createSession(db, {
     id: 'sess-super',
-    conversationId: superConv.id,
+    conversationId: superConvId,
     agentId: 'claude-code',
     agentModelId: PROFILE_ID,
   });
-  superToken = issueSpawnToken(superConv.id, superSess.id, SUPER_CAPABILITIES, SUPER_CAP_PROFILE);
+  superToken = issueSpawnToken(superConvId, superSess.id, SUPER_CAPABILITIES, SUPER_CAP_PROFILE);
 
   app = express();
   app.use(express.json());

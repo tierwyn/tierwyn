@@ -79,9 +79,9 @@ describe('sessionManager super entitlement', () => {
     updateGlobalTasksSettings(db, { enabled: true, scope: 'all' });
     updateGeneralSettings(db, { memories: true });
 
-    const superAgent = ensureDefaultSuper(db, dataDir);
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
     updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
-    const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+    const superConv = { id: superAgent.conversationId! };
     const regular = createProject(db, { name: 'App', rootPath: '/tmp/app' });
     const regularConv = createConversation(db, { projectId: regular.id, title: 'plain' });
 
@@ -131,9 +131,9 @@ describe('sessionManager super entitlement', () => {
   });
 
   it('passes superSandbox with sandbox:true and disables native MCP', async () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
     updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
-    const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+    const superConv = { id: superAgent.conversationId! };
     const ml = mockLaunch();
     const capturedOpts: AdapterFactoryOpts[] = [];
     const started: SessionConfig[] = [];
@@ -165,9 +165,9 @@ describe('sessionManager super entitlement', () => {
   });
 
   it('closes the Super bridge on session end', async () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
     updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
-    const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+    const superConv = { id: superAgent.conversationId! };
     const ml = mockLaunch();
     registry.register('claude-code', () => fakeAdapter([]));
     const sm = new SessionManager({
@@ -190,9 +190,9 @@ describe('sessionManager super entitlement', () => {
   });
 
   it('emits an error and creates no adapter when Super launch fails', async () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
     updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
-    const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+    const superConv = { id: superAgent.conversationId! };
     const factory = vi.fn(() => fakeAdapter([]));
     registry.register('claude-code', factory);
     const sm = new SessionManager({
@@ -221,9 +221,9 @@ describe('sessionManager super entitlement', () => {
   });
 
   it('rejects a Super turn whose profileId is not the Settings Super profile', async () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
     updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
-    const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+    const superConv = { id: superAgent.conversationId! };
     registry.register('claude-code', () => fakeAdapter([]));
     const sm = new SessionManager({
       broadcast: () => {},
@@ -243,9 +243,9 @@ describe('sessionManager super entitlement', () => {
   });
 
   it('rejects a Super conversation when the WS frame projectId belongs to another project', async () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
     updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
-    const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+    const superConv = { id: superAgent.conversationId! };
     const other = createProject(db, { name: 'App', rootPath: '/tmp/app' });
     const factory = vi.fn(() => fakeAdapter([]));
     registry.register('claude-code', factory);
@@ -272,9 +272,9 @@ describe('sessionManager super entitlement', () => {
   });
 
   it.each(['model', 'advisor'] as const)('rejects Super /%s so the pinned profile cannot change', async (name) => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
     updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
-    const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+    const superConv = { id: superAgent.conversationId! };
     const factory = vi.fn(() => fakeAdapter([]));
     registry.register('claude-code', factory);
     const sm = new SessionManager({
@@ -296,9 +296,9 @@ describe('sessionManager super entitlement', () => {
   });
 
   it('rejects a Super slash command when the WS frame projectId belongs to another project', async () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
     updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
-    const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+    const superConv = { id: superAgent.conversationId! };
     const other = createProject(db, { name: 'App', rootPath: '/tmp/app' });
     const factory = vi.fn(() => fakeAdapter([]));
     registry.register('claude-code', factory);
@@ -325,9 +325,9 @@ describe('sessionManager super entitlement', () => {
   });
 
   it('pins Super adapter model to the catalogue profile, not the WS frame model', async () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
     updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
-    const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+    const superConv = { id: superAgent.conversationId! };
     const started: SessionConfig[] = [];
     registry.register('claude-code', () => fakeAdapter([], started));
     const sm = new SessionManager({
@@ -351,9 +351,9 @@ describe('sessionManager super entitlement', () => {
   });
 
   it('rejects a Super turn when Settings has no Super profile', async () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
     updateSuper(db, superAgent.id, { enabled: true, profileId: null });
-    const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+    const superConv = { id: superAgent.conversationId! };
     registry.register('claude-code', () => fakeAdapter([]));
     const sm = new SessionManager({
       broadcast: () => {},
@@ -373,9 +373,9 @@ describe('sessionManager super entitlement', () => {
   });
 
   it('applyConversationMcpServers does not inject MCP into a live Super session', async () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
     updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
-    const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+    const superConv = { id: superAgent.conversationId! };
     const setMcpLive = vi.fn().mockResolvedValue(true);
     const adapter = {
       ...fakeAdapter([]),
@@ -406,5 +406,44 @@ describe('sessionManager super entitlement', () => {
     const res = await sm.applyConversationMcpServers(superConv.id);
     expect(res).toBe('none');
     expect(setMcpLive).not.toHaveBeenCalled();
+  });
+
+  it('rejects handlePrompt and handleCommand on a non-inbox side thread in a Super project (M1)', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
+    updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
+    const sideThread = createConversation(db, { projectId: superAgent.projectId, title: 'side thread' });
+    expect(sideThread.id).not.toBe(superAgent.conversationId);
+
+    const factory = vi.fn(() => fakeAdapter([]));
+    registry.register('claude-code', factory);
+    const ml = mockLaunch();
+    const sm = new SessionManager({
+      broadcast: () => {},
+      getDb: () => db,
+      dataDir,
+      prepareSuperLaunch: ml.prepare,
+    } as never);
+
+    await expect(sm.handlePrompt({
+      projectId: superAgent.projectId,
+      conversationId: sideThread.id,
+      agent: 'claude-code',
+      model: 'claude-sonnet',
+      profileId: 'claude-code:sonnet-4.6',
+      text: 'hi',
+    })).rejects.toMatchObject({ code: 'not_super_conversation' });
+
+    await expect(sm.handleCommand({
+      projectId: superAgent.projectId,
+      conversationId: sideThread.id,
+      agent: 'claude-code',
+      model: 'claude-sonnet',
+      profileId: 'claude-code:sonnet-4.6',
+      name: 'help',
+    })).rejects.toMatchObject({ code: 'not_super_conversation' });
+
+    expect(factory).not.toHaveBeenCalled();
+    expect(ml.prepare).not.toHaveBeenCalled();
+    expect(getLiveTokenForConversation(sideThread.id)).toBeUndefined();
   });
 });

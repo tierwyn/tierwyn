@@ -43,18 +43,18 @@ describe('buildSuperContext', () => {
     rmSync(tempRoot, { recursive: true, force: true });
   });
 
-  it('1. injects STATE.md verbatim when under the cap, with no truncation marker', () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
-    const inbox = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+  it('1. injects STATE.md verbatim when under the cap, with no truncation marker', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
+    const inboxId = superAgent.conversationId!;
     const ws = superWorkspaceDir(dataDir, superAgent.id);
     const body = '# Standing intents\n- Watch build health\n- notes/auth.md — auth flow — as of 2026-12-06 abc1234';
     writeFileSync(join(ws, 'STATE.md'), body, 'utf8');
 
-    const ctx = buildSuperContext({
+    const ctx = await buildSuperContext({
       db,
       dataDir,
       superAgent,
-      conversationId: inbox.id,
+      conversationId: inboxId,
       excludeSessionId: 'sess-new',
       now: Date.now(),
     });
@@ -65,20 +65,20 @@ describe('buildSuperContext', () => {
     expect(ctx).toContain('--- END STATE.md ---');
   });
 
-  it('2. truncates STATE.md over 4096 bytes on a clean UTF-8 boundary and appends truncation marker', () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
-    const inbox = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+  it('2. truncates STATE.md over 4096 bytes on a clean UTF-8 boundary and appends truncation marker', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
+    const inboxId = superAgent.conversationId!;
     const ws = superWorkspaceDir(dataDir, superAgent.id);
     // 4094 ASCII 'a' bytes + 3-byte '€' (bytes 4094..4096 straddling 4096) + padding to >5000 bytes
     const content = 'a'.repeat(SUPER_STATE_MAX_BYTES - 2) + '€' + 'b'.repeat(1000);
     expect(Buffer.byteLength(content, 'utf8')).toBeGreaterThan(5000);
     writeFileSync(join(ws, 'STATE.md'), content, 'utf8');
 
-    const ctx = buildSuperContext({
+    const ctx = await buildSuperContext({
       db,
       dataDir,
       superAgent,
-      conversationId: inbox.id,
+      conversationId: inboxId,
       excludeSessionId: 'sess-new',
       now: Date.now(),
     });
@@ -93,19 +93,19 @@ describe('buildSuperContext', () => {
     expect(extracted).not.toContain('\uFFFD');
   });
 
-  it('3. refuses STATE.md when it is a symlink to a file outside the workspace', () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
-    const inbox = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+  it('3. refuses STATE.md when it is a symlink to a file outside the workspace', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
+    const inboxId = superAgent.conversationId!;
     const ws = superWorkspaceDir(dataDir, superAgent.id);
     const secretFile = join(tempRoot, 'prod.env');
     writeFileSync(secretFile, 'SUPER_SECRET_KEY=do-not-leak', 'utf8');
     symlinkSync(secretFile, join(ws, 'STATE.md'));
 
-    const ctx = buildSuperContext({
+    const ctx = await buildSuperContext({
       db,
       dataDir,
       superAgent,
-      conversationId: inbox.id,
+      conversationId: inboxId,
       excludeSessionId: 'sess-new',
       now: Date.now(),
     });
@@ -115,9 +115,9 @@ describe('buildSuperContext', () => {
     expect(ctx).not.toContain('do-not-leak');
   });
 
-  it('4. shows first-session notice without prior session, and lists only granted project changes after watermark', () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
-    const inbox = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+  it('4. shows first-session notice without prior session, and lists only granted project changes after watermark', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
+    const inboxId = superAgent.conversationId!;
 
     const grantedDir = join(tempRoot, 'granted-repo');
     mkdirSync(grantedDir, { recursive: true });
@@ -133,11 +133,11 @@ describe('buildSuperContext', () => {
     upsertGrant(db, superAgent.id, grantedProj.id, 'observe');
 
     // First session (no prior session)
-    const firstCtx = buildSuperContext({
+    const firstCtx = await buildSuperContext({
       db,
       dataDir,
       superAgent,
-      conversationId: inbox.id,
+      conversationId: inboxId,
       excludeSessionId: 'sess-1',
       now: Date.now(),
     });
@@ -147,7 +147,7 @@ describe('buildSuperContext', () => {
 
     // Prior session at T; updates at T + 5000
     const T = Date.now() - 10_000;
-    insertSession(db, 'sess-1', inbox.id, T);
+    insertSession(db, 'sess-1', inboxId, T);
 
     const cGranted = createConversation(db, { projectId: grantedProj.id, title: 'Fix billing race' });
     db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(T + 5000, cGranted.id);
@@ -159,11 +159,11 @@ describe('buildSuperContext', () => {
       `INSERT INTO memories (project_id, kind, text, created_at) VALUES (?, 'fact', 'Uses SQLite', ?)`,
     ).run(grantedProj.id, T + 5000);
 
-    const secondCtx = buildSuperContext({
+    const secondCtx = await buildSuperContext({
       db,
       dataDir,
       superAgent,
-      conversationId: inbox.id,
+      conversationId: inboxId,
       excludeSessionId: 'sess-2',
       now: Date.now(),
     });
@@ -176,15 +176,15 @@ describe('buildSuperContext', () => {
     expect(secondCtx).not.toContain('Private roadmap');
   });
 
-  it('5. lists open requests and exactly 20 newest-first decisions when 25 exist', () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
-    const inbox = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+  it('5. lists open requests and exactly 20 newest-first decisions when 25 exist', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
+    const inboxId = superAgent.conversationId!;
     const proj = createProject(db, { name: 'CoreApp', rootPath: tempRoot });
     upsertGrant(db, superAgent.id, proj.id, 'request');
 
     const card = createCard(db, {
       superId: superAgent.id,
-      conversationId: inbox.id,
+      conversationId: inboxId,
       origin: 'operator_asked',
       ttlMs: 3600_000,
       drafts: [
@@ -223,11 +223,11 @@ describe('buildSuperContext', () => {
       ).run(baseTs + i * 1000, `ref-${String(i).padStart(2, '0')}-xxxx`);
     }
 
-    const ctx = buildSuperContext({
+    const ctx = await buildSuperContext({
       db,
       dataDir,
       superAgent,
-      conversationId: inbox.id,
+      conversationId: inboxId,
       excludeSessionId: 'sess-new',
       now: Date.now(),
     });
@@ -244,25 +244,25 @@ describe('buildSuperContext', () => {
     expect(decSection).not.toContain('ref-01-x');
   });
 
-  it('6. redacts a live spawn token appearing in a conversation title', () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
-    const inbox = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+  it('6. redacts a live spawn token appearing in a conversation title', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
+    const inboxId = superAgent.conversationId!;
     const proj = createProject(db, { name: 'LeakApp', rootPath: tempRoot });
     upsertGrant(db, superAgent.id, proj.id, 'observe');
 
     const T = Date.now() - 10_000;
-    insertSession(db, 'sess-prev', inbox.id, T);
+    insertSession(db, 'sess-prev', inboxId, T);
 
     const token = issueSpawnToken('other-conv', 'other-sess', SPAWN_CAPABILITIES);
     try {
       const conv = createConversation(db, { projectId: proj.id, title: `Debug with Bearer ${token} now` });
       db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(T + 5000, conv.id);
 
-      const ctx = buildSuperContext({
+      const ctx = await buildSuperContext({
         db,
         dataDir,
         superAgent,
-        conversationId: inbox.id,
+        conversationId: inboxId,
         excludeSessionId: 'sess-next',
         now: Date.now(),
       });
@@ -274,15 +274,15 @@ describe('buildSuperContext', () => {
     }
   });
 
-  it('handles zero grants and missing project root cleanly', () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
-    const inbox = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+  it('handles zero grants and missing project root cleanly', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
+    const inboxId = superAgent.conversationId!;
 
-    const zeroCtx = buildSuperContext({
+    const zeroCtx = await buildSuperContext({
       db,
       dataDir,
       superAgent,
-      conversationId: inbox.id,
+      conversationId: inboxId,
       excludeSessionId: 'sess-1',
       now: Date.now(),
     });
@@ -291,17 +291,64 @@ describe('buildSuperContext', () => {
 
     const missingProj = createProject(db, { name: 'GhostApp', rootPath: join(tempRoot, 'does-not-exist') });
     upsertGrant(db, superAgent.id, missingProj.id, 'observe');
-    insertSession(db, 'sess-1', inbox.id, Date.now() - 5000);
+    insertSession(db, 'sess-1', inboxId, Date.now() - 5000);
 
-    const missingCtx = buildSuperContext({
+    const missingCtx = await buildSuperContext({
       db,
       dataDir,
       superAgent,
-      conversationId: inbox.id,
+      conversationId: inboxId,
       excludeSessionId: 'sess-2',
       now: Date.now(),
     });
     expect(missingCtx).toContain('GhostApp');
     expect(missingCtx).toContain('(root missing)');
+  });
+
+  it('7. computes git deltas asynchronously across multiple granted projects without blocking the event loop (M4)', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
+    const inboxId = superAgent.conversationId!;
+
+    for (const [dirName, projName, commitMsg] of [
+      ['repo-a', 'AlphaApp', 'Add alpha feature'],
+      ['repo-b', 'BetaApp', 'Fix beta bug'],
+    ] as const) {
+      const dir = join(tempRoot, dirName);
+      mkdirSync(dir, { recursive: true });
+      execFileSync('git', ['init', '-q'], { cwd: dir });
+      execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir });
+      execFileSync('git', ['config', 'user.name', 'Test'], { cwd: dir });
+      writeFileSync(join(dir, 'file.txt'), `${dirName}\n`, 'utf8');
+      execFileSync('git', ['add', 'file.txt'], { cwd: dir });
+      execFileSync('git', ['commit', '-q', '-m', commitMsg], { cwd: dir });
+      const proj = createProject(db, { name: projName, rootPath: dir });
+      upsertGrant(db, superAgent.id, proj.id, 'observe');
+    }
+
+    const T = Date.now() - 10_000;
+    insertSession(db, 'sess-prev', inboxId, T);
+
+    let timerFiredWhilePending = false;
+    const ctxPromise = buildSuperContext({
+      db,
+      dataDir,
+      superAgent,
+      conversationId: inboxId,
+      excludeSessionId: 'sess-next',
+      now: Date.now(),
+    });
+    const timerPromise = new Promise<void>((resolve) => {
+      setImmediate(() => {
+        timerFiredWhilePending = true;
+        resolve();
+      });
+    });
+
+    const [ctx] = await Promise.all([ctxPromise, timerPromise]);
+    expect(timerFiredWhilePending).toBe(true);
+    expect(ctx).toContain('AlphaApp');
+    expect(ctx).toContain('Add alpha feature');
+    expect(ctx).toContain('BetaApp');
+    expect(ctx).toContain('Fix beta bug');
   });
 });

@@ -56,9 +56,9 @@ describe('SessionManager Super Phase 2 fresh wakeups', () => {
   });
 
   it('7. starts a Super conversation fresh (no nativeSessionId) with full preamble + STATE.md even when a prior native session is available', async () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
     updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
-    const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+    const superConv = { id: superAgent.conversationId! };
     writeFileSync(join(superWorkspaceDir(dataDir, superAgent.id), 'STATE.md'), 'Remember alpha', 'utf8');
 
     // Insert a prior session with an available native session id and preamble_fp
@@ -117,9 +117,9 @@ describe('SessionManager Super Phase 2 fresh wakeups', () => {
   });
 
   it('8. stops a parked Super session instead of adopting it, even with matching grant fp', async () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
     updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
-    const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+    const superConv = { id: superAgent.conversationId! };
 
     const startedAdapters: { stopCalled: boolean; startCount: number; promptCount: number }[] = [];
     registry.register('claude-code', () => {
@@ -182,9 +182,9 @@ describe('SessionManager Super Phase 2 fresh wakeups', () => {
   });
 
   it('9. steers a live in-flight Super turn instead of stopping it', async () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
     updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
-    const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+    const superConv = { id: superAgent.conversationId! };
 
     let stopCalled = false;
     let startCount = 0;

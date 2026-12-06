@@ -10,6 +10,7 @@ import { createProject } from './projects.js';
 import {
   createConversation, createScheduleHomeConversation, getConversation, setConversationPinned,
 } from './conversations.js';
+import { ensureDefaultSuper } from './super.js';
 import { insertTtsRecording, setTtsRecordingsRoot } from './ttsRecordings.js';
 import {
   listPurgeCandidates, runRetentionPurge, archiveConversation, archiveExists,
@@ -110,6 +111,29 @@ describe('listPurgeCandidates', () => {
     expect(ids).toContain(expired.id);
     expect(ids).not.toContain(boundary.id);
     expect(ids).not.toContain(fresh.id);
+  });
+
+  it('excludes Super Agent projects and their inboxes (M3)', async () => {
+    const db = freshDb();
+    const dataDir = tmpDir();
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
+    const inboxId = superAgent.conversationId!;
+    const p = createProject(db, { name: 'Regular', rootPath: '/p' });
+    const oldRegular = createConversation(db, { projectId: p.id, title: 'old regular' });
+
+    db.prepare('UPDATE conversations SET updated_at = ? WHERE id IN (?, ?)').run(
+      NOW - 100 * DAY,
+      inboxId,
+      oldRegular.id,
+    );
+
+    const candidateIds = listPurgeCandidates(db, 90, NOW).map((c) => c.id);
+    expect(candidateIds).toContain(oldRegular.id);
+    expect(candidateIds).not.toContain(inboxId);
+
+    const purge = await runRetentionPurge({ db, retentionDays: 90, dataDir, now: NOW });
+    expect(purge.deletedIds).toEqual([oldRegular.id]);
+    expect(getConversation(db, inboxId)).toBeDefined();
   });
 });
 

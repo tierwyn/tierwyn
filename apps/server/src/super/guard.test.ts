@@ -80,6 +80,18 @@ describe('superGuard (multi-Super)', () => {
     expect(res.body.error).toBe('not_super_conversation');
   });
 
+  it('returns 403 not_super_conversation for a non-inbox side thread in a Super project (M1)', async () => {
+    const a = createSuper(db, dataDir, { name: 'Alpha', profileId: 'claude-code:sonnet-4.6' });
+    updateSuper(db, a.id, { enabled: true });
+    const sideThread = createConversation(db, { projectId: a.projectId, title: 'old side thread' });
+    expect(sideThread.id).not.toBe(a.conversationId);
+    const tok = issueSpawnToken(sideThread.id, 'sess-side', SUPER_CAPABILITIES);
+
+    const res = await probe(tok);
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('not_super_conversation');
+  });
+
   it('returns 403 super_disabled when the owning Super is disabled', async () => {
     const a = createSuper(db, dataDir, { name: 'Alpha', profileId: 'claude-code:sonnet-4.6' });
     const b = createSuper(db, dataDir, { name: 'Beta', profileId: 'claude-code:sonnet-4.6' });

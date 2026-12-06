@@ -1,5 +1,6 @@
 import { execFile, execFileSync } from 'child_process';
 import { existsSync, statSync } from 'fs';
+import { stat } from 'fs/promises';
 import { join, resolve } from 'path';
 import { promisify } from 'util';
 import { buildChildEnv, isAlwaysScrubbed } from '../childEnv.js';
@@ -197,6 +198,43 @@ function isStandardHooksPath(value: string, cwd: string, gitDir: string, commonD
   return resolved === resolve(gitDir, 'hooks') || resolved === resolve(commonDir, 'hooks');
 }
 
+function parseConfigScan(
+  listed: string,
+  file: string,
+  cwd: string,
+  gitDir: string,
+  commonDir: string,
+): ScanVerdict {
+  for (const entry of listed.split('\0')) {
+    if (!entry) continue;
+    const nl = entry.indexOf('\n');
+    const cfgKey = (nl === -1 ? entry : entry.slice(0, nl)).trim();
+    const value = nl === -1 ? '' : entry.slice(nl + 1);
+    if (!cfgKey || !EXEC_KEY_RE.test(cfgKey)) continue;
+    if (ALLOWED_EXEC_VALUES.get(cfgKey.toLowerCase()) === value) continue;
+    if (cfgKey.toLowerCase() === 'core.hookspath' && isStandardHooksPath(value, cwd, gitDir, commonDir)) continue;
+    return { ok: false, key: cfgKey, file };
+  }
+  return { ok: true };
+}
+
+function rememberScanVerdict(key: string, verdict: ScanVerdict): void {
+  if (scanCache.size >= SCAN_CACHE_MAX) {
+    const first = scanCache.keys().next().value;
+    if (first !== undefined) scanCache.delete(first);
+  }
+  scanCache.set(key, verdict);
+}
+
+function rejectUnsafeVerdict(verdict: { ok: false; key: string; file: string }): never {
+  const warnKey = `${verdict.file}:${verdict.key}`;
+  if (!warnedUnsafe.has(warnKey)) {
+    warnedUnsafe.add(warnKey);
+    console.warn('[git] unsafe repo config', verdict.key, verdict.file);
+  }
+  throw new GitUnsafeConfigError(verdict.key, verdict.file);
+}
+
 function scanConfigFile(file: string, cwd: string, gitDir: string, commonDir: string): ScanVerdict {
   let st: { dev: bigint; ino: bigint; ctimeMs: bigint; size: bigint; mtimeMs: bigint; isFile(): boolean };
   try {
@@ -222,23 +260,38 @@ function scanConfigFile(file: string, cwd: string, gitDir: string, commonDir: st
     throw new GitUnsafeConfigError('(unreadable)', file);
   }
 
-  let verdict: ScanVerdict = { ok: true };
-  for (const entry of listed.split('\0')) {
-    if (!entry) continue;
-    const nl = entry.indexOf('\n');
-    const cfgKey = (nl === -1 ? entry : entry.slice(0, nl)).trim();
-    const value = nl === -1 ? '' : entry.slice(nl + 1);
-    if (!cfgKey || !EXEC_KEY_RE.test(cfgKey)) continue;
-    if (ALLOWED_EXEC_VALUES.get(cfgKey.toLowerCase()) === value) continue;
-    if (cfgKey.toLowerCase() === 'core.hookspath' && isStandardHooksPath(value, cwd, gitDir, commonDir)) continue;
-    verdict = { ok: false, key: cfgKey, file };
-    break;
+  const verdict = parseConfigScan(listed, file, cwd, gitDir, commonDir);
+  rememberScanVerdict(key, verdict);
+  return verdict;
+}
+
+async function scanConfigFileAsync(file: string, cwd: string, gitDir: string, commonDir: string): Promise<ScanVerdict> {
+  let st: { dev: bigint; ino: bigint; ctimeMs: bigint; size: bigint; mtimeMs: bigint; isFile(): boolean };
+  try {
+    st = await stat(file, { bigint: true });
+  } catch {
+    throw new GitUnsafeConfigError('(unreadable)', file);
   }
-  if (scanCache.size >= SCAN_CACHE_MAX) {
-    const first = scanCache.keys().next().value;
-    if (first !== undefined) scanCache.delete(first);
+  if (!st.isFile()) {
+    throw new GitUnsafeConfigError('(not a regular file)', file);
   }
-  scanCache.set(key, verdict);
+  const key = cacheKey(file, st);
+  const hit = scanCache.get(key);
+  if (hit) return hit;
+
+  let listed: string;
+  try {
+    listed = await runAsync(process.cwd(), ['config', '--file', file, '--no-includes', '--null', '--list'], {
+      profile: 'background',
+      skipConfigScan: true,
+      timeoutMs: 5000,
+    });
+  } catch {
+    throw new GitUnsafeConfigError('(unreadable)', file);
+  }
+
+  const verdict = parseConfigScan(listed, file, cwd, gitDir, commonDir);
+  rememberScanVerdict(key, verdict);
   return verdict;
 }
 
@@ -266,13 +319,35 @@ export function assertSafeRepoConfig(cwd: string): void {
   for (const file of files) {
     if (!existsSync(file)) continue;
     const verdict = scanConfigFile(file, cwd, gitDir, commonDir);
-    if (verdict.ok) continue;
-    const warnKey = `${verdict.file}:${verdict.key}`;
-    if (!warnedUnsafe.has(warnKey)) {
-      warnedUnsafe.add(warnKey);
-      console.warn('[git] unsafe repo config', verdict.key, verdict.file);
-    }
-    throw new GitUnsafeConfigError(verdict.key, verdict.file);
+    if (!verdict.ok) rejectUnsafeVerdict(verdict);
+  }
+}
+
+export async function assertSafeRepoConfigAsync(cwd: string): Promise<void> {
+  let gitDir: string;
+  let commonDir: string;
+  try {
+    const out = (await runAsync(cwd, ['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'], {
+      profile: 'background',
+      skipConfigScan: true,
+      timeoutMs: 5000,
+    })).trim();
+    const lines = out.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (lines.length === 0) return;
+    gitDir = lines[0]!;
+    commonDir = lines[1] ?? gitDir;
+  } catch {
+    return;
+  }
+
+  const files = new Set<string>();
+  files.add(join(commonDir, 'config'));
+  files.add(join(gitDir, 'config.worktree'));
+  files.add(join(commonDir, 'config.worktree'));
+  for (const file of files) {
+    if (!existsSync(file)) continue;
+    const verdict = await scanConfigFileAsync(file, cwd, gitDir, commonDir);
+    if (!verdict.ok) rejectUnsafeVerdict(verdict);
   }
 }
 
@@ -282,7 +357,7 @@ export function gitSync(cwd: string, args: readonly string[], opts: GitRunOpts =
 }
 
 export async function gitAsync(cwd: string, args: readonly string[], opts: GitRunOpts = {}): Promise<string> {
-  if (!opts.skipConfigScan) assertSafeRepoConfig(cwd);
+  if (!opts.skipConfigScan) await assertSafeRepoConfigAsync(cwd);
   return runAsync(cwd, args, opts);
 }
 
