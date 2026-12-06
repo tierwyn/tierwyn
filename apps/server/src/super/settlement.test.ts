@@ -19,7 +19,7 @@ import { createSpawnEdge } from '../repositories/spawnEdges.js';
 import { createTimer } from '../repositories/conversationTimers.js';
 import { createSpawnRequest } from '../repositories/spawnRequests.js';
 import { registerSuperRoutes } from '../routes/super.js';
-import type { WorkRequestDraft } from '@tierwyn/shared';
+import type { SpawnMarker, WorkRequestDraft } from '@tierwyn/shared';
 import {
   SETTLE_DEBOUNCE_MS,
   SPAWN_GRACE_MS,
@@ -61,6 +61,7 @@ describe('settlement tracker', () => {
   let pendingSteer: Set<string>;
   let prompts: Array<Record<string, unknown>>;
   let steers: Array<{ sessionId: string; text: string }>;
+  let markers: Array<{ conversationId: string; marker: SpawnMarker }>;
   let probe: SettleProbe;
   let dispatchDeps: SuperDispatchDeps;
   let deliverDeps: SuperDeliverDeps;
@@ -86,6 +87,7 @@ describe('settlement tracker', () => {
     pendingSteer = new Set();
     prompts = [];
     steers = [];
+    markers = [];
     probe = {
       isLive: (id) => live.has(id),
       hasPendingSteerWork: (id) => pendingSteer.has(id),
@@ -98,6 +100,7 @@ describe('settlement tracker', () => {
         }),
         inFlightSessionForConversation: (id) => (live.has(id) ? { id: `live-${id}` } : undefined) as never,
         hasPendingSteerWork: (id) => pendingSteer.has(id),
+        recordSpawnMarker: (conversationId, marker) => { markers.push({ conversationId, marker }); },
       },
       catalogue,
       poke: vi.fn(),
@@ -112,6 +115,7 @@ describe('settlement tracker', () => {
           steers.push({ sessionId, text });
           return { accepted: true } as never;
         }),
+        recordSpawnMarker: (conversationId, marker) => { markers.push({ conversationId, marker }); },
       },
       poke: vi.fn(),
     };
@@ -367,5 +371,53 @@ describe('settlement tracker', () => {
       notifyParent: false,
     });
     expect(isSettled(db, getRequest(db, id)!, probe, NOW)).toBe(false);
+  });
+
+  it('settle records one result marker on the Super chat; a second reconcile does not', async () => {
+    const { id, target } = openDispatched();
+    await tracker.reconcile();
+    expect(getRequest(db, id)?.status).toBe('settled');
+    const settleMarks = markers.filter((m) => m.marker.kind === 'result');
+    expect(settleMarks).toHaveLength(1);
+    expect(settleMarks[0]!.conversationId).toBe(requestingId);
+    expect(settleMarks[0]!.marker.childConversationId).toBe(target.id);
+    expect(settleMarks[0]!.marker.role).toBe('work request');
+    expect(settleMarks[0]!.marker.text).toMatch(/^◀ work request settled:/);
+    const countAfterFirst = markers.length;
+    await tracker.reconcile();
+    expect(markers.filter((m) => m.marker.kind === 'result')).toHaveLength(1);
+    expect(markers).toHaveLength(countAfterFirst);
+  });
+
+  it('settle records a result marker even when killSwitch blocks the wake', async () => {
+    const { id, target } = openDispatched();
+    updateSuper(db, superId, { settings: { killSwitch: true } });
+    await tracker.reconcile();
+    expect(getRequest(db, id)?.status).toBe('settled');
+    expect(getRequest(db, id)?.notifiedAt).toBeNull();
+    expect(prompts).toHaveLength(0);
+    expect(markers).toEqual([
+      expect.objectContaining({
+        conversationId: requestingId,
+        marker: expect.objectContaining({
+          kind: 'result',
+          childConversationId: target.id,
+        }),
+      }),
+    ]);
+  });
+
+  it('stuck transition records one stalled marker', async () => {
+    const { id, target } = openDispatched();
+    db.prepare('UPDATE super_work_requests SET decided_at = ? WHERE id = ?').run(NOW - 7 * 3_600_000, id);
+    live.add(target.id);
+    await tracker.reconcile();
+    expect(getRequest(db, id)?.status).toBe('stuck');
+    const stalled = markers.filter((m) => m.marker.kind === 'stalled');
+    expect(stalled).toHaveLength(1);
+    expect(stalled[0]!.conversationId).toBe(requestingId);
+    expect(stalled[0]!.marker.text).toMatch(/^⚠ work request stuck:/);
+    await tracker.reconcile();
+    expect(markers.filter((m) => m.marker.kind === 'stalled')).toHaveLength(1);
   });
 });

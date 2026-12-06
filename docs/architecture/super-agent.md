@@ -181,7 +181,7 @@ Threat model: [SECURITY.md § Super Agent](../../SECURITY.md#super-agent).
 
 1. Super proposes cards → `super_cards` + `super_work_requests` (`proposed`).
 2. Operator **approves** or **rejects** (cookie only): `POST /super/cards/:id/approve` | `reject`.
-3. On approve, the hub may dispatch a root conversation in the target project with `payload.superRequest`.
+3. On approve, the hub may dispatch a root conversation in the target project with `payload.superRequest`. Super's chat gets a system card (`⇪ approved → started/prompted …`); this does **not** wake the Super LLM or mint a token.
 4. Operator may edit an open request draft: `PATCH /super/work-requests/:id`.
 5. Operator acknowledges settled/stuck items in **Needs you**: `POST /super/work-requests/:id/ack`.
 
@@ -259,9 +259,10 @@ When dispatched work finishes, Super receives **one** notify per work request (g
 Settlement logic (`apps/server/src/super/settlement.ts`):
 
 - **Settled** when the target root and all descendants created after approval are idle: no live session, no pending steer queue, no open spawn edge younger than **120 s**, no pending spawn approval, no pending conversation timers.
-- **Hooks** call `noteActivity(conversationId)` on session cleanup, spawn-edge creation, timer changes, and operator step-in on the work conversation (WS `prompt` / `steer` / `command`).
+- **Hooks** call `noteActivity(conversationId)` on turn end (`status: done|error`), session cleanup, spawn-edge creation, timer changes, and operator step-in on the work conversation (WS `prompt` / `steer` / `command`). Hold-open adapters therefore settle in about **5 s**, not the 60 s backstop.
 - **Debounced reconcile** every **5 s** after activity, plus a **60 s** interval backstop and one reconcile at boot.
 - **Stuck** when open longer than `stuckTimeoutHours` (default **6**; **0** = never). Operator gets notify prose (UNTRUSTED-framed) and a Needs you row.
+- Super's chat always records visible system cards on settle (`◀ work request settled`) and stuck (`⚠ work request stuck`), even when wake is blocked (`killSwitch` / disabled). Dispatch failure records `⚠ work request could not start`. The framed LLM notify is separate.
 
 Operator step-in on the work conversation marks `stepped_in` and affects stuck/settled handling.
 

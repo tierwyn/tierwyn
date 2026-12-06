@@ -121,6 +121,7 @@ describe('kill switch and disable end-to-end', () => {
         }),
         inFlightSessionForConversation: (id) => (live.has(id) ? { id: `live-${id}` } : undefined) as never,
         hasPendingSteerWork: () => false,
+        recordSpawnMarker: vi.fn(),
       },
       catalogue,
       poke: vi.fn(),
@@ -132,6 +133,7 @@ describe('kill switch and disable end-to-end', () => {
         inFlightSessionForConversation: dispatchDeps.sessionManager.inFlightSessionForConversation,
         messageDescendant: vi.fn(() => 'dropped' as const),
         steerSession: vi.fn(async () => ({ accepted: true } as never)),
+        recordSpawnMarker: vi.fn(),
       },
       poke: vi.fn(),
     };

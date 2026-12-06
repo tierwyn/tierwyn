@@ -578,7 +578,7 @@ interface Deps {
   dataDir?: string;
   /** Test seam for Super sandbox launch. */
   prepareSuperLaunch?: typeof prepareSuperLaunch;
-  /** Super settlement: session end is activity on this conversation. */
+  /** Super settlement: turn end (done/error) and session end are activity. */
   onConversationActivity?: (conversationId: string) => void;
 }
 
@@ -1536,6 +1536,7 @@ export class SessionManager {
           || record.abortController.signal.aborted;
         const terminal = outbound.payload.status === 'done' || outbound.payload.status === 'error';
         if (terminal) {
+          this.deps.onConversationActivity?.(input.conversationId);
           // One settlement per turn, from any terminal path — the guards live
           // inside settleBridge (bridge eligibility, `bridged`, operator stop).
           settleBridge(
@@ -2262,6 +2263,10 @@ export class SessionManager {
         if (outbound.payload.status === 'done' || outbound.payload.status === 'error' || outbound.payload.status === 'idle') {
           this.clearSourcedInterrupt(record);
           persistTerminalUsage(db, sessionId, usageTracker, inflightUsage, outbound.payload);
+        }
+        const terminal = outbound.payload.status === 'done' || outbound.payload.status === 'error';
+        if (terminal) {
+          this.deps.onConversationActivity?.(input.conversationId);
         }
         if (outbound.payload.status === 'done') {
           // Detached: the checkpoint (local git or remote git.call) must never fail or delay the turn.

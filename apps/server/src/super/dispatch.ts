@@ -10,7 +10,7 @@ import { requireGrant } from './access.js';
 import { getRequest, recordDecision, transitionRequest } from '../repositories/superRequests.js';
 
 export interface SuperDispatchDeps {
-  sessionManager: Pick<SessionManager, 'handlePrompt' | 'inFlightSessionForConversation' | 'hasPendingSteerWork'>;
+  sessionManager: Pick<SessionManager, 'handlePrompt' | 'inFlightSessionForConversation' | 'hasPendingSteerWork' | 'recordSpawnMarker'>;
   catalogue: { getProfile(id: string): AgentProfile | undefined };
   poke(changed?: SuperUpdatedFrame['changed']): void;
   noteActivity(conversationId: string): void;
@@ -78,6 +78,13 @@ export async function dispatchWorkRequest(
       });
       transitionRequest(db, req.id, ['open'], 'open', { dispatchedAt: now, targetConversationId: targetId });
       recordDecision(db, req.superId, 'dispatched', req.id, {});
+      deps.sessionManager.recordSpawnMarker(req.requestingConversationId, {
+        kind: 'spawned',
+        childConversationId: targetId,
+        childTitle: target.title,
+        role: 'work request',
+        text: `⇪ approved → prompted "${target.title}" with ${profile.label}`,
+      });
       deps.noteActivity(targetId);
       deps.poke({ requestIds: [req.id] });
       return 'dispatched';
@@ -106,6 +113,13 @@ export async function dispatchWorkRequest(
       targetConversationId: conv.id,
     });
     recordDecision(db, req.superId, 'dispatched', req.id, {});
+    deps.sessionManager.recordSpawnMarker(req.requestingConversationId, {
+      kind: 'spawned',
+      childConversationId: conv.id,
+      childTitle: title,
+      role: 'work request',
+      text: `⇪ approved → started "${title}" with ${profile.label}`,
+    });
     deps.noteActivity(conv.id);
     deps.poke({ requestIds: [req.id] });
     return 'dispatched';
@@ -114,6 +128,12 @@ export async function dispatchWorkRequest(
     transitionRequest(db, req.id, ['open'], 'settled', {
       settledAt: now,
       resultSummary: `dispatch failed: ${reason}`,
+    });
+    deps.sessionManager.recordSpawnMarker(req.requestingConversationId, {
+      kind: 'stalled',
+      childConversationId: req.targetConversationId ?? '',
+      role: 'work request',
+      text: `⚠ work request could not start: ${reason}`,
     });
     deps.poke({ requestIds: [req.id] });
     return 'skipped';

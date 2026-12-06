@@ -33,7 +33,7 @@ export const RECONCILE_INTERVAL_MS = 60_000;
 export const SPAWN_GRACE_MS = 120_000;
 
 export interface SuperDeliverDeps {
-  sessionManager: Pick<SessionManager, 'messageDescendant' | 'handlePrompt' | 'inFlightSessionForConversation' | 'steerSession'>;
+  sessionManager: Pick<SessionManager, 'messageDescendant' | 'handlePrompt' | 'inFlightSessionForConversation' | 'steerSession' | 'recordSpawnMarker'>;
   poke(changed?: SuperUpdatedFrame['changed']): void;
 }
 
@@ -246,12 +246,23 @@ export class SuperSettlementTracker {
       const summary = fresh.targetConversationId
         ? resultSummaryFor(db, fresh.targetConversationId)
         : '';
-      transitionRequest(db, fresh.id, [fresh.status], 'settled', {
+      if (!transitionRequest(db, fresh.id, [fresh.status], 'settled', {
         settledAt: now,
         resultSummary: summary,
-      });
+      })) continue;
       recordDecision(db, superAgent.id, 'settled', fresh.id, {});
       const settled = getRequest(db, fresh.id)!;
+      const childTitle = settled.targetConversationId
+        ? getConversation(db, settled.targetConversationId)?.title
+        : undefined;
+      this.deps.deliver.sessionManager.recordSpawnMarker(settled.requestingConversationId, {
+        kind: 'result',
+        childConversationId: settled.targetConversationId ?? '',
+        childTitle,
+        role: 'work request',
+        text: `◀ work request settled: ${settled.goal.slice(0, 80)}`
+          + (summary ? `\n${summary.slice(-600)}` : ' (no output)'),
+      });
       try {
         await deliverSuperNotify(db, this.deps.deliver, settled, 'settled');
       } catch { /* per-request: never abort the reconcile loop */ }
@@ -265,6 +276,15 @@ export class SuperSettlementTracker {
         if (req.decidedAt == null || now - req.decidedAt <= cutoff) continue;
         if (!transitionRequest(db, req.id, ['open'], 'stuck', {})) continue;
         recordDecision(db, superAgent.id, 'stuck', req.id, {});
+        this.deps.deliver.sessionManager.recordSpawnMarker(req.requestingConversationId, {
+          kind: 'stalled',
+          childConversationId: req.targetConversationId ?? '',
+          childTitle: req.targetConversationId
+            ? getConversation(db, req.targetConversationId)?.title
+            : undefined,
+          role: 'work request',
+          text: `⚠ work request stuck: ${req.goal.slice(0, 80)}`,
+        });
         this.deps.deliver.poke({ requestIds: [req.id] });
       }
       for (const req of listRequests(db, superAgent.id, { status: ['stuck'] })) {

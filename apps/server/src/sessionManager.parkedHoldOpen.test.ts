@@ -613,4 +613,44 @@ describe('parked hold-open session adoption & handoff', () => {
     expect(adapters[0].stopCalled).toBe(true);
     expect(getLiveTokenForConversation(conversationId)?.scope.has('spawn')).toBe(true);
   });
+
+  it('parked status:done calls onConversationActivity and keeps the session parked', async () => {
+    const { projectId, conversationId } = boot();
+    const adapter = new HoldOpenFakeAdapter();
+    registry.register('deepseek', () => adapter);
+    const activity: string[] = [];
+    const mgr = new SessionManager({
+      broadcast: () => {},
+      onConversationActivity: (id) => { activity.push(id); },
+    });
+
+    const sid = await mgr.handlePrompt({
+      projectId, conversationId, agent: 'deepseek',
+      model: 'GLM-5.3', profileId: 'deepseek:GLM-5.3', text: 'turn 1',
+    });
+
+    expect(activity).toEqual([conversationId]);
+    expect(mgr.activeSessionForConversation(conversationId)?.id).toBe(sid);
+    expect(adapter.stopCalled).toBe(false);
+  });
+
+  it('parked handleCommand status:done calls onConversationActivity and keeps the session parked', async () => {
+    const { projectId, conversationId } = boot();
+    const adapter = new HoldOpenFakeAdapter();
+    registry.register('deepseek', () => adapter);
+    const activity: string[] = [];
+    const mgr = new SessionManager({
+      broadcast: () => {},
+      onConversationActivity: (id) => { activity.push(id); },
+    });
+
+    const sid = await mgr.handleCommand({
+      projectId, conversationId, agent: 'deepseek',
+      model: 'GLM-5.3', profileId: 'deepseek:GLM-5.3', name: 'review',
+    });
+
+    expect(activity).toEqual([conversationId]);
+    expect(mgr.activeSessionForConversation(conversationId)?.id).toBe(sid);
+    expect(adapter.stopCalled).toBe(false);
+  });
 });
