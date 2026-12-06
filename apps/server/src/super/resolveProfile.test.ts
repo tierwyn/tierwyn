@@ -51,6 +51,36 @@ const antigOpusMed = p({
   model: 'claude-opus-5-5-medium',
   label: 'Antigravity · Claude Opus 5.5 (Medium)',
 });
+const hydrogenLow = p({
+  id: 'antigravity:gemini-4-hydrogen-low',
+  agentType: 'antigravity',
+  model: 'gemini-4-hydrogen',
+  label: 'Antigravity · Gemini 4 Hydrogen (Low)',
+});
+const hydrogenMed = p({
+  id: 'antigravity:gemini-4-hydrogen-medium',
+  agentType: 'antigravity',
+  model: 'gemini-4-hydrogen',
+  label: 'Antigravity · Gemini 4 Hydrogen (Medium)',
+});
+const hydrogenHigh = p({
+  id: 'antigravity:gemini-4-hydrogen-high',
+  agentType: 'antigravity',
+  model: 'gemini-4-hydrogen',
+  label: 'Antigravity · Gemini 4 Hydrogen (High)',
+});
+const grok45 = p({
+  id: 'grok-build:grok-4.5',
+  agentType: 'grok-build',
+  model: 'grok-4.5',
+  label: 'Grok Build · Grok 4.5',
+});
+const grok46 = p({
+  id: 'grok-build:grok-4.6',
+  agentType: 'grok-build',
+  model: 'grok-4.6',
+  label: 'Grok Build · Grok 4.6',
+});
 const disabled = p({
   id: 'antigravity:gemini-4-neon-disabled',
   agentType: 'antigravity',
@@ -134,5 +164,49 @@ describe('resolveSuperProfile', () => {
     expect(r).toMatchObject({ ok: false, code: 'unknown_profile' });
     if (r.ok) return;
     expect(r.candidates.length).toBeLessThanOrEqual(10);
+  });
+
+  it('resolves Med as a medium effort alias', () => {
+    const r = resolveSuperProfile(
+      'Antigravity Gemini 4 Hydrogen Med',
+      [hydrogenLow, hydrogenMed, hydrogenHigh],
+      [],
+    );
+    expect(r).toEqual({ ok: true, profile: hydrogenMed, via: 'tokens' });
+  });
+
+  it('is ambiguous for a one-character typo, medium first', () => {
+    const r = resolveSuperProfile(
+      'Antigravity Hydrogent',
+      [hydrogenLow, hydrogenMed, hydrogenHigh],
+      [],
+    );
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.code).toBe('ambiguous_profile');
+    expect(r.candidates.map((c) => c.id)).toEqual([
+      hydrogenMed.id,
+      hydrogenHigh.id,
+      hydrogenLow.id,
+    ]);
+  });
+
+  it('resolves a typo plus Med shorthand to the medium row', () => {
+    const r = resolveSuperProfile(
+      'Antigravity Hydrogent Med',
+      [hydrogenLow, hydrogenMed, hydrogenHigh],
+      [],
+    );
+    expect(r).toEqual({ ok: true, profile: hydrogenMed, via: 'tokens' });
+  });
+
+  it('does not fuzzy-match version numbers across Grok 4.5 and 4.6', () => {
+    const r = resolveSuperProfile('Grok 4.5', [grok45, grok46], []);
+    expect(r).toEqual({ ok: true, profile: grok45, via: 'tokens' });
+    const miss = resolveSuperProfile('Grok 4.5', [grok46], []);
+    expect(miss.ok).toBe(false);
+    if (miss.ok) return;
+    expect(miss.code).toBe('unknown_profile');
+    expect(miss.candidates.some((c) => c.id === grok46.id)).toBe(true);
   });
 });

@@ -19,8 +19,29 @@ function ref(p: AgentProfile): ProfileRef {
   return { id: p.id, label: p.label, agentType: p.agentType };
 }
 
+const TOKEN_ALIASES: Readonly<Record<string, string>> = {
+  med: 'medium',
+  mid: 'medium',
+  hi: 'high',
+  lo: 'low',
+  min: 'minimal',
+  think: 'thinking',
+};
+
+function canonToken(t: string): string {
+  return TOKEN_ALIASES[t] ?? t;
+}
+
+function canonTokens(ts: string[]): string[] {
+  return ts.map(canonToken);
+}
+
 function haystack(p: AgentProfile): Set<string> {
   return new Set(tokens(`${p.label} ${p.agentType} ${p.model}`));
+}
+
+function canonHay(p: AgentProfile): Set<string> {
+  return new Set([...haystack(p)].map(canonToken));
 }
 
 function tokenSubset(queryTokens: string[], p: AgentProfile): boolean {
@@ -29,9 +50,77 @@ function tokenSubset(queryTokens: string[], p: AgentProfile): boolean {
   return queryTokens.every((t) => hay.has(t));
 }
 
-function overlap(queryTokens: string[], p: AgentProfile): number {
-  const hay = haystack(p);
-  return queryTokens.filter((t) => hay.has(t)).length;
+function aliasTokenSubset(queryTokens: string[], p: AgentProfile): boolean {
+  if (queryTokens.length === 0) return false;
+  const hay = canonHay(p);
+  return queryTokens.every((t) => hay.has(canonToken(t)));
+}
+
+function damerau(a: string, b: string): number {
+  if (a === b) return 0;
+  const al = a.length;
+  const bl = b.length;
+  if (!al) return bl;
+  if (!bl) return al;
+  const dp: number[][] = Array.from({ length: al + 1 }, (_, i) => {
+    const row = new Array<number>(bl + 1);
+    row[0] = i;
+    return row;
+  });
+  for (let j = 0; j <= bl; j++) dp[0]![j] = j;
+  for (let i = 1; i <= al; i++) {
+    for (let j = 1; j <= bl; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let best = Math.min(
+        dp[i - 1]![j]! + 1,
+        dp[i]![j - 1]! + 1,
+        dp[i - 1]![j - 1]! + cost,
+      );
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        best = Math.min(best, dp[i - 2]![j - 2]! + cost);
+      }
+      dp[i]![j] = best;
+    }
+  }
+  return dp[al]![bl]!;
+}
+
+function maxFuzzyEdits(token: string): number {
+  if (!/^[a-z]+$/.test(token)) return 0;
+  if (token.length >= 8) return 2;
+  if (token.length >= 4) return 1;
+  return 0;
+}
+
+function bestTokenDistance(queryToken: string, hay: Set<string>): number | null {
+  if (hay.has(queryToken)) return 0;
+  const max = maxFuzzyEdits(queryToken);
+  if (max === 0) return null;
+  let best: number | null = null;
+  for (const h of hay) {
+    if (!/^[a-z]+$/.test(h)) continue;
+    if (Math.abs(h.length - queryToken.length) > max) continue;
+    const d = damerau(queryToken, h);
+    if (d <= max && (best === null || d < best)) best = d;
+    if (best === 0) break;
+  }
+  return best;
+}
+
+function fuzzySubsetDistance(queryTokens: string[], p: AgentProfile): number | null {
+  if (queryTokens.length === 0) return null;
+  const hay = canonHay(p);
+  let total = 0;
+  for (const t of queryTokens) {
+    const d = bestTokenDistance(t, hay);
+    if (d === null) return null;
+    total += d;
+  }
+  return total;
+}
+
+function roleCanon(s: string): string {
+  return canonTokens(tokens(s)).join(' ');
 }
 
 function typeModelHits(p: AgentProfile, queryTokens: string[]): number {
@@ -86,24 +175,31 @@ export function resolveSuperProfile(
   const nq = norm(query);
   const qTokens = tokens(query);
 
+  const nqCanon = roleCanon(query);
+
   if (templateName) {
     const tmpl = templates.find((t) => t.name === templateName);
-    const role = tmpl?.roles.find((r) => norm(r.role) === nq);
+    const role = tmpl?.roles.find((r) => norm(r.role) === nq)
+      ?? tmpl?.roles.find((r) => roleCanon(r.role) === nqCanon);
     const hit = role ? byId.get(role.profileId) : undefined;
     if (hit) return { ok: true, profile: hit, via: 'role' };
   }
 
   const roleHits: AgentProfile[] = [];
   const seen = new Set<string>();
-  for (const t of templates) {
-    for (const r of t.roles) {
-      if (norm(r.role) !== nq) continue;
-      const p = byId.get(r.profileId);
-      if (!p || seen.has(p.id)) continue;
-      seen.add(p.id);
-      roleHits.push(p);
+  const collectRoles = (match: (roleName: string) => boolean) => {
+    for (const t of templates) {
+      for (const r of t.roles) {
+        if (!match(r.role)) continue;
+        const p = byId.get(r.profileId);
+        if (!p || seen.has(p.id)) continue;
+        seen.add(p.id);
+        roleHits.push(p);
+      }
     }
-  }
+  };
+  collectRoles((roleName) => norm(roleName) === nq);
+  if (roleHits.length === 0) collectRoles((roleName) => roleCanon(roleName) === nqCanon);
   if (roleHits.length === 1) return { ok: true, profile: roleHits[0]!, via: 'role' };
   if (roleHits.length > 1) {
     return { ok: false, code: 'ambiguous_profile', candidates: capRefs(rankHits(query, roleHits)) };
@@ -121,9 +217,36 @@ export function resolveSuperProfile(
     return { ok: false, code: 'ambiguous_profile', candidates: capRefs(rankHits(query, tokenHits)) };
   }
 
+  const canonQ = canonTokens(qTokens);
+  const aliasHits = usable.filter((p) => aliasTokenSubset(canonQ, p));
+  if (aliasHits.length === 1) return { ok: true, profile: aliasHits[0]!, via: 'tokens' };
+  if (aliasHits.length > 1) {
+    return { ok: false, code: 'ambiguous_profile', candidates: capRefs(rankHits(query, aliasHits)) };
+  }
+
+  const fuzzyScored = usable
+    .map((p) => ({ p, d: fuzzySubsetDistance(canonQ, p) }))
+    .filter((x): x is { p: AgentProfile; d: number } => x.d !== null);
+  if (fuzzyScored.length > 0) {
+    const min = Math.min(...fuzzyScored.map((x) => x.d));
+    const fuzzyHits = fuzzyScored.filter((x) => x.d === min).map((x) => x.p);
+    if (fuzzyHits.length === 1) return { ok: true, profile: fuzzyHits[0]!, via: 'tokens' };
+    return { ok: false, code: 'ambiguous_profile', candidates: capRefs(rankHits(query, fuzzyHits)) };
+  }
+
   const scored = usable
-    .map((p) => ({ p, n: overlap(qTokens, p) }))
+    .map((p) => {
+      const hay = canonHay(p);
+      let exactN = 0;
+      let fuzzyN = 0;
+      for (const t of canonQ) {
+        const d = bestTokenDistance(t, hay);
+        if (d === 0) exactN++;
+        if (d !== null) fuzzyN++;
+      }
+      return { p, n: exactN * 2 + fuzzyN };
+    })
     .filter((x) => x.n > 0)
-    .sort((a, b) => b.n - a.n || a.p.label.localeCompare(b.p.label));
+    .sort((a, b) => b.n - a.n || compareHits(a.p, b.p, canonQ));
   return { ok: false, code: 'unknown_profile', candidates: capRefs(scored.map((x) => x.p)) };
 }

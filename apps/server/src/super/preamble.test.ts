@@ -34,6 +34,9 @@ describe('buildSuperPreamble', () => {
     expect(text).toContain('"profile"');
     expect(text).toContain('/agent/help/super');
     expect(text).toContain('LATEST');
+    expect(text).toContain('"1"');
+    expect(text).toContain('requests:');
+    expect(text).toContain('targetConversationId');
     expect(text).not.toContain('Oversee, do not act');
   });
 

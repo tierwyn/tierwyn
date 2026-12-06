@@ -204,7 +204,11 @@ export function validateProposal(
   if (i.origin === 'operator_asked' && !opts?.atApproval) {
     for (let idx = 0; idx < drafts.length; idx++) {
       if (!quoteIsOperatorIntent(db, i.conversationId, drafts[idx]!.intentQuote)) {
-        return fail('intent_not_operator', 'intent quote is not an operator prompt', idx);
+        return fail(
+          'intent_not_operator',
+          'intentQuote must be copied verbatim from the operator\'s LATEST message (even if it is a short reply like "1" or "yes"); keep the full ask in goal',
+          idx,
+        );
       }
     }
   }

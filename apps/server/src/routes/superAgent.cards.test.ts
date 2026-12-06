@@ -263,6 +263,19 @@ describe('POST /agent/super/cards', () => {
     expect(res.status).toBe(400);
   });
 
+  it('names unknown top-level fields and allowed keys', async () => {
+    const res = await post('/agent/super/cards', {
+      origin: 'operator_asked',
+      requests: [draft()],
+      intentQuote: 'fix the flaky login test',
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.decision).toBe('bad_request');
+    expect(res.body.error).toContain('intentQuote');
+    expect(res.body.error).toContain('"origin"');
+    expect(res.body.error).toContain('"requests"');
+  });
+
   it('quota_floor is 409 when cached usage is at or above the floor', async () => {
     await new Promise<void>((r) => server.close(() => r()));
     app = express();

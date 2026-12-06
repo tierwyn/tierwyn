@@ -386,11 +386,14 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
       res.status(400).json({ error: 'invalid body' });
       return;
     }
-    for (const k of Object.keys(body)) {
-      if (k !== 'origin' && k !== 'requests') {
-        res.status(400).json({ error: 'unknown field', decision: 'bad_request' });
-        return;
-      }
+    const unknown = Object.keys(body).filter((k) => k !== 'origin' && k !== 'requests');
+    if (unknown.length > 0) {
+      const listed = unknown.map((k) => `"${k}"`).join(', ');
+      res.status(400).json({
+        error: `unknown top-level field ${listed}; allowed top-level fields are "origin" and "requests" (put intentQuote and other request fields inside requests[])`,
+        decision: 'bad_request',
+      });
+      return;
     }
     if (!isOrigin(body.origin)) {
       res.status(400).json({ error: 'invalid origin', decision: 'bad_request' });

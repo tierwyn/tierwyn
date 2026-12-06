@@ -195,6 +195,34 @@ describe('validateProposal', () => {
       .toBe('intent_not_operator');
   });
 
+  it('accepts a short latest operator reply like "1" as intentQuote', () => {
+    appendEvent(db, {
+      sessionId: 'sess-super',
+      type: 'prompt',
+      sender: 'user',
+      payload: { text: '1' },
+      ts: NOW - 1_000,
+    });
+    expect(codeOf('operator_asked', [draft({ projectId: projectA, intentQuote: '1' })])).toBeNull();
+  });
+
+  it('intent_not_operator names the LATEST-message rule including short replies', () => {
+    const fail = validateProposal(
+      db,
+      superAgent,
+      {
+        conversationId: convSuper,
+        origin: 'operator_asked',
+        drafts: [draft({ projectId: projectA, intentQuote: 'deploy to prod' })],
+      },
+      deps(),
+    );
+    expect(fail?.code).toBe('intent_not_operator');
+    expect(fail?.message).toMatch(/LATEST/);
+    expect(fail?.message).toMatch(/"1"/);
+    expect(fail?.message).toMatch(/goal/);
+  });
+
   it('rejects a stop-word slice such as "the" of the latest operator prompt', () => {
     appendEvent(db, {
       sessionId: 'sess-super',

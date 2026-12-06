@@ -72,6 +72,8 @@ describe('GET /agent/help', () => {
     expect(text).toContain('"profile"');
     expect(text).not.toMatch(/Bearer [0-9a-f-]{36}/i);
     expect(text).toContain('<BEARER>');
+    expect(text).toContain('intent_not_operator');
+    expect(text).toContain('"1"');
   });
 
   it('403 when remoteAddress is a public IP', async () => {

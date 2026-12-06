@@ -278,7 +278,7 @@ Same body, \`mode":"existing"\` plus \`"targetConversationId":"<CONVERSATION_ID>
 ## 400 shapes
 
 - \`ambiguous_profile\` / \`unknown_profile\` — \`candidates: [{id,label,agentType}]\`. On ambiguous, re-post with \`candidates[0].id\` as \`profileId\` and name the alternatives in \`rationale\`. On unknown, show 2–3 candidate labels and ask once.
-- \`intent_not_operator\` — \`intentQuote\` was not copied from the operator's LATEST message.
+- \`intent_not_operator\` — \`intentQuote\` was not copied verbatim from the operator's LATEST message (even for short replies like \`"1"\` or \`"yes"\`, quote that latest message and keep the full ask in \`goal\`).
 - \`limit_open_total\` / \`limit_open_project\` / \`limit_projects_per_card\` / \`limit_self_per_day\` / \`quota_floor\` — 409; wait or pick another project/agent.
 - \`profile_not_in_template\` — profile is not in \`templateName\`'s roster.
 - \`delegation_not_allowed\` — \`delegation:true\` without a spawn-capable template.
