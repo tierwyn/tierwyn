@@ -28,7 +28,7 @@ import type {
   CapabilityProfile,
   MemoryDto, MemoryCounts, ListMemoriesResponse,
   ConversationMcpView, McpControlAction, McpLiveStatus, McpNativeInstallInput, McpNativeInstallResult,
-  SuperSettingsResponse, SuperExposureRow, SuperLevel, SuperSettings, SuperGrantDto,
+  SuperSettingsResponse, SuperExposureRow, SuperLevel, SuperSettings, SuperGrantDto, NeedsYouDto,
   McpNativeRemoveResult, McpNativeView, McpNativeWriteScope, McpSecretKind, McpServerDef, McpServerInput,
   BtwAskResponse, BtwListResponse, BtwSettings, BtwAvailability, BtwForkResponse,
   ConversationTimer, ConversationTimerResponse, ConversationTimersResponse,
@@ -2102,5 +2102,9 @@ export function deleteSuperGrant(projectId: string): Promise<void> {
 
 export function revokeAllSuperGrants(): Promise<{ ok: boolean }> {
   return postJson<{ ok: boolean }>('/super/grants/revoke-all', {});
+}
+
+export function getSuperNeedsYou(signal?: AbortSignal): Promise<NeedsYouDto> {
+  return getJson<NeedsYouDto>('/super/needs-you', signal);
 }
 

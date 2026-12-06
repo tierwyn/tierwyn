@@ -42,6 +42,8 @@ import { BtwListModal } from './components/BtwListModal.js';
 import { SpawnApprovalModal } from './components/SpawnApprovalModal.js';
 import { AgentActivityModal } from './components/AgentActivityModal.js';
 import { GlobalTasksModal } from './components/GlobalTasksModal.js';
+import { SuperNeedsYouModal } from './components/SuperNeedsYouModal.js';
+import { needsYouChipLabel } from './superNeedsYou.js';
 import { MemoriesModal } from './components/MemoriesModal.js';
 import { memoryBadgeCount } from './memories.js';
 import type { MemoryCounts } from '@tierwyn/shared';
@@ -57,7 +59,7 @@ import { FileModal } from './components/FileModal.js';
 import { Modal } from './components/Modal.js';
 import { ConfirmDialog } from './components/ConfirmDialog.js';
 import { collectHelpers, helpersSignature, latestTodos, runningHelperCount } from './subagents';
-import { BARE_PROMPT_ADAPTERS, slashCommandUnsupportedMessage, ttsSummarizeConfigured, DEFAULT_EFFORT, resolveEffortForModel, REMOTE_AGENTS_PROJECT_ID, promptOptionsFor, sanitisePromptOptions, sessionBoundOptions, stripCommandIncompatibleOptions, agentSupportsPermissionMode, type InteractionMode, type PromptOptions, type AgentStatus, type AgentProfile, type Project, type Conversation, type NormalisedEvent, type HandoffMode, type HandoffOverride, type PendingHandoffMode, type Handoff, type SpawnTemplate, type Summary, type TtsRecording, type VoiceTtsSettings, type TtsProvider, type BtwQuery, type BtwUpdatedFrame, type SpawnRequestRow, type SpawnRequestUpdatedFrame, type Checkpoint, type CheckpointsUpdatedFrame, type GitCommitDraftUpdatedFrame, type ScheduleUpdatedFrame, type ConversationsChangedFrame, type Workdir, type EffortLevel, type EffortPreference, type GrokBotLifecycleStatus, type GlobalTasksSettings, type GlobalTaskCounts, type GlobalTaskUpdatedFrame, type RemoteHostView, type SandboxSetting, type SandboxSettings, SANDBOX_SETTINGS_DEFAULTS } from '@tierwyn/shared';
+import { BARE_PROMPT_ADAPTERS, slashCommandUnsupportedMessage, ttsSummarizeConfigured, DEFAULT_EFFORT, resolveEffortForModel, REMOTE_AGENTS_PROJECT_ID, promptOptionsFor, sanitisePromptOptions, sessionBoundOptions, stripCommandIncompatibleOptions, agentSupportsPermissionMode, type InteractionMode, type PromptOptions, type AgentStatus, type AgentProfile, type Project, type Conversation, type NormalisedEvent, type HandoffMode, type HandoffOverride, type PendingHandoffMode, type Handoff, type SpawnTemplate, type Summary, type TtsRecording, type VoiceTtsSettings, type TtsProvider, type BtwQuery, type BtwUpdatedFrame, type SpawnRequestRow, type SpawnRequestUpdatedFrame, type Checkpoint, type CheckpointsUpdatedFrame, type GitCommitDraftUpdatedFrame, type ScheduleUpdatedFrame, type ConversationsChangedFrame, type Workdir, type EffortLevel, type EffortPreference, type GrokBotLifecycleStatus, type GlobalTasksSettings, type GlobalTaskCounts, type GlobalTaskUpdatedFrame, type RemoteHostView, type SandboxSetting, type SandboxSettings, SANDBOX_SETTINGS_DEFAULTS, type NeedsYouItem } from '@tierwyn/shared';
 import { sandboxControlState } from './sandboxControl.js';
 import { loadSticky, saveSticky, clearSticky } from './promptOptionsSticky.js';
 import { pickSeedProfile } from './profileSeed.js';
@@ -73,7 +75,7 @@ import { isRemoteAgentsProject, resolveConversationProfile } from './remoteAgent
 import { filterChatProfilesForHost, remoteProfileAvailability } from './remoteProfileAvailability.js';
 import { applyGrokBotStatus, grokBotEnabledFromProfiles, isGrokBotChat, statusBanner } from './grokBotStatus.js';
 import { filterProfilesForProjectChats } from './grokBotProjectChats.js';
-import { getSuperExposure, getSuperSettings } from './api.js';
+import { getSuperExposure, getSuperSettings, getSuperNeedsYou } from './api.js';
 import { exposureBadge, type ExposureBadge } from './superExposure.js';
 import { profilesForSuperProject } from './superProfiles.js';
 import { decideSteerDispatch } from './steerSend.js';
@@ -416,7 +418,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
         setSpawnRequests(reqs);
         const anyModalOpen = showSettings || showUsage || showAddSubagentModal
           || !!summaryModal || btwListOpen || !!btwOpenFile || spawnApprovalOpen
-          || showAgentActivity || showAgentUsage || showGlobalTasks;
+          || showAgentActivity || showAgentUsage || showGlobalTasks || showSuperNeedsYou;
         if (prevCount === 0 && reqs.length > 0 && !anyModalOpen) {
           setSpawnApprovalOpen(true);
         }
@@ -527,6 +529,11 @@ function Shell({ onDeauthenticate }: ShellProps) {
       setMemoryCounts(f.counts);
       setMemoryRefreshKey((k) => k + 1);
     },
+    onSuperUpdated: () => {
+      getSuperNeedsYou()
+        .then((res) => setSuperNeedsYouItems(res.items))
+        .catch(() => {});
+    },
     onCatalogueUpdated: () => setCatalogueVersion((v) => v + 1),
   });
   const [selection, setSelection] = useState<MainSelection | null>(null);
@@ -623,6 +630,11 @@ function Shell({ onDeauthenticate }: ShellProps) {
   const [rulesPromoteRef, setRulesPromoteRef] = useState<{ memoryId: string; text: string } | null>(null);
   const [rulesPrefill, setRulesPrefill] = useState<string | undefined>(undefined);
 
+  const [superEnabled, setSuperEnabled] = useState(false);
+  const [superName, setSuperName] = useState('Super Agent');
+  const [superNeedsYouItems, setSuperNeedsYouItems] = useState<NeedsYouItem[]>([]);
+  const [showSuperNeedsYou, setShowSuperNeedsYou] = useState(false);
+
   // Fetch global task settings + counts when connected / on reconnect. When the
   // feature is disabled the header icon is hidden and the counts route 403s,
   // so the count fetch is skipped entirely.
@@ -643,6 +655,17 @@ function Shell({ onDeauthenticate }: ShellProps) {
     if (memoriesEnabled) {
       api.memoryCounts(ac.signal).then(setMemoryCounts).catch(swallow);
     }
+    getSuperSettings(ac.signal)
+      .then((res) => {
+        setSuperEnabled(res.super.enabled);
+        setSuperName(res.super.name);
+        if (!res.super.enabled) {
+          setSuperNeedsYouItems([]);
+          return;
+        }
+        return getSuperNeedsYou(ac.signal).then((ny) => setSuperNeedsYouItems(ny.items));
+      })
+      .catch(swallow);
     return () => ac.abort();
   }, [connState, memoriesEnabled]);
 
@@ -650,6 +673,10 @@ function Shell({ onDeauthenticate }: ShellProps) {
   useEffect(() => {
     if (!globalTasksEnabled) setShowGlobalTasks(false);
   }, [globalTasksEnabled]);
+
+  useEffect(() => {
+    if (!superEnabled) setShowSuperNeedsYou(false);
+  }, [superEnabled]);
 
   // Stable so GlobalTasksSettings' load effect does not refetch per App render.
   const handleGlobalTasksSettingsChanged = useCallback((updated: GlobalTasksSettings) => {
@@ -3752,6 +3779,23 @@ function Shell({ onDeauthenticate }: ShellProps) {
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
             </svg>
           </button>
+          {superEnabled && (() => {
+            const label = needsYouChipLabel(superName, superNeedsYouItems.length);
+            if (!label) return null;
+            return (
+              <button
+                type="button"
+                className={`theme-toggle gt-header-btn super-needs-you-chip${showSuperNeedsYou ? ' active' : ''}`}
+                onClick={() => setShowSuperNeedsYou((v) => !v)}
+                title={label}
+                aria-label={label}
+                aria-haspopup="dialog"
+                aria-expanded={showSuperNeedsYou}
+              >
+                <span>{label}</span>
+              </button>
+            );
+          })()}
           {globalTasksEnabled && (
             <button
               type="button"
@@ -4637,6 +4681,17 @@ function Shell({ onDeauthenticate }: ShellProps) {
           errorRecoveredConversationIds={errorRecoveredConversationIds}
           spawnRequests={spawnRequests}
           onOpenSpawnApprovals={() => { setShowAgentActivity(false); setSpawnApprovalOpen(true); }}
+        />
+      )}
+      {showSuperNeedsYou && superEnabled && (
+        <SuperNeedsYouModal
+          superName={superName}
+          items={superNeedsYouItems}
+          onClose={() => setShowSuperNeedsYou(false)}
+          onJump={(cid) => {
+            void selectConversationById(cid);
+            setShowSuperNeedsYou(false);
+          }}
         />
       )}
       {showGlobalTasks && globalTasksEnabled && (

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import type { NormalisedEvent, ServerFrame, ClientFrame, ProfilesResponse, AgentProfile, AgentStatus, QueuedMessage, BtwUpdatedFrame, SpawnRequestUpdatedFrame, CheckpointsUpdatedFrame, DraftUpdatedFrame, GitCommitDraftUpdatedFrame, ScheduleUpdatedFrame, ConversationUpdatedFrame, ConversationsChangedFrame, GrokBotStatusFrame, RemoteHostStatusFrame, GlobalTaskUpdatedFrame, CatalogueUpdatedFrame, MemoryUpdatedFrame, EffortLevel, PromptOptions, HandoffOverride, PendingHandoffMode, SandboxSetting } from '@tierwyn/shared';
+import type { NormalisedEvent, ServerFrame, ClientFrame, ProfilesResponse, AgentProfile, AgentStatus, QueuedMessage, BtwUpdatedFrame, SpawnRequestUpdatedFrame, CheckpointsUpdatedFrame, DraftUpdatedFrame, GitCommitDraftUpdatedFrame, ScheduleUpdatedFrame, ConversationUpdatedFrame, ConversationsChangedFrame, GrokBotStatusFrame, RemoteHostStatusFrame, GlobalTaskUpdatedFrame, CatalogueUpdatedFrame, MemoryUpdatedFrame, SuperUpdatedFrame, EffortLevel, PromptOptions, HandoffOverride, PendingHandoffMode, SandboxSetting } from '@tierwyn/shared';
 import { applyRecovery } from './statusRecovery.js';
 import { lastPromptKeyForSession } from './groupTurns.js';
 import { terminalAppliesToTrackedSession, sessionEndedApplies } from './liveSession.js';
@@ -181,11 +181,12 @@ interface UseWsOptions {
   onCatalogueUpdated?: (frame: CatalogueUpdatedFrame) => void;
   /** Memory saved, superseded, flagged or reviewed (operator-global). */
   onMemoryUpdated?: (frame: MemoryUpdatedFrame) => void;
+  onSuperUpdated?: (frame: SuperUpdatedFrame) => void;
   /** Operator-global: conversation rows created, deleted or moved. */
   onConversationsChanged?: (frame: ConversationsChangedFrame) => void;
 }
 
-export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtwUpdated, onSpawnRequestUpdated, onCheckpointsUpdated, onDraftUpdated, onGitCommitDraftUpdated, onScheduleUpdated, onConversationMeta, onConversationUpdated, onGrokBotStatus, onRemoteHostStatus, onGlobalTaskUpdated, onCatalogueUpdated, onMemoryUpdated, onConversationsChanged }: UseWsOptions): UseWsResult {
+export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtwUpdated, onSpawnRequestUpdated, onCheckpointsUpdated, onDraftUpdated, onGitCommitDraftUpdated, onScheduleUpdated, onConversationMeta, onConversationUpdated, onGrokBotStatus, onRemoteHostStatus, onGlobalTaskUpdated, onCatalogueUpdated, onMemoryUpdated, onSuperUpdated, onConversationsChanged }: UseWsOptions): UseWsResult {
   const [connState, setConnState] = useState<ConnState>('connecting');
   const [profiles, setProfiles] = useState<AgentProfile[]>([]);
   const [profilesLoaded, setProfilesLoaded] = useState(false);
@@ -429,6 +430,8 @@ export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtw
   useEffect(() => { onCatalogueUpdatedRef.current = onCatalogueUpdated; }, [onCatalogueUpdated]);
   const onMemoryUpdatedRef = useRef(onMemoryUpdated);
   useEffect(() => { onMemoryUpdatedRef.current = onMemoryUpdated; }, [onMemoryUpdated]);
+  const onSuperUpdatedRef = useRef(onSuperUpdated);
+  useEffect(() => { onSuperUpdatedRef.current = onSuperUpdated; }, [onSuperUpdated]);
   const onConversationsChangedRef = useRef(onConversationsChanged);
   useEffect(() => { onConversationsChangedRef.current = onConversationsChanged; }, [onConversationsChanged]);
 
@@ -724,6 +727,8 @@ export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtw
           onCatalogueUpdatedRef.current?.(frame);
         } else if (frame.type === 'memory_updated') {
           onMemoryUpdatedRef.current?.(frame);
+        } else if (frame.type === 'super_updated') {
+          onSuperUpdatedRef.current?.(frame);
         } else if (frame.type === 'conversations_changed') {
           if (frame.deletedIds?.length) {
             const gone = new Set(frame.deletedIds);
