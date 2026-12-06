@@ -72,6 +72,18 @@ export interface ConversationRouteDeps {
   dataDir?: string;
 }
 
+/** Super chats may be created (title only) but not with template / capability profile. */
+export function superCreatePolicyLocked(
+  db: Database,
+  projectId: string,
+  fields: { templateName?: unknown; capabilityProfile?: unknown },
+): boolean {
+  if (!getSuperByProjectId(db, projectId)) return false;
+  if (typeof fields.templateName === 'string' && fields.templateName.length > 0) return true;
+  if (typeof fields.capabilityProfile === 'string' && fields.capabilityProfile.trim()) return true;
+  return false;
+}
+
 function notifyCheckpoints(deps: ConversationRouteDeps, conversationId: string): void {
   deps.broadcast?.(conversationId, { type: 'checkpoints_updated', conversationId });
   deps.notifyConversationUpdated?.(conversationId);
@@ -397,6 +409,10 @@ export function performConversationMove(
   const db = deps.getDb();
   const existing = getConversation(db, convId);
   if (!existing) return { ok: false, status: 404, error: 'no such conversation' };
+  if (existing.projectId !== targetProjectId
+      && (getSuperByProjectId(db, existing.projectId) || getSuperByProjectId(db, targetProjectId))) {
+    return { ok: false, status: 409, error: 'Super conversations cannot be moved' };
+  }
   // Schedule homes are structural: schedule_jobs.project_id pins the job, so
   // re-homing the home alone would desync the schedule tree. 409 (not DELETE's
   // 400) — the request is well-formed, the resource state blocks it.

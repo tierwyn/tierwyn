@@ -29,7 +29,7 @@ import { runDir } from './config/brand.js';
 import { probeKiroRateLimits, probeKiroContext } from './adapters/kiro/probeUsage.js';
 import { probeCopilotRateLimits } from './adapters/copilot/probeUsage.js';
 import { startModelDiscoveryScheduler, type DiscoverableAgent } from './scheduler.js';
-import { registerConversationMutationRoutes } from './routes/conversations.js';
+import { registerConversationMutationRoutes, superCreatePolicyLocked } from './routes/conversations.js';
 import type { ConversationRouteDeps } from './routes/conversations.js';
 import { registerConversationBulkRoutes } from './routes/conversationsBulk.js';
 import { registerScheduleBulkRoutes } from './routes/schedulesBulk.js';
@@ -1070,6 +1070,10 @@ app.post('/conversations', (req, res) => {
   if (!projectId || !title) { res.status(400).json({ error: 'projectId and title required' }); return; }
   if (projectId === REMOTE_AGENTS_PROJECT_ID) {
     res.status(403).json({ error: 'conversations in Remote Agents container cannot be manually created' });
+    return;
+  }
+  if (superCreatePolicyLocked(db, projectId, { templateName, capabilityProfile })) {
+    res.status(409).json({ error: 'super_policy_locked' });
     return;
   }
   if (spawnWorkdir !== undefined && spawnWorkdir !== 'shared' && spawnWorkdir !== 'worktree') {

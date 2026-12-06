@@ -1035,6 +1035,8 @@ export class SessionManager {
     if (input.superRequest && input.source && input.source !== 'user') {
       throw new Error('superRequest is only valid on operator-origin prompts');
     }
+    const convRow = getConversation(db, input.conversationId);
+    if (convRow && convRow.projectId !== input.projectId) throw new Error('conversation_project_mismatch');
     assertValidRemoteAgentProfile(db, input.conversationId, input.projectId, input.profileId);
     assertGrokBotConversationWritable(db, input.conversationId, input.projectId, input.profileId, input.agent);
     assertGrokBotAllowedInProject(db, input.conversationId, input.projectId, input.profileId, input.agent);
@@ -1050,6 +1052,9 @@ export class SessionManager {
     if (!profile || !profileEnabledForProject(profile, project, this.deps.remoteHosts?.view) || profile.agentType !== input.agent) {
       throw new Error(`Unknown or disabled profile: ${input.profileId}`);
     }
+    // Frame `model` is client-controlled; catalogue row is the source of truth.
+    // grok-bot roster names are not the catalogue model — leave those alone.
+    if (profile.agentType !== 'grok-bot') input.model = profile.model;
     // Reject bypass-only agents only in full 'prompt' mode (tool permission round-trip).
     // ponytail: checked before session creation so no orphan DB rows on rejection.
     const effectiveMode = effectiveInteractionMode(db, input.conversationId, input.interactionMode);
@@ -1950,6 +1955,8 @@ export class SessionManager {
 
   async handleCommand(input: CommandInput): Promise<string> {
     const db = getDb();
+    const convRow = getConversation(db, input.conversationId);
+    if (convRow && convRow.projectId !== input.projectId) throw new Error('conversation_project_mismatch');
     assertValidRemoteAgentProfile(db, input.conversationId, input.projectId, input.profileId);
     assertGrokBotConversationWritable(db, input.conversationId, input.projectId, input.profileId, input.agent);
     assertGrokBotAllowedInProject(db, input.conversationId, input.projectId, input.profileId, input.agent);
@@ -1964,6 +1971,7 @@ export class SessionManager {
     if (!profile || !profileEnabledForProject(profile, project, this.deps.remoteHosts?.view) || profile.agentType !== input.agent) {
       throw new Error(`Unknown or disabled profile: ${input.profileId}`);
     }
+    if (profile.agentType !== 'grok-bot') input.model = profile.model;
     if (!project) throw new Error(`Unknown project: ${input.projectId}`);
     assertSuperProjectTurn(db, project.id, profile.agentType, input.profileId);
     if (isProjectMoving(project.id)) throw new Error(PROJECT_MOVING_ERROR);
@@ -3490,7 +3498,8 @@ export class SessionManager {
    *  new secret env) keeps the next-turn semantics via parked reap. */
   async applyConversationMcpServers(conversationId: string): Promise<'live' | 'reaped' | 'none'> {
     const live = this.inFlightSessionForConversation(conversationId);
-    if (live?.superBridge) return 'none';
+    const conv = getConversation(getDb(), conversationId);
+    if (live && conv && getSuperByProjectId(getDb(), conv.projectId)) return 'none';
     if (live?.adapter && typeof live.adapter.setMcpServersLive === 'function') {
       const resolved = resolveMcpForConversation(getDb(), conversationId, live.agentType, live.profileId, undefined);
       try {

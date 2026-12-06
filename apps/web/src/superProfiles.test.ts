@@ -61,4 +61,11 @@ describe('Super composer wiring', () => {
     expect(app).toContain('lockedProfileLabel');
     expect(app).toMatch(/roles=\{isSuper \? \[\] :/);
   });
+
+  it('parked send, deferred steer flush, and git prompt use composerProfile', () => {
+    expect(app).toMatch(/dispatchPrompt\(text, composerProfile/);
+    expect(app).toMatch(/dispatchCommand\(command\.name, command\.args, composerProfile/);
+    expect(app).toMatch(/handleSend\(text, composerProfile\.id/);
+    expect(app).toMatch(/dispatchPrompt\(\s*pending\.text,\s*composerProfile/);
+  });
 });

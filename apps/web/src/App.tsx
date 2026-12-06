@@ -2970,8 +2970,8 @@ function Shell({ onDeauthenticate }: ShellProps) {
     if (decision.kind === 'prompt') {
       deferredSteerRef.current = null;
       const ok = command
-        ? dispatchCommand(command.name, command.args, selectedProfile?.id ?? '', selectedProfile?.agentType ?? '', selectedProfile?.model ?? '', handoffOverride, attachments)
-        : dispatchPrompt(text, selectedProfile?.id ?? '', selectedProfile?.agentType ?? '', selectedProfile?.model ?? '', attachments, handoffOverride);
+        ? dispatchCommand(command.name, command.args, composerProfile?.id ?? '', composerProfile?.agentType ?? '', composerProfile?.model ?? '', handoffOverride, attachments)
+        : dispatchPrompt(text, composerProfile?.id ?? '', composerProfile?.agentType ?? '', composerProfile?.model ?? '', attachments, handoffOverride);
       if (ok !== false && handoffOverride) patchSelectedPending(null);
       return ok;
     }
@@ -3002,7 +3002,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
       return false;
     }
     if (handoffOverride) patchSelectedPending(null);
-  }, [conversation, currentSessionId, isRunning, sendSteer, notConnectedNotice, dispatchPrompt, dispatchCommand, selectedProfile, patchSelectedPending]);
+  }, [conversation, currentSessionId, isRunning, sendSteer, notConnectedNotice, dispatchPrompt, dispatchCommand, composerProfile, patchSelectedPending]);
 
   // Git LLM ops: same dispatch the composer uses — queue while running, plain
   // send when idle. Cross-conversation dispatch is disabled (a prompt frame to a
@@ -3018,8 +3018,8 @@ function Shell({ onDeauthenticate }: ShellProps) {
         archived: Boolean(gitPanelConversation.archived),
       }
       : null,
-    profile: selectedProfile
-      ? { id: selectedProfile.id, agentType: selectedProfile.agentType, model: selectedProfile.model }
+    profile: composerProfile
+      ? { id: composerProfile.id, agentType: composerProfile.agentType, model: composerProfile.model }
       : null,
     // Only the selected conversation is submittable; reuse the composer's
     // isRunning (effectiveStatus after the staleRunning guard), not a hand-rolled
@@ -3029,12 +3029,12 @@ function Shell({ onDeauthenticate }: ShellProps) {
   });
 
   const submitGitPrompt = useCallback((text: string) => {
-    if (!conversation || !selectedProfile || gitPromptTarget.kind !== 'ok') return;
+    if (!conversation || !composerProfile || gitPromptTarget.kind !== 'ok') return;
     // Panel teardown (incl. commit-draft frame) is owned by GitWorkingTreeModal's
     // onClose, called from the LLM modal submit path — do not duplicate it here.
     if (isRunning) handleSteer(text, [], 'queue');
-    else handleSend(text, selectedProfile.id, selectedProfile.agentType, selectedProfile.model, []);
-  }, [conversation, selectedProfile, gitPromptTarget.kind, isRunning, handleSteer, handleSend]);
+    else handleSend(text, composerProfile.id, composerProfile.agentType, composerProfile.model, []);
+  }, [conversation, composerProfile, gitPromptTarget.kind, isRunning, handleSteer, handleSend]);
 
   // Flush a steer that was confirmed while session_started was still in flight.
   useEffect(() => {
@@ -3076,24 +3076,24 @@ function Shell({ onDeauthenticate }: ShellProps) {
         dispatchCommand(
           pending.command.name,
           pending.command.args,
-          selectedProfile?.id ?? '',
-          selectedProfile?.agentType ?? '',
-          selectedProfile?.model ?? '',
+          composerProfile?.id ?? '',
+          composerProfile?.agentType ?? '',
+          composerProfile?.model ?? '',
           pending.handoffOverride,
           pending.attachments,
         );
       } else {
         dispatchPrompt(
           pending.text,
-          selectedProfile?.id ?? '',
-          selectedProfile?.agentType ?? '',
-          selectedProfile?.model ?? '',
+          composerProfile?.id ?? '',
+          composerProfile?.agentType ?? '',
+          composerProfile?.model ?? '',
           pending.attachments,
           pending.handoffOverride,
         );
       }
     }
-  }, [conversation?.id, isRunning, currentSessionId, dispatchPrompt, dispatchCommand, selectedProfile]);
+  }, [conversation?.id, isRunning, currentSessionId, dispatchPrompt, dispatchCommand, composerProfile]);
 
   const handleEditSteer = useCallback((
     messageId: string,
