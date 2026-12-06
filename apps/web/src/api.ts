@@ -1,4 +1,5 @@
 import type { RemotePathCheck } from './remotePathHint.js';
+import type { WorkRequestEditPatch } from './superCards.js';
 import type {
   FileBrowserListing,
   ProjectsResponse, ConversationsResponse, TranscriptResponse,
@@ -2128,7 +2129,7 @@ export function listSuperCards(
 
 export function patchWorkRequest(
   id: string,
-  patch: Partial<WorkRequestDraft>,
+  patch: WorkRequestEditPatch,
 ): Promise<{ request: WorkRequestDto }> {
   return patchJson<{ request: WorkRequestDto }>(`/super/work-requests/${encodeURIComponent(id)}`, patch);
 }

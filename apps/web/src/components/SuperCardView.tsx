@@ -9,6 +9,9 @@ import type {
 import {
   initDraft,
   editRequest,
+  refreshDraft,
+  requestPatch,
+  requestUsesTemplate,
   draftErrors,
   cardBadge,
   expiresInLabel,
@@ -66,7 +69,7 @@ export function SuperCardView({
   const [templates, setTemplates] = useState<SpawnTemplate[]>([]);
 
   useEffect(() => {
-    setDraft(initDraft(card));
+    setDraft((prev) => refreshDraft(prev, card));
   }, [card]);
 
   useEffect(() => {
@@ -114,15 +117,7 @@ export function SuperCardView({
     try {
       for (const req of draft.requests) {
         if (req.dirty) {
-          await patchWorkRequest(req.id, {
-            mode: req.mode,
-            targetConversationId: req.targetConversationId,
-            goal: req.goal,
-            templateName: req.templateName,
-            profileId: req.profileId,
-            designation: req.designation,
-            delegation: req.delegation,
-          });
+          await patchWorkRequest(req.id, requestPatch(req));
         }
       }
       await approveSuperCard(card.id);
@@ -184,7 +179,10 @@ export function SuperCardView({
         {draft.requests.map((req) => {
           const project = projects.find((p) => p.id === req.projectId);
           const projectConvs = convsByProject[req.projectId] ?? [];
-          const activeTemplate = templates.find((t) => t.name === req.templateName);
+          const usesTemplate = requestUsesTemplate(req);
+          const activeTemplate = usesTemplate
+            ? templates.find((t) => t.name === req.templateName)
+            : undefined;
           const activeRoster = activeTemplate ? activeTemplate.roles.map((r) => r.profileId) : [];
           const availableProfiles = activeRoster.length > 0
             ? enabledProfiles.filter((p) => activeRoster.includes(p.id))
@@ -310,21 +308,23 @@ export function SuperCardView({
               )}
 
               <div className="super-card-grid">
-                <div className="modal-field">
-                  <span className="modal-label">Template</span>
-                  <SelectDropdown<string>
-                    options={templateOptions}
-                    value={req.templateName ?? ''}
-                    onChange={(v) =>
-                      setDraft((s) =>
-                        editRequest(s, req.id, {
-                          templateName: v || undefined,
-                        }),
-                      )
-                    }
-                    placement="bottom"
-                  />
-                </div>
+                {usesTemplate && (
+                  <div className="modal-field">
+                    <span className="modal-label">Template</span>
+                    <SelectDropdown<string>
+                      options={templateOptions}
+                      value={req.templateName ?? ''}
+                      onChange={(v) =>
+                        setDraft((s) =>
+                          editRequest(s, req.id, {
+                            templateName: v || undefined,
+                          }),
+                        )
+                      }
+                      placement="bottom"
+                    />
+                  </div>
+                )}
 
                 <div className="modal-field">
                   <span className="modal-label">Model</span>
@@ -354,27 +354,29 @@ export function SuperCardView({
                 </div>
               </div>
 
-              <div className="super-card-toggle-row">
-                <span className="modal-label">
-                  Allow delegation
-                  {req.templateName && !req.delegation && (
-                    <span className="super-card-toggle-hint"> (off — template won&apos;t attach)</span>
-                  )}
-                </span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={req.delegation}
-                  aria-label="Allow delegation"
-                  disabled={!req.templateName}
-                  className={`toggle-switch${req.delegation ? ' on' : ''}`}
-                  onClick={() =>
-                    setDraft((s) => editRequest(s, req.id, { delegation: !req.delegation }))
-                  }
-                >
-                  <span className="toggle-knob" />
-                </button>
-              </div>
+              {usesTemplate && (
+                <div className="super-card-toggle-row">
+                  <span className="modal-label">
+                    Allow delegation
+                    {req.templateName && !req.delegation && (
+                      <span className="super-card-toggle-hint"> (off — template won&apos;t attach)</span>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={req.delegation}
+                    aria-label="Allow delegation"
+                    disabled={!req.templateName}
+                    className={`toggle-switch${req.delegation ? ' on' : ''}`}
+                    onClick={() =>
+                      setDraft((s) => editRequest(s, req.id, { delegation: !req.delegation }))
+                    }
+                  >
+                    <span className="toggle-knob" />
+                  </button>
+                </div>
+              )}
 
               {req.rationale && (
                 <details className="super-card-rationale">

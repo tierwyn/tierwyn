@@ -24,6 +24,40 @@ export function initDraft(card: SuperCardDto): CardDraftState {
   };
 }
 
+export type DraftRequest = CardDraftState['requests'][number];
+
+/** PATCH body: JSON.stringify drops `undefined`, so cleared fields must be `null`. */
+export type WorkRequestEditPatch = Omit<Partial<WorkRequestDraft>, 'templateName' | 'designation'> & {
+  templateName?: string | null;
+  designation?: string | null;
+};
+
+export function requestUsesTemplate(req: { mode: 'new' | 'existing' }): boolean {
+  return req.mode === 'new';
+}
+
+export function refreshDraft(prev: CardDraftState, card: SuperCardDto): CardDraftState {
+  const next = initDraft(card);
+  const dirty = new Map(prev.requests.filter((r) => r.dirty).map((r) => [r.id, r]));
+  if (dirty.size === 0) return next;
+  return {
+    requests: next.requests.map((r) => dirty.get(r.id) ?? r),
+  };
+}
+
+export function requestPatch(req: DraftRequest): WorkRequestEditPatch {
+  const usesTemplate = requestUsesTemplate(req);
+  return {
+    mode: req.mode,
+    targetConversationId: req.targetConversationId,
+    goal: req.goal,
+    templateName: usesTemplate && req.templateName ? req.templateName : null,
+    profileId: req.profileId,
+    designation: req.designation || null,
+    delegation: usesTemplate ? req.delegation : false,
+  };
+}
+
 export function editRequest(
   s: CardDraftState,
   id: string,

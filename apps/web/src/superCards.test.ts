@@ -3,6 +3,9 @@ import type { SuperCardDto, WorkRequestDto } from '@tierwyn/shared';
 import {
   initDraft,
   editRequest,
+  refreshDraft,
+  requestPatch,
+  requestUsesTemplate,
   draftErrors,
   cardBadge,
   expiresInLabel,
@@ -108,6 +111,105 @@ describe('superCards', () => {
     expect(next.requests[0].mode).toBe('new');
     expect(next.requests[0].targetConversationId).toBeUndefined();
     expect(next.requests[0].dirty).toBe(true);
+  });
+
+  it('refreshDraft keeps dirty delegation:false across a same-id card refresh', () => {
+    const card = makeCard({
+      requests: [makeRequest({ templateName: 'T', delegation: true })],
+    });
+    const edited = editRequest(initDraft(card), 'wr-1', { delegation: false });
+    const refreshed = makeCard({
+      requests: [
+        makeRequest({
+          templateName: 'T',
+          delegation: true,
+          goal: 'server restored goal',
+        }),
+      ],
+    });
+    const next = refreshDraft(edited, refreshed);
+    expect(next.requests[0].delegation).toBe(false);
+    expect(next.requests[0].dirty).toBe(true);
+    expect(next.requests[0].goal).toBe('Fix the failing test in auth');
+  });
+
+  it('refreshDraft keeps a dirty goal across a same-id card refresh', () => {
+    const card = makeCard();
+    const edited = editRequest(initDraft(card), 'wr-1', { goal: 'operator rewritten goal' });
+    const refreshed = makeCard({
+      requests: [makeRequest({ goal: 'server original goal' })],
+    });
+    const next = refreshDraft(edited, refreshed);
+    expect(next.requests[0].goal).toBe('operator rewritten goal');
+    expect(next.requests[0].dirty).toBe(true);
+  });
+
+  it('refreshDraft takes server values when the draft is not dirty', () => {
+    const card = makeCard();
+    const refreshed = makeCard({
+      requests: [makeRequest({ goal: 'server updated goal', delegation: false })],
+    });
+    const next = refreshDraft(initDraft(card), refreshed);
+    expect(next.requests[0].goal).toBe('server updated goal');
+    expect(next.requests[0].delegation).toBe(false);
+    expect(next.requests[0].dirty).toBe(false);
+  });
+
+  it('requestPatch sends null for cleared templateName and designation', () => {
+    const state = initDraft(
+      makeCard({
+        requests: [makeRequest({ mode: 'new', targetConversationId: undefined })],
+      }),
+    );
+    const next = editRequest(state, 'wr-1', {
+      templateName: undefined,
+      designation: undefined,
+    });
+    const body = requestPatch(next.requests[0]);
+    expect(body.templateName).toBeNull();
+    expect(body.designation).toBeNull();
+    const json = JSON.parse(JSON.stringify(body)) as Record<string, unknown>;
+    expect(json).toMatchObject({ templateName: null, designation: null });
+    expect('templateName' in json).toBe(true);
+    expect('designation' in json).toBe(true);
+  });
+
+  it('requestPatch for existing mode clears templateName and delegation', () => {
+    const state = initDraft(makeCard());
+    expect(state.requests[0].mode).toBe('existing');
+    expect(state.requests[0].templateName).toBe('default-tpl');
+    expect(state.requests[0].delegation).toBe(true);
+    const body = requestPatch(state.requests[0]);
+    expect(body.templateName).toBeNull();
+    expect(body.delegation).toBe(false);
+    const json = JSON.parse(JSON.stringify(body)) as Record<string, unknown>;
+    expect(json.templateName).toBeNull();
+    expect(json.delegation).toBe(false);
+  });
+
+  it('requestPatch for new mode keeps a selected template and designation', () => {
+    const state = initDraft(
+      makeCard({
+        requests: [
+          makeRequest({
+            mode: 'new',
+            targetConversationId: undefined,
+            templateName: 'team-tpl',
+            designation: 'implementer',
+            delegation: true,
+          }),
+        ],
+      }),
+    );
+    const body = requestPatch(state.requests[0]);
+    expect(body.templateName).toBe('team-tpl');
+    expect(body.designation).toBe('implementer');
+    expect(body.delegation).toBe(true);
+  });
+
+  it('requestUsesTemplate is only true for new mode', () => {
+    expect(requestUsesTemplate({ mode: 'new' })).toBe(true);
+    expect(requestUsesTemplate({ mode: 'existing' })).toBe(false);
   });
 
   it('draftErrors flags a 41-word goal, missing target on existing, and missing profileId', () => {
