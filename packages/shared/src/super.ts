@@ -1,3 +1,5 @@
+import type { AgentUsageAgentView, SpawnEdgeOutcome } from './domain.js';
+
 export type SuperLevel = 'observe' | 'request';
 
 export const DEFAULT_SUPER_NAME = 'Super Agent';
@@ -147,4 +149,34 @@ function matchesOne(path: string, pattern: string): boolean {
 export function matchesSuperMask(relPath: string, masks: readonly string[]): boolean {
   const path = normaliseRel(relPath);
   return masks.some((m) => matchesOne(path, m));
+}
+
+export interface AtlasConversation {
+  id: string;
+  title: string;
+  status: 'live' | 'idle' | 'stopped' | 'archived';
+  lastActivityAt: number;
+  description: string | null;
+  designation: string | null;
+  parentId: string | null;
+}
+
+export interface AtlasProject {
+  projectId: string;
+  name: string;
+  level: SuperLevel;
+  host: { id: string | null; name: string | null; connected: boolean };
+  conversations: AtlasConversation[];
+  openTasks: { id: string; title: string; status: string; stale: boolean }[];
+  pendingTimers: { conversationId: string; fireAt: number }[];
+  schedules: { id: string; name: string; enabled: boolean; nextFireAt: number | null }[];
+  spawnOutcomes: { childConversationId: string; outcome: SpawnEdgeOutcome | null; status: string }[];
+  git: { branch: string | null; dirty: number; ahead?: number; behind?: number } | { error: string };
+  memoryCount: number;
+}
+
+export interface SuperAtlas {
+  generatedAt: number;
+  projects: AtlasProject[];
+  quotas: AgentUsageAgentView[];
 }

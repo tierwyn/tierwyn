@@ -25,6 +25,7 @@ import {
   superList,
   superRead,
 } from '../super/files.js';
+import { buildAtlas } from '../super/atlas.js';
 
 
 export { SUPER_TRUST_NOTE, superGuard, superJson } from '../super/guard.js';
@@ -40,18 +41,33 @@ export interface SuperAgentRouteDeps {
 
 const WINDOW_MS = 60_000;
 const MAX_REQ = 30;
+const ATLAS_MAX = 6;
 const searchWindows = new Map<string, number[]>();
+const atlasWindows = new Map<string, number[]>();
 
-function takeSearchSlot(conversationId: string, now: number): { ok: true } | { ok: false; retryAfter: number } {
-  const stamps = (searchWindows.get(conversationId) ?? []).filter((t) => now - t < WINDOW_MS);
-  if (stamps.length >= MAX_REQ) {
-    searchWindows.set(conversationId, stamps);
+function takeSlot(
+  windows: Map<string, number[]>,
+  conversationId: string,
+  now: number,
+  max: number,
+): { ok: true } | { ok: false; retryAfter: number } {
+  const stamps = (windows.get(conversationId) ?? []).filter((t) => now - t < WINDOW_MS);
+  if (stamps.length >= max) {
+    windows.set(conversationId, stamps);
     const retryAfter = Math.max(1, Math.ceil((stamps[0]! + WINDOW_MS - now) / 1000));
     return { ok: false, retryAfter };
   }
   stamps.push(now);
-  searchWindows.set(conversationId, stamps);
+  windows.set(conversationId, stamps);
   return { ok: true };
+}
+
+function takeSearchSlot(conversationId: string, now: number) {
+  return takeSlot(searchWindows, conversationId, now, MAX_REQ);
+}
+
+function takeAtlasSlot(conversationId: string, now: number) {
+  return takeSlot(atlasWindows, conversationId, now, ATLAS_MAX);
 }
 
 function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
@@ -92,6 +108,24 @@ function grantedObserveIds(c: SuperCaller): string[] {
 }
 
 export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps): void {
+  app.get('/agent/super/atlas', async (req, res) => {
+    const c = superGuard(req, res, deps);
+    if (!c) return;
+    const slot = takeAtlasSlot(c.conversationId, Date.now());
+    if (!slot.ok) {
+      res.status(429).json({ error: 'rate_limited', retryAfter: slot.retryAfter });
+      return;
+    }
+    try {
+      const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim() : '';
+      const atlas = await buildAtlas(c.db, deps, c.superAgent.id, projectId || undefined);
+      touchSpawnToken(c.token);
+      superJson(res, { ...atlas });
+    } catch (e) {
+      if (!sendDecision(res, e)) throw e;
+    }
+  });
+
   app.get('/agent/super/search', (req, res) => {
     const c = superGuard(req, res, deps);
     if (!c) return;
