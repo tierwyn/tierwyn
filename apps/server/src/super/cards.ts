@@ -1,7 +1,8 @@
 import type { Database } from 'better-sqlite3';
 import type { AgentProfile, SuperCardDto, SuperUpdatedFrame, WorkRequestDto } from '@tierwyn/shared';
 import { SuperError } from './errors.js';
-import { validateProposal } from './validate.js';
+import { loadQuotaPct, validateProposal } from './validate.js';
+import type { AgentUsageDeps } from '../routes/agentUsage.js';
 import { getDefaultSuper } from '../repositories/super.js';
 import {
   getCard,
@@ -20,6 +21,7 @@ export interface SuperCardDeps {
   dispatchWorkRequest: (db: Database, requestId: string, now: number) => Promise<DispatchResult>;
   poke?: (changed?: SuperUpdatedFrame['changed']) => void;
   deliverNotify?: (req: WorkRequestDto, kind: 'settled' | 'stuck') => Promise<'delivered' | 'stored'>;
+  usage?: AgentUsageDeps;
 }
 
 function expireCard(db: Database, card: SuperCardDto, now: number): void {
@@ -63,14 +65,15 @@ export async function approveCard(
   if (!card || card.status !== 'proposed') throw new SuperError('card_not_pending');
   const superAgent = getDefaultSuper(db);
   if (!superAgent) throw new SuperError('not_found');
+  const catalogue = deps.catalogue ?? { getProfile: () => undefined };
   const fail = validateProposal(
     db,
     superAgent,
     { conversationId: card.conversationId, origin: card.origin, drafts: card.requests },
     {
-      quotaPct: () => undefined,
+      quotaPct: await loadQuotaPct(deps.usage, (id) => catalogue.getProfile(id)),
       now: () => now,
-      catalogue: deps.catalogue ?? { getProfile: () => undefined },
+      catalogue,
     },
     { atApproval: true, excludeCardId: card.id },
   );

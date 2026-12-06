@@ -33,7 +33,7 @@ import {
   superRead,
 } from '../super/files.js';
 import { buildAtlas } from '../super/atlas.js';
-import { LIMIT_CODES, validateProposal } from '../super/validate.js';
+import { LIMIT_CODES, loadQuotaPct, validateProposal } from '../super/validate.js';
 import { createCard, recordDecision } from '../repositories/superRequests.js';
 import { notifyOperator } from '../notifications/notifier.js';
 import { getDefaultSuper } from '../repositories/super.js';
@@ -369,7 +369,7 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
     }
   });
 
-  app.post('/agent/super/cards', (req, res) => {
+  app.post('/agent/super/cards', async (req, res) => {
     const c = superGuard(req, res, deps);
     if (!c) return;
     const slot = takeCardSlot(c.conversationId, Date.now());
@@ -398,14 +398,15 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
       return;
     }
     const superAgent = getDefaultSuper(c.db) ?? c.superAgent;
+    const catalogue = deps.catalogue ?? { getProfile: () => undefined };
     const fail = validateProposal(
       c.db,
       superAgent,
       { conversationId: c.conversationId, origin: body.origin, drafts },
       {
-        quotaPct: () => undefined,
+        quotaPct: await loadQuotaPct(deps.usage, (id) => catalogue.getProfile(id)),
         now: () => Date.now(),
-        catalogue: deps.catalogue ?? { getProfile: () => undefined },
+        catalogue,
       },
     );
     if (fail) {

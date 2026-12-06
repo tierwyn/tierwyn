@@ -270,6 +270,7 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
         catalogue: deps.catalogue,
         dispatchWorkRequest: deps.dispatchWorkRequest ?? (async () => 'skipped'),
         poke: deps.poke,
+        usage: deps.usage,
       }, req.params.id, now);
       res.json(result);
     } catch (e) {

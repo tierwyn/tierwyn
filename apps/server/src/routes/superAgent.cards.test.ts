@@ -62,13 +62,24 @@ function draft(over: Partial<WorkRequestDraft> = {}): WorkRequestDraft {
   };
 }
 
-function stubDeps(): SuperAgentRouteDeps {
+function usageStub(claudePct?: number): SuperAgentRouteDeps['usage'] {
+  return {
+    isInstalled: (t) => t === 'claude-code',
+    probeClaude: async () => (claudePct === undefined ? {} : { fiveHourPct: claudePct }),
+    probeCodex: async () => ({}),
+    probeGrok: async () => ({}),
+    probeAgyGroups: async () => [],
+    probeKiro: async () => ({}),
+  };
+}
+
+function stubDeps(usage: SuperAgentRouteDeps['usage'] = {} as SuperAgentRouteDeps['usage']): SuperAgentRouteDeps {
   return {
     getDb: () => db,
     nodeHub: { link: () => { throw new Error('no node'); } },
     remoteHostView: () => undefined,
     sessionManager: {} as SuperAgentRouteDeps['sessionManager'],
-    usage: {} as SuperAgentRouteDeps['usage'],
+    usage,
     catalogue: { getProfile: (id) => (id === PROFILE_ID ? profile : undefined) },
     notify: (input) => notify(input),
     poke: (changed) => poke(changed),
@@ -214,5 +225,40 @@ describe('POST /agent/super/cards', () => {
       extra: true,
     });
     expect(res.status).toBe(400);
+  });
+
+  it('quota_floor is 409 when cached usage is at or above the floor', async () => {
+    await new Promise<void>((r) => server.close(() => r()));
+    app = express();
+    app.use(express.json());
+    registerSuperAgentRoutes(app, stubDeps(usageStub(90)));
+    await new Promise<void>((r) => {
+      server = createServer(app);
+      server.listen(0, '127.0.0.1', r);
+    });
+    port = (server.address() as { port: number }).port;
+    const res = await post('/agent/super/cards', {
+      origin: 'operator_asked',
+      requests: [draft()],
+    });
+    expect(res.status).toBe(409);
+    expect(res.body.decision).toBe('quota_floor');
+  });
+
+  it('proposal passes when cached usage is below the floor', async () => {
+    await new Promise<void>((r) => server.close(() => r()));
+    app = express();
+    app.use(express.json());
+    registerSuperAgentRoutes(app, stubDeps(usageStub(84)));
+    await new Promise<void>((r) => {
+      server = createServer(app);
+      server.listen(0, '127.0.0.1', r);
+    });
+    port = (server.address() as { port: number }).port;
+    const res = await post('/agent/super/cards', {
+      origin: 'operator_asked',
+      requests: [draft()],
+    });
+    expect(res.status).toBe(201);
   });
 });

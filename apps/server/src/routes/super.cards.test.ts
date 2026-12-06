@@ -59,7 +59,18 @@ function draft(over: Partial<WorkRequestDraft> = {}): WorkRequestDraft {
   };
 }
 
-function deps(): SuperRouteDeps {
+function usageStub(claudePct?: number): SuperRouteDeps['usage'] {
+  return {
+    isInstalled: (t) => t === 'claude-code',
+    probeClaude: async () => (claudePct === undefined ? {} : { fiveHourPct: claudePct }),
+    probeCodex: async () => ({}),
+    probeGrok: async () => ({}),
+    probeAgyGroups: async () => [],
+    probeKiro: async () => ({}),
+  };
+}
+
+function deps(usage?: SuperRouteDeps['usage']): SuperRouteDeps {
   return {
     getDb,
     dataDir,
@@ -73,6 +84,7 @@ function deps(): SuperRouteDeps {
     dispatchWorkRequest: dispatch,
     poke,
     deliverNotify: deliver,
+    usage,
   };
 }
 
@@ -157,6 +169,44 @@ describe('cookie card review', () => {
     } finally {
       await new Promise<void>((r) => authed.close(() => r()));
     }
+  });
+
+  it('approve is 409 quota_floor when cached usage is at the floor, and 200 below', async () => {
+    const cardHigh = createCard(getDb(), {
+      superId, conversationId: convSuper, origin: 'operator_asked', ttlMs: 86_400_000, drafts: [draft()],
+    });
+    await new Promise<void>((r) => server.close(() => r()));
+    const appHigh = express();
+    appHigh.use(express.json());
+    registerSuperRoutes(appHigh, deps(usageStub(90)));
+    await new Promise<void>((r) => { server = appHigh.listen(0, '127.0.0.1', () => r()); });
+    base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const blocked = await json('POST', `/super/cards/${cardHigh.id}/approve`);
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.decision ?? blocked.body.code).toBe('quota_floor');
+    expect(getCard(getDb(), cardHigh.id)?.status).toBe('proposed');
+
+    await new Promise<void>((r) => server.close(() => r()));
+    const appLow = express();
+    appLow.use(express.json());
+    registerSuperRoutes(appLow, deps(usageStub(84)));
+    await new Promise<void>((r) => { server = appLow.listen(0, '127.0.0.1', () => r()); });
+    base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const ok = await json('POST', `/super/cards/${cardHigh.id}/approve`);
+    expect(ok.status).toBe(200);
+    expect(getCard(getDb(), cardHigh.id)?.status).toBe('approved');
+  });
+
+  it('approves the only self-proposed card of the day when maxSelfProposedPerDay is 1', async () => {
+    updateSuper(getDb(), superId, { settings: { limits: { maxSelfProposedPerDay: 1 } } });
+    const card = createCard(getDb(), {
+      superId, conversationId: convSuper, origin: 'super_proposed', ttlMs: 86_400_000,
+      drafts: [draft({ intentQuote: '' })],
+    });
+    const res = await json('POST', `/super/cards/${card.id}/approve`);
+    expect(res.status).toBe(200);
+    expect(getCard(getDb(), card.id)?.status).toBe('approved');
+    expect(dispatch).toHaveBeenCalled();
   });
 
   it('approve after the grant was revoked is 409 not_granted and the card stays proposed', async () => {
