@@ -43,6 +43,7 @@ import { SpawnApprovalModal } from './components/SpawnApprovalModal.js';
 import { AgentActivityModal } from './components/AgentActivityModal.js';
 import { GlobalTasksModal } from './components/GlobalTasksModal.js';
 import { SuperNeedsYouModal } from './components/SuperNeedsYouModal.js';
+import { SuperCardsPanel } from './components/SuperCardsPanel.js';
 import { needsYouChipLabel } from './superNeedsYou.js';
 import { MemoriesModal } from './components/MemoriesModal.js';
 import { memoryBadgeCount } from './memories.js';
@@ -533,6 +534,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
       getSuperNeedsYou()
         .then((res) => setSuperNeedsYouItems(res.items))
         .catch(() => {});
+      setSuperCardsRefreshKey((k) => k + 1);
     },
     onCatalogueUpdated: () => setCatalogueVersion((v) => v + 1),
   });
@@ -633,6 +635,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
   const [superEnabled, setSuperEnabled] = useState(false);
   const [superName, setSuperName] = useState('Super Agent');
   const [superNeedsYouItems, setSuperNeedsYouItems] = useState<NeedsYouItem[]>([]);
+  const [superCardsRefreshKey, setSuperCardsRefreshKey] = useState(0);
   const [showSuperNeedsYou, setShowSuperNeedsYou] = useState(false);
 
   // Fetch global task settings + counts when connected / on reconnect. When the
@@ -4586,6 +4589,18 @@ function Shell({ onDeauthenticate }: ShellProps) {
           </div>
         )}
         {selection?.type !== 'schedule_job' && selection?.type !== 'schedule_calendar' && (
+          <>
+          {conversation && superProjectId && conversation.projectId === superProjectId && (
+            <SuperCardsPanel
+              conversationId={conversation.id}
+              projects={directoryRef.current.projects}
+              profiles={profiles}
+              refreshKey={superCardsRefreshKey}
+              onSelectConversation={(cid) => {
+                void selectConversationById(cid);
+              }}
+            />
+          )}
           <InputBar
             ref={inputBarRef}
             profiles={chatProfiles}
@@ -4657,6 +4672,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
             onOpenRules={conversation && project && !project.system ? () => setRulesTarget({ kind: 'conversation', conversation, project }) : undefined}
             commandsRev={commandsRev}
           />
+          </>
         )}
       </main>
 
@@ -4687,6 +4703,14 @@ function Shell({ onDeauthenticate }: ShellProps) {
         <SuperNeedsYouModal
           superName={superName}
           items={superNeedsYouItems}
+          projects={directoryRef.current.projects}
+          profiles={profiles}
+          onRefresh={() => {
+            getSuperNeedsYou()
+              .then((res) => setSuperNeedsYouItems(res.items))
+              .catch(() => {});
+            setSuperCardsRefreshKey((k) => k + 1);
+          }}
           onClose={() => setShowSuperNeedsYou(false)}
           onJump={(cid) => {
             void selectConversationById(cid);

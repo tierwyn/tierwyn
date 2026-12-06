@@ -6,12 +6,13 @@ import {
 } from '../notificationDevice.js';
 import { writeNotificationSettings } from '../notificationSettingsStore.js';
 
-const CATEGORIES: { key: keyof Pick<PublicNotificationSettings, 'conversationComplete' | 'scheduleFired' | 'scheduleRunEnded' | 'scheduleDisabled' | 'agentMessage'>; label: string }[] = [
+const CATEGORIES: { key: keyof Pick<PublicNotificationSettings, 'conversationComplete' | 'scheduleFired' | 'scheduleRunEnded' | 'scheduleDisabled' | 'agentMessage' | 'superApprovals'>; label: string }[] = [
   { key: 'conversationComplete', label: 'Conversation complete' },
   { key: 'scheduleFired', label: 'Schedule fired' },
   { key: 'scheduleRunEnded', label: 'Schedule run ended' },
   { key: 'scheduleDisabled', label: 'Schedule auto-disabled' },
   { key: 'agentMessage', label: 'Agent message' },
+  { key: 'superApprovals', label: 'Super Agent approvals' },
 ];
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array {

@@ -1,11 +1,17 @@
-import type { NeedsYouItem } from '@tierwyn/shared';
+import { useState, useEffect } from 'react';
+import type { NeedsYouItem, SuperCardDto, Project, AgentProfile } from '@tierwyn/shared';
 import { Modal } from './Modal.js';
 import { groupNeedsYou } from '../superNeedsYou.js';
+import { listSuperCards, ackWorkRequest } from '../api.js';
+import { SuperCardView } from './SuperCardView.js';
 
 interface Props {
   superName: string;
   items: NeedsYouItem[];
   loading?: boolean;
+  projects?: Project[];
+  profiles?: AgentProfile[];
+  onRefresh?: () => void;
   onClose: () => void;
   onJump: (conversationId: string) => void;
 }
@@ -14,10 +20,43 @@ export function SuperNeedsYouModal({
   superName,
   items,
   loading = false,
+  projects = [],
+  profiles = [],
+  onRefresh,
   onClose,
   onJump,
 }: Props) {
   const groups = groupNeedsYou(items);
+  const [cardsById, setCardsById] = useState<Record<string, SuperCardDto>>({});
+  const [ackingId, setAckingId] = useState<string | null>(null);
+
+  const hasPendingCards = items.some((i) => i.kind === 'pending_card');
+
+  useEffect(() => {
+    if (!hasPendingCards) {
+      setCardsById({});
+      return;
+    }
+    const ac = new AbortController();
+    listSuperCards({ status: 'proposed' }, ac.signal)
+      .then((res) => {
+        const map: Record<string, SuperCardDto> = {};
+        for (const c of res.cards) map[c.id] = c;
+        setCardsById(map);
+      })
+      .catch(() => {});
+    return () => ac.abort();
+  }, [hasPendingCards, items]);
+
+  async function handleAck(workRequestId: string, action: 'deliver' | 'dismiss') {
+    setAckingId(workRequestId);
+    try {
+      await ackWorkRequest(workRequestId, action);
+      onRefresh?.();
+    } finally {
+      setAckingId(null);
+    }
+  }
 
   return (
     <Modal onClose={onClose} title={`${superName} · Needs you`}>
@@ -31,20 +70,58 @@ export function SuperNeedsYouModal({
             <section key={group.kind} className="super-needs-you-group">
               <h3 className="super-needs-you-heading">{group.heading}</h3>
               <ul className="super-needs-you-list">
-                {group.items.map((item) => (
-                  <li key={`${item.kind}:${item.refId}`} className="super-needs-you-item">
-                    <span className="super-needs-you-title">{item.title}</span>
-                    {item.conversationId && (
-                      <button
-                        type="button"
-                        className="btn-link super-needs-you-jump"
-                        onClick={() => onJump(item.conversationId!)}
-                      >
-                        Open
-                      </button>
-                    )}
-                  </li>
-                ))}
+                {group.items.map((item) => {
+                  const card = item.kind === 'pending_card' ? cardsById[item.refId] : undefined;
+                  return (
+                    <li key={`${item.kind}:${item.refId}`} className="super-needs-you-item">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="super-needs-you-title">{item.title}</span>
+                        <div className="flex items-center gap-2">
+                          {item.kind === 'settled_while_disabled' && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={ackingId === item.refId}
+                                className="btn-link"
+                                onClick={() => handleAck(item.refId, 'deliver')}
+                              >
+                                Deliver to Super
+                              </button>
+                              <button
+                                type="button"
+                                disabled={ackingId === item.refId}
+                                className="btn-link"
+                                onClick={() => handleAck(item.refId, 'dismiss')}
+                              >
+                                Dismiss
+                              </button>
+                            </>
+                          )}
+                          {item.conversationId && (
+                            <button
+                              type="button"
+                              className="btn-link super-needs-you-jump"
+                              onClick={() => onJump(item.conversationId!)}
+                            >
+                              Open
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {card && (
+                        <div className="mt-2">
+                          <SuperCardView
+                            card={card}
+                            projects={projects}
+                            profiles={profiles}
+                            onSelectConversation={onJump}
+                            onSettled={onRefresh}
+                          />
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           ))

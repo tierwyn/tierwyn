@@ -97,6 +97,9 @@ import type {
   SubtreeTimeline,
   EffortPreference,
   KimiLoginRegion,
+  SuperCardDto,
+  WorkRequestDraft,
+  WorkRequestDto,
 } from '@tierwyn/shared';
 import type { ScheduleCalendarResponse } from './scheduleCalendar.js';
 import { modelResourcePath } from './cataloguePaths.js';
@@ -2106,5 +2109,72 @@ export function revokeAllSuperGrants(): Promise<{ ok: boolean }> {
 
 export function getSuperNeedsYou(signal?: AbortSignal): Promise<NeedsYouDto> {
   return getJson<NeedsYouDto>('/super/needs-you', signal);
+}
+
+export function listSuperCards(
+  opts?: { conversationId?: string; status?: SuperCardDto['status'] },
+  signal?: AbortSignal,
+): Promise<{ cards: SuperCardDto[] }> {
+  const params = new URLSearchParams();
+  if (opts?.conversationId) params.set('conversationId', opts.conversationId);
+  if (opts?.status) params.set('status', opts.status);
+  const qs = params.toString();
+  return getJson<{ cards: SuperCardDto[] }>(`/super/cards${qs ? `?${qs}` : ''}`, signal);
+}
+
+export function patchWorkRequest(
+  id: string,
+  patch: Partial<WorkRequestDraft>,
+): Promise<{ request: WorkRequestDto }> {
+  return patchJson<{ request: WorkRequestDto }>(`/super/work-requests/${encodeURIComponent(id)}`, patch);
+}
+
+export async function approveSuperCard(
+  id: string,
+): Promise<{ card: SuperCardDto; results: unknown[] }> {
+  const r = await fetch(`/api/super/cards/${encodeURIComponent(id)}/approve`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    throw Object.assign(
+      new Error(data.decision ?? data.error ?? `HTTP ${r.status}`),
+      { status: r.status, decision: data.decision as string | undefined },
+    );
+  }
+  return data;
+}
+
+export function rejectSuperCard(id: string): Promise<{ card: SuperCardDto }> {
+  return postJson<{ card: SuperCardDto }>(`/super/cards/${encodeURIComponent(id)}/reject`, {});
+}
+
+export function ackWorkRequest(
+  id: string,
+  action: 'deliver' | 'dismiss',
+): Promise<{ ok: boolean }> {
+  return postJson<{ ok: boolean }>(`/super/work-requests/${encodeURIComponent(id)}/ack`, { action });
+}
+
+export function listProjectConversations(
+  projectId: string,
+  opts?: { limit?: number },
+): Promise<{ conversations: Conversation[] }> {
+  const qs = opts?.limit ? `?limit=${opts.limit}` : '';
+  return getJson<{ conversations: Conversation[] }>(`/projects/${encodeURIComponent(projectId)}/conversations${qs}`);
+}
+
+export interface ProjectTemplateDto {
+  name: string;
+  roster?: string[];
+}
+
+export function listProjectTemplates(
+  projectId: string,
+): Promise<{ templates: ProjectTemplateDto[] }> {
+  return getJson<{ templates: ProjectTemplateDto[] }>(`/projects/${encodeURIComponent(projectId)}/templates`);
 }
 
