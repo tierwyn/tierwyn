@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { spawn } from 'child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs';
 import { homedir, tmpdir } from 'os';
 import { join } from 'path';
 import {
@@ -35,6 +35,22 @@ vi.mock('child_process', async (orig) => ({
   spawnSync: (...args: unknown[]) => mockSpawnSync(...args),
   execFileSync: (...args: unknown[]) => mockExecFileSync(...args),
 }));
+
+/** L-1: if production chmodSync's dest by path, plant a symlink first so the chmod follows. */
+const chmodRace = vi.hoisted(() => ({ dest: '', victim: '', armed: false }));
+vi.mock('fs', async (orig) => {
+  const actual = await orig() as typeof import('fs');
+  return {
+    ...actual,
+    chmodSync(path: Parameters<typeof actual.chmodSync>[0], mode: Parameters<typeof actual.chmodSync>[1]) {
+      if (chmodRace.armed && String(path) === chmodRace.dest) {
+        actual.unlinkSync(chmodRace.dest);
+        actual.symlinkSync(chmodRace.victim, chmodRace.dest);
+      }
+      return actual.chmodSync(path, mode);
+    },
+  };
+});
 
 const HOME = '/home/u';
 const CWD = '/work/repo';
@@ -1238,6 +1254,38 @@ describe('stageSuperClaudeCreds', () => {
       expect(statSync(dest).isFile()).toBe(true);
       expect(readFileSync(dest, 'utf8')).toBe('{"secret":1}');
     } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('does not chmod-follow a dest symlink planted between create and chmod (L-1)', () => {
+    const parent = mkdtempSync(join(tmpdir(), 'sb-l1-'));
+    try {
+      const home = join(parent, 'home');
+      const dummy = join(parent, 'dummy-claude');
+      const victim = join(parent, 'claude-bin');
+      mkdirSync(join(home, '.claude'), { recursive: true });
+      writeFileSync(join(home, '.claude', '.credentials.json'), '{"secret":1}', { mode: 0o644 });
+      mkdirSync(dummy, { recursive: true });
+      writeFileSync(victim, '#!/bin/sh\n', { mode: 0o755 });
+      chmodSync(victim, 0o755);
+      const dest = join(dummy, '.credentials.json');
+      chmodRace.dest = dest;
+      chmodRace.victim = victim;
+      chmodRace.armed = true;
+      try {
+        stageSuperClaudeCreds(dummy, home);
+      } finally {
+        chmodRace.armed = false;
+      }
+      expect(statSync(victim).mode & 0o777).toBe(0o755);
+      const st = lstatSync(dest);
+      expect(st.isSymbolicLink()).toBe(false);
+      expect(st.isFile()).toBe(true);
+      expect(st.mode & 0o777).toBe(0o600);
+      expect(readFileSync(dest, 'utf8')).toBe('{"secret":1}');
+    } finally {
+      chmodRace.armed = false;
       rmSync(parent, { recursive: true, force: true });
     }
   });

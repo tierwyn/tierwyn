@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from 'child_process';
 import { gitSync } from '../git/gitExec.js';
-import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, realpathSync, unlinkSync } from 'fs';
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, realpathSync, unlinkSync, writeFileSync } from 'fs';
 import { basename, dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import os from 'os';
@@ -264,11 +264,16 @@ export function stageSuperClaudeCreds(destDir: string, home: string): void {
   if (!existsSync(src)) return;
   const dest = join(destDir, '.credentials.json');
   try { unlinkSync(dest); } catch { /* ENOENT */ }
+  let fd: number | undefined;
   try {
-    copyFileSync(src, dest, constants.COPYFILE_EXCL);
-    chmodSync(dest, 0o600);
+    // Exclusive create + write through the fd. Never chmodSync a dest path:
+    // a live Super can swap dest for a symlink between copy and chmod (L-1).
+    fd = openSync(dest, 'wx', 0o600);
+    writeFileSync(fd, readFileSync(src));
   } catch {
     /* unreadable source or exclusive-create lost a race */
+  } finally {
+    if (fd !== undefined) try { closeSync(fd); } catch { /* ignore */ }
   }
 }
 
