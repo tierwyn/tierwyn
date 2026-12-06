@@ -50,24 +50,26 @@ export interface SuperAgentsGroupProps {
 
 function NewSuperAgentModal({
   profiles,
+  allowOtherAgents,
   onClose,
   onCreated,
 }: {
   profiles: AgentProfile[];
+  allowOtherAgents: boolean;
   onClose: () => void;
   onCreated: (created: SuperAgentDto) => void;
 }) {
-  const claudeProfiles = profilesForSuperProject(profiles).filter((p) => p.enabled !== false);
+  const eligibleProfiles = profilesForSuperProject(profiles, allowOtherAgents).filter((p) => p.enabled !== false);
   const [name, setName] = useState('');
-  const [profileId, setProfileId] = useState<string>(() => claudeProfiles[0]?.id ?? '');
+  const [profileId, setProfileId] = useState<string>(() => eligibleProfiles[0]?.id ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!profileId && claudeProfiles.length > 0) {
-      setProfileId(claudeProfiles[0].id);
+    if (!profileId && eligibleProfiles.length > 0) {
+      setProfileId(eligibleProfiles[0].id);
     }
-  }, [profileId, claudeProfiles]);
+  }, [profileId, eligibleProfiles]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,7 +79,7 @@ function NewSuperAgentModal({
       return;
     }
     if (!profileId) {
-      setError('Select a Claude Code model first.');
+      setError('Select an eligible model first.');
       return;
     }
     setBusy(true);
@@ -109,15 +111,15 @@ function NewSuperAgentModal({
           />
         </div>
         <div className="modal-field">
-          <label className="modal-label" htmlFor="new-super-model">Model (claude-code)</label>
+          <label className="modal-label" htmlFor="new-super-model">Model</label>
           <select
             id="new-super-model"
             className="modal-input"
             value={profileId}
             onChange={(e) => setProfileId(e.target.value)}
           >
-            {claudeProfiles.length === 0 && <option value="">No Claude Code models available</option>}
-            {claudeProfiles.map((p) => (
+            {eligibleProfiles.length === 0 && <option value="">No eligible models available</option>}
+            {eligibleProfiles.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.label}
               </option>
@@ -434,6 +436,7 @@ export function SuperAgentsGroup({
       {showCreate && (
         <NewSuperAgentModal
           profiles={profiles}
+          allowOtherAgents={global.allowOtherAgents}
           onClose={() => setShowCreate(false)}
           onCreated={(created) => {
             setShowCreate(false);

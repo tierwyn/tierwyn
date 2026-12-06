@@ -1,7 +1,35 @@
-import type { AgentProfile } from '@tierwyn/shared';
+import {
+  SUPER_ADAPTERS,
+  SUPER_OTHER_AGENTS_CONFIRM,
+  superAgentAllowed,
+  type AgentProfile,
+} from '@tierwyn/shared';
 
-export function profilesForSuperProject(profiles: AgentProfile[]): AgentProfile[] {
-  return profiles.filter((p) => p.agentType === 'claude-code');
+export function profilesForSuperProject(
+  profiles: AgentProfile[],
+  allowOtherAgents = false,
+): AgentProfile[] {
+  return profiles.filter((p) => superAgentAllowed(p.agentType, { allowOtherAgents }));
+}
+
+export function superConfirmMatches(text: string): boolean {
+  return text.trim() === SUPER_OTHER_AGENTS_CONFIRM;
+}
+
+export function superUnlockList(): {
+  agentType: string;
+  label: string;
+  egressHosts: readonly string[];
+  providerToolsOff: boolean;
+}[] {
+  return Object.entries(SUPER_ADAPTERS)
+    .filter(([agentType]) => agentType !== 'claude-code')
+    .map(([agentType, spec]) => ({
+      agentType,
+      label: spec.label,
+      egressHosts: spec.egressHosts,
+      providerToolsOff: spec.providerToolsOff,
+    }));
 }
 
 export function isSuperProject(

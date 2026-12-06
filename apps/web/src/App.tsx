@@ -2536,7 +2536,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
         });
       const activePid = conversation?.projectId ?? project?.id;
       const superFiltered = activePid && isSuperProject(activePid, superProjectIds)
-        ? profilesForSuperProject(filtered)
+        ? profilesForSuperProject(filtered, superGlobal.allowOtherAgents)
         : filtered;
       return filterChatProfilesForHost(
         superFiltered,
@@ -2544,7 +2544,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
         selectedProfileId,
       );
     },
-    [profiles, hostProfiles, conversation?.projectId, project?.id, grokBotInProjectChats, grokBotStatus, hostForCurrent, selectedProfileId, superProjectIds],
+    [profiles, hostProfiles, conversation?.projectId, project?.id, grokBotInProjectChats, grokBotStatus, hostForCurrent, selectedProfileId, superProjectIds, superGlobal.allowOtherAgents],
   );
 
 
@@ -4527,7 +4527,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
                 grokBotStatus,
               });
               return isSuperProject(selection.project.id, superProjectIds)
-                ? profilesForSuperProject(filtered)
+                ? profilesForSuperProject(filtered, superGlobal.allowOtherAgents)
                 : filtered;
             })()}
             profilesLoaded={profilesLoaded}

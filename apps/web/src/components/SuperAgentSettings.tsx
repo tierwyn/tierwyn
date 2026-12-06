@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   DEFAULT_SUPER_MASKS,
+  SUPER_ADAPTERS,
   SUPER_ALWAYS_MASKS,
   SUPER_GLOBAL_DEFAULTS,
+  SUPER_OTHER_AGENTS_CONFIRM,
   type AgentProfile,
   type SuperAgentDto,
   type SuperAgentListItem,
@@ -21,7 +23,7 @@ import {
   setSuperGlobal,
 } from '../api.js';
 import { exposureBadge, nextLevel, sortExposureRows } from '../superExposure.js';
-import { profilesForSuperProject } from '../superProfiles.js';
+import { profilesForSuperProject, superConfirmMatches, superUnlockList } from '../superProfiles.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 import { Modal } from './Modal.js';
 
@@ -54,7 +56,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
   });
   const [loaded, setLoaded] = useState(false);
   const [exposure, setExposure] = useState<SuperExposureRow[]>([]);
-  const [profiles, setProfiles] = useState<AgentProfile[]>([]);
+  const [allProfiles, setAllProfiles] = useState<AgentProfile[]>([]);
   const [nameDraft, setNameDraft] = useState('');
   const [newMask, setNewMask] = useState('');
   const [showRevokeConfirm, setShowRevokeConfirm] = useState(false);
@@ -62,6 +64,12 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
   const [pendingRemovePattern, setPendingRemovePattern] = useState<string | null>(null);
   const [showRestoreDefaults, setShowRestoreDefaults] = useState(false);
   const [showGlobalKillConfirm, setShowGlobalKillConfirm] = useState(false);
+  const [showAllowOtherStep1, setShowAllowOtherStep1] = useState(false);
+  const [showAllowOtherStep2, setShowAllowOtherStep2] = useState(false);
+  const [showAllowOtherDisableConfirm, setShowAllowOtherDisableConfirm] = useState(false);
+  const [allowOtherConfirmInput, setAllowOtherConfirmInput] = useState('');
+  const [allowOtherError, setAllowOtherError] = useState<string | null>(null);
+  const [busyAllowOther, setBusyAllowOther] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -81,7 +89,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
       setGlobalSettings(listRes.global ?? SUPER_GLOBAL_DEFAULTS);
       setSandboxReady(listRes.sandboxReady ?? { ok: false, reason: 'not_checked' });
       const rawProfiles = Array.isArray(profilesRes) ? profilesRes : [];
-      setProfiles(profilesForSuperProject(rawProfiles));
+      setAllProfiles(rawProfiles);
       setSelectedId((prev) => {
         if (prev && nextAgents.some((a) => a.id === prev)) return prev;
         if (initialSuperId && nextAgents.some((a) => a.id === initialSuperId)) return initialSuperId;
@@ -157,6 +165,39 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
     }
   };
 
+  const confirmEnableAllowOther = async () => {
+    setBusyAllowOther(true);
+    setAllowOtherError(null);
+    try {
+      const res = await setSuperGlobal({ allowOtherAgents: true, confirm: allowOtherConfirmInput });
+      setGlobalSettings(res.global);
+      setShowAllowOtherStep2(false);
+      setAllowOtherConfirmInput('');
+      onChanged?.();
+      setError(null);
+    } catch (err) {
+      setAllowOtherError(err instanceof Error ? err.message : 'Failed to enable non-Claude Super Agents');
+    } finally {
+      setBusyAllowOther(false);
+    }
+  };
+
+  const confirmDisableAllowOther = async () => {
+    setBusyAllowOther(true);
+    try {
+      const res = await setSuperGlobal({ allowOtherAgents: false });
+      setGlobalSettings(res.global);
+      setShowAllowOtherDisableConfirm(false);
+      await loadListAndProfiles();
+      onChanged?.();
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to disable non-Claude Super Agents');
+    } finally {
+      setBusyAllowOther(false);
+    }
+  };
+
   const handleCycleGrant = async (row: SuperExposureRow) => {
     if (!activeSuperId || row.blocked === 'host_opt_in') return;
     const target = nextLevel(row.level);
@@ -229,6 +270,132 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
     );
   }
 
+  const profiles = profilesForSuperProject(allProfiles, globalSettings.allowOtherAgents);
+  const unlockRows = superUnlockList();
+  const adapterLabels = Object.values(SUPER_ADAPTERS).map((a) => a.label);
+  const eligibleAgentsText = adapterLabels.length > 1
+    ? `${adapterLabels.slice(0, -1).join(', ')} or ${adapterLabels[adapterLabels.length - 1]}`
+    : (adapterLabels[0] ?? 'Claude Code');
+
+  const globalModals = (
+    <>
+      {showGlobalKillConfirm && (
+        <ConfirmDialog
+          title="Enable global kill switch?"
+          body="Stops every Super Agent's sessions and expires pending cards."
+          confirmLabel="Enable global kill switch"
+          danger
+          onConfirm={() => {
+            setShowGlobalKillConfirm(false);
+            void applyGlobalKillSwitch(true);
+          }}
+          onCancel={() => setShowGlobalKillConfirm(false)}
+        />
+      )}
+
+      {showAllowOtherStep1 && (
+        <ConfirmDialog
+          title="Allow non-Claude Super Agents?"
+          body={(
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {unlockRows.map((row) => (
+                <div key={row.agentType}>
+                  <strong>{row.label}</strong>
+                  <div style={{ marginTop: 2 }}>
+                    Tierwyn cannot strip this agent&apos;s MCP config; the Super sandbox hides your real config and blocks the network except{' '}
+                    <code>{row.egressHosts.join(', ')}</code>.
+                  </div>
+                  {!row.providerToolsOff && (
+                    <div style={{ color: 'var(--error, #ef4444)', marginTop: 4 }}>
+                      Can send web-search queries from the provider, outside the sandbox.
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          confirmLabel="Continue"
+          danger
+          onConfirm={() => {
+            setShowAllowOtherStep1(false);
+            setAllowOtherConfirmInput('');
+            setAllowOtherError(null);
+            setShowAllowOtherStep2(true);
+          }}
+          onCancel={() => setShowAllowOtherStep1(false)}
+        />
+      )}
+
+      {showAllowOtherStep2 && (
+        <Modal
+          title="Confirm non-Claude Super Agents"
+          onClose={() => {
+            if (!busyAllowOther) {
+              setShowAllowOtherStep2(false);
+              setAllowOtherError(null);
+            }
+          }}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (superConfirmMatches(allowOtherConfirmInput) && !busyAllowOther) {
+                void confirmEnableAllowOther();
+              }
+            }}
+            style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+          >
+            <p style={{ margin: 0, fontSize: 14, color: 'var(--text-2)' }}>
+              Type <code>{SUPER_OTHER_AGENTS_CONFIRM}</code> to confirm.
+            </p>
+            <input
+              type="text"
+              className="modal-input"
+              placeholder={SUPER_OTHER_AGENTS_CONFIRM}
+              value={allowOtherConfirmInput}
+              onChange={(e) => setAllowOtherConfirmInput(e.target.value)}
+              autoFocus
+            />
+            {allowOtherError && <p className="field-error" style={{ margin: 0 }}>{allowOtherError}</p>}
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="modal-btn"
+                disabled={busyAllowOther}
+                onClick={() => {
+                  setShowAllowOtherStep2(false);
+                  setAllowOtherError(null);
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="modal-btn danger"
+                disabled={busyAllowOther || !superConfirmMatches(allowOtherConfirmInput)}
+              >
+                {busyAllowOther ? 'Enabling…' : 'Enable'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {showAllowOtherDisableConfirm && (
+        <ConfirmDialog
+          title="Disable non-Claude Super Agents?"
+          body="Codex Super Agents will be disabled and stopped. Grants are kept."
+          confirmLabel={busyAllowOther ? 'Disabling…' : 'Disable'}
+          danger
+          onConfirm={() => {
+            void confirmDisableAllowOther();
+          }}
+          onCancel={() => setShowAllowOtherDisableConfirm(false)}
+        />
+      )}
+    </>
+  );
+
   const globalControls = (
     <div className="settings-card">
       <div className="settings-card-header">
@@ -254,6 +421,30 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
                 setShowGlobalKillConfirm(true);
               } else {
                 void applyGlobalKillSwitch(false);
+              }
+            }}
+          >
+            <span className="toggle-knob" />
+          </button>
+        </div>
+
+        <div className="settings-row">
+          <div className="settings-row-label">
+            <strong>Allow other agents ({unlockRows.map((r) => r.label).join(', ')})</strong>
+            <div className="settings-row-desc">
+              Unlock non-Claude Super Agents inside the Super sandbox.
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={globalSettings.allowOtherAgents}
+            className={`toggle-switch${globalSettings.allowOtherAgents ? ' on' : ''}`}
+            onClick={() => {
+              if (!globalSettings.allowOtherAgents) {
+                setShowAllowOtherStep1(true);
+              } else {
+                setShowAllowOtherDisableConfirm(true);
               }
             }}
           >
@@ -295,19 +486,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
             </p>
           </div>
         </div>
-        {showGlobalKillConfirm && (
-          <ConfirmDialog
-            title="Enable global kill switch?"
-            body="Stops every Super Agent's sessions and expires pending cards."
-            confirmLabel="Enable global kill switch"
-            danger
-            onConfirm={() => {
-              setShowGlobalKillConfirm(false);
-              void applyGlobalKillSwitch(true);
-            }}
-            onCancel={() => setShowGlobalKillConfirm(false)}
-          />
-        )}
+        {globalModals}
       </div>
     );
   }
@@ -377,7 +556,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
             </div>
 
             <div className="modal-field">
-              <label className="modal-label" htmlFor="super-profile">Model (claude-code)</label>
+              <label className="modal-label" htmlFor="super-profile">Model</label>
               <select
                 id="super-profile"
                 className="modal-input"
@@ -395,7 +574,9 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
               </select>
               {profiles.length === 0 && (
                 <p className="modal-hint">
-                  No Claude Code models in the catalogue. Enable one under Settings → Agents, then pick it here. Super Agent is claude-code only.
+                  {globalSettings.allowOtherAgents
+                    ? `No ${eligibleAgentsText} models in the catalogue. Enable one under Settings → Agents, then pick it here.`
+                    : 'No Claude Code models in the catalogue. Enable one under Settings → Agents, then pick it here. Super Agent is claude-code only.'}
                 </p>
               )}
             </div>
@@ -693,19 +874,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
         </div>
       </div>
 
-      {showGlobalKillConfirm && (
-        <ConfirmDialog
-          title="Enable global kill switch?"
-          body="Stops every Super Agent's sessions and expires pending cards."
-          confirmLabel="Enable global kill switch"
-          danger
-          onConfirm={() => {
-            setShowGlobalKillConfirm(false);
-            void applyGlobalKillSwitch(true);
-          }}
-          onCancel={() => setShowGlobalKillConfirm(false)}
-        />
-      )}
+      {globalModals}
 
       {showRevokeConfirm && (
         <ConfirmDialog

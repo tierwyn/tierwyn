@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import type { AgentProfile } from '@tierwyn/shared';
-import { isSuperProject, lockedSuperProfileLabel, profilesForSuperProject } from './superProfiles';
+import {
+  isSuperProject,
+  lockedSuperProfileLabel,
+  profilesForSuperProject,
+  superConfirmMatches,
+  superUnlockList,
+} from './superProfiles';
 
 function makeProfile(id: string, agentType: AgentProfile['agentType']): AgentProfile {
   return {
@@ -26,6 +32,28 @@ describe('profilesForSuperProject', () => {
       makeProfile('p5', 'grok-build'),
     ];
     expect(profilesForSuperProject(mixed).map((p) => p.id)).toEqual(['p2', 'p4']);
+  });
+
+  it('filters to claude-code when off, adds codex when on, never others', () => {
+    const ps = [makeProfile('a', 'claude-code'), makeProfile('b', 'codex'), makeProfile('c', 'pi')];
+    expect(profilesForSuperProject(ps).map((x) => x.id)).toEqual(['a']);
+    expect(profilesForSuperProject(ps, true).map((x) => x.id)).toEqual(['a', 'b']);
+  });
+});
+
+describe('superConfirmMatches', () => {
+  it('is exact modulo surrounding whitespace', () => {
+    expect(superConfirmMatches(' allow other super agents ')).toBe(true);
+    expect(superConfirmMatches('Allow other super agents')).toBe(false);
+    expect(superConfirmMatches('allow other super agent')).toBe(false);
+  });
+});
+
+describe('superUnlockList', () => {
+  it('excludes claude-code and includes codex hosts', () => {
+    const l = superUnlockList();
+    expect(l.map((r) => r.agentType)).toEqual(['codex']);
+    expect(l[0]!.egressHosts).toContain('api.openai.com');
   });
 });
 

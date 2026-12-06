@@ -2154,9 +2154,9 @@ export function getSuperGlobalSettings(signal?: AbortSignal): Promise<{ global: 
 }
 
 export function updateSuperGlobalSettings(
-  patch: { killSwitch?: boolean },
-): Promise<{ global: SuperGlobalSettings }> {
-  return postJson<{ global: SuperGlobalSettings }>('/settings/super/global', patch);
+  patch: { killSwitch?: boolean; allowOtherAgents?: boolean; confirm?: string },
+): Promise<{ global: SuperGlobalSettings; disabledIds?: string[] }> {
+  return postJson<{ global: SuperGlobalSettings; disabledIds?: string[] }>('/settings/super/global', patch);
 }
 
 export const getSuperGlobal = getSuperGlobalSettings;
