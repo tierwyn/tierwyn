@@ -494,6 +494,8 @@ interface PromptInput {
   options?: PromptOptions;
   /** Schedule-tick metadata persisted on the prompt event (source stays 'user'). */
   schedule?: { jobId: string; jobName: string; runId: string };
+  /** Super work-request origin, persisted next to schedule. Rejected unless source is user. */
+  superRequest?: { workRequestId: string; superId: string; superName: string };
   /** Opt out of keyword recall for this turn (follow-up drains, slash, notify). */
   skipRecall?: boolean;
 }
@@ -1025,6 +1027,9 @@ export class SessionManager {
 
   async handlePrompt(input: PromptInput): Promise<string> {
     const db = getDb();
+    if (input.superRequest && input.source && input.source !== 'user') {
+      throw new Error('superRequest is only valid on operator-origin prompts');
+    }
     assertValidRemoteAgentProfile(db, input.conversationId, input.projectId, input.profileId);
     assertGrokBotConversationWritable(db, input.conversationId, input.projectId, input.profileId, input.agent);
     assertGrokBotAllowedInProject(db, input.conversationId, input.projectId, input.profileId, input.agent);
@@ -1264,6 +1269,7 @@ export class SessionManager {
         ...(effectiveEffort ? { effort: effectiveEffort } : {}),
         ...(record.sandbox ? { sandboxed: true as const } : {}),
         ...(input.schedule ? { schedule: input.schedule } : {}),
+        ...(input.superRequest ? { superRequest: input.superRequest } : {}),
       },
     });
     if (!superState) {

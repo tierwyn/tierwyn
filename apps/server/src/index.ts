@@ -37,6 +37,7 @@ import type { ScheduleRouteDeps } from './routes/schedules.js';
 import { registerProjectMutationRoutes } from './routes/projects.js';
 import { registerSuperRoutes } from './routes/super.js';
 import { onSuperExposureChanged } from './super/lifecycle.js';
+import { dispatchWorkRequest } from './super/dispatch.js';
 import { createSuperUpdateScheduler, shouldPokeSuper } from './super/needsYou.js';
 import { registerProjectBrowseRoutes } from './routes/projectBrowse.js';
 import { registerRulePresetRoutes } from './routes/rulePresets.js';
@@ -895,6 +896,12 @@ registerSuperRoutes(app, {
   isLiveSession: (id) => sessionManager.getSession(id) !== undefined,
   catalogue,
   poke: (changed) => superUpdates?.poke(changed),
+  dispatchWorkRequest: (d, requestId, now) => dispatchWorkRequest(d, {
+    sessionManager,
+    catalogue,
+    poke: (changed) => superUpdates?.poke(changed),
+    noteActivity: () => {},
+  }, requestId, now),
 });
 pushRemoteHost = pushHost;
 applyRemoteLoginEvent = applyLoginEvent;

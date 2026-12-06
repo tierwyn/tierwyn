@@ -50,6 +50,8 @@ export interface PromptEvent extends BaseEvent {
     sandboxed?: true;
     /** Set when a schedule tick authored this prompt (source stays `'user'`). */
     schedule?: { jobId: string; jobName: string; runId: string };
+    /** Set when a Super work request dispatched this prompt (source stays `'user'`). */
+    superRequest?: { workRequestId: string; superId: string; superName: string };
   };
 }
 

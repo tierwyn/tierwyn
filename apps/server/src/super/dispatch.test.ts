@@ -1,0 +1,163 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import Database from 'better-sqlite3';
+import { mkdtempSync, rmSync } from 'fs';
+import { join } from 'path';
+import { tmpdir } from 'os';
+import { runMigrations } from '../db/migrate.js';
+import { migrations } from '../db/migrations/index.js';
+import { seedDefaultSettings } from '../db/seed.js';
+import { createProject } from '../repositories/projects.js';
+import { createConversation, getConversation } from '../repositories/conversations.js';
+import { ensureDefaultSuper, getSuperByProjectId, updateSuper, upsertGrant } from '../repositories/super.js';
+import { createCard, getRequest, transitionRequest } from '../repositories/superRequests.js';
+import type { WorkRequestDraft } from '@tierwyn/shared';
+import { buildWorkPrompt, dispatchWorkRequest, type SuperDispatchDeps } from './dispatch.js';
+
+const PROFILE_ID = 'claude-code:sonnet';
+const NOW = Date.now();
+
+function draft(over: Partial<WorkRequestDraft> & { projectId: string }): WorkRequestDraft {
+  return {
+    projectId: over.projectId,
+    mode: over.mode ?? 'new',
+    targetConversationId: over.targetConversationId,
+    goal: over.goal ?? 'fix the flaky login test',
+    intentQuote: over.intentQuote ?? 'fix the flaky login test',
+    pointers: over.pointers ?? [],
+    profileId: over.profileId ?? PROFILE_ID,
+    designation: over.designation,
+    templateName: over.templateName,
+    delegation: over.delegation ?? false,
+    rationale: over.rationale ?? 'asked',
+  };
+}
+
+describe('buildWorkPrompt', () => {
+  it('omits the quote line when the quote is empty', () => {
+    const text = buildWorkPrompt({
+      id: 'r', superId: 's', cardId: 'c', requestingConversationId: 'q',
+      origin: 'super_proposed', status: 'open', operatorSteppedIn: false,
+      resultSummary: null, createdAt: 1, decidedAt: 1, dispatchedAt: null, settledAt: null, notifiedAt: null,
+      projectId: 'p', mode: 'new', goal: 'triage', intentQuote: '', pointers: [],
+      profileId: PROFILE_ID, delegation: false, rationale: '',
+    }, 'Ops');
+    expect(text).toContain('Requested by Ops (approved by the operator).');
+    expect(text).toContain('Goal: triage');
+    expect(text).not.toContain("Operator's words:");
+    expect(text).not.toContain('Pointers:');
+  });
+});
+
+describe('dispatchWorkRequest', () => {
+  let db: Database.Database;
+  let dataDir: string;
+  let superId: string;
+  let projectA: string;
+  let prompts: Array<Record<string, unknown>>;
+  let live: Set<string>;
+  let pendingSteer: Set<string>;
+  let deps: SuperDispatchDeps;
+
+  beforeEach(() => {
+    db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    runMigrations(db, migrations);
+    seedDefaultSettings(db);
+    dataDir = mkdtempSync(join(tmpdir(), 'tierwyn-dispatch-'));
+    const superAgent = ensureDefaultSuper(db, dataDir);
+    superId = superAgent.id;
+    updateSuper(db, superId, { enabled: true, profileId: PROFILE_ID });
+    projectA = createProject(db, { name: 'Alpha', rootPath: '/tmp/a' }).id;
+    upsertGrant(db, superId, projectA, 'request');
+    prompts = [];
+    live = new Set();
+    pendingSteer = new Set();
+    deps = {
+      sessionManager: {
+        handlePrompt: vi.fn(async (input) => {
+          prompts.push(input as unknown as Record<string, unknown>);
+          return 'sess';
+        }),
+        inFlightSessionForConversation: (id) => (live.has(id) ? { id: 'live' } : undefined) as never,
+        hasPendingSteerWork: (id) => pendingSteer.has(id),
+      },
+      catalogue: {
+        getProfile: (id) => id === PROFILE_ID
+          ? { agentType: 'claude-code', model: 'sonnet' }
+          : undefined,
+      },
+      poke: vi.fn(),
+      noteActivity: vi.fn(),
+    };
+  });
+
+  afterEach(() => {
+    db.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  function openRequest(over: Partial<WorkRequestDraft> = {}) {
+    const card = createCard(db, {
+      superId,
+      conversationId: 'super-conv',
+      origin: 'operator_asked',
+      ttlMs: 86_400_000,
+      drafts: [draft({ projectId: projectA, ...over })],
+    });
+    const id = card.requests[0]!.id;
+    transitionRequest(db, id, ['proposed'], 'open', { decidedAt: NOW });
+    return id;
+  }
+
+  it('a new request creates a root conversation and stamps superRequest', async () => {
+    const id = openRequest({ delegation: false, templateName: 'alpha-roster' });
+    const result = await dispatchWorkRequest(db, deps, id, NOW);
+    expect(result).toBe('dispatched');
+    expect(prompts).toHaveLength(1);
+    const input = prompts[0]!;
+    expect(input.superRequest).toEqual(expect.objectContaining({ workRequestId: id, superId }));
+    const conv = getConversation(db, input.conversationId as string)!;
+    expect(conv.parentConversationId).toBeUndefined();
+    expect(conv.templateName).toBeUndefined();
+    expect(conv.title.startsWith('Super: ')).toBe(true);
+    expect(getSuperByProjectId(db, conv.projectId)).toBeUndefined();
+    expect(getRequest(db, id)?.dispatchedAt).toBe(NOW);
+    expect(getRequest(db, id)?.targetConversationId).toBe(conv.id);
+  });
+
+  it('existing with the target live is queued and dispatched_at stays null', async () => {
+    const target = createConversation(db, { projectId: projectA, title: 'live' });
+    live.add(target.id);
+    const id = openRequest({ mode: 'existing', targetConversationId: target.id });
+    expect(await dispatchWorkRequest(db, deps, id, NOW)).toBe('queued');
+    expect(prompts).toHaveLength(0);
+    expect(getRequest(db, id)?.dispatchedAt).toBeNull();
+  });
+
+  it('existing with the target idle is dispatched', async () => {
+    const target = createConversation(db, { projectId: projectA, title: 'idle' });
+    const id = openRequest({ mode: 'existing', targetConversationId: target.id });
+    expect(await dispatchWorkRequest(db, deps, id, NOW)).toBe('dispatched');
+    expect(prompts[0]!.conversationId).toBe(target.id);
+    expect(prompts[0]!.profileId).toBe(PROFILE_ID);
+    expect(getRequest(db, id)?.dispatchedAt).toBe(NOW);
+  });
+
+  it('kill switch on is skipped', async () => {
+    updateSuper(db, superId, { settings: { killSwitch: true } });
+    const id = openRequest();
+    expect(await dispatchWorkRequest(db, deps, id, NOW)).toBe('skipped');
+    expect(prompts).toHaveLength(0);
+    expect(getRequest(db, id)?.dispatchedAt).toBeNull();
+    expect(getRequest(db, id)?.status).toBe('open');
+  });
+
+  it('a handlePrompt throw settles with dispatch failed:', async () => {
+    deps.sessionManager.handlePrompt = vi.fn(async () => { throw new Error('boom'); });
+    const id = openRequest();
+    expect(await dispatchWorkRequest(db, deps, id, NOW)).toBe('skipped');
+    const row = getRequest(db, id)!;
+    expect(row.status).toBe('settled');
+    expect(row.resultSummary).toMatch(/^dispatch failed: boom/);
+  });
+});

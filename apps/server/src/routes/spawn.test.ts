@@ -609,6 +609,25 @@ describe('POST /spawn', () => {
     spy.mockRestore();
   });
 
+  it('ignores body.projectId and pins the child to parent.projectId', async () => {
+    const db = getDb();
+    const other = createProject(db, { name: 'other', rootPath: '/tmp/other-spawn' });
+    const profileId = catalogue.listProfiles().find((p) => p.enabled)!.id;
+    attachRoster(parentId, profileId);
+    const parentProjectId = getConversation(db, parentId)!.projectId;
+    const res = await post({
+      parentConversationId: parentId,
+      profileId,
+      prompt: 'do it',
+      wait: false,
+      projectId: other.id,
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json() as { conversationId: string };
+    expect(getConversation(db, body.conversationId)!.projectId).toBe(parentProjectId);
+    expect(getConversation(db, body.conversationId)!.projectId).not.toBe(other.id);
+  });
+
   it('child conversation inherits the parent template_name', async () => {
     const db = getDb();
     const profileId = catalogue.listProfiles().find((p) => p.enabled)!.id;
