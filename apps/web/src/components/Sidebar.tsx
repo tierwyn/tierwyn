@@ -4645,7 +4645,6 @@ export function Sidebar({
           return (
             <>
               {renderedPinned}
-              {superAgentsGroupEl}
               {renderedGroups}
             </>
           );
@@ -5054,6 +5053,7 @@ export function Sidebar({
               try { sessionStorage.setItem('sidebarProjectsScrollTop', String(st)); } catch { /* ignore */ }
             }}
           >
+            {superAgentsGroupEl}
             {groupBy === 'project' && (() => {
               const renderedPinned = pinnedConvs.length > 0 ? renderProjectGroup(pinnedPseudoProject()) : null;
               const renderedProjects = orderedProjects.map((p) => renderProjectGroup(p)).filter(Boolean);
@@ -5067,7 +5067,6 @@ export function Sidebar({
               return (
                 <>
                   {renderedPinned}
-                  {superAgentsGroupEl}
                   {renderedProjects}
                 </>
               );
