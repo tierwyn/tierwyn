@@ -13,7 +13,7 @@ import { seedDefaultSettings } from '../db/seed.js';
 import { createProject } from '../repositories/projects.js';
 import { createConversation } from '../repositories/conversations.js';
 import { createSession } from '../repositories/sessions.js';
-import { ensureDefaultSuper, upsertGrant, updateSuper } from '../repositories/super.js';
+import { ensureDefaultSuper, getDefaultSuper, superWorkspaceDir, upsertGrant, updateSuper } from '../repositories/super.js';
 import { createPendingHost, updateRemoteHost } from '../repositories/remoteHosts.js';
 import { issueSpawnToken, SUPER_CAPABILITIES, SUPER_CAP_PROFILE } from '../spawn/tokens.js';
 import { registerSuperAgentRoutes, type SuperAgentRouteDeps } from './superAgent.js';
@@ -53,6 +53,7 @@ function viewFor(id: string): RemoteHostView | undefined {
 function stubDeps(): SuperAgentRouteDeps {
   return {
     getDb: () => db,
+    dataDir,
     nodeHub: {
       link: () => ({
         request: async <T,>(m: string, p?: unknown): Promise<T> => {
@@ -72,8 +73,9 @@ beforeEach(async () => {
   db.pragma('foreign_keys = ON');
   runMigrations(db, migrations);
   seedDefaultSettings(db);
-  dataDir = mkdtempSync(join(tmpdir(), 'tierwyn-super-files-'));
   hubRoot = mkdtempSync(join(tmpdir(), 'tierwyn-super-hub-'));
+  dataDir = join(hubRoot, 'data');
+  mkdirSync(dataDir, { recursive: true });
   otherRoot = mkdtempSync(join(tmpdir(), 'tierwyn-super-other-'));
   rpcCalls = [];
   helloFeatures = ['files_grep'];
@@ -85,14 +87,14 @@ beforeEach(async () => {
      VALUES (?, 'claude-code', 'test-model', 'Test', 1, ?)`,
   ).run(PROFILE_ID, NOW);
 
+  writeFileSync(join(dataDir, 'x.txt'), 'hidden\n');
+  writeFileSync(join(dataDir, 'prod.db'), 'SQLITE-FAKE\n');
   const superAgent = ensureDefaultSuper(db, dataDir);
   updateSuper(db, superAgent.id, { enabled: true, profileId: PROFILE_ID });
 
   mkdirSync(join(hubRoot, 'src'));
-  mkdirSync(join(hubRoot, 'data'));
   writeFileSync(join(hubRoot, 'src/a.ts'), 'export const n = 1;\n');
   writeFileSync(join(hubRoot, '.env'), 'SECRET=1\n');
-  writeFileSync(join(hubRoot, 'data/x.txt'), 'hidden\n');
   writeFileSync(join(otherRoot, '.env'), 'OTHER=1\n');
   symlinkSync(join(otherRoot, '.env'), join(hubRoot, 'notes'));
 
@@ -226,6 +228,71 @@ describe('GET /agent/super/files/* remote', () => {
     const res = await get(`/agent/super/files/list?projectId=${remoteProject}`);
     expect(res.status).toBe(403);
     expect(res.body.decision ?? res.body.code ?? res.body.error).toMatch(/blocked_by_host/);
+  });
+});
+
+describe('hub-sensitive hard-deny with masks removed', () => {
+  function clearMasks(): void {
+    const superAgent = getDefaultSuper(db)!;
+    updateSuper(db, superAgent.id, { settings: { ...superAgent.settings, masks: [] } });
+  }
+
+  it('refuses the DB, another Super dir, credentials copy, and a symlink escape', async () => {
+    clearMasks();
+    const superAgent = getDefaultSuper(db)!;
+    const otherId = 'super-other';
+    mkdirSync(join(dataDir, 'super', otherId), { recursive: true });
+    writeFileSync(join(dataDir, 'super', otherId, 'STATE.md'), 'other-secret\n');
+    mkdirSync(join(dataDir, 'super-claude', otherId), { recursive: true });
+    writeFileSync(join(dataDir, 'super-claude', otherId, '.credentials.json'), '{"tok":1}\n');
+    writeFileSync(join(superWorkspaceDir(dataDir, superAgent.id), 'STATE.md'), 'own-notes\n');
+    symlinkSync(join(dataDir, 'prod.db'), join(hubRoot, 'src', 'db-link'));
+
+    const dbRead = await get(`/agent/super/files/read?projectId=${projectA}&path=${encodeURIComponent('data/prod.db')}`);
+    expect(dbRead.status).toBe(403);
+
+    const otherState = await get(
+      `/agent/super/files/read?projectId=${projectA}&path=${encodeURIComponent(`data/super/${otherId}/STATE.md`)}`,
+    );
+    expect(otherState.status).toBe(403);
+    expect(JSON.stringify(otherState.body)).not.toContain('other-secret');
+
+    const otherCreds = await get(
+      `/agent/super/files/read?projectId=${projectA}&path=${encodeURIComponent(`data/super-claude/${otherId}/.credentials.json`)}`,
+    );
+    expect(otherCreds.status).toBe(403);
+    expect(JSON.stringify(otherCreds.body)).not.toContain('tok');
+
+    const escape = await get(`/agent/super/files/read?projectId=${projectA}&path=${encodeURIComponent('src/db-link')}`);
+    expect(escape.status).toBe(403);
+    expect(JSON.stringify(escape.body)).not.toContain('SQLITE-FAKE');
+
+    const ok = await get(`/agent/super/files/read?projectId=${projectA}&path=src/a.ts`);
+    expect(ok.status).toBe(200);
+    expect(ok.body.text).toContain('export const n = 1;');
+
+    const own = await get(
+      `/agent/super/files/read?projectId=${projectA}&path=${encodeURIComponent(`data/super/${superAgent.id}/STATE.md`)}`,
+    );
+    expect(own.status).toBe(200);
+    expect(own.body.text).toContain('own-notes');
+
+    const listed = await get(`/agent/super/files/list?projectId=${projectA}`);
+    expect(listed.status).toBe(200);
+    const names = (listed.body.entries as { name: string }[]).map((e) => e.name);
+    expect(names).not.toContain('data');
+
+    const listData = await get(`/agent/super/files/list?projectId=${projectA}&path=data`);
+    expect(listData.status).toBe(403);
+
+    const grepped = await get(`/agent/super/files/grep?projectId=${projectA}&q=${encodeURIComponent('SQLITE-FAKE')}`);
+    expect(grepped.status).toBe(200);
+    expect(grepped.body.matches ?? []).toEqual([]);
+
+    const dataProject = createProject(db, { name: 'DataRoot', rootPath: dataDir });
+    upsertGrant(db, superAgent.id, dataProject.id, 'observe');
+    const gitLog = await get(`/agent/super/files/git-log?projectId=${dataProject.id}`);
+    expect(gitLog.status).toBe(403);
   });
 });
 

@@ -54,6 +54,8 @@ export interface SuperAgentRouteDeps {
   catalogue?: Pick<ProfileCatalogue, 'getProfile' | 'listAllProfiles'>;
   notify?: (input: NotificationInput) => void;
   poke?: (changed?: SuperUpdatedFrame['changed']) => void;
+  dataDir?: string;
+  dbPath?: string;
 }
 
 const WINDOW_MS = 60_000;

@@ -19,10 +19,13 @@ import { listCommits } from '../git/workingTree.js';
 import { RpcError } from '../node/rpc.js';
 import type { SuperCaller } from './guard.js';
 import type { FileRoutesNodeHub } from '../routes/files.js';
+import { isHubSensitivePath, ownSuperAllowPaths, resolveHubSensitiveRoots } from './hubSensitive.js';
 
 export interface SuperFilesDeps {
   nodeHub: FileRoutesNodeHub;
   remoteHostView(id: string): RemoteHostView | undefined;
+  dataDir?: string;
+  dbPath?: string;
 }
 
 export const SUPER_READ_MAX_BYTES = 262_144;
@@ -58,6 +61,19 @@ function grantOf(c: SuperCaller, projectId: string): { grant: GrantedProject; ma
   return { grant: requireGrant(c.db, c.superAgent.id, projectId, 'observe'), masks: masksOf(c) };
 }
 
+function hubOpts(c: SuperCaller, deps: SuperFilesDeps) {
+  return {
+    dataDir: deps.dataDir,
+    dbPath: deps.dbPath,
+    allow: ownSuperAllowPaths(deps.dataDir, c.superAgent.id),
+    roots: resolveHubSensitiveRoots({ dataDir: deps.dataDir, dbPath: deps.dbPath }),
+  };
+}
+
+function assertNotHubSensitive(real: string, c: SuperCaller, deps: SuperFilesDeps): void {
+  if (isHubSensitivePath(real, hubOpts(c, deps))) throw new SuperError('forbidden');
+}
+
 function mapRpc(e: unknown): never {
   if (e instanceof SuperError) throw e;
   const code = e instanceof RpcError ? e.code : undefined;
@@ -73,7 +89,13 @@ function mapRpc(e: unknown): never {
   throw new SuperError('remote_failed');
 }
 
-async function assertHubPath(root: string, rel: string, masks: readonly string[]): Promise<string> {
+async function assertHubPath(
+  root: string,
+  rel: string,
+  masks: readonly string[],
+  c: SuperCaller,
+  deps: SuperFilesDeps,
+): Promise<string> {
   if (rel && masked(rel, masks)) throw new SuperError('forbidden');
   let realRoot: string;
   let real: string;
@@ -88,6 +110,7 @@ async function assertHubPath(root: string, rel: string, masks: readonly string[]
   if (relReal.startsWith('..') || masked(relReal, masks) || isSecretPath(real)) {
     throw new SuperError('forbidden');
   }
+  assertNotHubSensitive(real, c, deps);
   return real;
 }
 
@@ -123,7 +146,27 @@ export async function superList(
     throw new SuperError(listed.status === 404 ? 'not_found' : listed.status === 400 ? 'bad_path' : 'forbidden');
   }
   const body = listed.body;
-  body.entries = body.entries.filter((e) => !masked(rel ? `${rel}/${e.name}` : e.name, masks));
+  let listedReal: string;
+  try {
+    listedReal = await realpath(rel ? join(grant.project.rootPath, rel) : grant.project.rootPath);
+  } catch {
+    throw new SuperError('not_found');
+  }
+  assertNotHubSensitive(listedReal, c, deps);
+  const kept = [];
+  for (const e of body.entries) {
+    if (masked(rel ? `${rel}/${e.name}` : e.name, masks)) continue;
+    const abs = join(listedReal, e.name);
+    let entryReal = abs;
+    try {
+      entryReal = await realpath(abs);
+    } catch {
+      kept.push(e);
+      continue;
+    }
+    if (!isHubSensitivePath(entryReal, hubOpts(c, deps))) kept.push(e);
+  }
+  body.entries = kept;
   return body;
 }
 
@@ -167,7 +210,7 @@ export async function superRead(
       eof: off + buf.length >= result.size,
     };
   }
-  const real = await assertHubPath(grant.project.rootPath, rel, masks);
+  const real = await assertHubPath(grant.project.rootPath, rel, masks, c, deps);
   const st = await stat(real).catch(() => null);
   if (!st || !st.isFile()) throw new SuperError('not_found');
   const fh = await open(real, 'r');
@@ -214,8 +257,20 @@ export async function superGrep(
     }
   }
   try {
-    return grepTree(grant.project.rootPath, path || undefined, q, masks);
+    const start = path ? join(grant.project.rootPath, path) : grant.project.rootPath;
+    let startReal = start;
+    try {
+      startReal = await realpath(start);
+    } catch {
+      throw new SuperError('not_found');
+    }
+    assertNotHubSensitive(startReal, c, deps);
+    const opts = hubOpts(c, deps);
+    return grepTree(grant.project.rootPath, path || undefined, q, masks, {
+      skipAbs: (abs) => isHubSensitivePath(abs, opts),
+    });
   } catch (e) {
+    if (e instanceof SuperError) throw e;
     if (e instanceof Error && e.message === 'bad_path') throw new SuperError('bad_path');
     throw e;
   }
@@ -228,6 +283,15 @@ export async function superGitLog(
   limit: number,
 ): Promise<{ commits: GitCommitSummary[] }> {
   const { grant } = grantOf(c, projectId);
+  if (!grant.hostId) {
+    let realRoot: string;
+    try {
+      realRoot = await realpath(grant.project.rootPath);
+    } catch {
+      throw new SuperError('not_found');
+    }
+    assertNotHubSensitive(realRoot, c, deps);
+  }
   if (grant.hostId) {
     try {
       const r = await deps.nodeHub.link(grant.hostId).request<{ commits: GitCommitSummary[] }>(

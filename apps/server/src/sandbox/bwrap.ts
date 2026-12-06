@@ -245,6 +245,8 @@ function rebaseUnderRoot(path: string, fromRoot: string, toRoot: string): string
   return p;
 }
 
+export const SUPER_CLAUDE_CREDENTIALS_FILE = '.credentials.json';
+
 /** Hub-owned directory at `dir`. Replaces a symlink/file; never follows. */
 function ensurePlainDir(dir: string): void {
   try {
@@ -257,12 +259,45 @@ function ensurePlainDir(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
 }
 
+/**
+ * Drop everything in the dummy `$HOME/.claude` except the credentials file.
+ * Uses lstat/unlink so planted symlinks are removed without touching their target.
+ */
+export function wipeSuperClaudeDir(destDir: string): void {
+  ensurePlainDir(destDir);
+  let names: string[];
+  try {
+    names = readdirSync(destDir);
+  } catch {
+    return;
+  }
+  const root = resolve(destDir);
+  for (const name of names) {
+    if (name === SUPER_CLAUDE_CREDENTIALS_FILE || name === '.' || name === '..') continue;
+    if (name.includes('/') || name.includes('\\') || name.includes('\0')) continue;
+    const abs = join(root, name);
+    if (abs !== root && !abs.startsWith(root + '/')) continue;
+    let st;
+    try {
+      st = lstatSync(abs);
+    } catch {
+      continue;
+    }
+    try {
+      if (st.isSymbolicLink() || st.isFile()) unlinkSync(abs);
+      else if (st.isDirectory()) rmSync(abs, { recursive: true, force: true });
+    } catch {
+      /* best-effort */
+    }
+  }
+}
+
 /** Copy host Claude creds into the hub-owned dummy. Never writes the host tree. */
 export function stageSuperClaudeCreds(destDir: string, home: string): void {
-  ensurePlainDir(destDir);
-  const src = join(home, '.claude', '.credentials.json');
+  wipeSuperClaudeDir(destDir);
+  const src = join(home, '.claude', SUPER_CLAUDE_CREDENTIALS_FILE);
   if (!existsSync(src)) return;
-  const dest = join(destDir, '.credentials.json');
+  const dest = join(destDir, SUPER_CLAUDE_CREDENTIALS_FILE);
   try { unlinkSync(dest); } catch { /* ENOENT */ }
   let fd: number | undefined;
   try {

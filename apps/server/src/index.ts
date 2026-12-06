@@ -847,6 +847,8 @@ registerSuperAgentRoutes(app, {
   catalogue,
   notify: (input) => notifyOperator(db, input),
   poke: (changed) => superUpdates?.poke(changed),
+  dataDir,
+  dbPath: DB_PATH,
 });
 
 app.use(requireAuth(authConfig));

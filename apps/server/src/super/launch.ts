@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, realpathSync } from 'fs';
+import { existsSync, lstatSync, mkdirSync, realpathSync } from 'fs';
 import { fileURLToPath } from 'url';
 import type { Database } from 'better-sqlite3';
 import { SUPER_ALWAYS_MASKS } from '@tierwyn/shared';
@@ -6,12 +6,14 @@ import {
   bwrapAvailable,
   bwrapNetAvailable,
   SUPER_CHILD_ENV,
+  wipeSuperClaudeDir,
   type SuperBwrapSpec,
   type SuperSandboxLaunch,
 } from '../sandbox/bwrap.js';
 import { getSuper, superClaudeDir, superWorkspaceDir } from '../repositories/super.js';
 import { grantedProjects } from './access.js';
 import { SuperError } from './errors.js';
+import { pathInside, resolveHubSensitiveRoots } from './hubSensitive.js';
 import { collectMaskedPaths } from './masks.js';
 import { startSuperBridge, superBridgeRunRoot, type SuperBridge } from './bridge.js';
 
@@ -60,7 +62,9 @@ export async function prepareSuperLaunch(
   const workspace = superWorkspaceDir(i.dataDir, i.superId);
   const dummyClaude = superClaudeDir(i.dataDir, i.superId);
   mkdirSync(dummyClaude, { recursive: true, mode: 0o700 });
+  wipeSuperClaudeDir(dummyClaude);
   const masks = [...superRow.settings.masks, ...SUPER_ALWAYS_MASKS];
+  const hubSensitive = resolveHubSensitiveRoots({ dataDir: i.dataDir });
   const roProjects: SuperBwrapSpec['roProjects'] = [];
   for (const g of grantedProjects(db, i.superId)) {
     if (g.hostId) continue;
@@ -71,6 +75,24 @@ export async function prepareSuperLaunch(
       continue;
     }
     const collected = collectMaskedPaths(root, masks);
+    for (const s of hubSensitive) {
+      if (pathInside(root, s)) {
+        if (!collected.maskedDirs.includes(root)) collected.maskedDirs.push(root);
+        continue;
+      }
+      if (!pathInside(s, root)) continue;
+      let dir = false;
+      try {
+        dir = lstatSync(s).isDirectory();
+      } catch {
+        continue;
+      }
+      if (dir) {
+        if (!collected.maskedDirs.includes(s)) collected.maskedDirs.push(s);
+      } else if (!collected.maskedFiles.includes(s)) {
+        collected.maskedFiles.push(s);
+      }
+    }
     roProjects.push({
       root,
       maskedFiles: collected.maskedFiles,

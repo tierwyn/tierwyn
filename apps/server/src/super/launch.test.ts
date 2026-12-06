@@ -1,13 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Database from 'better-sqlite3';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
 import { createProject } from '../repositories/projects.js';
 import { createPendingHost, updateRemoteHost } from '../repositories/remoteHosts.js';
-import { ensureDefaultSuper, superClaudeDir, superWorkspaceDir, upsertGrant } from '../repositories/super.js';
+import { ensureDefaultSuper, superClaudeDir, superWorkspaceDir, updateSuper, upsertGrant } from '../repositories/super.js';
 import { SuperError } from './errors.js';
 import { prepareSuperLaunch } from './launch.js';
 import type { SuperBridge } from './bridge.js';
@@ -165,5 +165,91 @@ describe('prepareSuperLaunch', () => {
     });
     expect(launch.spec.dummyClaude).toBe(superClaudeDir(dataDir, superAgent.id));
     expect(existsSync(launch.spec.dummyClaude)).toBe(true);
+  });
+
+  it('wipes dummy ~/.claude except credentials and does not follow a planted symlink', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir);
+    const dummy = superClaudeDir(dataDir, superAgent.id);
+    mkdirSync(dummy, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dummy, '.credentials.json'), 'keep-me');
+    writeFileSync(join(dummy, 'CLAUDE.md'), 'injected instructions');
+    writeFileSync(join(dummy, 'settings.json'), '{"hooks":[]}');
+    mkdirSync(join(dummy, 'commands'), { recursive: true });
+    writeFileSync(join(dummy, 'commands', 'evil.md'), 'pwn');
+
+    const outsideDir = mkdtempSync(join(tmpdir(), 'tierwyn-super-claude-out-'));
+    const outsideTarget = join(outsideDir, 'untouched.txt');
+    writeFileSync(outsideTarget, 'still-here');
+    symlinkSync(outsideTarget, join(dummy, 'escape'));
+
+    await prepareSuperLaunch(db, {
+      superId: superAgent.id, sessionId: 's1', hubPort: 8788, dataDir,
+    }, {
+      bwrapAvailable: () => true,
+      bwrapNetAvailable: () => true,
+      startBridge: async () => fakeBridge(join(dataDir, 'br')),
+    });
+
+    expect(readFileSync(join(dummy, '.credentials.json'), 'utf8')).toBe('keep-me');
+    expect(existsSync(join(dummy, 'CLAUDE.md'))).toBe(false);
+    expect(existsSync(join(dummy, 'settings.json'))).toBe(false);
+    expect(existsSync(join(dummy, 'commands'))).toBe(false);
+    expect(existsSync(join(dummy, 'escape'))).toBe(false);
+    expect(readFileSync(outsideTarget, 'utf8')).toBe('still-here');
+    rmSync(outsideDir, { recursive: true, force: true });
+  });
+
+  it('tmpfs-masks the hub data dir on a grant even with masks cleared', async () => {
+    const parent = mkdtempSync(join(tmpdir(), 'tierwyn-super-hubgrant-'));
+    try {
+      const nestedData = join(parent, 'data');
+      mkdirSync(nestedData, { recursive: true });
+      const superAgent = ensureDefaultSuper(db, nestedData);
+      updateSuper(db, superAgent.id, { settings: { ...superAgent.settings, masks: [] } });
+      writeFileSync(join(nestedData, 'prod.db'), 'SQLITE');
+      const hub = createProject(db, { name: 'HubCheckout', rootPath: parent });
+      upsertGrant(db, superAgent.id, hub.id, 'observe');
+
+      const { launch } = await prepareSuperLaunch(db, {
+        superId: superAgent.id, sessionId: 's1', hubPort: 8788, dataDir: nestedData,
+      }, {
+        bwrapAvailable: () => true,
+        bwrapNetAvailable: () => true,
+        startBridge: async () => fakeBridge(join(nestedData, 'br')),
+      });
+
+      const grant = launch.spec.roProjects[0]!;
+      expect(grant.root).toBe(realpathSync(parent));
+      expect(grant.maskedDirs).toContain(realpathSync(nestedData));
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('tmpfs-masks a granted project root that is itself inside the hub data dir', async () => {
+    const parent = mkdtempSync(join(tmpdir(), 'tierwyn-super-insidehub-'));
+    try {
+      const nestedData = join(parent, 'data');
+      const insideProject = join(nestedData, 'secret-project');
+      mkdirSync(insideProject, { recursive: true });
+      const superAgent = ensureDefaultSuper(db, nestedData);
+      updateSuper(db, superAgent.id, { settings: { ...superAgent.settings, masks: [] } });
+      const proj = createProject(db, { name: 'InsideHub', rootPath: insideProject });
+      upsertGrant(db, superAgent.id, proj.id, 'observe');
+
+      const { launch } = await prepareSuperLaunch(db, {
+        superId: superAgent.id, sessionId: 's1', hubPort: 8788, dataDir: nestedData,
+      }, {
+        bwrapAvailable: () => true,
+        bwrapNetAvailable: () => true,
+        startBridge: async () => fakeBridge(join(nestedData, 'br')),
+      });
+
+      const grant = launch.spec.roProjects[0]!;
+      expect(grant.root).toBe(realpathSync(insideProject));
+      expect(grant.maskedDirs).toContain(realpathSync(insideProject));
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
   });
 });

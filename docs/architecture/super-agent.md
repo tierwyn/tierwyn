@@ -61,7 +61,7 @@ The shape includes:
 - `--unshare-net` plus a CONNECT proxy allowlist (port **443** only)
 - Read-only binds of **hub** granted project roots (at `realpath`) with secret **masks** applied as deny overlays on that same path
 - A private workspace under `<dataDir>/super/<superId>/`
-- Dummy `<dataDir>/super-claude/<id>/` (hub-owned, outside the workspace bind) as `$HOME/.claude` plus `CLAUDE_CONFIG_DIR`; host credentials copied into that dummy (never RW-bind host `~/.claude`)
+- Dummy `<dataDir>/super-claude/<id>/` (hub-owned, outside the workspace bind) as `$HOME/.claude` plus `CLAUDE_CONFIG_DIR`; host credentials copied into that dummy (never RW-bind host `~/.claude`), and all other entries in the dummy dir are wiped on each launch (without following symlinks)
 - Two Unix sockets per session, bridged by `forwarder.mjs`: outbound HTTPS proxy and a hub-API proxy
 
 Live auth smoke (manual, before treating Super as GO): session must start authenticated; a token refresh must not mutate host `~/.claude/.credentials.json`.
@@ -111,7 +111,9 @@ Paths matching masks are denied on hub bwrap binds and on `/agent/super/files/*`
 
 **Defaults** (editable in Settings): `.env*`, `*.pem`, `*.key`, `id_*`, `data/`, `*.db`.
 
-**Always masked** (not editable): `.git/config`.
+**Always masked** (not editable): `.git/config`, plus hub-sensitive roots (the hub DB directory, `dataDir`, the loaded `.env` file, and `/etc/tierwyn`) which are hard-denied on `/agent/super/files/*` and tmpfs-masked on hub bwrap binds regardless of editable masks (with an exception for each super agent's own workspace and dummy `.claude` directory).
+
+Settings → Super Agent → **Secret masks** requires confirmation before removing a mask and provides **Restore defaults…** (merge missing defaults, reset to defaults, or cancel).
 
 Hub reads resolve **realpath** and re-check grant root + masks on the resolved path. Remote reads reject absolute paths, `~`, and `..` before RPC, then verify the node-reported path stays under the project root.
 

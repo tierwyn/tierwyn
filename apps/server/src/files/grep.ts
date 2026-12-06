@@ -35,6 +35,7 @@ export function grepTree(
   rel: string | undefined,
   pattern: string,
   masks: readonly string[],
+  opts?: { skipAbs?: (abs: string) => boolean },
 ): { matches: GrepMatch[]; truncated: boolean } {
   const startRel = assertRel(rel);
   const needle = pattern.slice(0, GREP_LIMITS.maxPatternLen).toLowerCase();
@@ -92,6 +93,7 @@ export function grepTree(
         continue;
       }
       const abs = join(absDir, name);
+      if (opts?.skipAbs?.(abs)) continue;
       let lst;
       try {
         lst = lstatSync(abs);
@@ -120,6 +122,7 @@ export function grepTree(
     if (startRel && (matchesSuperMask(startRel, allMasks) || isSecretPath(startRel) || isSecretPath(startAbs))) {
       return { matches, truncated };
     }
+    if (opts?.skipAbs?.(startAbs)) return { matches, truncated };
     considerFile(startAbs, startRel || startAbs);
     return { matches, truncated };
   }
