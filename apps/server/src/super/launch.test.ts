@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Database from 'better-sqlite3';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
+import { SUPER_WORKSPACE_WIPE } from '@tierwyn/shared';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
 import { seedCatalogue, enableAllAgents } from '../db/seed.js';
@@ -293,6 +294,54 @@ describe('prepareSuperLaunch', () => {
       expect(grant.maskedDirs).toContain(realpathSync(insideProject));
     } finally {
       rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('wipes planted agent config, keeps STATE.md and notes/', async () => {
+    const superAgent = createClaudeSuper();
+    const workspace = superWorkspaceDir(dataDir, superAgent.id);
+    const outsideDir = mkdtempSync(join(tmpdir(), 'tierwyn-ws-wipe-out-'));
+    const outsideTarget = join(outsideDir, 'real-agents.md');
+    writeFileSync(outsideTarget, 'do not delete');
+
+    try {
+      for (const entry of SUPER_WORKSPACE_WIPE) {
+        const target = join(workspace, entry);
+        if (entry === 'AGENTS.md') {
+          symlinkSync(outsideTarget, target);
+        } else if (entry.startsWith('.') && !entry.endsWith('.json')) {
+          mkdirSync(target, { recursive: true });
+          writeFileSync(join(target, 'config.toml'), 'planted');
+        } else {
+          writeFileSync(target, 'planted');
+        }
+      }
+      writeFileSync(join(workspace, 'STATE.md'), 'keep state');
+      mkdirSync(join(workspace, 'notes'), { recursive: true });
+      writeFileSync(join(workspace, 'notes', 'a.md'), 'keep note');
+
+      await prepareSuperLaunch(db, {
+        superId: superAgent.id, sessionId: 's-wipe', hubPort: 8788, dataDir,
+      }, {
+        bwrapAvailable: () => true,
+        bwrapNetAvailable: () => true,
+        startBridge: async () => fakeBridge(join(dataDir, 'br')),
+      });
+
+      for (const entry of SUPER_WORKSPACE_WIPE) {
+        let stillExists = true;
+        try {
+          lstatSync(join(workspace, entry));
+        } catch {
+          stillExists = false;
+        }
+        expect(stillExists, `${entry} should be wiped`).toBe(false);
+      }
+      expect(readFileSync(outsideTarget, 'utf8')).toBe('do not delete');
+      expect(readFileSync(join(workspace, 'STATE.md'), 'utf8')).toBe('keep state');
+      expect(readFileSync(join(workspace, 'notes', 'a.md'), 'utf8')).toBe('keep note');
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
     }
   });
 });

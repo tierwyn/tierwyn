@@ -1,7 +1,8 @@
-import { existsSync, lstatSync, mkdirSync, realpathSync } from 'fs';
+import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync, unlinkSync } from 'fs';
+import { join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import type { Database } from 'better-sqlite3';
-import { SUPER_ADAPTERS, SUPER_ALWAYS_MASKS } from '@tierwyn/shared';
+import { SUPER_ADAPTERS, SUPER_ALWAYS_MASKS, SUPER_WORKSPACE_WIPE } from '@tierwyn/shared';
 import {
   bwrapAvailable,
   bwrapNetAvailable,
@@ -44,6 +45,29 @@ function hostFromEnv(env: NodeJS.ProcessEnv | undefined, envKey: string | undefi
   }
 }
 
+export function wipeSuperWorkspaceConfig(workspace: string): void {
+  const root = resolve(workspace);
+  for (const name of SUPER_WORKSPACE_WIPE) {
+    if (!name || name === '.' || name === '..' || name.includes('/') || name.includes('\\') || name.includes('\0')) {
+      continue;
+    }
+    const target = join(root, name);
+    if (!target.startsWith(root + '/')) continue;
+    let st;
+    try {
+      st = lstatSync(target);
+    } catch {
+      continue;
+    }
+    try {
+      if (st.isSymbolicLink() || st.isFile()) unlinkSync(target);
+      else if (st.isDirectory()) rmSync(target, { recursive: true, force: true });
+    } catch {
+      /* best-effort */
+    }
+  }
+}
+
 export async function prepareSuperLaunch(
   db: Database,
   i: { superId: string; sessionId: string; hubPort: number; dataDir: string; childEnv?: NodeJS.ProcessEnv },
@@ -69,6 +93,7 @@ export async function prepareSuperLaunch(
   const adapterSpec = SUPER_ADAPTERS[agentType]!;
 
   const workspace = superWorkspaceDir(i.dataDir, i.superId);
+  wipeSuperWorkspaceConfig(workspace);
   const dummyHome = superHomeDir(i.dataDir, i.superId);
   mkdirSync(dummyHome, { recursive: true, mode: 0o700 });
   wipeSuperHome(dummyHome, agentType);
