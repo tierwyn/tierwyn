@@ -15,7 +15,7 @@ const EXPECTED_TABLES = [
   'mcp_servers', 'memories', 'memories_fts', 'memories_fts_config', 'memories_fts_content',
   'memories_fts_data', 'memories_fts_docsize', 'memories_fts_idx',
   'mesh_edges', 'mesh_messages', 'remote_hosts', 'rule_presets',
-  'super_agents', 'super_grants',
+  'super_agents', 'super_grants', 'super_cards', 'super_work_requests', 'super_decisions',
   'shell_allow', 'spawn_edges', 'spawn_requests', 'summaries', 'tts_recordings',
 ];
 
@@ -513,7 +513,47 @@ describe('baseline schema', () => {
       db.prepare("INSERT INTO remote_hosts (id, name, created_at, updated_at) VALUES ('h','H',1,1)").run();
       expect(db.prepare('SELECT super_access FROM remote_hosts WHERE id=?').get('h'))
         .toEqual({ super_access: 0 });
-      expect(Math.max(...versions(db))).toBe(3);
+      expect(Math.max(...versions(db))).toBeGreaterThanOrEqual(3);
+    });
+  });
+
+  describe('004 super requests', () => {
+    const versions = (db: Database.Database) =>
+      (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as { version: number }[])
+        .map((r) => r.version);
+
+    function seedSuper(db: Database.Database) {
+      db.prepare("INSERT INTO projects (id, name, root_path, created_at) VALUES ('p','P','/p',1)").run();
+      db.prepare(
+        "INSERT INTO super_agents (id, name, enabled, project_id, settings, created_at) VALUES ('s','Super Agent',0,'p','{}',1)",
+      ).run();
+    }
+
+    it('creates super_cards / super_work_requests / super_decisions and stamps schema_migrations at 4', () => {
+      const db = fresh();
+      expect(cols(db, 'super_cards')).toEqual(expect.arrayContaining([
+        'id', 'super_id', 'conversation_id', 'origin', 'status', 'expires_at', 'created_at', 'decided_at',
+      ]));
+      expect(cols(db, 'super_work_requests')).toEqual(expect.arrayContaining([
+        'id', 'card_id', 'status', 'dispatched_at', 'notified_at', 'acked_at', 'stuck_notified_at',
+      ]));
+      expect(cols(db, 'super_decisions')).toContain('kind');
+      expect(Math.max(...versions(db))).toBe(4);
+    });
+
+    it('rejects invalid card origin and invalid work-request status', () => {
+      const db = fresh();
+      seedSuper(db);
+      expect(() => db.prepare(
+        "INSERT INTO super_cards (id, super_id, conversation_id, origin, status, expires_at, created_at) VALUES ('c1','s','cv','forged','proposed',1,1)",
+      ).run()).toThrow(/CHECK|constraint/i);
+      db.prepare(
+        "INSERT INTO super_cards (id, super_id, conversation_id, origin, status, expires_at, created_at) VALUES ('c1','s','cv','operator_asked','proposed',1,1)",
+      ).run();
+      expect(() => db.prepare(
+        `INSERT INTO super_work_requests (id, super_id, requesting_conversation_id, card_id, project_id, mode, goal, origin, profile_id, status, created_at)
+         VALUES ('r1','s','cv','c1','p','new','g','operator_asked','prof','running',1)`,
+      ).run()).toThrow(/CHECK|constraint/i);
     });
   });
 });

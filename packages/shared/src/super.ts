@@ -74,6 +74,55 @@ export interface SuperSettingsResponse {
   sandboxReady: { ok: boolean; reason?: string };
 }
 
+export type WorkRequestStatus = 'proposed' | 'rejected' | 'expired' | 'open' | 'stuck' | 'settled';
+export type WorkRequestOrigin = 'operator_asked' | 'super_proposed';
+
+export type SuperPointer =
+  | { kind: 'file'; projectId: string; path: string }
+  | { kind: 'conversation'; id: string }
+  | { kind: 'memory'; id: number };
+
+export interface WorkRequestDraft {
+  projectId: string;
+  mode: 'new' | 'existing';
+  targetConversationId?: string;
+  goal: string;
+  intentQuote: string;
+  pointers: SuperPointer[];
+  templateName?: string;
+  profileId: string;
+  designation?: string;
+  delegation: boolean;
+  rationale: string;
+}
+
+export interface WorkRequestDto extends WorkRequestDraft {
+  id: string;
+  superId: string;
+  cardId: string;
+  requestingConversationId: string;
+  origin: WorkRequestOrigin;
+  status: WorkRequestStatus;
+  operatorSteppedIn: boolean;
+  resultSummary: string | null;
+  createdAt: number;
+  decidedAt: number | null;
+  dispatchedAt: number | null;
+  settledAt: number | null;
+  notifiedAt: number | null;
+}
+
+export interface SuperCardDto {
+  id: string;
+  superId: string;
+  conversationId: string;
+  origin: WorkRequestOrigin;
+  status: 'proposed' | 'approved' | 'rejected' | 'expired';
+  expiresAt: number;
+  createdAt: number;
+  requests: WorkRequestDto[];
+}
+
 function intInRange(v: unknown, min: number, max: number, dflt: number): number {
   if (typeof v !== 'number' || !Number.isFinite(v)) return dflt;
   const n = Math.floor(v);
