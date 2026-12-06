@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import type { ExposureBadge } from '../superExposure.js';
 import type { Project, Conversation, AgentStatus, SpawnTemplate, AgentProfile, ScheduleJob, ScheduleRun, Workdir, ScheduleKind, SchedulePack, CreateScheduleJobRequest, GrokBotLifecycleState, GrokBotLifecycleStatus, CapabilityProfile, RemoteHostView, ProjectBrowseRoots, SandboxPath, SandboxSetting, SandboxSettings, ExecutionMode, PendingHandoffMode } from '@tierwyn/shared';
 import { formatDateTimeInTimezone, collectKnownTags, matchesTagQuery, suggestTags, validateSchedulePack, REMOTE_AGENTS_PROJECT_ID, BUILTIN_DESIGNATIONS, BUILTIN_CAPABILITY_PROFILES, normaliseTags, MAX_TAGS, MAX_TAG_LENGTH, isCloneUrlAllowed, SCHEDULE_INHERIT_PROFILE_ID } from '@tierwyn/shared';
 import { hostRunsOnSummary } from '../hostSelectionDraft.js';
@@ -105,6 +106,7 @@ import {
 interface Props {
   selectedProjectId: string | null;
   selectedConversationId: string | null;
+  superBadgeByProject?: Map<string, ExposureBadge>;
   onSelectConversation: (project: Project, conversation: Conversation, focusEventId?: string, opts?: { keepSidebarOpen?: boolean; focusQuery?: string }) => void;
   /** Lightweight patch for the selected conversation after a rename / metadata
    *  edit. Updates App's selection.conversation IN PLACE — does NOT route
@@ -445,6 +447,7 @@ function ConversationTagChips({
 export function Sidebar({
   selectedProjectId,
   selectedConversationId,
+  superBadgeByProject,
   onSelectConversation,
   onConversationRenamed,
   liveConversationMeta,
@@ -4361,6 +4364,18 @@ export function Sidebar({
                   {p.name}
                   {!opts?.hideHostChip && <HostChip project={p} hosts={remoteHosts} />}
                   {p.system && !isPinnedFolder && <span className="project-system-badge">System</span>}
+                  {(() => {
+                    const sb = superBadgeByProject?.get(p.id);
+                    if (sb !== 'observe' && sb !== 'request') return null;
+                    return (
+                      <span
+                        className={`project-super-badge project-super-badge-${sb}`}
+                        title={sb === 'request' ? 'Super Agent can observe and request work' : 'Super Agent can observe'}
+                      >
+                        {sb === 'request' ? '👁→' : '👁'}
+                      </span>
+                    );
+                  })()}
                   <AggregateBadge counts={projectAggCounts} />
                 </button>
                 <ConvOverflowMenu convId={`project:${p.id}`} pos={overflow} onToggle={toggleOverflow} onClose={closeOverflow}>
@@ -5201,6 +5216,18 @@ export function Sidebar({
                     {p.name}
                     <HostChip project={p} hosts={remoteHosts} />
                     {p.system && <span className="project-system-badge">System</span>}
+                    {(() => {
+                      const sb = superBadgeByProject?.get(p.id);
+                      if (sb !== 'observe' && sb !== 'request') return null;
+                      return (
+                        <span
+                          className={`project-super-badge project-super-badge-${sb}`}
+                          title={sb === 'request' ? 'Super Agent can observe and request work' : 'Super Agent can observe'}
+                        >
+                          {sb === 'request' ? '👁→' : '👁'}
+                        </span>
+                      );
+                    })()}
                     <AggregateBadge counts={scheduleProjectAggCounts} />
                   </button>
                   <ConvOverflowMenu convId={`schedule-project:${p.id}`} pos={overflow} onToggle={toggleOverflow} onClose={closeOverflow}>

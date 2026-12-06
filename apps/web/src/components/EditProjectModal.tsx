@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import type { AgentSearchScopeSetting, Project, SandboxPath, SandboxSetting, SandboxSettings, UpdateProjectRequest } from '@tierwyn/shared';
-import { api } from '../api.js';
+import type { AgentSearchScopeSetting, Project, SandboxPath, SandboxSetting, SandboxSettings, SuperExposureRow, SuperLevel, UpdateProjectRequest } from '@tierwyn/shared';
+import { api, deleteSuperGrant, getSuperExposure, putSuperGrant } from '../api.js';
 import { MAX_PROJECT_NAME_LENGTH, splitProjectEdit, moveErrorMessage } from '../projectEdit.js';
 import { projectSandboxInheritLabel } from '../sandboxControl.js';
 import { SandboxPathList } from './SandboxPathList.js';
@@ -39,6 +39,16 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
   const [confirmMove, setConfirmMove] = useState<ConfirmMoveState | null>(null);
   const [repointOffer, setRepointOffer] = useState<RepointOfferState | null>(null);
   const [repairWarning, setRepairWarning] = useState<string | null>(null);
+  const [superRow, setSuperRow] = useState<SuperExposureRow | null>(null);
+
+  useEffect(() => {
+    getSuperExposure()
+      .then((res) => {
+        const row = res.rows.find((r) => r.projectId === project.id) ?? null;
+        setSuperRow(row);
+      })
+      .catch(() => {});
+  }, [project.id]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -316,7 +326,32 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
               )}
             </>
           )}
-          {error && <div className="error">{error}</div>}
+              {superRow && (
+                <label className="modal-field">
+                  <span className="modal-label">Super Agent access</span>
+                  <select
+                    value={superRow.level ?? ''}
+                    disabled={superRow.blocked === 'host_opt_in'}
+                    onChange={(e) => {
+                      const val = e.target.value as SuperLevel | '';
+                      const prev = superRow;
+                      setSuperRow({ ...superRow, level: val === '' ? null : val });
+                      const op = val === '' ? deleteSuperGrant(project.id) : putSuperGrant(project.id, val);
+                      op.catch(() => setSuperRow(prev));
+                    }}
+                  >
+                    <option value="">None</option>
+                    <option value="observe">Observe</option>
+                    <option value="request">Request</option>
+                  </select>
+                  {superRow.blocked === 'host_opt_in' && (
+                    <span className="modal-hint">
+                      Blocked by host: enable Super access in Settings → Remote Hosts
+                    </span>
+                  )}
+                </label>
+              )}
+              {error && <div className="error">{error}</div>}
         </div>
         <div className="modal-footer">
           {confirmMove ? (

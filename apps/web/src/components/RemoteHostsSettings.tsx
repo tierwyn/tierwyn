@@ -1291,6 +1291,22 @@ export function RemoteHostsSettings({ hosts, onHostsChange, profiles = [] }: Pro
                         <span className="toggle-knob" />
                       </button>
                     </div>
+                    <div className="rh-toggle-row">
+                      <span className="rh-toggle-label">
+                        Allow Super Agent access (read-only)
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean((host as { superAccess?: boolean }).superAccess)}
+                        aria-label="Allow Super Agent access (read-only)"
+                        className={`toggle-switch${(host as { superAccess?: boolean }).superAccess ? ' on' : ''}`}
+                        disabled={busyId === host.id}
+                        onClick={() => { void run(host.id, () => api.patchRemoteHost(host.id, { superAccess: !(host as { superAccess?: boolean }).superAccess })); }}
+                      >
+                        <span className="toggle-knob" />
+                      </button>
+                    </div>
                   </div>
 
                   {upToDateIds[host.id] ? (

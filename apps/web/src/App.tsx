@@ -73,6 +73,9 @@ import { isRemoteAgentsProject, resolveConversationProfile } from './remoteAgent
 import { filterChatProfilesForHost, remoteProfileAvailability } from './remoteProfileAvailability.js';
 import { applyGrokBotStatus, grokBotEnabledFromProfiles, isGrokBotChat, statusBanner } from './grokBotStatus.js';
 import { filterProfilesForProjectChats } from './grokBotProjectChats.js';
+import { getSuperExposure, getSuperSettings } from './api.js';
+import { exposureBadge, type ExposureBadge } from './superExposure.js';
+import { profilesForSuperProject } from './superProfiles.js';
 import { decideSteerDispatch } from './steerSend.js';
 import { pickerEffortLevels } from './effortLevels.js';
 import { ConversationInfoModal } from './components/ConversationInfoModal.js';
@@ -2464,18 +2467,47 @@ function Shell({ onDeauthenticate }: ShellProps) {
             ? [...hostProfiles, ...profiles.filter((p) => p.id === selectedProfileId)]
             : hostProfiles)
         : profiles;
-      return filterChatProfilesForHost(
-        filterProfilesForProjectChats(baseProfiles, {
+      const filtered = filterProfilesForProjectChats(baseProfiles, {
           projectId: conversation?.projectId ?? project?.id,
           grokBotInProjectChats,
           grokBotStatus,
-        }),
+        });
+      const activePid = conversation?.projectId ?? project?.id;
+      const superFiltered = activePid && activePid === superProjectId
+        ? profilesForSuperProject(filtered)
+        : filtered;
+      return filterChatProfilesForHost(
+        superFiltered,
         hostForCurrent,
         selectedProfileId,
       );
     },
     [profiles, hostProfiles, conversation?.projectId, project?.id, grokBotInProjectChats, grokBotStatus, hostForCurrent, selectedProfileId],
   );
+
+  const [superBadgeByProject, setSuperBadgeByProject] = useState<Map<string, ExposureBadge>>(() => new Map());
+  const [superProjectId, setSuperProjectId] = useState<string | null>(null);
+
+  const refreshSuper = useCallback(async () => {
+    try {
+      const [exp, settings] = await Promise.all([
+        getSuperExposure(),
+        getSuperSettings(),
+      ]);
+      const next = new Map<string, ExposureBadge>();
+      for (const row of exp.rows) {
+        next.set(row.projectId, exposureBadge(row));
+      }
+      setSuperBadgeByProject(next);
+      setSuperProjectId(settings.super.projectId);
+    } catch {
+      // Ignore if super routes are unavailable
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshSuper();
+  }, [refreshSuper]);
 
   const selectedProfile = useMemo(
     () => resolveConversationProfile(
@@ -4054,6 +4086,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
       )}
 
       <Sidebar
+        superBadgeByProject={superBadgeByProject}
         selectedProjectId={project?.id ?? null}
         selectedConversationId={conversation?.id ?? null}
         onSelectConversation={onSelectConversation}
@@ -4296,11 +4329,16 @@ function Shell({ onDeauthenticate }: ShellProps) {
             projectId={selection.project.id}
             jobId={selection.jobId}
             refetchTrigger={scheduleRefetchTrigger}
-            profiles={filterProfilesForProjectChats(profiles, {
-              projectId: selection.project.id,
-              grokBotInProjectChats,
-              grokBotStatus,
-            })}
+            profiles={(() => {
+              const filtered = filterProfilesForProjectChats(profiles, {
+                projectId: selection.project.id,
+                grokBotInProjectChats,
+                grokBotStatus,
+              });
+              return selection.project.id === superProjectId
+                ? profilesForSuperProject(filtered)
+                : filtered;
+            })()}
             profilesLoaded={profilesLoaded}
             conversationStatuses={conversationStatuses}
             unreadConversationIds={unreadConversationIds}
@@ -4655,7 +4693,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
           profiles={profiles}
           profilesLoaded={profilesLoaded}
           initialTab={settingsTab}
-          onClose={() => { setShowSettings(false); }}
+          onClose={() => { setShowSettings(false); void refreshSuper(); }}
           onCompactionChanged={(updated) => {
             setHandoffMode(updated.handoffMode);
             setDefaultSpawnWorkdir(updated.defaultSpawnWorkdir);

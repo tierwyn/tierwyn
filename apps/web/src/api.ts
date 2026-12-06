@@ -452,6 +452,7 @@ export const api = {
     name?: string;
     allowMcpSecrets?: boolean;
     allowAgentEnvSecrets?: boolean;
+    superAccess?: boolean;
     disabled?: boolean;
     description?: string | null;
     agentSelection?: HostAgentSelection | null;
