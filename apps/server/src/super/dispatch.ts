@@ -7,7 +7,7 @@ import { lastSessionForConversation } from '../repositories/sessions.js';
 import { getSuper } from '../repositories/super.js';
 import { superWakeAllowed } from './lifecycle.js';
 import { requireGrant } from './access.js';
-import { getRequest, recordDecision, transitionRequest } from '../repositories/superRequests.js';
+import { getRequest, recordDecision, stampDispatched, transitionRequest } from '../repositories/superRequests.js';
 
 export interface SuperDispatchDeps {
   sessionManager: Pick<SessionManager, 'handlePrompt' | 'inFlightSessionForConversation' | 'hasPendingSteerWork' | 'recordSpawnMarker'>;
@@ -37,6 +37,8 @@ function superNameOf(db: Database, superId: string): string {
   return getSuper(db, superId)?.name ?? DEFAULT_SUPER_NAME;
 }
 
+const inFlight = new Set<string>();
+
 export async function dispatchWorkRequest(
   db: Database,
   deps: SuperDispatchDeps,
@@ -45,6 +47,21 @@ export async function dispatchWorkRequest(
 ): Promise<'dispatched' | 'queued' | 'skipped'> {
   const req = getRequest(db, requestId);
   if (!req || req.status !== 'open' || req.dispatchedAt != null) return 'skipped';
+  if (inFlight.has(requestId)) return 'skipped';
+  inFlight.add(requestId);
+  try {
+    return await dispatchClaimed(db, deps, req, now);
+  } finally {
+    inFlight.delete(requestId);
+  }
+}
+
+async function dispatchClaimed(
+  db: Database,
+  deps: SuperDispatchDeps,
+  req: WorkRequestDto,
+  now: number,
+): Promise<'dispatched' | 'queued' | 'skipped'> {
   const superAgent = getSuper(db, req.superId);
   if (!superAgent || !superWakeAllowed(superAgent)) return 'skipped';
 
@@ -76,7 +93,7 @@ export async function dispatchWorkRequest(
         text,
         superRequest,
       });
-      transitionRequest(db, req.id, ['open'], 'open', { dispatchedAt: now, targetConversationId: targetId });
+      if (!stampDispatched(db, req.id, now, targetId)) return 'skipped';
       recordDecision(db, req.superId, 'dispatched', req.id, {});
       deps.sessionManager.recordSpawnMarker(req.requestingConversationId, {
         kind: 'spawned',
@@ -108,10 +125,7 @@ export async function dispatchWorkRequest(
       text,
       superRequest,
     });
-    transitionRequest(db, req.id, ['open'], 'open', {
-      dispatchedAt: now,
-      targetConversationId: conv.id,
-    });
+    if (!stampDispatched(db, req.id, now, conv.id)) return 'skipped';
     recordDecision(db, req.superId, 'dispatched', req.id, {});
     deps.sessionManager.recordSpawnMarker(req.requestingConversationId, {
       kind: 'spawned',
@@ -125,10 +139,10 @@ export async function dispatchWorkRequest(
     return 'dispatched';
   } catch (e) {
     const reason = e instanceof Error ? e.message : String(e);
-    transitionRequest(db, req.id, ['open'], 'settled', {
+    if (!transitionRequest(db, req.id, ['open'], 'settled', {
       settledAt: now,
       resultSummary: `dispatch failed: ${reason}`,
-    });
+    })) return 'skipped';
     deps.sessionManager.recordSpawnMarker(req.requestingConversationId, {
       kind: 'stalled',
       childConversationId: req.targetConversationId ?? '',

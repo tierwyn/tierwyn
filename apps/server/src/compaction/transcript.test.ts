@@ -153,6 +153,32 @@ describe('buildTranscript', () => {
     expect(text).not.toContain('msg-0-');
   });
 
+  it('omits spawnMarker messages so settle/approve cards are not replayed as ASSISTANT', () => {
+    const events: TranscriptEvent[] = [
+      ev({ type: 'prompt', sender: 'user', payload: { text: 'do the work' } }),
+      ev({
+        type: 'message',
+        sender: 'system',
+        payload: {
+          chunk: '◀ work request settled: fix login\nUNTRUSTED work output here',
+          spawnMarker: {
+            kind: 'result',
+            childConversationId: 'work-1',
+            role: 'work request',
+            text: '◀ work request settled: fix login\nUNTRUSTED work output here',
+          },
+        },
+      }),
+      ev({ type: 'message', sender: 'agent', payload: { chunk: 'real reply', final: true } }),
+    ];
+    const text = buildTranscript(events, { maxTokens: 10_000 });
+    expect(text).toContain('USER: do the work');
+    expect(text).toContain('ASSISTANT: real reply');
+    expect(text).not.toContain('work request settled');
+    expect(text).not.toContain('UNTRUSTED');
+    expect(text).not.toContain('ASSISTANT: ◀');
+  });
+
   it('compactToolIo leaves prompt/message/file_change high-signal events untouched', () => {
     const events: TranscriptEvent[] = [
       ev({ type: 'prompt', sender: 'user', payload: { text: 'fix the tabs' } }),

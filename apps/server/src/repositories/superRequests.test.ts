@@ -14,6 +14,7 @@ import {
   listRequests,
   updateRequestDraft,
   transitionRequest,
+  stampDispatched,
   markSteppedIn,
   countSelfProposedSince,
   getRequest,
@@ -110,6 +111,24 @@ describe('superRequests repository', () => {
     const id = card.requests[0]!.id;
     expect(transitionRequest(db, id, ['open'], 'settled')).toBe(false);
     expect(getRequest(db, id)?.status).toBe('proposed');
+  });
+
+  it('stampDispatched is a CAS: second stamp on the same open row returns false', () => {
+    const card = createCard(db, {
+      superId,
+      conversationId: 'conv-super',
+      origin: 'operator_asked',
+      ttlMs: 86_400_000,
+      drafts: [draft({ projectId: projectA })],
+    });
+    const id = card.requests[0]!.id;
+    expect(transitionRequest(db, id, ['proposed'], 'open', { decidedAt: 1 })).toBe(true);
+    expect(stampDispatched(db, id, 10, 'conv-a')).toBe(true);
+    expect(stampDispatched(db, id, 20, 'conv-b')).toBe(false);
+    const row = getRequest(db, id)!;
+    expect(row.dispatchedAt).toBe(10);
+    expect(row.targetConversationId).toBe('conv-a');
+    expect(row.status).toBe('open');
   });
 
   it('updateRequestDraft on an open row throws', () => {

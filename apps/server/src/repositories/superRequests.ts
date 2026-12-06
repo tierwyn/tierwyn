@@ -337,6 +337,21 @@ export function transitionRequest(
   return r.changes > 0;
 }
 
+/** Stamp dispatch only if still open and unclaimed. Second writer no-ops. */
+export function stampDispatched(
+  db: Database,
+  id: string,
+  now: number,
+  targetConversationId: string,
+): boolean {
+  const r = db.prepare(
+    `UPDATE super_work_requests
+     SET dispatched_at = ?, target_conversation_id = ?
+     WHERE id = ? AND status = 'open' AND dispatched_at IS NULL`,
+  ).run(now, targetConversationId, id);
+  return r.changes > 0;
+}
+
 export function markSteppedIn(db: Database, conversationIds: string[]): string[] {
   if (conversationIds.length === 0) return [];
   const placeholders = conversationIds.map(() => '?').join(',');

@@ -7,7 +7,7 @@ import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
 import { seedDefaultSettings } from '../db/seed.js';
 import { createProject } from '../repositories/projects.js';
-import { createConversation, getConversation } from '../repositories/conversations.js';
+import { createConversation, getConversation, listConversations } from '../repositories/conversations.js';
 import { ensureDefaultSuper, getSuperByProjectId, updateSuper, upsertGrant, deleteGrant, listGrants } from '../repositories/super.js';
 import { createCard, getRequest, transitionRequest } from '../repositories/superRequests.js';
 import type { SpawnMarker, WorkRequestDraft } from '@tierwyn/shared';
@@ -237,5 +237,37 @@ describe('dispatchWorkRequest', () => {
         }),
       }),
     ]);
+  });
+
+  it('overlapping dispatches of the same open request start only one conversation', async () => {
+    const id = openRequest();
+    const [a, b] = await Promise.all([
+      dispatchWorkRequest(db, deps, id, NOW),
+      dispatchWorkRequest(db, deps, id, NOW + 1),
+    ]);
+    expect([a, b].sort()).toEqual(['dispatched', 'skipped']);
+    expect(prompts).toHaveLength(1);
+    const convs = listConversations(db, projectA);
+    expect(convs).toHaveLength(1);
+    const row = getRequest(db, id)!;
+    expect(row.status).toBe('open');
+    expect(row.dispatchedAt).toBe(NOW);
+    expect(row.targetConversationId).toBe(convs[0]!.id);
+    expect(markers.filter((m) => m.marker.kind === 'spawned')).toHaveLength(1);
+    expect(markers.filter((m) => m.marker.kind === 'stalled')).toHaveLength(0);
+  });
+
+  it('does not record a dispatch-failure card when open→settled loses the race', async () => {
+    const id = openRequest();
+    deps.sessionManager.handlePrompt = vi.fn(async () => {
+      transitionRequest(db, id, ['open'], 'settled', {
+        settledAt: NOW,
+        resultSummary: 'settled by other path',
+      });
+      throw new Error('boom');
+    });
+    expect(await dispatchWorkRequest(db, deps, id, NOW)).toBe('skipped');
+    expect(getRequest(db, id)?.resultSummary).toBe('settled by other path');
+    expect(markers).toEqual([]);
   });
 });

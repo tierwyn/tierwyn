@@ -74,6 +74,7 @@ function lineFor(
       return `USER: ${text ? `${text} ` : ''}${tag}`;
     }
     case 'message': {
+      if (p.spawnMarker) return null;
       const chunk = String(p.chunk ?? '');
       return chunk ? `ASSISTANT: ${chunk}` : null;
     }
