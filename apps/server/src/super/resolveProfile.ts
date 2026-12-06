@@ -34,12 +34,30 @@ function overlap(queryTokens: string[], p: AgentProfile): number {
   return queryTokens.filter((t) => hay.has(t)).length;
 }
 
-/** ponytail: "medium" in the label is a cheap default-effort pick; per-agent lookup later if operators complain. */
-function byMediumThenLabel(a: AgentProfile, b: AgentProfile): number {
+function typeModelHits(p: AgentProfile, queryTokens: string[]): number {
+  const hay = new Set(tokens(`${p.agentType} ${p.model}`));
+  return queryTokens.filter((t) => hay.has(t)).length;
+}
+
+/** Medium is a tie-break only within the same agentType. Type/model hits beat a long label. */
+function compareHits(a: AgentProfile, b: AgentProfile, queryTokens: string[]): number {
+  const ha = typeModelHits(a, queryTokens);
+  const hb = typeModelHits(b, queryTokens);
+  if (ha !== hb) return hb - ha;
+  const ta = tokens(a.model).length;
+  const tb = tokens(b.model).length;
+  if (ta !== tb) return ta - tb;
+  const typeCmp = a.agentType.localeCompare(b.agentType);
+  if (typeCmp !== 0) return typeCmp;
   const am = tokens(a.label).includes('medium') ? 0 : 1;
   const bm = tokens(b.label).includes('medium') ? 0 : 1;
   if (am !== bm) return am - bm;
   return a.label.localeCompare(b.label);
+}
+
+function rankHits(query: string, rows: AgentProfile[]): AgentProfile[] {
+  const queryTokens = tokens(query);
+  return [...rows].sort((a, b) => compareHits(a, b, queryTokens));
 }
 
 function capRefs(rows: AgentProfile[], n = 10): ProfileRef[] {
@@ -88,19 +106,19 @@ export function resolveSuperProfile(
   }
   if (roleHits.length === 1) return { ok: true, profile: roleHits[0]!, via: 'role' };
   if (roleHits.length > 1) {
-    return { ok: false, code: 'ambiguous_profile', candidates: capRefs([...roleHits].sort(byMediumThenLabel)) };
+    return { ok: false, code: 'ambiguous_profile', candidates: capRefs(rankHits(query, roleHits)) };
   }
 
   const labelHits = usable.filter((p) => norm(p.label) === nq);
   if (labelHits.length === 1) return { ok: true, profile: labelHits[0]!, via: 'label' };
   if (labelHits.length > 1) {
-    return { ok: false, code: 'ambiguous_profile', candidates: capRefs([...labelHits].sort(byMediumThenLabel)) };
+    return { ok: false, code: 'ambiguous_profile', candidates: capRefs(rankHits(query, labelHits)) };
   }
 
   const tokenHits = usable.filter((p) => tokenSubset(qTokens, p));
   if (tokenHits.length === 1) return { ok: true, profile: tokenHits[0]!, via: 'tokens' };
   if (tokenHits.length > 1) {
-    return { ok: false, code: 'ambiguous_profile', candidates: capRefs([...tokenHits].sort(byMediumThenLabel)) };
+    return { ok: false, code: 'ambiguous_profile', candidates: capRefs(rankHits(query, tokenHits)) };
   }
 
   const scored = usable

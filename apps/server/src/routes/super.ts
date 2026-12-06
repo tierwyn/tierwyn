@@ -287,6 +287,7 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
       const now = Date.now();
       const result = await approveCard(db, {
         catalogue: deps.catalogue,
+        remoteHostView: deps.remoteHostView,
         dispatchWorkRequest: deps.dispatchWorkRequest ?? (async () => 'skipped'),
         poke: deps.poke,
         usage: deps.usage,

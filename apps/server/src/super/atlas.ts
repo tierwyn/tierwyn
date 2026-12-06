@@ -33,7 +33,36 @@ export interface AtlasDeps {
   catalogue?: Pick<ProfileCatalogue, 'listAllProfiles'>;
 }
 
-const ATLAS_PROFILE_CAP = 200;
+const ATLAS_PER_TYPE_CAP = 40;
+const ATLAS_PROFILE_CAP = 800;
+
+function atlasLabelTokens(label: string): string[] {
+  const n = label.toLowerCase().replace(/[^a-z0-9.]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return n ? n.split(' ') : [];
+}
+
+function byMediumThenLabel(a: AgentProfile, b: AgentProfile): number {
+  const am = atlasLabelTokens(a.label).includes('medium') ? 0 : 1;
+  const bm = atlasLabelTokens(b.label).includes('medium') ? 0 : 1;
+  if (am !== bm) return am - bm;
+  return a.label.localeCompare(b.label);
+}
+
+function capAtlasProfiles(union: Iterable<AgentProfile>): AgentProfile[] {
+  const byType = new Map<string, AgentProfile[]>();
+  for (const p of union) {
+    const list = byType.get(p.agentType) ?? [];
+    list.push(p);
+    byType.set(p.agentType, list);
+  }
+  const picked: AgentProfile[] = [];
+  for (const list of byType.values()) {
+    list.sort(byMediumThenLabel);
+    picked.push(...list.slice(0, ATLAS_PER_TYPE_CAP));
+  }
+  picked.sort((a, b) => a.label.localeCompare(b.label));
+  return picked.slice(0, ATLAS_PROFILE_CAP);
+}
 
 function gitFromTree(t: WorkingTreeReadResult): AtlasProject['git'] {
   if (!t.isRepo) return { branch: null, dirty: 0 };
@@ -187,20 +216,17 @@ export async function buildAtlas(
     quotas = [];
   }
 
-  const profiles = [...union.values()]
-    .sort((a, b) => a.label.localeCompare(b.label))
-    .slice(0, ATLAS_PROFILE_CAP)
-    .map((p) => ({
-      id: p.id,
-      label: p.label,
-      agentType: p.agentType,
-      permissionCapable: agentSupportsPermissionMode(p.agentType),
-    }));
-  const inRoster = new Set(profiles.map((p) => p.id));
+  const profiles = capAtlasProfiles(union.values()).map((p) => ({
+    id: p.id,
+    label: p.label,
+    agentType: p.agentType,
+    permissionCapable: agentSupportsPermissionMode(p.agentType),
+  }));
+  const usableIds = new Set(union.keys());
   const roles: SuperAtlas['roles'] = [];
   for (const t of listTemplates(db)) {
     for (const r of t.roles) {
-      if (inRoster.has(r.profileId)) {
+      if (usableIds.has(r.profileId)) {
         roles.push({ template: t.name, role: r.role, profileId: r.profileId });
       }
     }

@@ -64,6 +64,7 @@ const hostOnlyProfile: AgentProfile = {
 };
 
 const CATALOGUE = [hubProfile, disabledProfile, grokBotProfile, hostOnlyProfile];
+let catalogueRows: AgentProfile[] = CATALOGUE;
 
 let db: Database.Database;
 let server: Server;
@@ -93,8 +94,8 @@ function stubDeps(): SuperAgentRouteDeps {
       probeKiro: async () => ({ groups: [] }),
     } as SuperAgentRouteDeps['usage'],
     catalogue: {
-      getProfile: (id) => CATALOGUE.find((p) => p.id === id),
-      listAllProfiles: () => CATALOGUE,
+      getProfile: (id) => catalogueRows.find((p) => p.id === id),
+      listAllProfiles: () => catalogueRows,
     },
   };
 }
@@ -107,6 +108,7 @@ beforeEach(async () => {
   dataDir = mkdtempSync(join(tmpdir(), 'tierwyn-atlas-'));
   liveIds = new Set();
   hostView = undefined;
+  catalogueRows = CATALOGUE;
 
   db.prepare(`INSERT INTO agents (id, type, label, created_at) VALUES ('claude-code', 'claude-code', 'Claude Code', ?)`).run(NOW);
   db.prepare(
@@ -255,5 +257,58 @@ describe('GET /agent/super/atlas', () => {
     expect(res.status).toBe(200);
     expect(res.body.projects).toEqual([]);
     expect((res.body.profiles as { id: string }[]).map((p) => p.id)).toContain(PROFILE_ID);
+  });
+
+  it('keeps every agentType in profiles and roles past a global 200-label slice', async () => {
+    const types = [
+      'antigravity', 'claude-code', 'codex', 'copilot', 'kimi',
+      'kiro', 'openclaw', 'opencode', 'pi', 'qwen',
+    ];
+    const fat: AgentProfile[] = [];
+    for (const agentType of types) {
+      for (let i = 0; i < 25; i++) {
+        const model = `m${String(i).padStart(3, '0')}`;
+        fat.push({
+          id: `${agentType}:${model}`,
+          agentType,
+          model,
+          label: `${agentType} · ${model}`,
+          description: '',
+          vision: false,
+          steer: true,
+          enabled: true,
+        });
+      }
+    }
+    const lateId = 'pi:zai/glm-5.4';
+    fat.push({
+      id: lateId,
+      agentType: 'pi',
+      model: 'zai/glm-5.4',
+      label: 'zzz Pi · GLM-5.4',
+      description: '',
+      vision: false,
+      steer: true,
+      enabled: true,
+    });
+    catalogueRows = fat;
+    saveTemplate(db, {
+      name: 'Mixed',
+      roles: [{ role: 'GLM-5.4', profileId: lateId, when: 'when asked' }],
+    });
+
+    const res = await get('/agent/super/atlas');
+    expect(res.status).toBe(200);
+    const profiles = res.body.profiles as { id: string; agentType: string; label: string }[];
+    const roles = res.body.roles as { template: string; role: string; profileId: string }[];
+    const typesInRoster = new Set(profiles.map((p) => p.agentType));
+    for (const t of types) {
+      expect(typesInRoster.has(t), `profiles dropped agentType ${t}`).toBe(true);
+    }
+    expect(roles).toEqual(expect.arrayContaining([
+      { template: 'Mixed', role: 'GLM-5.4', profileId: lateId },
+    ]));
+    const labels = fat.map((p) => p.label).sort((a, b) => a.localeCompare(b));
+    expect(labels.indexOf('zzz Pi · GLM-5.4')).toBeGreaterThanOrEqual(200);
   });
 });

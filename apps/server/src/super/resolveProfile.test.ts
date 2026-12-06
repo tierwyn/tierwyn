@@ -40,10 +40,16 @@ const cursorNeon = p({
   label: 'Cursor · Gemini 4 Neon (Medium)',
 });
 const opus = p({
-  id: 'claude-code:opus-5.5',
+  id: 'claude-code:claude-opus-5.5',
   agentType: 'claude-code',
-  model: 'opus',
+  model: 'claude-opus-5-5',
   label: 'Claude Code · Opus 5.5',
+});
+const antigOpusMed = p({
+  id: 'antigravity:claude-opus-5-5-medium',
+  agentType: 'antigravity',
+  model: 'claude-opus-5-5-medium',
+  label: 'Antigravity · Claude Opus 5.5 (Medium)',
 });
 const disabled = p({
   id: 'antigravity:gemini-4-neon-disabled',
@@ -62,7 +68,7 @@ const other: SpawnTemplate = {
   roles: [{ role: 'Antigravity Gemini 4 Neon', profileId: neonHigh.id, when: 'ui' }],
 };
 
-const usable = [neonLow, neonMed, neonHigh, cursorNeon, opus];
+const usable = [neonLow, neonMed, neonHigh, cursorNeon, opus, antigOpusMed];
 
 describe('resolveSuperProfile', () => {
   it('matches an exact catalogue id', () => {
@@ -103,6 +109,15 @@ describe('resolveSuperProfile', () => {
     if (r.ok) return;
     expect(r.code).toBe('ambiguous_profile');
     expect(r.candidates.map((c) => c.id).sort()).toEqual([cursorNeon.id, neonMed.id].sort());
+  });
+
+  it('"Opus" prefers Claude Code over Antigravity Medium', () => {
+    const r = resolveSuperProfile('Opus', [opus, antigOpusMed], []);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.code).toBe('ambiguous_profile');
+    expect(r.candidates[0]?.id).toBe(opus.id);
+    expect(r.candidates.map((c) => c.id)).toEqual([opus.id, antigOpusMed.id]);
   });
 
   it('never returns a row that is not in usable', () => {

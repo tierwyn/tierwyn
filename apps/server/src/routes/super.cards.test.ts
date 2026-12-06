@@ -24,6 +24,9 @@ import {
 } from '../repositories/superRequests.js';
 import { requireAuth } from '../auth/middleware.js';
 import { registerSuperRoutes, type SuperRouteDeps } from './super.js';
+import { registerSuperAgentRoutes, type SuperAgentRouteDeps } from './superAgent.js';
+import { createPendingHost, updateRemoteHost } from '../repositories/remoteHosts.js';
+import type { AgentProfile, RemoteHostView } from '@tierwyn/shared';
 import { setSuperEnabled } from '../super/lifecycle.js';
 import { computeNeedsYou } from '../super/needsYou.js';
 import { issueSpawnToken, SUPER_CAPABILITIES } from '../spawn/tokens.js';
@@ -70,7 +73,7 @@ function usageStub(claudePct?: number): SuperRouteDeps['usage'] {
   };
 }
 
-function deps(usage?: SuperRouteDeps['usage']): SuperRouteDeps {
+function deps(usage?: SuperRouteDeps['usage'], extra: Partial<SuperRouteDeps> = {}): SuperRouteDeps {
   return {
     getDb,
     dataDir,
@@ -85,6 +88,7 @@ function deps(usage?: SuperRouteDeps['usage']): SuperRouteDeps {
     poke,
     deliverNotify: deliver,
     usage,
+    ...extra,
   };
 }
 
@@ -195,6 +199,81 @@ describe('cookie card review', () => {
     const ok = await json('POST', `/super/cards/${cardHigh.id}/approve`);
     expect(ok.status).toBe(200);
     expect(getCard(getDb(), cardHigh.id)?.status).toBe('approved');
+  });
+
+  it('cookie approve of a host-only remote profile is 200', async () => {
+    const HOST_ONLY_ID = 'codex:gpt-5-host-only';
+    const hostOnly: AgentProfile = {
+      id: HOST_ONLY_ID,
+      agentType: 'codex',
+      model: 'gpt-5-host-only',
+      label: 'Codex · GPT-5 host-only',
+      description: '',
+      vision: false,
+      steer: true,
+      enabled: false,
+    };
+    const now = Date.now();
+    getDb().prepare(
+      `INSERT INTO agent_models (id, agent_id, model_name, label, enabled_flag, created_at)
+       VALUES (?, 'codex', 'gpt-5-host-only', 'Codex · GPT-5 host-only', 0, ?)`,
+    ).run(HOST_ONLY_ID, now);
+    catalogue.load(getDb());
+    const host = createPendingHost(getDb(), 'box', 'h', now + 60_000);
+    updateRemoteHost(getDb(), host.id, { superAccess: true });
+    const remote = createProject(getDb(), { name: 'Remote', rootPath: '/tmp/remote-h1', remoteHostId: host.id });
+    upsertGrant(getDb(), superId, remote.id, 'request');
+    const view: RemoteHostView = {
+      id: host.id,
+      name: 'box',
+      state: 'connected',
+      hello: {
+        agents: { codex: { installed: true, methods: [], allowed: true } },
+        models: {},
+      },
+      allowMcpSecrets: true,
+      allowAgentEnvSecrets: false,
+      createdAt: now,
+      selection: { agents: ['codex'], profiles: { codex: [HOST_ONLY_ID] } },
+    };
+    const cat = {
+      getProfile: (id: string) => (id === HOST_ONLY_ID ? hostOnly : catalogue.getProfile(id)),
+      listAllProfiles: () => [...catalogue.listAllProfiles().filter((p) => p.id !== HOST_ONLY_ID), hostOnly],
+    };
+    const remoteHostView = (id: string) => (id === host.id ? view : undefined);
+
+    await new Promise<void>((r) => server.close(() => r()));
+    const app = express();
+    app.use(express.json());
+    registerSuperRoutes(app, deps(undefined, { catalogue: cat, remoteHostView }));
+    registerSuperAgentRoutes(app, {
+      getDb,
+      nodeHub: { link: () => { throw new Error('no node'); } },
+      remoteHostView,
+      sessionManager: {} as SuperAgentRouteDeps['sessionManager'],
+      usage: usageStub(),
+      catalogue: cat,
+    });
+    await new Promise<void>((r) => { server = app.listen(0, '127.0.0.1', () => r()); });
+    base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+
+    const tok = issueSpawnToken(convSuper, 'sess-super-cards', SUPER_CAPABILITIES);
+    const created = await fetch(`${base}/agent/super/cards`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        origin: 'operator_asked',
+        requests: [draft({ projectId: remote.id, profileId: HOST_ONLY_ID })],
+      }),
+    });
+    const createdBody = await created.json() as { cardId?: string; decision?: string };
+    expect(created.status).toBe(201);
+    expect(createdBody.cardId).toEqual(expect.any(String));
+
+    const approved = await json('POST', `/super/cards/${createdBody.cardId}/approve`);
+    expect(approved.status).toBe(200);
+    expect(approved.body.decision ?? approved.body.code).not.toBe('profile_not_enabled');
+    expect(getCard(getDb(), createdBody.cardId!)?.status).toBe('approved');
   });
 
   it('approve still succeeds after a later operator prompt (N3)', async () => {
