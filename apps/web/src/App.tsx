@@ -3821,17 +3821,6 @@ function Shell({ onDeauthenticate }: ShellProps) {
       <header className="topbar">
         <div className="topbar-left">
           <button
-            type="button"
-            className={`conn-status topbar-conn conn-status-btn${connModalOpen ? ' active' : ''}`}
-            onClick={() => setConnModalOpen(true)}
-            title="Connection & server status"
-            aria-label="Connection and server status"
-            aria-haspopup="dialog"
-            aria-expanded={connModalOpen}
-          >
-            <ConnStateIcon state={connState} />
-          </button>
-          <button
             className="sidebar-toggle"
             onClick={() => setSidebarOpen((s) => !s)}
             aria-label="Toggle navigation"
@@ -3848,6 +3837,17 @@ function Shell({ onDeauthenticate }: ShellProps) {
           </div>
         </div>
         <div className="topbar-right">
+          <button
+            type="button"
+            className={`conn-status topbar-conn conn-status-btn${connModalOpen ? ' active' : ''}`}
+            onClick={() => setConnModalOpen(true)}
+            title="Connection & server status"
+            aria-label="Connection and server status"
+            aria-haspopup="dialog"
+            aria-expanded={connModalOpen}
+          >
+            <ConnStateIcon state={connState} />
+          </button>
           <button
             type="button"
             className={`theme-toggle${commandPaletteOpen ? ' active' : ''}`}

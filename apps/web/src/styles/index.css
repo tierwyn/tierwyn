@@ -1396,7 +1396,7 @@ html[data-theme="light"] .agent-item.active {
   }
 }
 
-/* ≤600px topbar: conn · burger · logo · compact tools · settings · overflow */
+/* ≤600px topbar: burger · logo · conn · compact tools · settings · overflow */
 @media (max-width: 600px) {
   .logo {
     gap: 6px;
@@ -1456,30 +1456,64 @@ html[data-theme="light"] .agent-item.active {
 }
 
 @media (max-width: 430px) {
-  .topbar .logo-text {
-    display: none;
-  }
-}
-
-@media (max-width: 360px) {
   .topbar {
     padding: 0 6px;
     gap: 4px;
   }
   .topbar-left {
-    gap: 4px;
-  }
-  .topbar-left .conn-status-btn {
-    padding: 3px;
+    gap: 5px;
   }
   .topbar-left .sidebar-toggle {
     padding: 4px 5px;
+    font-size: 15px;
+  }
+  .logo {
+    gap: 4px;
+  }
+  .logo-mark {
+    width: 16px;
+    height: 21px;
+  }
+  .logo-text {
+    font-size: 13.5px;
+  }
+  .topbar-right {
+    gap: 3px;
+  }
+  .topbar-right .conn-status-btn {
+    padding: 3px;
+  }
+  .topbar-right .theme-toggle {
+    padding: 4px;
+  }
+}
+
+@media (max-width: 360px) {
+  .topbar {
+    padding: 0 4px;
+    gap: 3px;
+  }
+  .topbar-left {
+    gap: 4px;
+  }
+  .logo {
+    gap: 3px;
+  }
+  .logo-mark {
+    width: 14px;
+    height: 19px;
+  }
+  .logo-text {
+    font-size: 12.5px;
   }
   .topbar-right {
     gap: 2px;
   }
+  .topbar-right .conn-status-btn {
+    padding: 2px;
+  }
   .topbar-right .theme-toggle {
-    padding: 4px;
+    padding: 3px;
   }
 }
 
@@ -24340,9 +24374,15 @@ html[data-theme="light"] .tl-tooltip {
   }
 }
 
-@media (max-width: 360px) {
+@media (max-width: 430px) {
   .theme-toggle.super-needs-you-chip {
     padding: 4px;
+  }
+}
+
+@media (max-width: 360px) {
+  .theme-toggle.super-needs-you-chip {
+    padding: 3px;
   }
 }
 
