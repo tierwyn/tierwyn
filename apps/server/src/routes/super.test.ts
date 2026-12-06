@@ -16,6 +16,7 @@ import { createPendingHost, getRemoteHost } from '../repositories/remoteHosts.js
 import { ensureDefaultSuper } from '../repositories/super.js';
 import { requireAuth } from '../auth/middleware.js';
 import { registerSuperRoutes } from './super.js';
+import * as lifecycle from '../super/lifecycle.js';
 import { registerProjectMutationRoutes } from './projects.js';
 import { registerRemoteHostRoutes, disconnectedHostView } from './remoteHosts.js';
 import { SessionManager } from '../sessionManager.js';
@@ -34,6 +35,7 @@ beforeEach(async () => {
   mockStop.mockReset();
   mockInFlight.mockReset();
   mockInFlight.mockReturnValue(undefined);
+  vi.spyOn(lifecycle, 'superSandboxReady').mockReturnValue({ ok: true });
   dataDir = mkdtempSync(join(tmpdir(), 'tierwyn-super-rt-'));
   const db = openDb(':memory:');
   runMigrations(db, migrations);
@@ -153,6 +155,28 @@ describe('super cookie routes', () => {
     expect(res.status).toBe(200);
     expect(getRemoteHost(getDb(), host.id)?.superAccess).toBe(true);
     expect(mockReap).toHaveBeenCalled();
+  });
+
+  it('POST /settings/super {enabled:true} is 409 when the sandbox is not ready', async () => {
+    vi.spyOn(lifecycle, 'superSandboxReady').mockReturnValue({ ok: false, reason: 'bwrap missing' });
+    await fetch(`${base}/settings/super`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileId: 'claude-code:sonnet-4.6' }),
+    });
+    const get = await fetch(`${base}/settings/super`);
+    expect(get.status).toBe(200);
+    expect((await get.json() as { sandboxReady: { ok: boolean; reason?: string } }).sandboxReady).toEqual({
+      ok: false,
+      reason: 'bwrap missing',
+    });
+    const res = await fetch(`${base}/settings/super`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    });
+    expect(res.status).toBe(409);
+    expect((await res.json() as { code: string }).code).toBe('super_sandbox_unavailable');
   });
 
   it('handlePrompt into a disabled Super project rejects with super_disabled', async () => {

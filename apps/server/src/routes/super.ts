@@ -34,6 +34,7 @@ function statusFor(code: string): number {
     case 'system_project':
     case 'super_disabled':
     case 'blocked_by_host':
+    case 'super_sandbox_unavailable':
       return 409;
     case 'insufficient_level':
       return 403;
@@ -82,6 +83,10 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
       let current = Object.keys(patch).length ? updateSuper(db, row.id, patch) : getSuper(db, row.id)!;
       let droppedGrants = [] as ReturnType<typeof listGrants>;
       if (typeof body.enabled === 'boolean') {
+        if (body.enabled) {
+          const ready = superSandboxReady();
+          if (!ready.ok) throw new SuperError('super_sandbox_unavailable', ready.reason);
+        }
         const result = await setSuperEnabled(db, deps, row.id, body.enabled);
         current = result.super;
         droppedGrants = result.droppedGrants;

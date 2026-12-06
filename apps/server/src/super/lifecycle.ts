@@ -20,9 +20,7 @@ export interface SuperLifecycleDeps {
   broadcastAll: (f: ServerFrame) => void;
 }
 
-export function superSandboxReady(): { ok: boolean; reason?: string } {
-  return { ok: false, reason: 'not_checked' };
-}
+export { superSandboxReady } from './launch.js';
 
 export async function reapSuperSessions(
   db: Database,

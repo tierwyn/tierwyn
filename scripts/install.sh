@@ -969,6 +969,7 @@ install_node() {
 }
 
 bwrap_ok() { have bwrap && bwrap --ro-bind / / --unshare-pid true 2>/dev/null; }
+super_sandbox_ok() { have bwrap && bwrap --ro-bind / / --unshare-net --unshare-pid true 2>/dev/null; }
 # Ubuntu 24.04 restricts unprivileged userns and (unlike 26.04's apparmor 5) ships no bwrap profile.
 bwrap_apparmor_blocked() {
   [[ $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null) = 1 && -d /etc/apparmor.d ]] && have apparmor_parser
@@ -1906,6 +1907,8 @@ do_doctor() {
   elif have bwrap; then warn "bwrap present but user namespaces blocked — agent sandbox unavailable"
     bwrap_apparmor_blocked && hint "AppArmor userns restriction — 'tierwyn setup' offers a bwrap-only profile"
   else warn "bwrap not found — agent sandbox unavailable (optional)"; hint "$(pkg_cmd bubblewrap)"; fi
+  if super_sandbox_ok; then ok "bwrap network namespace (Super Agent)"
+  else warn "bwrap --unshare-net unavailable — Super Agent cannot start"; fi
   local free; free=$(df -Pk "$ROOT" | awk 'NR==2{print int($4/1048576)}')
   (( free >= 2 )) && ok "disk: ${free} GB free" || warn "disk: only ${free} GB free on $(df -P "$ROOT" | awk 'NR==2{print $6}')"
 

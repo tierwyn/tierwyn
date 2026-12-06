@@ -1,3 +1,4 @@
+import { existsSync } from 'fs';
 import { fileURLToPath } from 'url';
 import type { Database } from 'better-sqlite3';
 import { SUPER_ALWAYS_MASKS } from '@tierwyn/shared';
@@ -19,6 +20,13 @@ export type { SuperSandboxLaunch };
 
 export function forwarderPath(): string {
   return fileURLToPath(new URL('./forwarder.mjs', import.meta.url));
+}
+
+export function superSandboxReady(): { ok: boolean; reason?: string } {
+  if (!bwrapAvailable()) return { ok: false, reason: 'bwrap missing' };
+  if (!bwrapNetAvailable()) return { ok: false, reason: 'bwrap --unshare-net unavailable' };
+  if (!existsSync(forwarderPath())) return { ok: false, reason: 'forwarder missing' };
+  return { ok: true };
 }
 
 function extraHostsFromEnv(env?: NodeJS.ProcessEnv): string[] | undefined {
