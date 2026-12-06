@@ -219,4 +219,85 @@ describe('sessionManager super entitlement', () => {
     });
     expect(sessionId).toBeTruthy();
   });
+
+  it('rejects a Super turn whose profileId is not the Settings Super profile', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir);
+    updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
+    const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+    registry.register('claude-code', () => fakeAdapter([]));
+    const sm = new SessionManager({
+      broadcast: () => {},
+      getDb: () => db,
+      dataDir,
+      prepareSuperLaunch: mockLaunch().prepare,
+    } as never);
+
+    await expect(sm.handlePrompt({
+      projectId: superAgent.projectId,
+      conversationId: superConv.id,
+      agent: 'claude-code',
+      model: 'claude-opus',
+      profileId: 'claude-code:opus-4.8',
+      text: 'hi',
+    })).rejects.toMatchObject({ code: 'super_profile_mismatch' });
+  });
+
+  it('rejects a Super turn when Settings has no Super profile', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir);
+    updateSuper(db, superAgent.id, { enabled: true, profileId: null });
+    const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+    registry.register('claude-code', () => fakeAdapter([]));
+    const sm = new SessionManager({
+      broadcast: () => {},
+      getDb: () => db,
+      dataDir,
+      prepareSuperLaunch: mockLaunch().prepare,
+    } as never);
+
+    await expect(sm.handlePrompt({
+      projectId: superAgent.projectId,
+      conversationId: superConv.id,
+      agent: 'claude-code',
+      model: 'claude-sonnet',
+      profileId: 'claude-code:sonnet-4.6',
+      text: 'hi',
+    })).rejects.toMatchObject({ code: 'super_profile_required' });
+  });
+
+  it('applyConversationMcpServers does not inject MCP into a live Super session', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir);
+    updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
+    const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+    const setMcpLive = vi.fn().mockResolvedValue(true);
+    const adapter = {
+      ...fakeAdapter([]),
+      setMcpServersLive: setMcpLive,
+    };
+    const sm = new SessionManager({
+      broadcast: () => {},
+      getDb: () => db,
+      dataDir,
+    } as never);
+    (sm as unknown as { sessions: Map<string, unknown> }).sessions.set('sess-super-mcp', {
+      id: 'sess-super-mcp',
+      conversationId: superConv.id,
+      agentType: 'claude-code',
+      model: 'claude-sonnet',
+      profileId: 'claude-code:sonnet-4.6',
+      adapter,
+      startedAt: Date.now(),
+      interactionMode: 'bypass',
+      abortController: new AbortController(),
+      started: true,
+      turnActive: true,
+      lastStatus: 'running',
+      steerQueue: [],
+      pendingEvents: [],
+      superBridge: { close: async () => {} },
+    });
+
+    const res = await sm.applyConversationMcpServers(superConv.id);
+    expect(res).toBe('none');
+    expect(setMcpLive).not.toHaveBeenCalled();
+  });
 });

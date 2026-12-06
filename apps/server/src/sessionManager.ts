@@ -93,11 +93,14 @@ function assertSuperProjectTurn(
   db: ReturnType<typeof getDb>,
   projectId: string,
   agentType: string,
+  profileId: string,
 ): void {
   const superRow = getSuperByProjectId(db, projectId);
   if (!superRow) return;
   if (!superRow.enabled) throw new SuperError('super_disabled');
   if (agentType !== 'claude-code') throw new SuperError('super_agent_type');
+  if (!superRow.profileId) throw new SuperError('super_profile_required');
+  if (profileId !== superRow.profileId) throw new SuperError('super_profile_mismatch');
 }
 
 function tokenEntitlement(
@@ -1056,7 +1059,7 @@ export class SessionManager {
       );
     }
     if (!project) throw new Error(`Unknown project: ${input.projectId}`);
-    assertSuperProjectTurn(db, project.id, profile.agentType);
+    assertSuperProjectTurn(db, project.id, profile.agentType, input.profileId);
     if (isProjectMoving(project.id)) throw new Error(PROJECT_MOVING_ERROR);
     assertProfileAvailableOnHost(project, profile, this.deps.remoteHosts?.view);
     assertHostSupportsUntrustedProject(project, this.deps.remoteHosts?.view);
@@ -1121,7 +1124,10 @@ export class SessionManager {
         && (parked.templateHash ?? '') === getTemplateHash(currentTemplate)
         && (parked.tokenKind ?? currentEnt.kind) === currentEnt.kind
         // MCP servers bind at spawn: a changed selection / registry row / secret reaps.
-        && (parked.mcpHash ?? '') === resolveMcpForConversation(db, input.conversationId, input.agent, input.profileId, promptOptions).hash
+        // Super never injects MCP (mcpHash is ''); ignore a stale conv selection.
+        && (parked.mcpHash ?? '') === (superFp !== undefined
+          ? ''
+          : resolveMcpForConversation(db, input.conversationId, input.agent, input.profileId, promptOptions).hash)
         // WP-2.1: a parked session created under a different mode must be stopped, not adopted.
         && (parked.interactionMode ?? 'bypass') === effectiveMode
         && (parked.sandbox ?? false) === parkedSandboxOn
@@ -1959,7 +1965,7 @@ export class SessionManager {
       throw new Error(`Unknown or disabled profile: ${input.profileId}`);
     }
     if (!project) throw new Error(`Unknown project: ${input.projectId}`);
-    assertSuperProjectTurn(db, project.id, profile.agentType);
+    assertSuperProjectTurn(db, project.id, profile.agentType, input.profileId);
     if (isProjectMoving(project.id)) throw new Error(PROJECT_MOVING_ERROR);
     assertProfileAvailableOnHost(project, profile, this.deps.remoteHosts?.view);
     assertHostSupportsUntrustedProject(project, this.deps.remoteHosts?.view);
@@ -2010,7 +2016,10 @@ export class SessionManager {
         && (parked.templateHash ?? '') === getTemplateHash(currentTemplate)
         && (parked.tokenKind ?? currentEnt.kind) === currentEnt.kind
         // MCP servers bind at spawn: a changed selection / registry row / secret reaps.
-        && (parked.mcpHash ?? '') === resolveMcpForConversation(db, input.conversationId, input.agent, input.profileId, promptOptions).hash
+        // Super never injects MCP (mcpHash is ''); ignore a stale conv selection.
+        && (parked.mcpHash ?? '') === (superFp !== undefined
+          ? ''
+          : resolveMcpForConversation(db, input.conversationId, input.agent, input.profileId, promptOptions).hash)
         // WP-2.1: a parked session created under a different mode must be stopped, not adopted.
         && (parked.interactionMode ?? 'bypass') === effectiveMode
         && (parked.sandbox ?? false) === parkedSandboxOn
@@ -3481,6 +3490,7 @@ export class SessionManager {
    *  new secret env) keeps the next-turn semantics via parked reap. */
   async applyConversationMcpServers(conversationId: string): Promise<'live' | 'reaped' | 'none'> {
     const live = this.inFlightSessionForConversation(conversationId);
+    if (live?.superBridge) return 'none';
     if (live?.adapter && typeof live.adapter.setMcpServersLive === 'function') {
       const resolved = resolveMcpForConversation(getDb(), conversationId, live.agentType, live.profileId, undefined);
       try {

@@ -37,6 +37,7 @@ import { collectLiveAgents, collectRemoteLiveAgents } from '../git/workingTreeCo
 import { RemoteGitOps, type GitNodeHub } from '../git/remoteOps.js';
 import { getConversation } from '../repositories/conversations.js';
 import { getProject } from '../repositories/projects.js';
+import { getSuperByProjectId } from '../repositories/super.js';
 import { getRemoteHost, remoteHostIdFor, type RemoteHostRow } from '../repositories/remoteHosts.js';
 import { lastSessionForConversation } from '../repositories/sessions.js';
 import { getTemplate } from '../repositories/settings.js';
@@ -523,6 +524,12 @@ export function registerMcpRoutes(app: Express, deps: McpRouteDeps): void {
   r.post('/conversations/:id/mcp/:name/:action', async (req, res) => {
     const action = String(req.params.action) as McpControlAction;
     if (!ACTIONS.has(action)) { res.status(400).json({ error: 'action must be enable | disable | reconnect' }); return; }
+    const conv = getConversation(deps.getDb(), String(req.params.id));
+    if (!conv) { res.status(404).json({ error: 'no such conversation' }); return; }
+    if (getSuperByProjectId(deps.getDb(), conv.projectId)) {
+      res.status(409).json({ error: 'super_no_mcp' });
+      return;
+    }
     const adapter = liveAdapter(req, res);
     if (!adapter) return;
     if (typeof adapter.mcpControl !== 'function') { res.status(409).json({ error: 'unsupported_agent' }); return; }

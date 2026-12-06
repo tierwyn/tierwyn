@@ -35,6 +35,7 @@ import { rmAttachmentShards } from './files.js';
 import { getTemplate, listCustomDesignations } from '../repositories/settings.js';
 import { listEventsForConversation, getEvent, deleteTurnEventsByIds } from '../repositories/events.js';
 import { getProject } from '../repositories/projects.js';
+import { getSuperByProjectId } from '../repositories/super.js';
 import { getRemoteHost, remoteHostIdFor } from '../repositories/remoteHosts.js';
 import { getSandboxSettings } from '../repositories/sandboxSettings.js';
 import { sandboxCapability } from '../sandbox/capability.js';
@@ -502,6 +503,14 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
       const m = body.pendingHandoffMode;
       if (m !== null && m !== undefined && m !== 'fresh' && m !== 'summary') {
         res.status(400).json({ error: 'invalid pendingHandoffMode' });
+        return;
+      }
+    }
+    if (hasTemplate || hasCapabilityProfile || hasMcpServers || hasDisableNativeMcp || hasDisabledNativeMcp || hasSandbox) {
+      const existing = getConversation(db, req.params.id);
+      if (!existing) { res.status(404).json({ error: 'no such conversation' }); return; }
+      if (getSuperByProjectId(db, existing.projectId)) {
+        res.status(409).json({ error: 'super_policy_locked' });
         return;
       }
     }

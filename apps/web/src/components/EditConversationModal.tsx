@@ -8,6 +8,7 @@ import { TemplatePreviewModal } from './TemplatePreviewModal.js';
 
 interface Props {
   conversation: Conversation;
+  isSuper?: boolean;
   profileLabels: Record<string, string>;
   /** Previously saved tags from the sidebar's loaded conversations. */
   knownTags?: string[];
@@ -15,7 +16,7 @@ interface Props {
   onSaved: (updated: Conversation) => void;
 }
 
-export function EditConversationModal({ conversation, profileLabels, knownTags: knownTagsProp, onClose, onSaved }: Props) {
+export function EditConversationModal({ conversation, isSuper = false, profileLabels, knownTags: knownTagsProp, onClose, onSaved }: Props) {
   const [title, setTitle] = useState(conversation.title);
   const [description, setDescription] = useState(conversation.description ?? '');
   const [tags, setTags] = useState<string[]>(conversation.tags ?? []);
@@ -46,6 +47,7 @@ export function EditConversationModal({ conversation, profileLabels, knownTags: 
   const [error, setError] = useState<string | null>(null);
 
   const isRemoteAgent = conversation.projectId === REMOTE_AGENTS_PROJECT_ID;
+  const hidePolicy = isRemoteAgent || isSuper;
 
   // Mirrors the PATCH route's guards: schedule homes are structural, move
   // applies to root conversations only, and Remote Agents conversations cannot
@@ -53,9 +55,9 @@ export function EditConversationModal({ conversation, profileLabels, knownTags: 
   const canMove = !isRemoteAgent && conversation.kind !== 'schedule_home' && !conversation.parentConversationId;
 
   useEffect(() => {
-    if (isRemoteAgent) return;
+    if (hidePolicy) return;
     api.listTemplates().then(setTemplates).catch(() => setTemplates([]));
-  }, [isRemoteAgent]);
+  }, [hidePolicy]);
 
   useEffect(() => {
     let cancelled = false;
@@ -156,7 +158,7 @@ export function EditConversationModal({ conversation, profileLabels, knownTags: 
       } = {
         title: title.trim(),
       };
-      if (!isRemoteAgent) {
+      if (!hidePolicy) {
         patch.templateName = template || null;
         patch.spawnWorkdir = workdir || null;
       }
@@ -177,22 +179,24 @@ export function EditConversationModal({ conversation, profileLabels, knownTags: 
       if (nextDesignation !== origDesignation) {
         patch.designation = nextDesignation;
       }
-      const nextCapabilityProfile = capabilityProfile || null;
-      const origCapabilityProfile = canonicalCapabilityProfileId(conversation.capabilityProfile, defaultProfileId);
-      if (nextCapabilityProfile !== origCapabilityProfile) {
-        patch.capabilityProfile = nextCapabilityProfile;
-      }
-      const nextMcpServers = resolveSelectedIds(mcpMode, customMcpServers);
-      const origMcpServers = conversation.mcpServers ?? null;
-      const mcpChanged =
-        (nextMcpServers === null && origMcpServers !== null) ||
-        (nextMcpServers !== null && origMcpServers === null) ||
-        (nextMcpServers !== null &&
-          origMcpServers !== null &&
-          (nextMcpServers.length !== origMcpServers.length ||
-            nextMcpServers.some((s, i) => s !== origMcpServers[i])));
-      if (mcpChanged) {
-        patch.mcpServers = nextMcpServers;
+      if (!hidePolicy) {
+        const nextCapabilityProfile = capabilityProfile || null;
+        const origCapabilityProfile = canonicalCapabilityProfileId(conversation.capabilityProfile, defaultProfileId);
+        if (nextCapabilityProfile !== origCapabilityProfile) {
+          patch.capabilityProfile = nextCapabilityProfile;
+        }
+        const nextMcpServers = resolveSelectedIds(mcpMode, customMcpServers);
+        const origMcpServers = conversation.mcpServers ?? null;
+        const mcpChanged =
+          (nextMcpServers === null && origMcpServers !== null) ||
+          (nextMcpServers !== null && origMcpServers === null) ||
+          (nextMcpServers !== null &&
+            origMcpServers !== null &&
+            (nextMcpServers.length !== origMcpServers.length ||
+              nextMcpServers.some((s, i) => s !== origMcpServers[i])));
+        if (mcpChanged) {
+          patch.mcpServers = nextMcpServers;
+        }
       }
       if (canMove && projectId && projectId !== conversation.projectId) {
         patch.projectId = projectId;
@@ -201,8 +205,8 @@ export function EditConversationModal({ conversation, profileLabels, knownTags: 
       onSaved({
         ...updated,
         description: (patch.description !== undefined ? nextDescription : origDescription) ?? undefined,
-        capabilityProfile: (patch.capabilityProfile !== undefined ? (nextCapabilityProfile ?? undefined) : conversation.capabilityProfile),
-        mcpServers: (patch.mcpServers !== undefined ? nextMcpServers : conversation.mcpServers),
+        capabilityProfile: (patch.capabilityProfile !== undefined ? (patch.capabilityProfile ?? undefined) : conversation.capabilityProfile),
+        mcpServers: (patch.mcpServers !== undefined ? patch.mcpServers : conversation.mcpServers),
       });
       onClose();
     } catch (err) {
@@ -347,7 +351,7 @@ export function EditConversationModal({ conversation, profileLabels, knownTags: 
                 Up to {MAX_TAGS} tags, {MAX_TAG_LENGTH} characters each. Previously used tags appear in the dropdown.
               </div>
             </div>
-            {!isRemoteAgent && templates.length > 0 && (
+            {!hidePolicy && templates.length > 0 && (
               <div className="modal-field">
                 <label className="modal-label">Delegation template / Roster</label>
                 <div className="template-dropdown-row">
@@ -371,7 +375,7 @@ export function EditConversationModal({ conversation, profileLabels, knownTags: 
                 </div>
               </div>
             )}
-            {!isRemoteAgent && (
+            {!hidePolicy && (
             <div className="modal-field">
               <label className="modal-label">Delegate workdir</label>
               <SelectDropdown
@@ -389,6 +393,7 @@ export function EditConversationModal({ conversation, profileLabels, knownTags: 
               </div>
             </div>
             )}
+            {!hidePolicy && (<>
             <div className="modal-field">
               <label className="modal-label">Capability profile</label>
               {(() => {
@@ -536,6 +541,7 @@ export function EditConversationModal({ conversation, profileLabels, knownTags: 
                 </div>
               </div>
             </div>
+            </>)}
             {canMove && projects.length > 1 && (
               <div className="modal-field">
                 <label className="modal-label">Project</label>

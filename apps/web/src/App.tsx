@@ -78,7 +78,7 @@ import { applyGrokBotStatus, grokBotEnabledFromProfiles, isGrokBotChat, statusBa
 import { filterProfilesForProjectChats } from './grokBotProjectChats.js';
 import { getSuperExposure, getSuperSettings, getSuperNeedsYou } from './api.js';
 import { exposureBadge, type ExposureBadge } from './superExposure.js';
-import { profilesForSuperProject } from './superProfiles.js';
+import { isSuperProject, lockedSuperProfileLabel, profilesForSuperProject } from './superProfiles.js';
 import { decideSteerDispatch } from './steerSend.js';
 import { pickerEffortLevels } from './effortLevels.js';
 import { ConversationInfoModal } from './components/ConversationInfoModal.js';
@@ -2493,6 +2493,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
   // Declared before chatProfiles: its memo reads superProjectId during render (TDZ otherwise).
   const [superBadgeByProject, setSuperBadgeByProject] = useState<Map<string, ExposureBadge>>(() => new Map());
   const [superProjectId, setSuperProjectId] = useState<string | null>(null);
+  const [superProfileId, setSuperProfileId] = useState<string | null>(null);
 
   const chatProfiles = useMemo(
     () => {
@@ -2532,6 +2533,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
       }
       setSuperBadgeByProject(next);
       setSuperProjectId(settings.super.projectId);
+      setSuperProfileId(settings.super.profileId);
     } catch {
       // Ignore if super routes are unavailable
     }
@@ -2551,6 +2553,11 @@ function Shell({ onDeauthenticate }: ShellProps) {
     ),
     [chatProfiles, selectedProfileId, conversation?.projectId, lastSessionProfileId, conversation?.title],
   );
+  const isSuper = isSuperProject(conversation?.projectId, superProjectId);
+  const superLockedProfile = isSuper && superProfileId
+    ? profiles.find((p) => p.id === superProfileId) ?? selectedProfile
+    : undefined;
+  const composerProfile = superLockedProfile ?? selectedProfile;
 
   const grokBotEnabled = grokBotEnabledFromProfiles(profiles, profilesLoaded);
   const grokChat = isGrokBotChat(conversation, selectedProfile, {
@@ -4136,6 +4143,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
 
       <Sidebar
         superBadgeByProject={superBadgeByProject}
+        superProjectId={superProjectId}
         selectedProjectId={project?.id ?? null}
         selectedConversationId={conversation?.id ?? null}
         onSelectConversation={onSelectConversation}
@@ -4606,10 +4614,10 @@ function Shell({ onDeauthenticate }: ShellProps) {
           <InputBar
             ref={inputBarRef}
             profiles={chatProfiles}
-            resolvedProfile={selectedProfile}
+            resolvedProfile={composerProfile}
             profilesLoaded={profilesLoaded}
             unavailable={unavailableProfiles}
-            selectedProfileId={selectedProfile?.id ?? ''}
+            selectedProfileId={composerProfile?.id ?? ''}
             onProfileChange={handleProfileChange}
             onSend={handleSend}
             onSteer={handleSteer}
@@ -4633,7 +4641,9 @@ function Shell({ onDeauthenticate }: ShellProps) {
             projectId={project?.id}
             conversationTitle={conversation?.title}
             isScheduleHome={conversation?.kind === 'schedule_home'}
-            roles={(spawnTemplate?.roles ?? []).map((r) => r.role)}
+            roles={isSuper ? [] : (spawnTemplate?.roles ?? []).map((r) => r.role)}
+            isSuper={isSuper}
+            lockedProfileLabel={isSuper ? lockedSuperProfileLabel(superLockedProfile ?? composerProfile) : undefined}
             onBtw={conversation ? () => inputBarRef.current?.setText('/btw ') : undefined}
             onBtwQuestion={conversation ? askBtw : undefined}
             btwDisabledReason={btwUnavailable ?? undefined}
@@ -4649,7 +4659,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
             onPermissionModeChange={conversation && !grokChat && selectedProfile?.agentType !== 'grok-bot' ? handlePermissionModeChange : undefined}
             sandbox={conversation?.sandbox ?? null}
             sandboxState={sandboxState}
-            onSandboxChange={conversation && !grokChat && selectedProfile?.agentType !== 'grok-bot' ? handleSandboxChange : undefined}
+            onSandboxChange={!isSuper && conversation && !grokChat && selectedProfile?.agentType !== 'grok-bot' ? handleSandboxChange : undefined}
             promptOptionDescriptors={promptOptionDescriptors}
             promptOptions={promptOptions}
             promptOptionCount={stagedPromptOptionCount}
@@ -4670,7 +4680,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
             onCloseSidebar={() => { setSidebarOpen(false); setSidebarPeek(false); }}
             liveAgentType={activeAgentType}
             hasLiveSession={Boolean(currentSessionId || isRunning)}
-            onMcpServersChange={handleMcpServersChange}
+            onMcpServersChange={isSuper ? undefined : handleMcpServersChange}
             onOpenRules={conversation && project && !project.system ? () => setRulesTarget({ kind: 'conversation', conversation, project }) : undefined}
             commandsRev={commandsRev}
           />
@@ -4850,6 +4860,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
       {editConvOpen && conversation && (
         <EditConversationModal
           conversation={conversation}
+          isSuper={isSuper}
           profileLabels={profileLabels}
           onClose={() => setEditConvOpen(false)}
           onSaved={(updated) => {

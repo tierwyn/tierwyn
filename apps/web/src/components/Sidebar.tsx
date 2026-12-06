@@ -87,6 +87,7 @@ import { findScheduleTreeConversation } from '../scheduleCalendar.js';
 import { bulkCountLabel, canPin, summariseBulkResults, summariseScheduleBulkResults } from '../bulkSelect.js';
 import { ShellAllowModal } from './ShellAllowModal.js';
 import { isGrokBotProject, isRemoteAgentsProject } from '../remoteAgentsProfile.js';
+import { isSuperProject } from '../superProfiles.js';
 import { shouldNudgeRoster } from '../rosterNudge.js';
 import { filterGrokBotProject, statusDotColor } from '../grokBotStatus.js';
 import { GrokBotIcon } from './GrokBotIcon.js';
@@ -107,6 +108,7 @@ interface Props {
   selectedProjectId: string | null;
   selectedConversationId: string | null;
   superBadgeByProject?: Map<string, ExposureBadge>;
+  superProjectId?: string | null;
   onSelectConversation: (project: Project, conversation: Conversation, focusEventId?: string, opts?: { keepSidebarOpen?: boolean; focusQuery?: string }) => void;
   /** Lightweight patch for the selected conversation after a rename / metadata
    *  edit. Updates App's selection.conversation IN PLACE — does NOT route
@@ -448,6 +450,7 @@ export function Sidebar({
   selectedProjectId,
   selectedConversationId,
   superBadgeByProject,
+  superProjectId,
   onSelectConversation,
   onConversationRenamed,
   liveConversationMeta,
@@ -2340,6 +2343,7 @@ export function Sidebar({
   const createRosterProfiles = createSelectedTemplate?.roles ?? [];
   const createRosterProfileIds = createRosterProfiles.map((r) => r.profileId);
   const creatingRemoteBot = isRemoteAgentsProject((createConvTargetProject ?? createConvProject)?.id);
+  const creatingSuper = isSuperProject((createConvTargetProject ?? createConvProject)?.id, superProjectId);
 
   // Commits the uncommitted tag chip input. Same normaliseTags the server runs,
   // so a tag accepted here can never 400 on create.
@@ -2369,12 +2373,12 @@ export function Sidebar({
         : await api.createConversation(
           targetProject.id,
           newConvTitle.trim(),
-          templateOverride || undefined,
-          newConvSpawnWorkdir || undefined,
+          creatingSuper ? undefined : templateOverride || undefined,
+          creatingSuper ? undefined : newConvSpawnWorkdir || undefined,
           undefined,
           newConvDesignation || undefined,
           pending.tags.length ? pending.tags : undefined,
-          newConvCapabilityProfile || undefined,
+          creatingSuper ? undefined : newConvCapabilityProfile || undefined,
         );
       await loadConversations(targetProject.id);
       onSelectConversation(targetProject, conv);
@@ -6021,7 +6025,7 @@ export function Sidebar({
                   maxLength={creatingRemoteBot ? 120 : undefined}
                 />
               </div>
-              {!creatingRemoteBot && templates.length > 0 && (
+              {!creatingRemoteBot && !creatingSuper && templates.length > 0 && (
                 <div className="modal-field">
                   <label className="modal-label">Delegation template / Roster (optional)</label>
                   <div className="template-dropdown-row">
@@ -6046,7 +6050,7 @@ export function Sidebar({
                 </div>
               )}
               {!creatingRemoteBot && (<>
-              <div className="modal-field">
+              {!creatingSuper && <div className="modal-field">
                 <label className="modal-label">Delegate workdir</label>
                 <SelectDropdown
                   options={[
@@ -6061,7 +6065,7 @@ export function Sidebar({
                 <div className="modal-hint" style={{ opacity: 0.7, fontStyle: 'italic', marginTop: 4 }}>
                   Pin overrides per-role defaults for every spawn from this conversation.
                 </div>
-              </div>
+              </div>}
               <div className="modal-field">
                 <label className="modal-label">Designation</label>
                 <SelectDropdown
@@ -6158,7 +6162,7 @@ export function Sidebar({
                   Up to {MAX_TAGS} tags, {MAX_TAG_LENGTH} characters each.
                 </div>
               </div>
-              <div className="modal-field">
+              {!creatingSuper && <div className="modal-field">
                 <label className="modal-label">Capability profile</label>
                 {(() => {
                   const defProfile = capabilityProfileOptions.find((p) => p.id === defaultCapabilityProfileId);
@@ -6192,7 +6196,7 @@ export function Sidebar({
                 <div className="modal-hint" style={{ opacity: 0.7, fontStyle: 'italic', marginTop: 4 }}>
                   Restricts plugin capabilities and usage telemetry for this conversation and its delegates.
                 </div>
-              </div>
+              </div>}
               <div className="modal-field">
                 <label className="modal-label">Project</label>
                 <SelectDropdown
@@ -6278,6 +6282,7 @@ export function Sidebar({
       {renameConvData && (
         <EditConversationModal
           conversation={renameConvData.conv}
+          isSuper={isSuperProject(renameConvData.conv.projectId, superProjectId)}
           profileLabels={profileLabels}
           knownTags={knownTags}
           onClose={() => setRenameConvData(null)}

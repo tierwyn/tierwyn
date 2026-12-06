@@ -12,6 +12,7 @@ import { seedDefaultSettings } from '../db/seed.js';
 import { createProject } from '../repositories/projects.js';
 import { createPendingHost, saveHello, setRemoteHostStatus, updateRemoteHost } from '../repositories/remoteHosts.js';
 import { createConversation, getConversation } from '../repositories/conversations.js';
+import { ensureDefaultSuper } from '../repositories/super.js';
 import { requireAuth } from '../auth/middleware.js';
 import { createSessionToken, SESSION_COOKIE_NAME } from '../auth/cookie.js';
 import { initVaultKey } from '../plugins/vault.js';
@@ -196,6 +197,26 @@ describe('MCP routes', () => {
     expect((await call('POST', `/conversations/${convId}/mcp/x/explode`)).status).toBe(400);
     expect((await call('POST', `/conversations/${convId}/mcp/x/disable`)).body).toEqual({ ok: true });
     expect(mcpControl).toHaveBeenCalledWith('x', 'disable');
+  });
+
+  it('live MCP enable/reconnect is 409 super_no_mcp on Super chats', async () => {
+    const superAgent = ensureDefaultSuper(getDb(), fakeHome);
+    const superConv = createConversation(getDb(), { projectId: superAgent.projectId, title: 'Overseer' });
+    const mcpControl = vi.fn(async () => {});
+    live = {
+      agentType: 'claude-code',
+      adapter: {
+        mcpStatus: async () => [{ name: 'x', status: 'connected', source: 'tierwyn' }],
+        mcpControl,
+      } as unknown as AgentAdapter,
+    };
+    const enable = await call('POST', `/conversations/${superConv.id}/mcp/x/enable`);
+    expect(enable.status).toBe(409);
+    expect(enable.body.error).toBe('super_no_mcp');
+    expect(mcpControl).not.toHaveBeenCalled();
+    const reconnect = await call('POST', `/conversations/${superConv.id}/mcp/x/reconnect`);
+    expect(reconnect.status).toBe(409);
+    expect(mcpControl).not.toHaveBeenCalled();
   });
 
   it('native view: 400 unknown agent, note for deepseek', async () => {

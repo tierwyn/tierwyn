@@ -365,6 +365,10 @@ interface Props {
   liveAgentType?: string;
   hasLiveSession?: boolean;
   onMcpServersChange?: (mcpServers: string[] | null) => void;
+  /** Super project: lock model/sandbox and hide MCP / roster. */
+  isSuper?: boolean;
+  /** When set, render a locked profile badge instead of ModelSelector. */
+  lockedProfileLabel?: string;
   /** Open operator rules modal for the active conversation/project. */
   onOpenRules?: () => void;
   /** Bumped on `commands_updated` for this conversation so the picker refetches. */
@@ -390,7 +394,7 @@ export interface InputBarHandle {
   applyRemoteDraft: (frame: DraftUpdatedFrame) => void;
 }
 
-export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ resolvedProfile, profiles, profilesLoaded = false, unavailable, selectedProfileId, onProfileChange, onSend, disabled, isRunning, onSteer, onEditSteer, steerQueueLength = 0, steerQueue = [], onCancelSteer, onStop, stopDisabled, showStop, wrappingUp = false, conversationId, projectId, isScheduleHome = false, onBtw, btwDisabledReason, onBtwQuestion, onOpenFile, effort, effectiveEffort, effortLevels = [], effortSessionState = 'immediate', onEffortChange, permissionMode, permissionDefaultMode = 'bypass', permissionCapable = true, onPermissionModeChange, sandbox, sandboxState, onSandboxChange, roles, conversationTitle, isSidebarOpen = false, onCloseSidebar, promptOptionDescriptors = [], promptOptions = {}, promptOptionCount, promptOptionsError = null, promptOptionsSticky = false, onPromptOptionsApply, onPromptOptionsClear, lastSessionProfileId, pendingSessionAction = null, onSessionActionChange, sessionActionsDisabled = false, grokBotBanner, onGrokBotAction, grokBotInputDisabled = false, liveAgentType, hasLiveSession, onMcpServersChange, onOpenRules, commandsRev = 0 }, ref) {
+export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ resolvedProfile, profiles, profilesLoaded = false, unavailable, selectedProfileId, onProfileChange, onSend, disabled, isRunning, onSteer, onEditSteer, steerQueueLength = 0, steerQueue = [], onCancelSteer, onStop, stopDisabled, showStop, wrappingUp = false, conversationId, projectId, isScheduleHome = false, onBtw, btwDisabledReason, onBtwQuestion, onOpenFile, effort, effectiveEffort, effortLevels = [], effortSessionState = 'immediate', onEffortChange, permissionMode, permissionDefaultMode = 'bypass', permissionCapable = true, onPermissionModeChange, sandbox, sandboxState, onSandboxChange, roles, conversationTitle, isSidebarOpen = false, onCloseSidebar, promptOptionDescriptors = [], promptOptions = {}, promptOptionCount, promptOptionsError = null, promptOptionsSticky = false, onPromptOptionsApply, onPromptOptionsClear, lastSessionProfileId, pendingSessionAction = null, onSessionActionChange, sessionActionsDisabled = false, grokBotBanner, onGrokBotAction, grokBotInputDisabled = false, liveAgentType, hasLiveSession, onMcpServersChange, isSuper = false, lockedProfileLabel, onOpenRules, commandsRev = 0 }, ref) {
   const isRemoteAgents = projectId === REMOTE_AGENTS_PROJECT_ID;
   const isRemoteAgentsRef = useRef(isRemoteAgents);
   isRemoteAgentsRef.current = isRemoteAgents;
@@ -2476,6 +2480,10 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
             <div className="remote-agent-badge" title={`Grok Bot · ${botName}`}>
               <span className="remote-agent-badge-label">Grok Bot · {botName}</span>
             </div>
+          ) : lockedProfileLabel ? (
+            <div className="remote-agent-badge" title={lockedProfileLabel}>
+              <span className="remote-agent-badge-label">{lockedProfileLabel}</span>
+            </div>
           ) : (
             <ModelSelector
               profiles={profiles}
@@ -2496,23 +2504,29 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
               onChange={onEffortChange}
             />
           )}
-          {!isGrokBot && onSandboxChange && (
+          {isSuper ? (
+            <div className="remote-agent-badge" title="Super sandbox">
+              <span className="remote-agent-badge-label">Super sandbox</span>
+            </div>
+          ) : !isGrokBot && onSandboxChange ? (
             <SandboxPill
               state={sandboxState ?? null}
               value={sandbox ?? null}
               disabled={inputLocked}
               onChange={onSandboxChange}
             />
+          ) : null}
+          {!isSuper && (
+            <McpStatusChip
+              conversationId={conversationId}
+              agentType={(hasLiveSession ? liveAgentType : undefined) ?? selectedProfile?.agentType ?? liveAgentType}
+              profileId={selectedProfile?.id}
+              projectId={projectId}
+              hasLiveSession={hasLiveSession ?? (isRunning || Boolean(effortSessionState === 'active'))}
+              disabled={inputLocked}
+              onMcpServersChange={onMcpServersChange}
+            />
           )}
-          <McpStatusChip
-            conversationId={conversationId}
-            agentType={(hasLiveSession ? liveAgentType : undefined) ?? selectedProfile?.agentType ?? liveAgentType}
-            profileId={selectedProfile?.id}
-            projectId={projectId}
-            hasLiveSession={hasLiveSession ?? (isRunning || Boolean(effortSessionState === 'active'))}
-            disabled={inputLocked}
-            onMcpServersChange={onMcpServersChange}
-          />
         </div>
         {onOpenFile && (
           <TextPathStrip
@@ -2838,6 +2852,10 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
                   <div className="remote-agent-badge" title={`Grok Bot · ${botName}`}>
                     <span className="remote-agent-badge-label">Grok Bot · {botName}</span>
                   </div>
+                ) : lockedProfileLabel ? (
+                  <div className="remote-agent-badge" title={lockedProfileLabel}>
+                    <span className="remote-agent-badge-label">{lockedProfileLabel}</span>
+                  </div>
                 ) : (
                   <ModelSelector
                     profiles={profiles}
@@ -2858,14 +2876,18 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
                     onChange={onEffortChange}
                   />
                 )}
-                {!isGrokBot && onSandboxChange && (
+                {isSuper ? (
+                  <div className="remote-agent-badge" title="Super sandbox">
+                    <span className="remote-agent-badge-label">Super sandbox</span>
+                  </div>
+                ) : !isGrokBot && onSandboxChange ? (
                   <SandboxPill
                     state={sandboxState ?? null}
                     value={sandbox ?? null}
                     disabled={inputLocked}
                     onChange={onSandboxChange}
                   />
-                )}
+                ) : null}
               </div>
               <div className="optC-top-right">
                 <button
@@ -2954,6 +2976,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
 
             <div className="mobile-sheet-actions optC-footer">
               <div className="optC-quick-actions">
+                {!isSuper && (
                 <McpStatusChip
                   conversationId={conversationId}
                   agentType={(hasLiveSession ? liveAgentType : undefined) ?? selectedProfile?.agentType ?? liveAgentType}
@@ -2964,6 +2987,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
                   compact
                   onMcpServersChange={onMcpServersChange}
                 />
+                )}
 
                 {/* 2. Direct Enhance Button */}
                 {(enhanceConfigured || enhanceProject.configured) && (
