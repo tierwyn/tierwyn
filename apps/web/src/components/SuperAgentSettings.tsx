@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  DEFAULT_SUPER_MASKS,
   SUPER_ALWAYS_MASKS,
   type AgentProfile,
   type SuperAgentDto,
@@ -19,6 +20,7 @@ import {
 import { exposureBadge, nextLevel, sortExposureRows } from '../superExposure.js';
 import { profilesForSuperProject } from '../superProfiles.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
+import { Modal } from './Modal.js';
 
 interface Props {
   onChanged?: () => void;
@@ -30,6 +32,13 @@ const LEVEL_LABELS: Record<string, string> = {
   request: 'Request',
   blocked: 'Blocked',
 };
+
+function maskCodeChips(items: readonly string[]) {
+  if (items.length === 0) return 'none';
+  return items.map((p) => (
+    <code key={p} style={{ fontSize: 12, marginRight: 6 }}>{p}</code>
+  ));
+}
 
 export function SuperAgentSettings({ onChanged }: Props) {
   const [superDto, setSuperDto] = useState<SuperAgentDto | null>(null);
@@ -43,6 +52,8 @@ export function SuperAgentSettings({ onChanged }: Props) {
   const [newMask, setNewMask] = useState('');
   const [showRevokeConfirm, setShowRevokeConfirm] = useState(false);
   const [busyRevoke, setBusyRevoke] = useState(false);
+  const [pendingRemovePattern, setPendingRemovePattern] = useState<string | null>(null);
+  const [showRestoreDefaults, setShowRestoreDefaults] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
@@ -134,10 +145,16 @@ export function SuperAgentSettings({ onChanged }: Props) {
     });
   };
 
-  const handleRemoveMask = (idx: number) => {
-    if (!superDto) return;
+  const confirmRemoveMask = () => {
+    const pattern = pendingRemovePattern;
+    setPendingRemovePattern(null);
+    if (!superDto || pattern === null) return;
     const currentMasks = Array.isArray(superDto.settings?.masks) ? superDto.settings.masks : [];
-    const next = currentMasks.filter((_, i) => i !== idx);
+    void patchSuper({ settings: { masks: currentMasks.filter((m) => m !== pattern) } });
+  };
+
+  const applyRestoreMasks = (next: string[]) => {
+    setShowRestoreDefaults(false);
     void patchSuper({ settings: { masks: next } });
   };
 
@@ -157,6 +174,9 @@ export function SuperAgentSettings({ onChanged }: Props) {
   const s = superDto.settings;
   const masks = Array.isArray(s?.masks) ? s.masks : [];
   const alwaysMasks = Array.isArray(SUPER_ALWAYS_MASKS) ? SUPER_ALWAYS_MASKS : [];
+  const missingDefaults = DEFAULT_SUPER_MASKS.filter((d) => !masks.includes(d));
+  const customMasks = masks.filter((m) => !DEFAULT_SUPER_MASKS.includes(m));
+  const mergeWouldChange = missingDefaults.length > 0;
 
   return (
     <div className="settings-section super-agent-settings">
@@ -494,7 +514,7 @@ export function SuperAgentSettings({ onChanged }: Props) {
                     type="button"
                     className="modal-btn"
                     style={{ padding: '2px 6px', fontSize: 11 }}
-                    onClick={() => handleRemoveMask(idx)}
+                    onClick={() => setPendingRemovePattern(m)}
                   >
                     Remove
                   </button>
@@ -519,6 +539,9 @@ export function SuperAgentSettings({ onChanged }: Props) {
             <button type="button" className="modal-btn" onClick={handleAddMask}>
               Add
             </button>
+            <button type="button" className="modal-btn" onClick={() => setShowRestoreDefaults(true)}>
+              Restore defaults…
+            </button>
           </div>
         </div>
       </div>
@@ -534,6 +557,60 @@ export function SuperAgentSettings({ onChanged }: Props) {
           }}
           onCancel={() => setShowRevokeConfirm(false)}
         />
+      )}
+
+      {pendingRemovePattern !== null && (
+        <ConfirmDialog
+          title="Remove mask?"
+          body={(
+            <>
+              Unmask <code>{pendingRemovePattern}</code>? The Super Agent will be able to read matching files in granted projects. Live Super sessions restart.
+            </>
+          )}
+          confirmLabel="Remove"
+          danger
+          onConfirm={confirmRemoveMask}
+          onCancel={() => setPendingRemovePattern(null)}
+        />
+      )}
+
+      {showRestoreDefaults && (
+        <Modal title="Restore default masks" onClose={() => setShowRestoreDefaults(false)}>
+          <div style={{ fontSize: '14px', color: 'var(--text-2)', lineHeight: 1.6 }}>
+            <p style={{ margin: '0 0 8px' }}>Defaults: {maskCodeChips(DEFAULT_SUPER_MASKS)}</p>
+            <p style={{ margin: '0 0 8px' }}>Missing now: {maskCodeChips(missingDefaults)}</p>
+            <p style={{ margin: customMasks.length > 0 ? '0 0 8px' : 0 }}>
+              Custom masks: {maskCodeChips(customMasks)}
+            </p>
+            {customMasks.length > 0 && (
+              <p style={{ margin: 0 }}>Reset removes: {maskCodeChips(customMasks)}</p>
+            )}
+            {!mergeWouldChange && (
+              <p className="modal-hint" style={{ margin: '8px 0 0' }}>All defaults present</p>
+            )}
+          </div>
+          <div className="modal-footer">
+            <button type="button" className="modal-btn" onClick={() => setShowRestoreDefaults(false)} autoFocus>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="modal-btn primary"
+              disabled={!mergeWouldChange}
+              title={mergeWouldChange ? undefined : 'All defaults present'}
+              onClick={() => applyRestoreMasks([...new Set([...masks, ...DEFAULT_SUPER_MASKS])])}
+            >
+              Merge
+            </button>
+            <button
+              type="button"
+              className="modal-btn danger"
+              onClick={() => applyRestoreMasks([...DEFAULT_SUPER_MASKS])}
+            >
+              Reset to defaults only
+            </button>
+          </div>
+        </Modal>
       )}
     </div>
   );
