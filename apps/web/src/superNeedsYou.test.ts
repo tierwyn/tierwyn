@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NeedsYouItem } from '@tierwyn/shared';
-import { groupNeedsYou, needsYouChipLabel } from './superNeedsYou.js';
+import { groupNeedsYou, needsYouBadgeCount, needsYouChipLabel } from './superNeedsYou.js';
 
 describe('needsYouChipLabel', () => {
   it('returns null when count is 0', () => {
@@ -9,6 +9,22 @@ describe('needsYouChipLabel', () => {
 
   it('returns formatted label when count > 0', () => {
     expect(needsYouChipLabel('Ops', 3)).toBe('Ops · 3 needs you');
+  });
+});
+
+describe('needsYouBadgeCount', () => {
+  it('returns null when count is 0 or negative', () => {
+    expect(needsYouBadgeCount(0)).toBeNull();
+    expect(needsYouBadgeCount(-2)).toBeNull();
+  });
+
+  it('returns stringified count up to 99', () => {
+    expect(needsYouBadgeCount(1)).toBe('1');
+    expect(needsYouBadgeCount(99)).toBe('99');
+  });
+
+  it('caps badge display at 99+', () => {
+    expect(needsYouBadgeCount(100)).toBe('99+');
   });
 });
 

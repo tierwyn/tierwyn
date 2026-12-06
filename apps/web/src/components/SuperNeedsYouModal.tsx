@@ -58,8 +58,26 @@ export function SuperNeedsYouModal({
     }
   }
 
+  const modalTitleText = `${superName} · Needs you`;
+
   return (
-    <Modal onClose={onClose} title={`${superName} · Needs you`}>
+    <Modal
+      onClose={onClose}
+      className="super-needs-you-dialog"
+      overlayClassName="super-needs-you-overlay"
+      ariaLabel={modalTitleText}
+      title={
+        <span className="super-needs-you-modal-title">
+          <span className="super-needs-you-modal-dot" aria-hidden="true" />
+          <span className="super-needs-you-modal-title-text">{modalTitleText}</span>
+          {items.length > 0 && (
+            <span className="super-needs-you-modal-count" aria-hidden="true">
+              {items.length}
+            </span>
+          )}
+        </span>
+      }
+    >
       <div className="super-needs-you-modal">
         {loading && items.length === 0 ? (
           <div className="super-needs-you-empty">Loading…</div>
@@ -74,15 +92,15 @@ export function SuperNeedsYouModal({
                   const card = item.kind === 'pending_card' ? cardsById[item.refId] : undefined;
                   return (
                     <li key={`${item.kind}:${item.refId}`} className="super-needs-you-item">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="super-needs-you-item-row">
                         <span className="super-needs-you-title">{item.title}</span>
-                        <div className="flex items-center gap-2">
+                        <div className="super-needs-you-actions">
                           {item.kind === 'settled_while_disabled' && (
                             <>
                               <button
                                 type="button"
                                 disabled={ackingId === item.refId}
-                                className="btn-link"
+                                className="super-needs-you-action-btn super-needs-you-action-btn--primary"
                                 onClick={() => handleAck(item.refId, 'deliver')}
                               >
                                 Deliver to Super
@@ -90,7 +108,7 @@ export function SuperNeedsYouModal({
                               <button
                                 type="button"
                                 disabled={ackingId === item.refId}
-                                className="btn-link"
+                                className="super-needs-you-action-btn"
                                 onClick={() => handleAck(item.refId, 'dismiss')}
                               >
                                 Dismiss
@@ -100,7 +118,7 @@ export function SuperNeedsYouModal({
                           {item.conversationId && (
                             <button
                               type="button"
-                              className="btn-link super-needs-you-jump"
+                              className="super-needs-you-action-btn super-needs-you-action-btn--primary super-needs-you-jump"
                               onClick={() => onJump(item.conversationId!)}
                             >
                               Open
@@ -109,7 +127,7 @@ export function SuperNeedsYouModal({
                         </div>
                       </div>
                       {card && (
-                        <div className="mt-2">
+                        <div className="super-needs-you-card-wrap">
                           <SuperCardView
                             card={card}
                             projects={projects}

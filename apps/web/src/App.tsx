@@ -45,7 +45,7 @@ import { GlobalTasksModal } from './components/GlobalTasksModal.js';
 import { SuperNeedsYouModal } from './components/SuperNeedsYouModal.js';
 import { SuperCardsPanel } from './components/SuperCardsPanel.js';
 import { hasZeroGrantedProjects } from './superExposure.js';
-import { needsYouChipLabel } from './superNeedsYou.js';
+import { needsYouBadgeCount, needsYouChipLabel } from './superNeedsYou.js';
 import { MemoriesModal } from './components/MemoriesModal.js';
 import { memoryBadgeCount } from './memories.js';
 import type { MemoryCounts } from '@tierwyn/shared';
@@ -3794,7 +3794,8 @@ function Shell({ onDeauthenticate }: ShellProps) {
           </button>
           {superEnabled && (() => {
             const label = needsYouChipLabel(superName, superNeedsYouItems.length);
-            if (!label) return null;
+            const badge = needsYouBadgeCount(superNeedsYouItems.length);
+            if (!label || !badge) return null;
             return (
               <button
                 type="button"
@@ -3805,7 +3806,25 @@ function Shell({ onDeauthenticate }: ShellProps) {
                 aria-haspopup="dialog"
                 aria-expanded={showSuperNeedsYou}
               >
-                <span>{label}</span>
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  style={{ display: 'block', flexShrink: 0 }}
+                  aria-hidden="true"
+                >
+                  <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                  <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                </svg>
+                <span className="super-needs-you-chip-text">{label}</span>
+                <span className="gt-badge super-needs-you-badge" aria-hidden="true">
+                  {badge}
+                </span>
               </button>
             );
           })()}

@@ -14,6 +14,11 @@ export function needsYouChipLabel(name: string, n: number): string | null {
   return `${name} · ${n} needs you`;
 }
 
+export function needsYouBadgeCount(n: number): string | null {
+  if (n <= 0) return null;
+  return n > 99 ? '99+' : String(n);
+}
+
 export function groupNeedsYou(
   items: NeedsYouItem[],
 ): { kind: NeedsYouKind; heading: string; items: NeedsYouItem[] }[] {
