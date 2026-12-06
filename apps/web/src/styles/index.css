@@ -574,9 +574,11 @@ body::before {
 .shell {
   display: grid;
   grid-template-rows: var(--topbar-h) 1fr;
-  grid-template-columns: var(--sidebar-w) 1fr;
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
+  width: 100%;
+  max-width: 100%;
 }
 
 /* ── Topbar ── */
@@ -587,6 +589,9 @@ body::before {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   padding: 0 16px 0 20px;
   background: var(--surface-1);
   border-bottom: 1px solid var(--border);
@@ -1311,7 +1316,7 @@ html[data-theme="light"] .agent-item.active {
 
   /* Collapse grid to a single column — sidebar leaves normal grid flow */
   .shell {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   /* Sidebar becomes a fixed off-canvas drawer with GPU-accelerated slide */
@@ -1385,10 +1390,19 @@ html[data-theme="light"] .agent-item.active {
   }
 }
 
-/* ≤600px topbar: burger · logo · settings · overflow */
+@media (max-width: 768px) {
+  .topbar-right {
+    gap: 6px;
+  }
+}
+
+/* ≤600px topbar: burger · logo · compact tools · settings · overflow */
 @media (max-width: 600px) {
+  .logo {
+    gap: 6px;
+  }
   .logo-text {
-    font-size: 16px;
+    font-size: 15px;
   }
   .logo-mark {
     width: 18px;
@@ -1402,36 +1416,49 @@ html[data-theme="light"] .agent-item.active {
     -webkit-line-clamp: 2;
   }
   .conversation-title-bar-desc { font-size: 11px; }
-  .topbar-appearance,
-  .topbar-signout,
-  .topbar-conn,
-  .topbar-git,
-  .topbar-filebrowser {
+  .topbar .topbar-appearance,
+  .topbar .topbar-signout,
+  .topbar .topbar-conn,
+  .topbar .topbar-git,
+  .topbar .topbar-filebrowser {
     display: none;
   }
   /* Overflow menu opens appearance — reveal the wrap only while popover is open */
-  .topbar-appearance.open {
+  .topbar .topbar-appearance.open {
     display: flex;
     position: absolute;
     right: 10px;
     top: calc(var(--topbar-h) - 4px);
   }
-  .topbar-appearance.open > .theme-toggle {
+  .topbar .topbar-appearance.open > .theme-toggle {
     display: none;
   }
   .topbar-overflow-wrap {
     display: flex;
   }
   .topbar {
-    padding: 0 10px 0 12px;
+    padding: 0 8px 0 10px;
+    gap: 6px;
+  }
+  .topbar-left {
+    gap: 6px;
   }
   .topbar-right {
-    gap: 6px;
+    gap: 4px;
+  }
+  .topbar-right .theme-toggle {
+    padding: 4px 5px;
   }
   .sidebar-pin-toggle,
   .fullscreen-layout-toggle,
   .sidebar-touch-edge {
     display: none !important;
+  }
+}
+
+@media (max-width: 400px) {
+  .topbar .logo-text {
+    display: none;
   }
 }
 
@@ -1451,7 +1478,7 @@ html[data-theme="light"] .agent-item.active {
      unless the operator pins the sidebar from fullscreen, in which case it
      keeps the regular pinned grid layout). */
   .shell.sidebar-collapsed {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .shell.sidebar-collapsed .sidebar {
@@ -1493,6 +1520,7 @@ html[data-theme="light"] .agent-item.active {
 .main {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   overflow: hidden;
   background: var(--bg);
   position: relative;
@@ -24254,6 +24282,12 @@ html[data-theme="light"] .tl-tooltip {
   }
   .super-needs-you-badge {
     display: flex;
+  }
+}
+
+@media (max-width: 600px) {
+  .theme-toggle.super-needs-you-chip {
+    padding: 4px 5px;
   }
 }
 
