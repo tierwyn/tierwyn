@@ -1,0 +1,47 @@
+import { describe, it, expect } from 'vitest';
+import { SUPER_SETTINGS_DEFAULTS } from '@tierwyn/shared';
+import { buildSuperPreamble, buildSuperStub } from './preamble.js';
+
+const granted = [
+  { id: 'p-hub', name: 'HubApp', level: 'observe' as const, remote: false },
+  { id: 'p-box', name: 'RemoteBox', level: 'request' as const, remote: true },
+];
+
+describe('buildSuperPreamble', () => {
+  const text = buildSuperPreamble({
+    superName: 'Atlas',
+    conversationId: 'c1',
+    token: 'tok-1',
+    port: 8788,
+    granted,
+    settings: SUPER_SETTINGS_DEFAULTS,
+  });
+
+  it('identifies the Overseer and lists granted projects', () => {
+    expect(text).toContain('Overseer');
+    expect(text).toContain('Atlas');
+    expect(text).toContain('HubApp');
+    expect(text).toContain('RemoteBox');
+  });
+
+  it('does not teach spawn or memory save', () => {
+    expect(text).not.toContain('/spawn');
+    expect(text).not.toContain('/agent/memory');
+  });
+
+  it('lists the Super API and UNTRUSTED rule', () => {
+    expect(text).toContain('/agent/super/atlas');
+    expect(text).toContain('/agent/super/cards');
+    expect(text).toContain('/agent/usage');
+    expect(text).toContain('UNTRUSTED');
+  });
+});
+
+describe('buildSuperStub', () => {
+  it('carries the token and grant fingerprint', () => {
+    const stub = buildSuperStub({ token: 'tok-2', port: 8788, grantFp: 'abc123' });
+    expect(stub).toContain('tok-2');
+    expect(stub).toContain('8788');
+    expect(stub).toContain('abc123');
+  });
+});

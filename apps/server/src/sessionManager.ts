@@ -49,7 +49,10 @@ import { MAX_SPAWN_DEPTH, AGENT_SELF_TIMERS } from './spawn/config.js';
 import { envPref } from './config/env.js';
 import { ensureProjectStateGitExclude } from './git/exclude.js';
 
-import { issueSpawnToken, revokeSpawnTokensForSession, revokeSpawnTokensForConversation, touchSpawnToken, touchSpawnTokensForSession, getLiveTokenForConversation, peekSpawnToken, SPAWN_CAPABILITIES, SCHEDULE_CAPABILITIES, CONVERSATION_CAPABILITIES, getSpawnTokenTtlMs, type TokenCapability } from './spawn/tokens.js';
+import { issueSpawnToken, revokeSpawnTokensForSession, revokeSpawnTokensForConversation, touchSpawnToken, touchSpawnTokensForSession, getLiveTokenForConversation, peekSpawnToken, SPAWN_CAPABILITIES, SCHEDULE_CAPABILITIES, CONVERSATION_CAPABILITIES, SUPER_CAPABILITIES, SUPER_CAP_PROFILE, getSpawnTokenTtlMs, type TokenCapability } from './spawn/tokens.js';
+import { getSuper, getSuperByProjectId } from './repositories/super.js';
+import { grantedProjects, grantFingerprint } from './super/access.js';
+import { buildSuperPreamble, buildSuperStub } from './super/preamble.js';
 import { liveEdgeSetHash } from './mesh/edges.js';
 import { flushMeshMailbox } from './mesh/mailbox.js';
 import { globalTasksAllowed, profileAvailableOnHost, unionSandboxPaths, type RemoteHostView, type ResolvedSandbox, type SandboxPath, type SandboxSetting } from '@tierwyn/shared';
@@ -78,7 +81,8 @@ export function withSessionScope(
 type TokenEntitlement =
   | { kind: 'none' }
   | { kind: 'spawn'; template: SpawnTemplate }
-  | { kind: 'schedule' };
+  | { kind: 'schedule' }
+  | { kind: 'super'; superId: string };
 
 function tokenEntitlement(
   db: ReturnType<typeof getDb>,
@@ -87,6 +91,8 @@ function tokenEntitlement(
   profile: AgentProfile | undefined,
 ): TokenEntitlement {
   if (!conv || agentTakesBarePrompt(agentType)) return { kind: 'none' };
+  const superRow = getSuperByProjectId(db, conv.projectId);
+  if (superRow) return { kind: 'super', superId: superRow.id };
   if (conv.templateName && shouldInjectPreamble({
     depth: spawnPolicyDepth(db, conv.id), hasTemplate: true, maxDepth: MAX_SPAWN_DEPTH, profile,
   })) {
@@ -1608,9 +1614,33 @@ export class SessionManager {
       const port = facts.port;
       const barePrompt = agentTakesBarePrompt(profile.agentType);
       const ent = tokenEntitlement(db, conv, profile.agentType, catalogue.getProfile(input.profileId));
-      const operatorRules = ent.kind !== 'none' && conv
+      const operatorRules = ent.kind !== 'none' && ent.kind !== 'super' && conv
         ? loadRules(db, conv, project)
         : undefined;
+      if (ent.kind === 'super' && conv) {
+        const superRow = getSuper(db, ent.superId);
+        if (superRow) {
+          const spawnToken = issueSpawnToken(conv.id, sessionId, SUPER_CAPABILITIES, SUPER_CAP_PROFILE);
+          const granted = grantedProjects(db, superRow.id).map((g) => ({
+            id: g.project.id,
+            name: g.project.name,
+            level: g.level,
+            remote: g.hostId != null,
+          }));
+          const grantFp = grantFingerprint(db, superRow.id, superRow.settings.masks);
+          wantFp = makeFingerprint('super', { v: 1, grantFp, limits: superRow.settings.limits });
+          build = (m) => m === 'full'
+            ? buildSuperPreamble({
+              superName: superRow.name,
+              conversationId: conv.id,
+              token: spawnToken,
+              port,
+              granted,
+              settings: superRow.settings,
+            })
+            : buildSuperStub({ token: spawnToken, port, grantFp });
+        }
+      }
       if (ent.kind === 'spawn' && conv) {
         const template = ent.template;
         // Mint before the mode decision — a stub without a live Bearer is useless.
@@ -1751,7 +1781,7 @@ export class SessionManager {
         }
       }
       if (plan.mode !== 'native') this.recallShown.delete(input.conversationId);
-      const recalled = noRecall
+      const recalled = noRecall || ent.kind === 'super'
         ? null
         : recallMemories({
           db,
@@ -2442,6 +2472,14 @@ export class SessionManager {
     const globalTasks = globalTasksAllowed(getGlobalTasksSettings(db), isRoot)
       ? { conversationId: conv.id, isChild: !isRoot }
       : undefined;
+    if (ent.kind === 'super') {
+      const superRow = getSuper(db, ent.superId);
+      const token = issueSpawnToken(conversationId, sessionId, SUPER_CAPABILITIES, SUPER_CAP_PROFILE);
+      const grantFp = superRow
+        ? grantFingerprint(db, superRow.id, superRow.settings.masks)
+        : '';
+      return { token, stub: buildSuperStub({ token, port, grantFp }) };
+    }
     if (ent.kind === 'spawn') {
       const token = issueSpawnToken(conversationId, sessionId, withSessionScope(db, SPAWN_CAPABILITIES, conv), caps.capProfile);
       return {

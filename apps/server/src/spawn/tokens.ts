@@ -25,7 +25,7 @@ export function getSpawnTokenTtlMs(): number { return ttlMs; }
  *  `'tasks'` is minted iff `globalTasksAllowed(settings, isRoot)` at mint time.
  *  Historical string `'spawn'` maps to SPAWN_CAPABILITIES; `'schedule'` maps
  *  to SCHEDULE_CAPABILITIES. */
-export type TokenCapability = 'spawn' | 'schedule' | 'plugin' | 'mesh' | 'tasks' | 'memory';
+export type TokenCapability = 'spawn' | 'schedule' | 'plugin' | 'mesh' | 'tasks' | 'memory' | 'super';
 
 /** Preserves today's `'spawn'` mint: spawn ⊃ {plugin, schedule}. */
 export const SPAWN_CAPABILITIES: ReadonlySet<TokenCapability> = new Set(['spawn', 'schedule', 'plugin']);
@@ -36,6 +36,14 @@ export const SCHEDULE_CAPABILITIES: ReadonlySet<TokenCapability> = new Set(['sch
  *  `plugin` so single-agent conversations can invoke enabled Tierwyn plugins;
  *  still no spawn rights. */
 export const CONVERSATION_CAPABILITIES: ReadonlySet<TokenCapability> = new Set(['schedule', 'plugin']);
+/** Super Agent (Overseer): hub API + usage telemetry. No spawn/schedule/mesh/tasks/memory. */
+export const SUPER_CAPABILITIES: ReadonlySet<TokenCapability> = new Set(['super', 'plugin']);
+export const SUPER_CAP_PROFILE: ResolvedCapabilityProfile = {
+  id: 'super',
+  plugins: [],
+  usage: true,
+  memory: false,
+};
 
 interface Entry {
   conversationId: string;
