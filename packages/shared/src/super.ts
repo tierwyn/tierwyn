@@ -1,0 +1,150 @@
+export type SuperLevel = 'observe' | 'request';
+
+export const DEFAULT_SUPER_NAME = 'Super Agent';
+
+export const DEFAULT_SUPER_MASKS: readonly string[] = ['.env*', '*.pem', '*.key', 'id_*', 'data/', '*.db'];
+
+export const SUPER_ALWAYS_MASKS: readonly string[] = ['.git/config'];
+
+export interface SuperLimits {
+  maxOpenRequests: number;
+  maxOpenPerProject: number;
+  maxProjectsPerCard: number;
+  maxSelfProposedPerDay: number;
+  quotaFloorPct: number;
+}
+
+export interface SuperSettings {
+  limits: SuperLimits;
+  stuckTimeoutHours: number;
+  cardTtlHours: number;
+  continueWithinDays: number;
+  masks: string[];
+  killSwitch: boolean;
+}
+
+export const SUPER_SETTINGS_DEFAULTS: SuperSettings = {
+  limits: {
+    maxOpenRequests: 5,
+    maxOpenPerProject: 2,
+    maxProjectsPerCard: 5,
+    maxSelfProposedPerDay: 10,
+    quotaFloorPct: 85,
+  },
+  stuckTimeoutHours: 6,
+  cardTtlHours: 24,
+  continueWithinDays: 7,
+  masks: [...DEFAULT_SUPER_MASKS],
+  killSwitch: false,
+};
+
+export interface SuperAgentDto {
+  id: string;
+  name: string;
+  enabled: boolean;
+  projectId: string;
+  profileId: string | null;
+  settings: SuperSettings;
+  createdAt: number;
+}
+
+export interface SuperGrantDto {
+  id: string;
+  superId: string;
+  targetKind: 'project';
+  targetId: string;
+  level: SuperLevel;
+  createdAt: number;
+}
+
+export interface SuperExposureRow {
+  projectId: string;
+  projectName: string;
+  hostId: string | null;
+  hostName: string | null;
+  level: SuperLevel | null;
+  hostOptIn: boolean | null;
+  blocked: 'host_opt_in' | null;
+}
+
+export interface SuperSettingsResponse {
+  super: SuperAgentDto;
+  sandboxReady: { ok: boolean; reason?: string };
+}
+
+function intInRange(v: unknown, min: number, max: number, dflt: number): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return dflt;
+  const n = Math.floor(v);
+  return n >= min && n <= max ? n : dflt;
+}
+
+function sanitiseMasks(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [...SUPER_SETTINGS_DEFAULTS.masks];
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const s = item.trim();
+    if (!s || s.length > 128) continue;
+    out.push(s);
+    if (out.length >= 64) break;
+  }
+  return out;
+}
+
+export function sanitiseSuperSettings(raw: unknown): SuperSettings {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const d = SUPER_SETTINGS_DEFAULTS;
+  const lim = (r.limits && typeof r.limits === 'object' ? r.limits : {}) as Record<string, unknown>;
+  return {
+    limits: {
+      maxOpenRequests: intInRange(lim.maxOpenRequests, 1, 100, d.limits.maxOpenRequests),
+      maxOpenPerProject: intInRange(lim.maxOpenPerProject, 1, 100, d.limits.maxOpenPerProject),
+      maxProjectsPerCard: intInRange(lim.maxProjectsPerCard, 1, 100, d.limits.maxProjectsPerCard),
+      maxSelfProposedPerDay: intInRange(lim.maxSelfProposedPerDay, 1, 100, d.limits.maxSelfProposedPerDay),
+      quotaFloorPct: intInRange(lim.quotaFloorPct, 1, 100, d.limits.quotaFloorPct),
+    },
+    stuckTimeoutHours: intInRange(r.stuckTimeoutHours, 0, 720, d.stuckTimeoutHours),
+    cardTtlHours: intInRange(r.cardTtlHours, 1, 720, d.cardTtlHours),
+    continueWithinDays: intInRange(r.continueWithinDays, 0, 365, d.continueWithinDays),
+    masks: sanitiseMasks(r.masks),
+    killSwitch: typeof r.killSwitch === 'boolean' ? r.killSwitch : d.killSwitch,
+  };
+}
+
+function normaliseRel(relPath: string): string {
+  return relPath.replace(/\\/g, '/').replace(/^\.\//, '');
+}
+
+function globToRe(pat: string): RegExp {
+  const escaped = pat.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*');
+  return new RegExp(`^${escaped}$`);
+}
+
+function segments(p: string): string[] {
+  return p.split('/').filter((s) => s.length > 0 && s !== '.');
+}
+
+function matchesOne(path: string, pattern: string): boolean {
+  const pat = normaliseRel(pattern);
+  if (!pat) return false;
+  const segs = segments(path);
+  if (pat.endsWith('/')) {
+    const name = pat.slice(0, -1);
+    if (!name) return false;
+    const re = globToRe(name);
+    return segs.some((s) => re.test(s));
+  }
+  if (pat.includes('/')) {
+    const pSegs = segments(pat);
+    if (pSegs.length === 0 || segs.length < pSegs.length) return false;
+    const tail = segs.slice(segs.length - pSegs.length);
+    return pSegs.every((ps, i) => globToRe(ps).test(tail[i]!));
+  }
+  const base = segs.length === 0 ? path : segs[segs.length - 1]!;
+  return globToRe(pat).test(base);
+}
+
+export function matchesSuperMask(relPath: string, masks: readonly string[]): boolean {
+  const path = normaliseRel(relPath);
+  return masks.some((m) => matchesOne(path, m));
+}

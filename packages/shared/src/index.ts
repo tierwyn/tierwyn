@@ -39,4 +39,5 @@ export * from './node.js';
 export * from './memory.js';
 export * from './search.js';
 export * from './subtreeTime.js';
+export * from './super.js';
 
