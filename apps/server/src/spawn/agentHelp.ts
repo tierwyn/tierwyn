@@ -16,6 +16,7 @@ export const AGENT_HELP_TOPICS = [
   'mesh',
   'helpers',
   'search',
+  'super',
 ] as const;
 
 export type AgentHelpTopic = (typeof AGENT_HELP_TOPICS)[number];
@@ -40,7 +41,7 @@ function fill(md: string, port: string): string {
 
 const INDEX_MD = `# Agent help
 
-Loopback only, no auth. Syntax on demand for spawn / messaging / results / timers / tasks / mesh / helpers / search.
+Loopback only, no auth. Syntax on demand for spawn / messaging / results / timers / tasks / mesh / helpers / search / super.
 
 Fetch one topic:
 
@@ -56,6 +57,7 @@ Topics:
 - \`mesh\` — peer-messaging curl and JSON-body-only rules
 - \`helpers\` — delegates vs helpers (Tierwyn spawn vs your CLI's built-in subagent tool)
 - \`search\` — \`GET /agent/search\` and \`GET /agent/conversations/:id/context\` curls, scope rules, params
+- \`super\` — \`POST /agent/super/cards\` curl, \`profile\` resolution, 400 shapes
 
 Placeholders: \`<PORT>\`, \`<YOUR_CONVERSATION_ID>\`, \`<BEARER>\`, \`<CHILD_CONVERSATION_ID>\`, \`<TARGET_CONVERSATION_ID>\`. Never paste a remembered token; always take the Bearer from the newest preamble or stub.
 `;
@@ -252,6 +254,36 @@ curl -s "http://127.0.0.1:<PORT>/agent/conversations/<CONVERSATION_ID>/context?e
 \`schedule_home\` conversations are never searchable. Operator setting \`off\` → \`403 agent_search_off\`. Rate limit: 30 requests/minute per conversation.
 `;
 
+const SUPER_MD = `# Super work-request cards
+
+Filing a card is Super's action. The operator approves; Tierwyn runs the work. Do not guess catalogue ids — pass the operator's words as \`"profile"\`.
+
+## New conversation
+
+\`\`\`bash
+curl -s -X POST http://127.0.0.1:<PORT>/agent/super/cards \\
+  -H 'Authorization: Bearer <BEARER>' \\
+  -H 'Content-Type: application/json' \\
+  -d '{"origin":"operator_asked","requests":[{"projectId":"<PROJECT_ID>","mode":"new","goal":"OUTCOME IN ≤40 WORDS","intentQuote":"VERBATIM LATEST OPERATOR MESSAGE","profile":"Antigravity Gemini 4 Neon","delegation":false,"rationale":"WHY THIS AGENT"}]}'
+\`\`\`
+
+\`origin\` is \`operator_asked\` or \`super_proposed\`. For \`super_proposed\`, leave \`intentQuote\` empty.
+
+## Continue existing
+
+Same body, \`mode":"existing"\` plus \`"targetConversationId":"<CONVERSATION_ID>"\` on that request. Target must be a root conversation in the granted project.
+
+\`templateName\` is needed only for \`delegation:true\`; the resolved profile must be in that template's roster.
+
+## 400 shapes
+
+- \`ambiguous_profile\` / \`unknown_profile\` — \`candidates: [{id,label,agentType}]\`. On ambiguous, re-post with \`candidates[0].id\` as \`profileId\` and name the alternatives in \`rationale\`. On unknown, show 2–3 candidate labels and ask once.
+- \`intent_not_operator\` — \`intentQuote\` was not copied from the operator's LATEST message.
+- \`limit_open_total\` / \`limit_open_project\` / \`limit_projects_per_card\` / \`limit_self_per_day\` / \`quota_floor\` — 409; wait or pick another project/agent.
+- \`profile_not_in_template\` — profile is not in \`templateName\`'s roster.
+- \`delegation_not_allowed\` — \`delegation:true\` without a spawn-capable template.
+`;
+
 const TOPIC_MD: Record<AgentHelpTopic, string> = {
   spawn: SPAWN_MD,
   messaging: MESSAGING_MD,
@@ -261,6 +293,7 @@ const TOPIC_MD: Record<AgentHelpTopic, string> = {
   mesh: MESH_MD,
   helpers: HELPERS_MD,
   search: SEARCH_MD,
+  super: SUPER_MD,
 };
 
 function isTopic(s: string): s is AgentHelpTopic {

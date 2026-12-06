@@ -1,7 +1,6 @@
 import type { Express, Response } from 'express';
 import type { Database } from 'better-sqlite3';
 import type {
-  AgentProfile,
   NotificationInput,
   RemoteHostView,
   SuperUpdatedFrame,
@@ -13,6 +12,10 @@ import { superGuard, superJson, type SuperCaller } from '../super/guard.js';
 import { SuperError } from '../super/errors.js';
 import { grantedProjects, requireGrant } from '../super/access.js';
 import { getConversation } from '../repositories/conversations.js';
+import { getProject } from '../repositories/projects.js';
+import { listTemplates } from '../repositories/settings.js';
+import type { ProfileCatalogue } from '../catalogue.js';
+import { resolveSuperProfile, usableSuperProfiles } from '../super/resolveProfile.js';
 import { extractRecallKeywords, searchVisibleMemories } from '../repositories/memories.js';
 import { toMatchQuery } from './search.js';
 import {
@@ -48,7 +51,7 @@ export interface SuperAgentRouteDeps {
   remoteHostView(id: string): RemoteHostView | undefined;
   sessionManager: SessionManager;
   usage: AgentUsageDeps;
-  catalogue?: { getProfile(id: string): AgentProfile | undefined };
+  catalogue?: Pick<ProfileCatalogue, 'getProfile' | 'listAllProfiles'>;
   notify?: (input: NotificationInput) => void;
   poke?: (changed?: SuperUpdatedFrame['changed']) => void;
 }
@@ -108,9 +111,8 @@ function parseDrafts(raw: unknown): WorkRequestDraft[] | null {
   for (const item of raw) {
     if (!item || typeof item !== 'object') return null;
     const o = item as Record<string, unknown>;
-    if (typeof o.projectId !== 'string' || typeof o.goal !== 'string' || typeof o.profileId !== 'string') {
-      return null;
-    }
+    if (typeof o.projectId !== 'string' || typeof o.goal !== 'string') return null;
+    if (typeof o.profileId !== 'string' && typeof o.profile !== 'string') return null;
     if (o.mode !== 'new' && o.mode !== 'existing') return null;
     if (typeof o.delegation !== 'boolean') return null;
     out.push({
@@ -121,7 +123,7 @@ function parseDrafts(raw: unknown): WorkRequestDraft[] | null {
       intentQuote: typeof o.intentQuote === 'string' ? o.intentQuote : '',
       pointers: Array.isArray(o.pointers) ? o.pointers as WorkRequestDraft['pointers'] : [],
       templateName: typeof o.templateName === 'string' ? o.templateName : undefined,
-      profileId: o.profileId,
+      profileId: typeof o.profileId === 'string' ? o.profileId : o.profile as string,
       designation: typeof o.designation === 'string' ? o.designation : undefined,
       delegation: o.delegation,
       rationale: typeof o.rationale === 'string' ? o.rationale : '',
@@ -398,7 +400,31 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
       return;
     }
     const superAgent = getDefaultSuper(c.db) ?? c.superAgent;
-    const catalogue = deps.catalogue ?? { getProfile: () => undefined };
+    const catalogue = deps.catalogue ?? { getProfile: () => undefined, listAllProfiles: () => [] };
+    const all = catalogue.listAllProfiles();
+    const templates = listTemplates(c.db);
+    for (let i = 0; i < drafts.length; i++) {
+      const d = drafts[i]!;
+      const project = getProject(c.db, d.projectId);
+      if (!project) continue;
+      const resolved = resolveSuperProfile(
+        d.profileId,
+        usableSuperProfiles(all, project, deps.remoteHostView),
+        templates,
+        d.templateName,
+      );
+      if (!resolved.ok) {
+        res.status(400);
+        superJson(res, {
+          error: resolved.code,
+          decision: resolved.code,
+          draftIndex: i,
+          candidates: resolved.candidates,
+        });
+        return;
+      }
+      d.profileId = resolved.profile.id;
+    }
     const fail = validateProposal(
       c.db,
       superAgent,
@@ -407,6 +433,7 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
         quotaPct: await loadQuotaPct(deps.usage, (id) => catalogue.getProfile(id)),
         now: () => Date.now(),
         catalogue,
+        remoteHostView: deps.remoteHostView,
       },
     );
     if (fail) {
@@ -444,7 +471,12 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
       cardId: card.id,
       status: card.status,
       expiresAt: card.expiresAt,
-      requests: card.requests.map((r) => ({ id: r.id, projectId: r.projectId })),
+      requests: card.requests.map((r) => ({
+        id: r.id,
+        projectId: r.projectId,
+        profileId: r.profileId,
+        profileLabel: catalogue.getProfile(r.profileId)?.label ?? r.profileId,
+      })),
     });
   });
 }

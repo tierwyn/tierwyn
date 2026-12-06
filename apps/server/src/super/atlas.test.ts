@@ -5,20 +5,65 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import { createServer, type Server } from 'node:http';
 import Database from 'better-sqlite3';
-import type { RemoteHostView } from '@tierwyn/shared';
+import type { AgentProfile, RemoteHostView } from '@tierwyn/shared';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
 import { seedDefaultSettings } from '../db/seed.js';
 import { createProject } from '../repositories/projects.js';
 import { createConversation } from '../repositories/conversations.js';
 import { createSession } from '../repositories/sessions.js';
-import { ensureDefaultSuper, upsertGrant, updateSuper } from '../repositories/super.js';
+import { ensureDefaultSuper, upsertGrant, updateSuper, deleteGrant } from '../repositories/super.js';
 import { createPendingHost, updateRemoteHost } from '../repositories/remoteHosts.js';
+import { saveTemplate } from '../repositories/settings.js';
 import { issueSpawnToken, SUPER_CAPABILITIES, SUPER_CAP_PROFILE } from '../spawn/tokens.js';
 import { registerSuperAgentRoutes, type SuperAgentRouteDeps } from '../routes/superAgent.js';
 
 const NOW = 1_800_000_000_000;
 const PROFILE_ID = 'claude-code:test-model';
+const HOST_ONLY_ID = 'codex:gpt-5';
+
+const hubProfile: AgentProfile = {
+  id: PROFILE_ID,
+  agentType: 'claude-code',
+  model: 'test-model',
+  label: 'Test',
+  description: '',
+  vision: false,
+  steer: true,
+  enabled: true,
+};
+const disabledProfile: AgentProfile = {
+  id: 'claude-code:off',
+  agentType: 'claude-code',
+  model: 'off',
+  label: 'Off',
+  description: '',
+  vision: false,
+  steer: true,
+  enabled: false,
+};
+const grokBotProfile: AgentProfile = {
+  id: 'grok-bot:default',
+  agentType: 'grok-bot',
+  model: 'default',
+  label: 'Grok Bot',
+  description: '',
+  vision: false,
+  steer: true,
+  enabled: true,
+};
+const hostOnlyProfile: AgentProfile = {
+  id: HOST_ONLY_ID,
+  agentType: 'codex',
+  model: 'gpt-5',
+  label: 'Codex · GPT-5',
+  description: '',
+  vision: false,
+  steer: true,
+  enabled: false,
+};
+
+const CATALOGUE = [hubProfile, disabledProfile, grokBotProfile, hostOnlyProfile];
 
 let db: Database.Database;
 let server: Server;
@@ -47,6 +92,10 @@ function stubDeps(): SuperAgentRouteDeps {
       probeAgyGroups: async () => [],
       probeKiro: async () => ({ groups: [] }),
     } as SuperAgentRouteDeps['usage'],
+    catalogue: {
+      getProfile: (id) => CATALOGUE.find((p) => p.id === id),
+      listAllProfiles: () => CATALOGUE,
+    },
   };
 }
 
@@ -141,5 +190,70 @@ describe('GET /agent/super/atlas', () => {
   it('projectId of an ungranted project is 403', async () => {
     const res = await get(`/agent/super/atlas?projectId=${projectB}`);
     expect(res.status).toBe(403);
+  });
+
+  it('profiles lists enabled rows and excludes disabled and grok-bot', async () => {
+    const res = await get('/agent/super/atlas');
+    expect(res.status).toBe(200);
+    const ids = (res.body.profiles as { id: string }[]).map((p) => p.id);
+    expect(ids).toContain(PROFILE_ID);
+    expect(ids).not.toContain(disabledProfile.id);
+    expect(ids).not.toContain(grokBotProfile.id);
+    expect(res.body.profiles[0]).toEqual(expect.objectContaining({
+      id: PROFILE_ID,
+      label: 'Test',
+      agentType: 'claude-code',
+      permissionCapable: true,
+    }));
+  });
+
+  it('roles maps a template role whose profile is in profiles', async () => {
+    saveTemplate(db, {
+      name: 'team',
+      roles: [{ role: 'Implementer', profileId: PROFILE_ID, when: 'code' }],
+    });
+    const res = await get('/agent/super/atlas');
+    expect(res.body.roles).toEqual([
+      { template: 'team', role: 'Implementer', profileId: PROFILE_ID },
+    ]);
+  });
+
+  it('a remote project whose host selection enables a hub-disabled row gets profileIds', async () => {
+    const host = createPendingHost(db, 'box', 'h', NOW + 60_000);
+    updateRemoteHost(db, host.id, { superAccess: true });
+    const remote = createProject(db, { name: 'Remote', rootPath: '/remote/r', remoteHostId: host.id });
+    upsertGrant(db, ensureDefaultSuper(db, dataDir).id, remote.id, 'observe');
+    hostView = {
+      id: host.id,
+      name: 'box',
+      state: 'connected',
+      hello: {
+        agents: { codex: { installed: true, methods: [], allowed: true } },
+        models: {},
+      },
+      allowMcpSecrets: true,
+      allowAgentEnvSecrets: false,
+      createdAt: NOW,
+      selection: { agents: ['codex'], profiles: { codex: [HOST_ONLY_ID] } },
+    };
+    const res = await get('/agent/super/atlas');
+    expect(res.status).toBe(200);
+    const ids = (res.body.profiles as { id: string }[]).map((p) => p.id);
+    expect(ids).toContain(HOST_ONLY_ID);
+    const row = (res.body.projects as { projectId: string; profileIds?: string[] }[])
+      .find((p) => p.projectId === remote.id);
+    expect(row?.profileIds).toContain(HOST_ONLY_ID);
+    const hub = (res.body.projects as { projectId: string; profileIds?: string[] }[])
+      .find((p) => p.projectId === projectA);
+    expect(hub?.profileIds).toBeUndefined();
+  });
+
+  it('an empty grant set still has profiles', async () => {
+    const superId = ensureDefaultSuper(db, dataDir).id;
+    deleteGrant(db, superId, projectA);
+    const res = await get('/agent/super/atlas');
+    expect(res.status).toBe(200);
+    expect(res.body.projects).toEqual([]);
+    expect((res.body.profiles as { id: string }[]).map((p) => p.id)).toContain(PROFILE_ID);
   });
 });

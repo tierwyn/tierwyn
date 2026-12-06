@@ -1,5 +1,5 @@
 import type { Database } from 'better-sqlite3';
-import type { AgentProfile, SuperCardDto, SuperUpdatedFrame, WorkRequestDto } from '@tierwyn/shared';
+import type { AgentProfile, RemoteHostView, SuperCardDto, SuperUpdatedFrame, WorkRequestDto } from '@tierwyn/shared';
 import { SuperError } from './errors.js';
 import { loadQuotaPct, validateProposal } from './validate.js';
 import type { AgentUsageDeps } from '../routes/agentUsage.js';
@@ -18,6 +18,7 @@ export type DispatchResult = 'dispatched' | 'queued' | 'skipped';
 
 export interface SuperCardDeps {
   catalogue?: { getProfile(id: string): AgentProfile | undefined };
+  remoteHostView?: (id: string) => RemoteHostView | undefined;
   dispatchWorkRequest: (db: Database, requestId: string, now: number) => Promise<DispatchResult>;
   poke?: (changed?: SuperUpdatedFrame['changed']) => void;
   deliverNotify?: (req: WorkRequestDto, kind: 'settled' | 'stuck') => Promise<'delivered' | 'stored'>;
@@ -74,6 +75,7 @@ export async function approveCard(
       quotaPct: await loadQuotaPct(deps.usage, (id) => catalogue.getProfile(id)),
       now: () => now,
       catalogue,
+      remoteHostView: deps.remoteHostView,
     },
     { atApproval: true, excludeCardId: card.id },
   );

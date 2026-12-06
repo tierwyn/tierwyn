@@ -271,6 +271,30 @@ describe('sessionManager super entitlement', () => {
     expect(getLiveTokenForConversation(superConv.id)).toBeUndefined();
   });
 
+  it.each(['model', 'advisor'] as const)('rejects Super /%s so the pinned profile cannot change', async (name) => {
+    const superAgent = ensureDefaultSuper(db, dataDir);
+    updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
+    const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+    const factory = vi.fn(() => fakeAdapter([]));
+    registry.register('claude-code', factory);
+    const sm = new SessionManager({
+      broadcast: () => {},
+      getDb: () => db,
+      dataDir,
+      prepareSuperLaunch: mockLaunch().prepare,
+    } as never);
+
+    await expect(sm.handleCommand({
+      projectId: superAgent.projectId,
+      conversationId: superConv.id,
+      agent: 'claude-code',
+      model: 'claude-sonnet-4-6',
+      profileId: 'claude-code:sonnet-4.6',
+      name,
+    })).rejects.toMatchObject({ code: 'super_command_blocked' });
+    expect(factory).not.toHaveBeenCalled();
+  });
+
   it('rejects a Super slash command when the WS frame projectId belongs to another project', async () => {
     const superAgent = ensureDefaultSuper(db, dataDir);
     updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });

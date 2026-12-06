@@ -15,6 +15,7 @@ import { createSession } from '../repositories/sessions.js';
 import { appendEvent } from '../repositories/events.js';
 import { ensureDefaultSuper, upsertGrant, updateSuper } from '../repositories/super.js';
 import { createCard, listRequests, listCards, transitionRequest } from '../repositories/superRequests.js';
+import { saveTemplate } from '../repositories/settings.js';
 import {
   issueSpawnToken,
   CONVERSATION_CAPABILITIES,
@@ -36,6 +37,29 @@ const profile: AgentProfile = {
   steer: true,
   enabled: true,
 };
+
+const neonMed: AgentProfile = {
+  id: 'antigravity:gemini-4-neon-medium',
+  agentType: 'antigravity',
+  model: 'gemini-4-neon',
+  label: 'Antigravity · Gemini 4 Neon (Medium)',
+  description: '',
+  vision: false,
+  steer: true,
+  enabled: true,
+};
+const neonHigh: AgentProfile = {
+  id: 'antigravity:gemini-4-neon-high',
+  agentType: 'antigravity',
+  model: 'gemini-4-neon',
+  label: 'Antigravity · Gemini 4 Neon (High)',
+  description: '',
+  vision: false,
+  steer: true,
+  enabled: true,
+};
+
+const CATALOGUE = [profile, neonMed, neonHigh];
 
 let db: Database.Database;
 let app: express.Express;
@@ -80,7 +104,10 @@ function stubDeps(usage: SuperAgentRouteDeps['usage'] = {} as SuperAgentRouteDep
     remoteHostView: () => undefined,
     sessionManager: {} as SuperAgentRouteDeps['sessionManager'],
     usage,
-    catalogue: { getProfile: (id) => (id === PROFILE_ID ? profile : undefined) },
+    catalogue: {
+      getProfile: (id) => CATALOGUE.find((p) => p.id === id),
+      listAllProfiles: () => CATALOGUE,
+    },
     notify: (input) => notify(input),
     poke: (changed) => poke(changed),
   };
@@ -107,6 +134,10 @@ beforeEach(async () => {
   const pA = createProject(db, { name: 'Alpha', rootPath: '/tmp/a' });
   projectA = pA.id;
   upsertGrant(db, superAgent.id, projectA, 'request');
+  saveTemplate(db, {
+    name: 'team',
+    roles: [{ role: 'Antigravity Gemini 4 Neon', profileId: neonMed.id, when: 'ui' }],
+  });
 
   const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
   superConvId = superConv.id;
@@ -160,7 +191,12 @@ describe('POST /agent/super/cards', () => {
     expect(res.status).toBe(201);
     expect(res.body.status).toBe('proposed');
     expect(res.body.cardId).toEqual(expect.any(String));
-    expect(res.body.requests).toEqual([{ id: expect.any(String), projectId: projectA }]);
+    expect(res.body.requests).toEqual([{
+      id: expect.any(String),
+      projectId: projectA,
+      profileId: PROFILE_ID,
+      profileLabel: 'Test',
+    }]);
     expect(res.body.trust).toMatch(/UNTRUSTED/);
 
     const superAgent = ensureDefaultSuper(db, dataDir);
@@ -243,6 +279,94 @@ describe('POST /agent/super/cards', () => {
     });
     expect(res.status).toBe(409);
     expect(res.body.decision).toBe('quota_floor');
+  });
+
+  it('profile name resolves to a catalogue id on 201', async () => {
+    const res = await post('/agent/super/cards', {
+      origin: 'operator_asked',
+      requests: [{
+        projectId: projectA,
+        mode: 'new',
+        goal: 'fix the flaky login test',
+        intentQuote: 'fix the flaky login test',
+        pointers: [],
+        profile: 'Antigravity Gemini 4 Neon',
+        delegation: false,
+        rationale: 'operator asked',
+      }],
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.requests[0].profileId).toBe(neonMed.id);
+    expect(res.body.requests[0].profileLabel).toBe(neonMed.label);
+    const superAgent = ensureDefaultSuper(db, dataDir);
+    expect(listCards(db, superAgent.id)[0]?.requests[0]?.profileId).toBe(neonMed.id);
+  });
+
+  it('ambiguous profile is 400 with candidates and creates no card', async () => {
+    const res = await post('/agent/super/cards', {
+      origin: 'operator_asked',
+      requests: [{
+        projectId: projectA,
+        mode: 'new',
+        goal: 'fix the flaky login test',
+        intentQuote: 'fix the flaky login test',
+        pointers: [],
+        profile: 'Antigravity Neon',
+        delegation: false,
+        rationale: 'operator asked',
+      }],
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.decision).toBe('ambiguous_profile');
+    expect(res.body.draftIndex).toBe(0);
+    expect(res.body.candidates[0].id).toBe(neonMed.id);
+    expect(res.body.trust).toMatch(/UNTRUSTED/);
+    expect(listCards(db, ensureDefaultSuper(db, dataDir).id)).toHaveLength(0);
+  });
+
+  it('unknown profile is 400 unknown_profile', async () => {
+    const res = await post('/agent/super/cards', {
+      origin: 'operator_asked',
+      requests: [{
+        projectId: projectA,
+        mode: 'new',
+        goal: 'fix the flaky login test',
+        intentQuote: 'fix the flaky login test',
+        pointers: [],
+        profile: 'zzzz-no-such-agent',
+        delegation: false,
+        rationale: 'operator asked',
+      }],
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.decision).toBe('unknown_profile');
+    expect(res.body.trust).toMatch(/UNTRUSTED/);
+  });
+
+  it('raw profileId still files a card', async () => {
+    const res = await post('/agent/super/cards', {
+      origin: 'operator_asked',
+      requests: [draft()],
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.requests[0].profileId).toBe(PROFILE_ID);
+  });
+
+  it('neither profile nor profileId is 400 bad_request', async () => {
+    const res = await post('/agent/super/cards', {
+      origin: 'operator_asked',
+      requests: [{
+        projectId: projectA,
+        mode: 'new',
+        goal: 'fix the flaky login test',
+        intentQuote: 'fix the flaky login test',
+        pointers: [],
+        delegation: false,
+        rationale: 'operator asked',
+      }],
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.decision).toBe('bad_request');
   });
 
   it('proposal passes when cached usage is below the floor', async () => {

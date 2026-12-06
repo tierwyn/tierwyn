@@ -119,7 +119,7 @@ Text fields pass through `redactAll()`. The Super token **never** inherits to wo
 
 | Route | Purpose |
 |---|---|
-| `GET /agent/super/atlas` | Granted projects summary |
+| `GET /agent/super/atlas` | Granted projects summary (`profiles[]`, `roles[]`; remote projects may add `profileIds`) |
 | `GET /agent/super/search` | Scoped conversation search |
 | `GET /agent/super/memories` | Read-only memory recall (no `memory` capability on token; server-side read) |
 | `GET /agent/super/conversations/:id/context` | Transcript slice for a granted project |
@@ -127,9 +127,11 @@ Text fields pass through `redactAll()`. The Super token **never** inherits to wo
 | `GET /agent/super/files/read` | File read |
 | `GET /agent/super/files/grep` | Grep (remote: `files.grep` RPC) |
 | `GET /agent/super/files/git-log` | `git log` via read-only `git.call` |
-| `POST /agent/super/cards` | Propose one or more work-request cards |
+| `POST /agent/super/cards` | Propose one or more work-request cards (`profile` name or `profileId`) |
 
 Hub socket proxy from inside the sandbox allows only path prefixes in `SUPER_HUB_PATH_ALLOW`: `/agent/super/`, `/agent/usage`, `/agent/help/`. Cookie routes such as `POST /super/cards/:id/approve` are **not** reachable from the child.
+
+Atlas `profiles` is the compact roster (id, label, agentType, permissionCapable; cap 200). `roles` maps template role names to those ids. With zero grants, `profiles` is still the hub-enabled set. A remote-bound project whose usable set differs from the hub set (host-only rows) carries `profileIds`. Card-POST details: `GET /agent/help/super`.
 
 ---
 
@@ -145,9 +147,22 @@ Hub socket proxy from inside the sandbox allows only path prefixes in `SUPER_HUB
 
 **Continue existing** window default **7 days** (`continueWithinDays`) when reusing a target conversation.
 
+### Choosing an agent on a card
+
+Each request accepts **`profile`** (free-text: a template role name, a label, or a token subset such as `"Antigravity Gemini 4 Neon"`) or a raw **`profileId`**. The server resolves against project-enabled catalogue rows (including host-only rows on remote projects) and template roles. Super should pass the operator's words verbatim and never invent an id.
+
+Resolution 400s (not recorded as `super_decisions`):
+
+| `decision` | Meaning |
+|---|---|
+| `ambiguous_profile` | Several matches. `candidates: [{id,label,agentType}]` (medium-effort labels first, cap 10). Re-post with `candidates[0].id`; name the alternatives in `rationale`. |
+| `unknown_profile` | No match. `candidates` are the closest labels (token overlap, cap 10). Show 2–3 and ask once. |
+
+A 201 includes `requests[].profileId` and `profileLabel` so Super can echo what it filed. The operator can still change the model on the card before approving.
+
 ### Origins and `operator_asked`
 
-Cards may be `super_proposed` or `operator_asked`. For `operator_asked`, `intentQuote` must be a substring of an operator **user** prompt in the Super conversation (not schedule/superRequest-sourced). Otherwise **400** `intent_not_operator`.
+Cards may be `super_proposed` or `operator_asked`. For `operator_asked`, `intentQuote` must be a substring of the operator's **latest** user prompt in the Super conversation (not schedule/superRequest-sourced). Otherwise **400** `intent_not_operator`.
 
 ### Kill switch
 

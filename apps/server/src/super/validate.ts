@@ -2,6 +2,7 @@ import type { Database } from 'better-sqlite3';
 import type {
   AgentProfile,
   AgentUsageAgentView,
+  RemoteHostView,
   SuperAgentDto,
   WorkRequestDraft,
   WorkRequestOrigin,
@@ -40,6 +41,7 @@ export interface ValidateDeps {
   quotaPct(profileId: string): number | undefined;
   now(): number;
   catalogue: { getProfile(id: string): AgentProfile | undefined };
+  remoteHostView?: (id: string) => RemoteHostView | undefined;
 }
 
 function fail(code: SuperDecisionCode, message: string, draftIndex?: number): ValidationFailure {
@@ -226,7 +228,7 @@ export function validateProposal(
 
     const profile = deps.catalogue.getProfile(d.profileId);
     const project = getProject(db, d.projectId);
-    if (!profile || !profileEnabledForProject(profile, project, undefined)) {
+    if (!profile || !profileEnabledForProject(profile, project, deps.remoteHostView)) {
       return fail('profile_not_enabled', 'profile is not enabled for this project', idx);
     }
 

@@ -222,12 +222,29 @@ export interface AtlasProject {
   spawnOutcomes: { childConversationId: string; outcome: SpawnEdgeOutcome | null; status: string }[];
   git: { branch: string | null; dirty: number; ahead?: number; behind?: number } | { error: string };
   memoryCount: number;
+  /** Present only when this remote project's usable catalogue set differs from the hub set. */
+  profileIds?: string[];
+}
+
+export interface AtlasProfile {
+  id: string;
+  label: string;
+  agentType: string;
+  permissionCapable: boolean;
+}
+
+export interface AtlasRole {
+  template: string;
+  role: string;
+  profileId: string;
 }
 
 export interface SuperAtlas {
   generatedAt: number;
   projects: AtlasProject[];
   quotas: AgentUsageAgentView[];
+  profiles: AtlasProfile[];
+  roles: AtlasRole[];
 }
 
 export type NeedsYouKind =

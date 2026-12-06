@@ -921,6 +921,7 @@ registerSuperRoutes(app, {
   ...superLifecycle,
   isLiveSession: (id) => sessionManager.getSession(id) !== undefined,
   catalogue,
+  remoteHostView: viewRemoteHost,
   usage: agentUsageDeps,
   poke: (changed) => superUpdates?.poke(changed),
   dispatchWorkRequest: (d, requestId, now) => dispatchWorkRequest(d, {

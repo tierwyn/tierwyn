@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import express from 'express';
 import type { Server } from 'http';
 import type { Request, Response, NextFunction } from 'express';
-import { AGENT_HELP_TOPICS, registerAgentHelpRoutes } from './agentHelp.js';
+import { AGENT_HELP_TOPICS, agentHelpMarkdown, registerAgentHelpRoutes } from './agentHelp.js';
 
 function mount(opts?: { loopback?: boolean }): Promise<{ server: Server; base: string }> {
   const app = express();
@@ -64,6 +64,14 @@ describe('GET /agent/help', () => {
     const text = await res.text();
     expect(text).toContain('Unknown topic');
     for (const topic of AGENT_HELP_TOPICS) expect(text).toContain(topic);
+  });
+
+  it('super topic documents card POST with profile and a placeholder Bearer', () => {
+    const text = agentHelpMarkdown('super');
+    expect(text).toContain('/agent/super/cards');
+    expect(text).toContain('"profile"');
+    expect(text).not.toMatch(/Bearer [0-9a-f-]{36}/i);
+    expect(text).toContain('<BEARER>');
   });
 
   it('403 when remoteAddress is a public IP', async () => {

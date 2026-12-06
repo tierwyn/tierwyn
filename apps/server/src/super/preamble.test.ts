@@ -29,6 +29,14 @@ describe('buildSuperPreamble', () => {
     expect(text).not.toContain('/agent/memory');
   });
 
+  it('explains atlas.profiles, profile names, LATEST intent, and help/super', () => {
+    expect(text).toContain('atlas.profiles');
+    expect(text).toContain('"profile"');
+    expect(text).toContain('/agent/help/super');
+    expect(text).toContain('LATEST');
+    expect(text).not.toContain('Oversee, do not act');
+  });
+
   it('lists the Super API and UNTRUSTED rule', () => {
     expect(text).toContain('/agent/super/atlas');
     expect(text).toContain('/agent/super/cards');
@@ -43,5 +51,10 @@ describe('buildSuperStub', () => {
     expect(stub).toContain('tok-2');
     expect(stub).toContain('8788');
     expect(stub).toContain('abc123');
+  });
+
+  it('points at /agent/help/super', () => {
+    const stub = buildSuperStub({ token: 'tok-2', port: 8788, grantFp: 'abc123' });
+    expect(stub).toContain('/agent/help/super');
   });
 });

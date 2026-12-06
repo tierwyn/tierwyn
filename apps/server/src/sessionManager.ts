@@ -94,6 +94,7 @@ function assertSuperProjectTurn(
   projectId: string,
   agentType: string,
   profileId: string,
+  commandName?: string,
 ): void {
   const superRow = getSuperByProjectId(db, projectId);
   if (!superRow) return;
@@ -101,6 +102,9 @@ function assertSuperProjectTurn(
   if (agentType !== 'claude-code') throw new SuperError('super_agent_type');
   if (!superRow.profileId) throw new SuperError('super_profile_required');
   if (profileId !== superRow.profileId) throw new SuperError('super_profile_mismatch');
+  if (commandName === 'model' || commandName === 'advisor') {
+    throw new SuperError('super_command_blocked');
+  }
 }
 
 function tokenEntitlement(
@@ -1973,7 +1977,7 @@ export class SessionManager {
     }
     if (profile.agentType !== 'grok-bot') input.model = profile.model;
     if (!project) throw new Error(`Unknown project: ${input.projectId}`);
-    assertSuperProjectTurn(db, project.id, profile.agentType, input.profileId);
+    assertSuperProjectTurn(db, project.id, profile.agentType, input.profileId, input.name);
     if (isProjectMoving(project.id)) throw new Error(PROJECT_MOVING_ERROR);
     assertProfileAvailableOnHost(project, profile, this.deps.remoteHosts?.view);
     assertHostSupportsUntrustedProject(project, this.deps.remoteHosts?.view);
