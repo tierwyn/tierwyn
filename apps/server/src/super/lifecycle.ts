@@ -22,6 +22,10 @@ export interface SuperLifecycleDeps {
 
 export { superSandboxReady } from './launch.js';
 
+export function superWakeAllowed(superAgent: SuperAgentDto): boolean {
+  return superAgent.enabled && !superAgent.settings.killSwitch;
+}
+
 export async function reapSuperSessions(
   db: Database,
   deps: SuperLifecycleDeps,

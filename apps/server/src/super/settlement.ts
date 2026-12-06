@@ -18,6 +18,7 @@ import {
   transitionRequest,
 } from '../repositories/superRequests.js';
 import { sweepExpiredCards } from './cards.js';
+import { superWakeAllowed } from './lifecycle.js';
 import { dispatchWorkRequest, type SuperDispatchDeps } from './dispatch.js';
 import { proseFromEvents, frameSubagentProse } from '../spawn/prose.js';
 import { redactAll } from '../secrets/redactAll.js';
@@ -112,7 +113,7 @@ export async function deliverSuperNotify(
   kind: 'settled' | 'stuck',
 ): Promise<'delivered' | 'stored'> {
   const superAgent = getSuper(db, req.superId) ?? getDefaultSuper(db);
-  if (!superAgent?.enabled) return 'stored';
+  if (!superAgent || !superWakeAllowed(superAgent)) return 'stored';
   const col = kind === 'stuck' ? 'stuck_notified_at' : 'notified_at';
   const now = Date.now();
   if (!claimColumn(db, req.id, col, now)) return 'stored';

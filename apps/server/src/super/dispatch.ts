@@ -5,6 +5,7 @@ import { DEFAULT_SUPER_NAME } from '@tierwyn/shared';
 import { createConversation, getConversation } from '../repositories/conversations.js';
 import { lastSessionForConversation } from '../repositories/sessions.js';
 import { getSuper } from '../repositories/super.js';
+import { superWakeAllowed } from './lifecycle.js';
 import { getRequest, recordDecision, transitionRequest } from '../repositories/superRequests.js';
 
 export interface SuperDispatchDeps {
@@ -44,7 +45,7 @@ export async function dispatchWorkRequest(
   const req = getRequest(db, requestId);
   if (!req || req.status !== 'open' || req.dispatchedAt != null) return 'skipped';
   const superAgent = getSuper(db, req.superId);
-  if (superAgent?.settings.killSwitch) return 'skipped';
+  if (!superAgent || !superWakeAllowed(superAgent)) return 'skipped';
 
   const name = superNameOf(db, req.superId);
   const text = buildWorkPrompt(req, name);

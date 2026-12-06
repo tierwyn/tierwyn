@@ -16,6 +16,7 @@ import { SuperError } from '../super/errors.js';
 import { computeNeedsYou } from '../super/needsYou.js';
 import {
   onSuperExposureChanged,
+  reapSuperSessions,
   setSuperEnabled,
   superSandboxReady,
   type SuperLifecycleDeps,
@@ -136,6 +137,9 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
         const result = await setSuperEnabled(db, deps, row.id, body.enabled);
         current = result.super;
         droppedGrants = result.droppedGrants;
+      }
+      if (!row.settings.killSwitch && current.settings.killSwitch) {
+        await reapSuperSessions(db, deps, row.id);
       }
       if (JSON.stringify(current.settings.masks) !== prevMasks) {
         await onSuperExposureChanged(db, deps);
