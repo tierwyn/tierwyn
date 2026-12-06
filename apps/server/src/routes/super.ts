@@ -17,6 +17,7 @@ import { computeNeedsYou } from '../super/needsYou.js';
 import {
   onSuperExposureChanged,
   reapSuperSessions,
+  requireClaudeProfile,
   setSuperEnabled,
   superSandboxReady,
   type SuperLifecycleDeps,
@@ -126,7 +127,22 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
       const patch: { name?: string; profileId?: string | null; settings?: unknown } = {};
       if (typeof body.name === 'string') patch.name = body.name;
       if (body.profileId === null || typeof body.profileId === 'string') patch.profileId = body.profileId;
-      if (body.settings !== undefined) patch.settings = body.settings;
+      if (body.settings !== undefined) {
+        const incoming = body.settings && typeof body.settings === 'object' && !Array.isArray(body.settings)
+          ? body.settings as Record<string, unknown>
+          : {};
+        const incomingLimits = incoming.limits && typeof incoming.limits === 'object' && !Array.isArray(incoming.limits)
+          ? incoming.limits as Record<string, unknown>
+          : {};
+        patch.settings = {
+          ...row.settings,
+          ...incoming,
+          limits: { ...row.settings.limits, ...incomingLimits },
+        };
+      }
+      const willBeEnabled = typeof body.enabled === 'boolean' ? body.enabled : row.enabled;
+      const nextProfileId = patch.profileId !== undefined ? patch.profileId : row.profileId;
+      if (willBeEnabled) requireClaudeProfile(nextProfileId);
       let current = Object.keys(patch).length ? updateSuper(db, row.id, patch) : getSuper(db, row.id)!;
       let droppedGrants = [] as ReturnType<typeof listGrants>;
       if (typeof body.enabled === 'boolean') {
@@ -172,12 +188,15 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
     try {
       const db = deps.getDb();
       const row = requireDefault(db);
-      const body = (req.body ?? {}) as { projectId?: unknown; level?: unknown };
-      if (typeof body.projectId !== 'string' || (body.level !== 'observe' && body.level !== 'request')) {
+      const body = (req.body ?? {}) as { projectId?: unknown; targetId?: unknown; level?: unknown };
+      const projectId = typeof body.projectId === 'string' ? body.projectId
+        : typeof body.targetId === 'string' ? body.targetId
+        : undefined;
+      if (!projectId || (body.level !== 'observe' && body.level !== 'request')) {
         res.status(400).json({ error: 'projectId and level (observe|request) required' });
         return;
       }
-      const grant = upsertGrant(db, row.id, body.projectId, body.level as SuperLevel);
+      const grant = upsertGrant(db, row.id, projectId, body.level as SuperLevel);
       await onSuperExposureChanged(db, deps);
       res.json(grant);
     } catch (e) {

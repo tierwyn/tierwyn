@@ -158,7 +158,9 @@ export function upsertGrant(db: Database, superId: string, projectId: string, le
 }
 
 export function deleteGrant(db: Database, superId: string, grantId: string): boolean {
-  const info = db.prepare('DELETE FROM super_grants WHERE super_id = ? AND id = ?').run(superId, grantId);
+  const info = db.prepare(
+    'DELETE FROM super_grants WHERE super_id = ? AND (id = ? OR target_id = ?)',
+  ).run(superId, grantId, grantId);
   return info.changes > 0;
 }
 

@@ -47,7 +47,7 @@ export async function reapSuperSessions(
   return stopped;
 }
 
-function requireClaudeProfile(profileId: string | null): void {
+export function requireClaudeProfile(profileId: string | null): void {
   if (!profileId) throw new SuperError('super_profile_required');
   const profile = catalogue.getProfile(profileId);
   if (!profile || profile.agentType !== 'claude-code') throw new SuperError('super_profile_required');

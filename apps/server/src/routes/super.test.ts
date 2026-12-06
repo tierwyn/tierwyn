@@ -12,6 +12,7 @@ import { seedCatalogue, seedDefaultSettings, enableAllAgents } from '../db/seed.
 import { catalogue } from '../catalogue.js';
 import { registry } from '../registry.js';
 import { createConversation } from '../repositories/conversations.js';
+import { createProject } from '../repositories/projects.js';
 import { createPendingHost, getRemoteHost } from '../repositories/remoteHosts.js';
 import { ensureDefaultSuper } from '../repositories/super.js';
 import { requireAuth } from '../auth/middleware.js';
@@ -21,7 +22,7 @@ import { registerProjectMutationRoutes } from './projects.js';
 import { registerRemoteHostRoutes, disconnectedHostView } from './remoteHosts.js';
 import { SessionManager } from '../sessionManager.js';
 import { issueSpawnToken, SUPER_CAPABILITIES } from '../spawn/tokens.js';
-import type { AgentAdapter, RemoteHostRow } from '@tierwyn/shared';
+import type { AgentAdapter, RemoteHostRow, SuperAgentDto, SuperGrantDto } from '@tierwyn/shared';
 
 let server: Server;
 let base: string;
@@ -188,6 +189,118 @@ describe('super cookie routes', () => {
     });
     expect(res.status).toBe(409);
     expect((await res.json() as { code: string }).code).toBe('super_sandbox_unavailable');
+  });
+
+  it('POST /settings/super merges a masks-only client patch over stored settings', async () => {
+    const full = await fetch(`${base}/settings/super`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        settings: {
+          killSwitch: true,
+          masks: ['secret/'],
+          limits: { maxOpenRequests: 9, maxOpenPerProject: 2, maxProjectsPerCard: 5, maxSelfProposedPerDay: 10, quotaFloorPct: 85 },
+          stuckTimeoutHours: 6,
+          cardTtlHours: 24,
+          continueWithinDays: 7,
+        },
+      }),
+    });
+    expect(full.status).toBe(200);
+
+    // Exact SuperAgentSettings body for adding a mask (one field at a time).
+    const res = await fetch(`${base}/settings/super`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settings: { masks: ['secret/', '*.pem'] } }),
+    });
+    expect(res.status).toBe(200);
+    const saved = (await res.json() as { super: SuperAgentDto }).super.settings;
+    expect(saved.killSwitch).toBe(true);
+    expect(saved.masks).toEqual(['secret/', '*.pem']);
+    expect(saved.limits.maxOpenRequests).toBe(9);
+    expect(saved.stuckTimeoutHours).toBe(6);
+  });
+
+  it('POST /settings/super rejects a null or non-claude-code profileId while enabled', async () => {
+    const en = await fetch(`${base}/settings/super`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileId: 'claude-code:sonnet-4.6', enabled: true }),
+    });
+    expect(en.status).toBe(200);
+
+    const empty = await fetch(`${base}/settings/super`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileId: null }),
+    });
+    expect(empty.status).toBe(400);
+    expect((await empty.json() as { code: string }).code).toBe('super_profile_required');
+
+    const other = await fetch(`${base}/settings/super`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileId: 'codex:whatever' }),
+    });
+    expect(other.status).toBe(400);
+    expect((await other.json() as { code: string }).code).toBe('super_profile_required');
+
+    const still = await fetch(`${base}/settings/super`);
+    expect((await still.json() as { super: SuperAgentDto }).super.profileId).toBe('claude-code:sonnet-4.6');
+  });
+
+  it('POST /settings/super does not enable with an empty Default profile', async () => {
+    const res = await fetch(`${base}/settings/super`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    });
+    expect(res.status).toBe(400);
+    expect((await res.json() as { code: string }).code).toBe('super_profile_required');
+  });
+
+  it('PUT /super/grants accepts the client {targetKind,targetId,level} body', async () => {
+    const proj = createProject(getDb(), { name: 'App', rootPath: '/tmp/app' });
+    const res = await fetch(`${base}/super/grants`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetKind: 'project', targetId: proj.id, level: 'observe' }),
+    });
+    expect(res.status).toBe(200);
+    const grant = await res.json() as SuperGrantDto;
+    expect(grant.targetId).toBe(proj.id);
+    expect(grant.level).toBe('observe');
+  });
+
+  it('DELETE /super/grants/:id accepts a project id from the client', async () => {
+    const proj = createProject(getDb(), { name: 'App', rootPath: '/tmp/app' });
+    const put = await fetch(`${base}/super/grants`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectId: proj.id, level: 'request' }),
+    });
+    expect(put.status).toBe(200);
+
+    const res = await fetch(`${base}/super/grants/${encodeURIComponent(proj.id)}`, { method: 'DELETE' });
+    expect(res.status).toBe(204);
+
+    const listed = await fetch(`${base}/super/grants`);
+    expect(await listed.json()).toEqual([]);
+  });
+
+  it('DELETE /super/grants/:id still accepts a grant id', async () => {
+    const proj = createProject(getDb(), { name: 'App', rootPath: '/tmp/app' });
+    const put = await fetch(`${base}/super/grants`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectId: proj.id, level: 'observe' }),
+    });
+    expect(put.status).toBe(200);
+    const grant = await put.json() as SuperGrantDto;
+
+    const res = await fetch(`${base}/super/grants/${encodeURIComponent(grant.id)}`, { method: 'DELETE' });
+    expect(res.status).toBe(204);
   });
 
   it('handlePrompt into a disabled Super project rejects with super_disabled', async () => {
