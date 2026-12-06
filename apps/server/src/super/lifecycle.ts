@@ -1,6 +1,6 @@
 import { rmSync } from 'fs';
 import type { Database } from 'better-sqlite3';
-import type { ServerFrame, SuperAgentDto, SuperGlobalSettings, SuperGrantDto } from '@tierwyn/shared';
+import { superAgentAllowed, type ServerFrame, type SuperAgentDto, type SuperGlobalSettings, type SuperGrantDto } from '@tierwyn/shared';
 import type { SessionManager } from '../sessionManager.js';
 import { catalogue } from '../catalogue.js';
 import { createAdapterFor } from '../node/proxyAdapter.js';
@@ -60,10 +60,12 @@ export async function reapSuperSessions(
   return stopped;
 }
 
-export function requireClaudeProfile(profileId: string | null): void {
+export function requireSuperProfile(db: Database, profileId: string | null): void {
   if (!profileId) throw new SuperError('super_profile_required');
   const profile = catalogue.getProfile(profileId);
-  if (!profile || profile.agentType !== 'claude-code') throw new SuperError('super_profile_required');
+  if (!profile || !superAgentAllowed(profile.agentType, getSuperGlobalSettings(db))) {
+    throw new SuperError('super_profile_required');
+  }
 }
 
 export async function setSuperEnabled(
@@ -79,7 +81,7 @@ export async function setSuperEnabled(
     expirePendingCards(db, superId);
     return { super: updateSuper(db, superId, { enabled: false }), droppedGrants: [] };
   }
-  requireClaudeProfile(row.profileId);
+  requireSuperProfile(db, row.profileId);
   const keep = new Set(grantedProjects(db, superId).map((g) => g.project.id));
   const dropped: SuperGrantDto[] = [];
   for (const grant of listGrants(db, superId)) {
@@ -118,6 +120,28 @@ export async function setSuperGlobalKillSwitch(
     }
   }
   return next;
+}
+
+export async function setSuperAllowOtherAgents(
+  db: Database,
+  deps: SuperLifecycleDeps,
+  allow: boolean,
+): Promise<{ global: SuperGlobalSettings; disabledIds: string[] }> {
+  const next = updateSuperGlobalSettings(db, {
+    allowOtherAgents: allow,
+    ackAt: allow ? Date.now() : null,
+  });
+  const disabledIds: string[] = [];
+  if (!allow) {
+    for (const row of listSupers(db)) {
+      const agentType = row.profileId ? catalogue.getProfile(row.profileId)?.agentType : undefined;
+      if (agentType !== 'claude-code' && row.enabled) {
+        await setSuperEnabled(db, deps, row.id, false);
+        disabledIds.push(row.id);
+      }
+    }
+  }
+  return { global: next, disabledIds };
 }
 
 export async function deleteSuper(

@@ -16,6 +16,7 @@ import { appendEvent } from '../repositories/events.js';
 import {
   ensureDefaultSuper,
   getSuper,
+  listGrants,
   listSupers,
   superClaudeDir,
   superWorkspaceDir,
@@ -233,9 +234,105 @@ describe('/super/agents CRUD and delete-archive', () => {
     expect(existsSync(superWorkspaceDir(dataDir, a.id))).toBe(true);
   });
 
-  it('POST /settings/super/global rejects allowOtherAgents: true with 400 not_available', async () => {
-    const res = await req('POST', '/settings/super/global', { allowOtherAgents: true });
+  it('POST /settings/super/global allowOtherAgents:true without confirm → 400 confirm_required, global unchanged', async () => {
+    const res = await req('POST', '/settings/super/global', { killSwitch: true, allowOtherAgents: true });
     expect(res.status).toBe(400);
-    expect(res.body?.code).toBe('not_available');
+    expect(res.body?.code).toBe('confirm_required');
+    const get = await req('GET', '/settings/super/global');
+    expect(get.status).toBe(200);
+    expect(get.body?.global).toMatchObject({ killSwitch: false, allowOtherAgents: false, ackAt: null });
+  });
+
+  it('wrong-case confirm returns 400 confirm_required', async () => {
+    const res = await req('POST', '/settings/super/global', {
+      allowOtherAgents: true,
+      confirm: 'Allow Other Super Agents',
+    });
+    expect(res.status).toBe(400);
+    expect(res.body?.code).toBe('confirm_required');
+  });
+
+  it('confirm with surrounding whitespace turns allowOtherAgents on and sets ackAt; GET returns ackAt', async () => {
+    const res = await req('POST', '/settings/super/global', {
+      allowOtherAgents: true,
+      confirm: '  allow other super agents ',
+    });
+    expect(res.status).toBe(200);
+    const g = res.body?.global as SuperGlobalSettings;
+    expect(g.allowOtherAgents).toBe(true);
+    expect(typeof g.ackAt).toBe('number');
+
+    const get = await req('GET', '/settings/super/global');
+    expect(get.status).toBe(200);
+    expect((get.body?.global as SuperGlobalSettings).ackAt).toBe(g.ackAt);
+  });
+
+  it('POST /super/agents with codex profile: 400 when off, 201 when on; pi always 400', async () => {
+    const codexProfile = catalogue.listAllProfiles().find((p) => p.agentType === 'codex')!;
+    const otherProfile = catalogue.listAllProfiles().find((p) => p.agentType !== 'claude-code' && p.agentType !== 'codex')!;
+    expect(codexProfile).toBeTruthy();
+    expect(otherProfile).toBeTruthy();
+
+    const offRes = await req('POST', '/super/agents', { name: 'CodexOff', profileId: codexProfile.id });
+    expect(offRes.status).toBe(400);
+    expect(offRes.body?.code).toBe('super_profile_required');
+
+    await req('POST', '/settings/super/global', {
+      allowOtherAgents: true,
+      confirm: 'allow other super agents',
+    });
+
+    const onRes = await req('POST', '/super/agents', { name: 'CodexOn', profileId: codexProfile.id });
+    expect(onRes.status).toBe(201);
+    expect((onRes.body!.super as SuperAgentDto).profileId).toBe(codexProfile.id);
+
+    const piRes = await req('POST', '/super/agents', { name: 'OtherSuper', profileId: otherProfile.id });
+    expect(piRes.status).toBe(400);
+    expect(piRes.body?.code).toBe('super_profile_required');
+  });
+
+  it('PATCH profileId to codex with toggle off is rejected even when disabled', async () => {
+    const codexProfile = catalogue.listAllProfiles().find((p) => p.agentType === 'codex')!;
+    const created = (await req('POST', '/super/agents', { name: 'Alpha', profileId: CLAUDE_PROFILE })).body!.super as SuperAgentDto;
+    expect(created.enabled).toBe(false);
+
+    const patched = await req('PATCH', `/super/agents/${created.id}`, { profileId: codexProfile.id });
+    expect(patched.status).toBe(400);
+    expect(patched.body?.code).toBe('super_profile_required');
+    expect(getSuper(db, created.id)?.profileId).toBe(CLAUDE_PROFILE);
+  });
+
+  it('turn-off reaper disables + reaps codex Supers, keeps grants, leaves Claude Supers enabled', async () => {
+    const codexProfile = catalogue.listAllProfiles().find((p) => p.agentType === 'codex')!;
+    await req('POST', '/settings/super/global', {
+      allowOtherAgents: true,
+      confirm: 'allow other super agents',
+    });
+
+    const claudeSuper = (await req('POST', '/super/agents', { name: 'ClaudeS', profileId: CLAUDE_PROFILE })).body!.super as SuperAgentDto;
+    const codexSuper = (await req('POST', '/super/agents', { name: 'CodexS', profileId: codexProfile.id })).body!.super as SuperAgentDto;
+    const proj = createProject(db, { name: 'App', rootPath: '/tmp/app' });
+    upsertGrant(db, codexSuper.id, proj.id, 'request');
+
+    expect((await req('PATCH', `/super/agents/${claudeSuper.id}`, { enabled: true })).status).toBe(200);
+    expect((await req('PATCH', `/super/agents/${codexSuper.id}`, { enabled: true })).status).toBe(200);
+    inFlightConvIds.add(codexSuper.conversationId!);
+    frames = [];
+
+    const off = await req('POST', '/settings/super/global', { allowOtherAgents: false });
+    expect(off.status).toBe(200);
+    expect((off.body!.global as SuperGlobalSettings).allowOtherAgents).toBe(false);
+    expect((off.body!.global as SuperGlobalSettings).ackAt).toBeNull();
+    expect(off.body!.disabledIds).toEqual([codexSuper.id]);
+
+    expect(getSuper(db, codexSuper.id)?.enabled).toBe(false);
+    expect(listGrants(db, codexSuper.id)).toHaveLength(1);
+    expect(getSuper(db, claudeSuper.id)?.enabled).toBe(true);
+    expect(frames.some((f) => f.type === 'super_updated' && f.superId === codexSuper.id)).toBe(true);
+
+    // Re-enabling codex Super fails until toggle is back on
+    const reEnable = await req('PATCH', `/super/agents/${codexSuper.id}`, { enabled: true });
+    expect(reEnable.status).toBe(400);
+    expect(reEnable.body?.code).toBe('super_profile_required');
   });
 });

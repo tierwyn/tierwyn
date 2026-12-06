@@ -1,12 +1,13 @@
 import type { Express, Request, Response } from 'express';
 import type { Database } from 'better-sqlite3';
-import type {
-  AgentProfile,
-  SuperAgentListItem,
-  SuperLevel,
-  SuperUpdatedFrame,
-  WorkRequestDraft,
-  WorkRequestDto,
+import {
+  SUPER_OTHER_AGENTS_CONFIRM,
+  type AgentProfile,
+  type SuperAgentListItem,
+  type SuperLevel,
+  type SuperUpdatedFrame,
+  type WorkRequestDraft,
+  type WorkRequestDto,
 } from '@tierwyn/shared';
 import { getRemoteHost } from '../repositories/remoteHosts.js';
 import { getSuperGlobalSettings } from '../repositories/settings.js';
@@ -32,7 +33,8 @@ import {
   deleteSuper,
   onSuperExposureChanged,
   reapSuperSessions,
-  requireClaudeProfile,
+  requireSuperProfile,
+  setSuperAllowOtherAgents,
   setSuperEnabled,
   setSuperGlobalKillSwitch,
   superSandboxReady,
@@ -157,7 +159,9 @@ async function patchSuper(
   }
   const willBeEnabled = typeof body.enabled === 'boolean' ? body.enabled : row.enabled;
   const nextProfileId = patch.profileId !== undefined ? patch.profileId : row.profileId;
-  if (willBeEnabled) requireClaudeProfile(nextProfileId);
+  if (typeof patch.profileId === 'string' || willBeEnabled) {
+    requireSuperProfile(db, nextProfileId);
+  }
   let current = Object.keys(patch).length ? updateSuper(db, row.id, patch) : getSuper(db, row.id)!;
   let droppedGrants = [] as ReturnType<typeof listGrants>;
   if (typeof body.enabled === 'boolean') {
@@ -211,7 +215,7 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
         return;
       }
       const profileId = typeof body.profileId === 'string' ? body.profileId : null;
-      requireClaudeProfile(profileId);
+      requireSuperProfile(db, profileId);
       const created = createSuper(db, deps.dataDir, { name: body.name, profileId });
       deps.broadcastAll({
         type: 'conversations_changed',
@@ -260,18 +264,39 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
   app.post('/settings/super/global', async (req, res) => {
     try {
       const db = deps.getDb();
-      const body = (req.body ?? {}) as { killSwitch?: unknown; allowOtherAgents?: unknown };
+      const body = (req.body ?? {}) as { killSwitch?: unknown; allowOtherAgents?: unknown; confirm?: unknown };
       if (body.allowOtherAgents === true) {
-        res.status(400).json({ error: 'non-Claude Super Agents are not available yet', code: 'not_available' });
-        return;
+        const phrase = typeof body.confirm === 'string' ? body.confirm.trim() : '';
+        if (phrase !== SUPER_OTHER_AGENTS_CONFIRM) {
+          res.status(400).json({
+            error: `Type "${SUPER_OTHER_AGENTS_CONFIRM}" to enable non-Claude Super Agents`,
+            code: 'confirm_required',
+          });
+          return;
+        }
       }
+      let changed = false;
+      let global = getSuperGlobalSettings(db);
+      let disabledIds: string[] | undefined;
       if (typeof body.killSwitch === 'boolean') {
-        const next = await setSuperGlobalKillSwitch(db, deps, body.killSwitch);
-        deps.poke?.();
-        res.json({ global: next });
-        return;
+        global = await setSuperGlobalKillSwitch(db, deps, body.killSwitch);
+        changed = true;
       }
-      res.json({ global: getSuperGlobalSettings(db) });
+      if (typeof body.allowOtherAgents === 'boolean') {
+        const resAllow = await setSuperAllowOtherAgents(db, deps, body.allowOtherAgents);
+        global = resAllow.global;
+        disabledIds = resAllow.disabledIds;
+        changed = true;
+      }
+      if (changed) {
+        deps.poke?.();
+        if (disabledIds) {
+          for (const superId of disabledIds) {
+            deps.broadcastAll({ type: 'super_updated', superId });
+          }
+        }
+      }
+      res.json(disabledIds !== undefined ? { global, disabledIds } : { global });
     } catch (e) {
       if (!sendErr(res, e)) throw e;
     }

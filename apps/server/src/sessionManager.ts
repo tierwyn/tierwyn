@@ -57,7 +57,7 @@ import { buildSuperPreamble, buildSuperStub } from './super/preamble.js';
 import { buildSuperContext } from './super/context.js';
 import { liveEdgeSetHash } from './mesh/edges.js';
 import { flushMeshMailbox } from './mesh/mailbox.js';
-import { globalTasksAllowed, profileAvailableOnHost, unionSandboxPaths, type RemoteHostView, type ResolvedSandbox, type SandboxPath, type SandboxSetting } from '@tierwyn/shared';
+import { globalTasksAllowed, profileAvailableOnHost, superAgentAllowed, unionSandboxPaths, type RemoteHostView, type ResolvedSandbox, type SandboxPath, type SandboxSetting } from '@tierwyn/shared';
 import { SandboxError, bwrapAvailable, type SuperSandboxLaunch } from './sandbox/bwrap.js';
 import { prepareSuperLaunch } from './super/launch.js';
 import type { SuperBridge } from './super/bridge.js';
@@ -104,7 +104,7 @@ function assertSuperProjectTurn(
     throw new SuperError('not_super_conversation');
   }
   if (!superRow.enabled) throw new SuperError('super_disabled');
-  if (agentType !== 'claude-code') throw new SuperError('super_agent_type');
+  if (!superAgentAllowed(agentType, getSuperGlobalSettings(db))) throw new SuperError('super_agent_type');
   if (!superRow.profileId) throw new SuperError('super_profile_required');
   if (profileId !== superRow.profileId) throw new SuperError('super_profile_mismatch');
   if (commandName === 'model' || commandName === 'advisor') {

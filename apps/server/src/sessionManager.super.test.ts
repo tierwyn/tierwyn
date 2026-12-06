@@ -13,7 +13,7 @@ import { setDb } from './db/index.js';
 import { createProject } from './repositories/projects.js';
 import { createConversation } from './repositories/conversations.js';
 import { ensureDefaultSuper, updateSuper } from './repositories/super.js';
-import { updateCompactionSettings, updateGlobalTasksSettings, updateGeneralSettings } from './repositories/settings.js';
+import { updateCompactionSettings, updateGlobalTasksSettings, updateGeneralSettings, updateSuperGlobalSettings } from './repositories/settings.js';
 import { SessionManager } from './sessionManager.js';
 import { getLiveTokenForConversation, peekSpawnToken, validateSpawnToken } from './spawn/tokens.js';
 import { listEventsForConversation } from './repositories/events.js';
@@ -445,5 +445,44 @@ describe('sessionManager super entitlement', () => {
     expect(factory).not.toHaveBeenCalled();
     expect(ml.prepare).not.toHaveBeenCalled();
     expect(getLiveTokenForConversation(sideThread.id)).toBeUndefined();
+  });
+
+  it('rejects codex Super turn with super_agent_type when allowOtherAgents is off, allows when on', async () => {
+    const codexProfile = catalogue.listAllProfiles().find((p) => p.agentType === 'codex')!;
+    expect(codexProfile).toBeTruthy();
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
+    updateSuper(db, superAgent.id, { profileId: codexProfile.id, enabled: true });
+    const superConv = { id: superAgent.conversationId! };
+
+    const started: SessionConfig[] = [];
+    registry.register('codex', () => fakeAdapter([], started));
+    const ml = mockLaunch();
+    const sm = new SessionManager({
+      broadcast: () => {},
+      getDb: () => db,
+      dataDir,
+      prepareSuperLaunch: ml.prepare,
+    } as never);
+
+    await expect(sm.handlePrompt({
+      projectId: superAgent.projectId,
+      conversationId: superConv.id,
+      agent: 'codex',
+      model: codexProfile.model,
+      profileId: codexProfile.id,
+      text: 'hi',
+    })).rejects.toMatchObject({ code: 'super_agent_type' });
+
+    updateSuperGlobalSettings(db, { allowOtherAgents: true, ackAt: Date.now() });
+
+    await sm.handlePrompt({
+      projectId: superAgent.projectId,
+      conversationId: superConv.id,
+      agent: 'codex',
+      model: codexProfile.model,
+      profileId: codexProfile.id,
+      text: 'hi',
+    });
+    await vi.waitFor(() => expect(started.length).toBeGreaterThan(0));
   });
 });

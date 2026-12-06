@@ -311,7 +311,7 @@ export function getSuperGlobalSettings(db: Database): SuperGlobalSettings {
 
 export function updateSuperGlobalSettings(
   db: Database,
-  patch: Partial<Pick<SuperGlobalSettings, 'killSwitch' | 'defaultCreated'>>,
+  patch: Partial<Pick<SuperGlobalSettings, 'killSwitch' | 'defaultCreated' | 'allowOtherAgents' | 'ackAt'>>,
 ): SuperGlobalSettings {
   const current = getSuperGlobalSettings(db);
   const next = sanitiseSuperGlobal({ ...current, ...patch });
