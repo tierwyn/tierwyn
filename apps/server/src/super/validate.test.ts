@@ -342,6 +342,32 @@ describe('validateProposal', () => {
     expect(codeOf('super_proposed', [draft({ projectId: projectB, intentQuote: '' })])).toBe('limit_self_per_day');
   });
 
+  it('atApproval skips the intent-quote check after a later operator prompt (N3)', () => {
+    const quoteDraft = [draft({ projectId: projectA })];
+    expect(codeOf('operator_asked', quoteDraft)).toBeNull();
+    appendEvent(db, {
+      sessionId: 'sess-super',
+      type: 'prompt',
+      sender: 'user',
+      payload: { text: 'thanks, also check Beta' },
+      ts: NOW + 1_000,
+    });
+    expect(codeOf('operator_asked', quoteDraft)).toBe('intent_not_operator');
+    expect(codeOf('operator_asked', quoteDraft, {}, { atApproval: true })).toBeNull();
+  });
+
+  it('a later non-operator steer after the latest operator prompt disqualifies the quote (N4)', () => {
+    appendEvent(db, {
+      sessionId: 'sess-super',
+      type: 'steer',
+      sender: 'system',
+      payload: { text: NOTIFY_TEXT, source: 'subagent_notify' },
+      ts: NOW - 1_000,
+    });
+    expect(codeOf('operator_asked', [draft({ projectId: projectA, intentQuote: 'fix the flaky login test' })]))
+      .toBe('intent_not_operator');
+  });
+
   it('atApproval excludes the card being approved from the daily self-proposed cap', () => {
     superAgent = {
       ...superAgent,

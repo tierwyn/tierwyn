@@ -64,7 +64,7 @@ function isOperatorPrompt(ev: { type: string; sender?: string; payload: unknown 
 }
 
 function isNonOperatorPrompt(ev: { type: string; sender?: string; payload: unknown }): boolean {
-  if (ev.type !== 'prompt') return false;
+  if (ev.type !== 'prompt' && ev.type !== 'steer') return false;
   return !isOperatorPrompt(ev);
 }
 
@@ -199,7 +199,7 @@ export function validateProposal(
     }
   }
 
-  if (i.origin === 'operator_asked') {
+  if (i.origin === 'operator_asked' && !opts?.atApproval) {
     for (let idx = 0; idx < drafts.length; idx++) {
       if (!quoteIsOperatorIntent(db, i.conversationId, drafts[idx]!.intentQuote)) {
         return fail('intent_not_operator', 'intent quote is not an operator prompt', idx);

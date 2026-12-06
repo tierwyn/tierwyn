@@ -197,6 +197,22 @@ describe('cookie card review', () => {
     expect(getCard(getDb(), cardHigh.id)?.status).toBe('approved');
   });
 
+  it('approve still succeeds after a later operator prompt (N3)', async () => {
+    const card = createCard(getDb(), {
+      superId, conversationId: convSuper, origin: 'operator_asked', ttlMs: 86_400_000, drafts: [draft()],
+    });
+    appendEvent(getDb(), {
+      sessionId: 'sess-super-cards',
+      type: 'prompt',
+      sender: 'user',
+      payload: { text: 'thanks' },
+    });
+    const res = await json('POST', `/super/cards/${card.id}/approve`);
+    expect(res.status).toBe(200);
+    expect(getCard(getDb(), card.id)?.status).toBe('approved');
+    expect(dispatch).toHaveBeenCalled();
+  });
+
   it('approves the only self-proposed card of the day when maxSelfProposedPerDay is 1', async () => {
     updateSuper(getDb(), superId, { settings: { limits: { maxSelfProposedPerDay: 1 } } });
     const card = createCard(getDb(), {
