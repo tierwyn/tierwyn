@@ -142,6 +142,12 @@ function v4Blocked(ip: number, policy: OutboundPolicy): boolean {
   return false;
 }
 
+/** True when `ip` is allowed under public-only outbound policy (not loopback/RFC1918/link-local/etc). */
+export function isPublicAddress(ip: string): boolean {
+  const family = ip.includes(':') ? 6 : 4;
+  return !addressBlocked(ip, family, 'public-only');
+}
+
 function addressBlocked(address: string, family: number, policy: OutboundPolicy): boolean {
   const asV4 = family === 4 ? address : mappedV4(address);
   if (asV4) {
