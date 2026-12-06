@@ -161,13 +161,6 @@ describe('validateProposal', () => {
       payload: { text: OPERATOR_TEXT },
       ts: NOW - 10_000,
     });
-    appendEvent(db, {
-      sessionId: superSess.id,
-      type: 'prompt',
-      sender: 'user',
-      payload: { text: NOTIFY_TEXT, source: 'subagent_notify' },
-      ts: NOW - 5_000,
-    });
 
     convA = createConversation(db, { projectId: projectA, title: 'Alpha chat' }).id;
 
@@ -182,13 +175,73 @@ describe('validateProposal', () => {
     rmSync(dataDir, { recursive: true, force: true });
   });
 
-  it('accepts an operator quote that is a substring of a user prompt', () => {
+  it('accepts an operator quote that is a contiguous slice of the latest user prompt', () => {
     expect(codeOf('operator_asked', [draft({ projectId: projectA })])).toBeNull();
   });
 
   it('rejects a quote copied from a subagent_notify prompt (Review Focus 3)', () => {
     expect(codeOf('operator_asked', [draft({ projectId: projectA, intentQuote: 'deploy to prod' })]))
       .toBe('intent_not_operator');
+  });
+
+  it('rejects a stop-word slice such as "the" of the latest operator prompt', () => {
+    appendEvent(db, {
+      sessionId: 'sess-super',
+      type: 'prompt',
+      sender: 'user',
+      payload: { text: 'Check status of Alpha' },
+      ts: NOW - 1_000,
+    });
+    expect(codeOf('operator_asked', [draft({ projectId: projectA, intentQuote: 'the' })]))
+      .toBe('intent_not_operator');
+  });
+
+  it('accepts a 12+ character contiguous slice of the latest operator prompt', () => {
+    appendEvent(db, {
+      sessionId: 'sess-super',
+      type: 'prompt',
+      sender: 'user',
+      payload: { text: 'Check status of Alpha' },
+      ts: NOW - 1_000,
+    });
+    expect(codeOf('operator_asked', [draft({ projectId: projectA, intentQuote: 'Check status' })]))
+      .toBeNull();
+  });
+
+  it('rejects a slice that only appears in an older operator prompt', () => {
+    appendEvent(db, {
+      sessionId: 'sess-super',
+      type: 'prompt',
+      sender: 'user',
+      payload: { text: 'Check status of Alpha' },
+      ts: NOW - 1_000,
+    });
+    expect(codeOf('operator_asked', [draft({ projectId: projectA, intentQuote: 'fix the flaky login test' })]))
+      .toBe('intent_not_operator');
+  });
+
+  it('rejects operator_asked after a later subagent_notify even with a good quote', () => {
+    appendEvent(db, {
+      sessionId: 'sess-super',
+      type: 'prompt',
+      sender: 'user',
+      payload: { text: NOTIFY_TEXT, source: 'subagent_notify' },
+      ts: NOW - 1_000,
+    });
+    expect(codeOf('operator_asked', [draft({ projectId: projectA, intentQuote: 'fix the flaky login test' })]))
+      .toBe('intent_not_operator');
+  });
+
+  it('matches quotes after whitespace normalisation', () => {
+    appendEvent(db, {
+      sessionId: 'sess-super',
+      type: 'prompt',
+      sender: 'user',
+      payload: { text: 'Check   status\nof Alpha' },
+      ts: NOW - 1_000,
+    });
+    expect(codeOf('operator_asked', [draft({ projectId: projectA, intentQuote: 'Check status of Alpha' })]))
+      .toBeNull();
   });
 
   it('kill_switch wins over every other failure', () => {
@@ -289,6 +342,26 @@ describe('validateProposal', () => {
     expect(codeOf('super_proposed', [draft({ projectId: projectB, intentQuote: '' })])).toBe('limit_self_per_day');
   });
 
+  it('atApproval excludes the card being approved from the daily self-proposed cap', () => {
+    superAgent = {
+      ...superAgent,
+      settings: { ...superAgent.settings, limits: { ...superAgent.settings.limits, maxSelfProposedPerDay: 1 } },
+    };
+    const card = createCard(db, {
+      superId: superAgent.id,
+      conversationId: convSuper,
+      origin: 'super_proposed',
+      ttlMs: 86_400_000,
+      drafts: [draft({ projectId: projectA, intentQuote: '' })],
+    });
+    expect(codeOf(
+      'super_proposed',
+      [draft({ projectId: projectA, intentQuote: '' })],
+      {},
+      { atApproval: true, excludeCardId: card.id },
+    )).toBeNull();
+  });
+
   it('quota_floor at 90 and pass at 84', () => {
     expect(codeOf('operator_asked', [draft({ projectId: projectA })], { quotaPct: () => 90 })).toBe('quota_floor');
     expect(codeOf('operator_asked', [draft({ projectId: projectA })], { quotaPct: () => 84 })).toBeNull();
@@ -319,6 +392,29 @@ describe('validateProposal', () => {
     expect(codeOf('operator_asked', [draft({ projectId: projectA, goal })])).toBe('goal_too_long');
   });
 
+  it('bad_request for an empty goal', () => {
+    expect(codeOf('operator_asked', [draft({ projectId: projectA, goal: '' })])).toBe('bad_request');
+    expect(codeOf('operator_asked', [draft({ projectId: projectA, goal: '   ' })])).toBe('bad_request');
+  });
+
+  it('bad_request when goal, rationale, or intentQuote exceed 4 KiB', () => {
+    const huge = 'x'.repeat(4097);
+    expect(codeOf('operator_asked', [draft({ projectId: projectA, goal: huge })])).toBe('bad_request');
+    expect(codeOf('operator_asked', [draft({ projectId: projectA, rationale: huge })])).toBe('bad_request');
+    expect(codeOf('operator_asked', [draft({ projectId: projectA, intentQuote: huge })])).toBe('bad_request');
+  });
+
+  it('bad_pointer for a null or non-object pointer without throwing', () => {
+    expect(codeOf('operator_asked', [draft({
+      projectId: projectA,
+      pointers: [null] as never,
+    })])).toBe('bad_pointer');
+    expect(codeOf('operator_asked', [draft({
+      projectId: projectA,
+      pointers: ['nope'] as never,
+    })])).toBe('bad_pointer');
+  });
+
   it('target_not_in_project / target_is_super / stale_target', () => {
     const convB = createConversation(db, { projectId: projectB, title: 'Beta chat' }).id;
     expect(codeOf('operator_asked', [draft({
@@ -346,6 +442,37 @@ describe('validateProposal', () => {
       mode: 'existing',
       targetConversationId: convA,
     })])).toBeNull();
+  });
+
+  it('mode existing rejects a child conversation, schedule_home, and a system-project target', () => {
+    const child = createConversation(db, {
+      projectId: projectA,
+      title: 'child',
+      parentConversationId: convA,
+    }).id;
+    expect(codeOf('operator_asked', [draft({
+      projectId: projectA,
+      mode: 'existing',
+      targetConversationId: child,
+    })])).toBe('bad_request');
+
+    const home = createConversation(db, {
+      projectId: projectA,
+      title: '⏱ job',
+      kind: 'schedule_home',
+    }).id;
+    expect(codeOf('operator_asked', [draft({
+      projectId: projectA,
+      mode: 'existing',
+      targetConversationId: home,
+    })])).toBe('bad_request');
+
+    db.prepare('UPDATE projects SET system = 1 WHERE id = ?').run(projectA);
+    expect(codeOf('operator_asked', [draft({
+      projectId: projectA,
+      mode: 'existing',
+      targetConversationId: convA,
+    })])).toBe('not_granted');
   });
 
   it('bad_pointer for unclean paths, foreign conversations, and missing memories', () => {

@@ -364,10 +364,20 @@ export function recordDecision(
   ).run(randomUUID(), superId, kind, refId, JSON.stringify(detail), Date.now());
 }
 
-export function countSelfProposedSince(db: Database, superId: string, sinceMs: number): number {
-  const row = db.prepare(
-    `SELECT COUNT(*) AS n FROM super_cards
-     WHERE super_id = ? AND origin = 'super_proposed' AND created_at >= ?`,
-  ).get(superId, sinceMs) as { n: number };
+export function countSelfProposedSince(
+  db: Database,
+  superId: string,
+  sinceMs: number,
+  excludeCardId?: string,
+): number {
+  const row = excludeCardId
+    ? db.prepare(
+        `SELECT COUNT(*) AS n FROM super_cards
+         WHERE super_id = ? AND origin = 'super_proposed' AND created_at >= ? AND id != ?`,
+      ).get(superId, sinceMs, excludeCardId) as { n: number }
+    : db.prepare(
+        `SELECT COUNT(*) AS n FROM super_cards
+         WHERE super_id = ? AND origin = 'super_proposed' AND created_at >= ?`,
+      ).get(superId, sinceMs) as { n: number };
   return row.n;
 }

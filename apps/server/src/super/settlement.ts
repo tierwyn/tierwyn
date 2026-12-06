@@ -89,6 +89,10 @@ function claimColumn(db: Database, id: string, column: 'notified_at' | 'stuck_no
   ).run(now, id).changes === 1;
 }
 
+function unclaimColumn(db: Database, id: string, column: 'notified_at' | 'stuck_notified_at'): void {
+  db.prepare(`UPDATE super_work_requests SET ${column} = NULL WHERE id = ?`).run(id);
+}
+
 function resultSummaryFor(db: Database, rootId: string): string {
   const last = lastSessionForConversation(db, rootId);
   const events = last ? listEventsForSession(db, last.id) : [];
@@ -116,40 +120,48 @@ export async function deliverSuperNotify(
   if (!superAgent || !superWakeAllowed(superAgent)) return 'stored';
   const col = kind === 'stuck' ? 'stuck_notified_at' : 'notified_at';
   const now = Date.now();
-  if (!claimColumn(db, req.id, col, now)) return 'stored';
   const fresh = getRequest(db, req.id) ?? req;
-  const text = notifyBody(db, fresh, kind);
   const targetId = fresh.requestingConversationId;
   const live = deps.sessionManager.inFlightSessionForConversation(targetId);
+  if (!live) {
+    const conv = getConversation(db, targetId);
+    const last = lastSessionForConversation(db, targetId);
+    if (!conv || !last?.agentId || !last.agentModelId) return 'stored';
+  }
+  if (!claimColumn(db, req.id, col, now)) return 'stored';
+  const text = notifyBody(db, getRequest(db, req.id) ?? fresh, kind);
   const subagent = {
     role: 'work request',
     childConversationId: fresh.targetConversationId ?? targetId,
     replyTo: targetId,
   };
-  if (live) {
-    await deps.sessionManager.steerSession(live.id, text, undefined, {
-      source: 'subagent_notify',
-      subagent,
-    });
-  } else {
-    const conv = getConversation(db, targetId);
-    const last = lastSessionForConversation(db, targetId);
-    if (conv && last?.agentId && last.agentModelId) {
-      const profile = catalogue.getProfile(last.agentModelId);
+  try {
+    if (live) {
+      await deps.sessionManager.steerSession(live.id, text, undefined, {
+        source: 'subagent_notify',
+        subagent,
+      });
+    } else {
+      const conv = getConversation(db, targetId)!;
+      const last = lastSessionForConversation(db, targetId)!;
+      const profile = catalogue.getProfile(last.agentModelId!);
       await deps.sessionManager.handlePrompt({
         projectId: conv.projectId,
         conversationId: targetId,
         agent: last.agentId,
-        model: profile?.model ?? last.agentModelId,
-        profileId: last.agentModelId,
+        model: profile?.model ?? last.agentModelId!,
+        profileId: last.agentModelId!,
         text,
         source: 'subagent_notify',
         subagent,
       });
     }
+    deps.poke({ requestIds: [fresh.id] });
+    return 'delivered';
+  } catch {
+    unclaimColumn(db, req.id, col);
+    return 'stored';
   }
-  deps.poke({ requestIds: [fresh.id] });
-  return 'delivered';
 }
 
 export class SuperSettlementTracker {
@@ -240,7 +252,9 @@ export class SuperSettlementTracker {
       });
       recordDecision(db, superAgent.id, 'settled', fresh.id, {});
       const settled = getRequest(db, fresh.id)!;
-      await deliverSuperNotify(db, this.deps.deliver, settled, 'settled');
+      try {
+        await deliverSuperNotify(db, this.deps.deliver, settled, 'settled');
+      } catch { /* per-request: never abort the reconcile loop */ }
       this.deps.deliver.poke({ requestIds: [fresh.id] });
     }
 
@@ -258,7 +272,9 @@ export class SuperSettlementTracker {
           'SELECT stuck_notified_at AS t FROM super_work_requests WHERE id = ?',
         ).get(req.id) as { t: number | null } | undefined;
         if (row?.t != null) continue;
-        await deliverSuperNotify(db, this.deps.deliver, req, 'stuck');
+        try {
+          await deliverSuperNotify(db, this.deps.deliver, req, 'stuck');
+        } catch { /* per-request: never abort the reconcile loop */ }
       }
     }
   }

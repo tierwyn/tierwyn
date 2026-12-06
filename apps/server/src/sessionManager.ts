@@ -3017,16 +3017,18 @@ export class SessionManager {
         // transcript turn. Persisting as `steer` nests under the prior turn
         // and leaves the operator looking at a false mid-turn inject.
         const isFollowUpTurn = msg.type === 'queue';
+        const sourced = msg.source === 'subagent_notify' || msg.source === 'parent_message' || msg.source === 'peer_message';
         this.persistAndBroadcast(record.conversationId, {
           type: isFollowUpTurn ? 'prompt' : 'steer',
           sessionId,
           seq: 0,
           ts: Date.now(),
-          sender: 'user',
+          sender: sourced ? 'system' : 'user',
           agentProfileId: record.profileId,
           payload: {
             text: msg.text,
             attachments: msg.attachments?.map((a) => ({ base64: a.base64, mediaType: a.mediaType, name: a.name })),
+            ...(sourced ? { source: msg.source, ...(msg.subagent ? { subagent: msg.subagent } : {}) } : {}),
             ...(isFollowUpTurn && record.sandbox ? { sandboxed: true as const } : {}),
           },
         });

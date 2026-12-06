@@ -17,6 +17,7 @@ import { getMemory } from '../repositories/memories.js';
 import { getProject } from '../repositories/projects.js';
 import { listRequests, countSelfProposedSince } from '../repositories/superRequests.js';
 import { profileEnabledForProject } from '../profileEnabled.js';
+import { buildAgentUsageForAgent, type AgentUsageDeps } from '../routes/agentUsage.js';
 
 export type SuperDecisionCode =
   | 'kill_switch' | 'super_disabled' | 'not_granted' | 'blocked_by_host' | 'insufficient_level'
@@ -62,20 +63,45 @@ function isOperatorPrompt(ev: { type: string; sender?: string; payload: unknown 
   return typeof p.text === 'string';
 }
 
-function operatorPromptTexts(db: Database, conversationId: string): string[] {
-  return listEventsForConversation(db, conversationId)
-    .filter(isOperatorPrompt)
-    .map((ev) => ((ev.payload as { text: string }).text));
+function isNonOperatorPrompt(ev: { type: string; sender?: string; payload: unknown }): boolean {
+  if (ev.type !== 'prompt') return false;
+  return !isOperatorPrompt(ev);
+}
+
+function normaliseWs(s: string): string {
+  return s.replace(/\s+/g, ' ').trim();
+}
+
+function minQuoteSlice(latestLen: number): number {
+  return Math.min(80, Math.max(12, Math.ceil(0.3 * latestLen)));
 }
 
 function quoteIsOperatorIntent(db: Database, conversationId: string, quote: string): boolean {
-  const q = quote.trim();
-  if (q.length < 3) return false;
-  return operatorPromptTexts(db, conversationId).some((text) => text.includes(q));
+  const events = listEventsForConversation(db, conversationId);
+  let latestIdx = -1;
+  for (let i = 0; i < events.length; i++) {
+    if (isOperatorPrompt(events[i]!)) latestIdx = i;
+  }
+  if (latestIdx < 0) return false;
+  for (let i = latestIdx + 1; i < events.length; i++) {
+    if (isNonOperatorPrompt(events[i]!)) return false;
+  }
+  const latest = normaliseWs((events[latestIdx]!.payload as { text: string }).text);
+  const q = normaliseWs(quote);
+  if (!q || !latest) return false;
+  if (q === latest) return true;
+  if (q.length < minQuoteSlice(latest.length)) return false;
+  return latest.includes(q);
 }
 
 function wordCount(s: string): number {
   return s.trim() === '' ? 0 : s.trim().split(/\s+/).length;
+}
+
+const FIELD_MAX = 4096;
+
+function tooLong(...fields: string[]): boolean {
+  return fields.some((s) => s.length > FIELD_MAX);
 }
 
 export function maxUsedPct(view: AgentUsageAgentView | undefined): number | undefined {
@@ -87,6 +113,24 @@ export function maxUsedPct(view: AgentUsageAgentView | undefined): number | unde
     }
   }
   return max;
+}
+
+/** Cached usage snapshot → per-profile pct. Probe failure / missing data → undefined (pass). */
+export async function loadQuotaPct(
+  usage: AgentUsageDeps | undefined,
+  getProfile: (id: string) => AgentProfile | undefined,
+): Promise<(profileId: string) => number | undefined> {
+  if (!usage) return () => undefined;
+  try {
+    const views = await buildAgentUsageForAgent(usage);
+    return (profileId) => {
+      const p = getProfile(profileId);
+      if (!p) return undefined;
+      return maxUsedPct(views.find((v) => v.agentType === p.agentType));
+    };
+  } catch {
+    return () => undefined;
+  }
 }
 
 export function validateProposal(
@@ -135,9 +179,17 @@ export function validateProposal(
     }
   }
 
-  if (i.origin === 'super_proposed') {
+  for (let idx = 0; idx < drafts.length; idx++) {
+    const d = drafts[idx]!;
+    if (d.goal.trim() === '') return fail('bad_request', 'goal is required', idx);
+    if (tooLong(d.goal, d.rationale ?? '', d.intentQuote ?? '')) {
+      return fail('bad_request', 'goal, rationale, or intent quote exceeds 4 KiB', idx);
+    }
+  }
+
+  if (i.origin === 'super_proposed' && !opts?.atApproval) {
     const since = deps.now() - 24 * 60 * 60 * 1000;
-    if (countSelfProposedSince(db, superAgent.id, since) >= superAgent.settings.limits.maxSelfProposedPerDay) {
+    if (countSelfProposedSince(db, superAgent.id, since, opts?.excludeCardId) >= superAgent.settings.limits.maxSelfProposedPerDay) {
       return fail('limit_self_per_day', 'daily self-proposal cap reached');
     }
     for (let idx = 0; idx < drafts.length; idx++) {
@@ -193,6 +245,9 @@ export function validateProposal(
       if (!target) return fail('target_not_in_project', 'target conversation missing', idx);
       if (target.projectId === superAgent.projectId) return fail('target_is_super', 'cannot continue the Super conversation', idx);
       if (target.projectId !== d.projectId) return fail('target_not_in_project', 'target is not in the project', idx);
+      if (target.parentConversationId) return fail('bad_request', 'cannot continue a child conversation', idx);
+      if (target.kind === 'schedule_home') return fail('bad_request', 'cannot continue a schedule home', idx);
+      if (getProject(db, target.projectId)?.system) return fail('target_is_super', 'cannot continue a system conversation', idx);
       const days = superAgent.settings.continueWithinDays;
       if (days > 0 && target.updatedAt < deps.now() - days * 24 * 60 * 60 * 1000) {
         return fail('stale_target', 'target conversation is stale', idx);
@@ -202,6 +257,7 @@ export function validateProposal(
     const pointers = d.pointers ?? [];
     if (pointers.length > 20) return fail('bad_pointer', 'too many pointers', idx);
     for (const p of pointers) {
+      if (!p || typeof p !== 'object') return fail('bad_pointer', 'pointer must be an object', idx);
       if (p.kind === 'file') {
         try {
           requireGrant(db, superAgent.id, p.projectId, 'observe');

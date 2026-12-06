@@ -6,6 +6,7 @@ import { createConversation, getConversation } from '../repositories/conversatio
 import { lastSessionForConversation } from '../repositories/sessions.js';
 import { getSuper } from '../repositories/super.js';
 import { superWakeAllowed } from './lifecycle.js';
+import { requireGrant } from './access.js';
 import { getRequest, recordDecision, transitionRequest } from '../repositories/superRequests.js';
 
 export interface SuperDispatchDeps {
@@ -52,6 +53,7 @@ export async function dispatchWorkRequest(
   const superRequest = { workRequestId: req.id, superId: req.superId, superName: name };
 
   try {
+    requireGrant(db, req.superId, req.projectId, 'request');
     if (req.mode === 'existing') {
       const targetId = req.targetConversationId;
       if (!targetId) throw new Error('missing target conversation');

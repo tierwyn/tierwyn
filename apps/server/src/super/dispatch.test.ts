@@ -8,7 +8,7 @@ import { migrations } from '../db/migrations/index.js';
 import { seedDefaultSettings } from '../db/seed.js';
 import { createProject } from '../repositories/projects.js';
 import { createConversation, getConversation } from '../repositories/conversations.js';
-import { ensureDefaultSuper, getSuperByProjectId, updateSuper, upsertGrant } from '../repositories/super.js';
+import { ensureDefaultSuper, getSuperByProjectId, updateSuper, upsertGrant, deleteGrant, listGrants } from '../repositories/super.js';
 import { createCard, getRequest, transitionRequest } from '../repositories/superRequests.js';
 import type { WorkRequestDraft } from '@tierwyn/shared';
 import { buildWorkPrompt, dispatchWorkRequest, type SuperDispatchDeps } from './dispatch.js';
@@ -150,6 +150,18 @@ describe('dispatchWorkRequest', () => {
     expect(prompts).toHaveLength(0);
     expect(getRequest(db, id)?.dispatchedAt).toBeNull();
     expect(getRequest(db, id)?.status).toBe('open');
+  });
+
+  it('existing dispatch after the grant is revoked settles and does not prompt', async () => {
+    const target = createConversation(db, { projectId: projectA, title: 'idle' });
+    const id = openRequest({ mode: 'existing', targetConversationId: target.id });
+    const grant = listGrants(db, superId)[0]!;
+    deleteGrant(db, superId, grant.id);
+    expect(await dispatchWorkRequest(db, deps, id, NOW)).toBe('skipped');
+    expect(prompts).toHaveLength(0);
+    const row = getRequest(db, id)!;
+    expect(row.status).toBe('settled');
+    expect(row.resultSummary).toMatch(/not_granted|grant/i);
   });
 
   it('a handlePrompt throw settles with dispatch failed:', async () => {

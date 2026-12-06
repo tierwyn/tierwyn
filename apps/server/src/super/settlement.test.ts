@@ -330,6 +330,33 @@ describe('settlement tracker', () => {
     expect(getRequest(db, id)?.status).toBe('open');
   });
 
+  it('missing last session on the Super chat does not stamp notified_at', async () => {
+    const { id } = openDispatched();
+    db.prepare('DELETE FROM sessions WHERE conversation_id = ?').run(requestingId);
+    await tracker.reconcile();
+    expect(getRequest(db, id)?.status).toBe('settled');
+    expect(getRequest(db, id)?.notifiedAt).toBeNull();
+    expect(prompts).toHaveLength(0);
+  });
+
+  it('a notify throw rolls back notified_at and still notifies later requests', async () => {
+    const a = openDispatched({ goal: 'first' });
+    const b = openDispatched({ goal: 'second' });
+    let calls = 0;
+    deliverDeps.sessionManager.handlePrompt = vi.fn(async (input) => {
+      calls += 1;
+      if (calls === 1) throw new Error('boom');
+      prompts.push(input as unknown as Record<string, unknown>);
+      return 'sess';
+    });
+    await tracker.reconcile();
+    expect(getRequest(db, a.id)?.status).toBe('settled');
+    expect(getRequest(db, b.id)?.status).toBe('settled');
+    expect(getRequest(db, a.id)?.notifiedAt).toBeNull();
+    expect(getRequest(db, b.id)?.notifiedAt).not.toBeNull();
+    expect(prompts.filter((p) => p.source === 'subagent_notify')).toHaveLength(1);
+  });
+
   it('a pending spawn request on the root blocks settle', async () => {
     const { id, target } = openDispatched();
     createSpawnRequest(db, {
