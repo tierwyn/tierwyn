@@ -248,6 +248,8 @@ Re-enable requires a valid Claude Code `profileId` and drops grants for projects
 
 `GET /super/needs-you` (cookie) aggregates operator attention items: pending cards, stuck requests, waiting interactions on granted projects, errored children, stale global tasks, and settlements that arrived while Super was disabled.
 
+`POST /super/needs-you/dismiss` `{ kind, refId }` (cookie) clears an `errored_child`, `stale_task`, or `stuck_request` row. Closing the modal is not a dismiss. The same child reappears if it errors again after dismiss (`resolved_at > dismissed_at`). Conversation deletion is not required — dismiss works even if Open would 404.
+
 The header **Needs you** chip and Settings panel subscribe to WebSocket **`super_updated`** (operator-global; carries `superId`, optional `needsYou` counts, and `changed` hints).
 
 ---
@@ -313,12 +315,13 @@ Cookies are stripped on forwarded hub requests.
 | `POST /super/cards/:id/reject` | Reject |
 | `POST /super/work-requests/:id/ack` | Acknowledge Needs you item |
 | `GET /super/needs-you` | Needs you payload |
+| `POST /super/needs-you/dismiss` | Dismiss `errored_child` / `stale_task` / `stuck_request` |
 
 ---
 
 ## Database
 
-Migrations **003** (`super_agents`, `super_grants`, `remote_hosts.super_access`) and **004** (`super_cards`, `super_work_requests`, `super_decisions`). Next new migration is **5**.
+Migrations **003** (`super_agents`, `super_grants`, `remote_hosts.super_access`), **004** (`super_cards`, `super_work_requests`, `super_decisions`), and **005** (`needs_you_dismissals`). Next new migration is **6**.
 
 ---
 

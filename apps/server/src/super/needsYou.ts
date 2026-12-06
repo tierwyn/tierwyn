@@ -1,5 +1,6 @@
 import type { Database } from 'better-sqlite3';
 import {
+  DISMISSABLE_NEEDS_YOU_KINDS,
   isTaskStale,
   NEEDS_YOU_ORDER,
   type NeedsYouDto,
@@ -13,7 +14,35 @@ import { getDefaultSuper, getSuper } from '../repositories/super.js';
 import { getGlobalTasksSettings } from '../repositories/settings.js';
 import { listGlobalTaskDtos } from '../repositories/globalTasks.js';
 
-export { NEEDS_YOU_ORDER };
+export { NEEDS_YOU_ORDER, DISMISSABLE_NEEDS_YOU_KINDS };
+
+export function isDismissableNeedsYouKind(kind: string): kind is NeedsYouKind {
+  return (DISMISSABLE_NEEDS_YOU_KINDS as readonly string[]).includes(kind);
+}
+
+export function isNeedsYouKind(kind: string): kind is NeedsYouKind {
+  return (NEEDS_YOU_ORDER as readonly string[]).includes(kind);
+}
+
+export function dismissNeedsYouItem(db: Database, kind: NeedsYouKind, refId: string, now: number): void {
+  db.prepare(
+    `INSERT INTO needs_you_dismissals (kind, ref_id, dismissed_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(kind, ref_id) DO UPDATE SET dismissed_at = excluded.dismissed_at`,
+  ).run(kind, refId, now);
+}
+
+function filterDismissed(db: Database, items: NeedsYouItem[]): NeedsYouItem[] {
+  if (items.length === 0) return items;
+  const stmt = db.prepare(
+    `SELECT dismissed_at FROM needs_you_dismissals WHERE kind = ? AND ref_id = ?`,
+  );
+  return items.filter((item) => {
+    const row = stmt.get(item.kind, item.refId) as { dismissed_at: number } | undefined;
+    if (!row) return true;
+    return item.since > row.dismissed_at;
+  });
+}
 
 const ERRORED_WINDOW_MS = 24 * 3_600_000;
 const DEFAULT_DEBOUNCE_MS = 2000;
@@ -224,12 +253,12 @@ export function computeNeedsYou(
     ? [...grantedIds, row.projectId]
     : grantedIds.length ? grantedIds : row.projectId ? [row.projectId] : [];
 
-  const items: NeedsYouItem[] = [
+  const items: NeedsYouItem[] = filterDismissed(db, [
     ...p4Items(db, superId, now),
     ...waitingInteractions(db, waitScope, isLiveSession),
     ...erroredChildren(db, grantedIds, now),
     ...staleTasks(db, grantedIds, now),
-  ];
+  ]);
   items.sort((a, b) => {
     const d = NEEDS_YOU_ORDER.indexOf(a.kind) - NEEDS_YOU_ORDER.indexOf(b.kind);
     return d !== 0 ? d : a.since - b.since;

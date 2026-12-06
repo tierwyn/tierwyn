@@ -29,7 +29,7 @@ import type {
   CapabilityProfile,
   MemoryDto, MemoryCounts, ListMemoriesResponse,
   ConversationMcpView, McpControlAction, McpLiveStatus, McpNativeInstallInput, McpNativeInstallResult,
-  SuperSettingsResponse, SuperExposureRow, SuperLevel, SuperSettings, SuperGrantDto, NeedsYouDto,
+  SuperSettingsResponse, SuperExposureRow, SuperLevel, SuperSettings, SuperGrantDto, NeedsYouDto, NeedsYouKind,
   McpNativeRemoveResult, McpNativeView, McpNativeWriteScope, McpSecretKind, McpServerDef, McpServerInput,
   BtwAskResponse, BtwListResponse, BtwSettings, BtwAvailability, BtwForkResponse,
   ConversationTimer, ConversationTimerResponse, ConversationTimersResponse,
@@ -2114,6 +2114,13 @@ export function revokeAllSuperGrants(): Promise<{ ok: boolean }> {
 
 export function getSuperNeedsYou(signal?: AbortSignal): Promise<NeedsYouDto> {
   return getJson<NeedsYouDto>('/super/needs-you', signal);
+}
+
+export function dismissNeedsYou(
+  kind: NeedsYouKind,
+  refId: string,
+): Promise<{ ok: boolean }> {
+  return postJson<{ ok: boolean }>('/super/needs-you/dismiss', { kind, refId });
 }
 
 export function listSuperCards(

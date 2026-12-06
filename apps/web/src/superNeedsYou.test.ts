@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NeedsYouItem } from '@tierwyn/shared';
-import { groupNeedsYou, needsYouBadgeCount, needsYouChipLabel } from './superNeedsYou.js';
+import { groupNeedsYou, isNeedsYouDismissable, needsYouBadgeCount, needsYouChipLabel } from './superNeedsYou.js';
 
 describe('needsYouChipLabel', () => {
   it('returns null when count is 0', () => {
@@ -72,3 +72,18 @@ describe('groupNeedsYou', () => {
     expect(groupNeedsYou([])).toEqual([]);
   });
 });
+
+describe('isNeedsYouDismissable', () => {
+  it('is true for errored_child, stale_task, and stuck_request', () => {
+    expect(isNeedsYouDismissable('errored_child')).toBe(true);
+    expect(isNeedsYouDismissable('stale_task')).toBe(true);
+    expect(isNeedsYouDismissable('stuck_request')).toBe(true);
+  });
+
+  it('is false for kinds that already have a clear action', () => {
+    expect(isNeedsYouDismissable('pending_card')).toBe(false);
+    expect(isNeedsYouDismissable('waiting_interaction')).toBe(false);
+    expect(isNeedsYouDismissable('settled_while_disabled')).toBe(false);
+  });
+});
+

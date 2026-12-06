@@ -16,6 +16,7 @@ import { createGlobalTask } from '../repositories/globalTasks.js';
 import {
   computeNeedsYou,
   createSuperUpdateScheduler,
+  dismissNeedsYouItem,
   NEEDS_YOU_ORDER,
 } from './needsYou.js';
 
@@ -108,6 +109,48 @@ describe('computeNeedsYou', () => {
     const dto = computeNeedsYou(db, superId, Date.now(), () => false);
     expect(dto.counts.errored_child).toBe(1);
     expect(dto.items.some((i) => i.kind === 'errored_child' && i.refId === child.id)).toBe(true);
+  });
+
+  it('hides an errored_child after dismiss', () => {
+    const child = createConversation(db, { projectId: projectA, title: 'Child' });
+    const edge = createSpawnEdge(db, {
+      parentConversationId: convA, childConversationId: child.id, notifyParent: true,
+    });
+    resolveSpawnEdge(db, edge.id, 'resolved', 'failed');
+    const now = Date.now();
+    const before = computeNeedsYou(db, superId, now, () => false);
+    expect(before.counts.errored_child).toBe(1);
+    dismissNeedsYouItem(db, 'errored_child', child.id, now);
+    const after = computeNeedsYou(db, superId, now, () => false);
+    expect(after.counts.errored_child).toBe(0);
+    expect(after.items.some((i) => i.kind === 'errored_child' && i.refId === child.id)).toBe(false);
+  });
+
+  it('shows an errored_child again when it errors after dismiss', () => {
+    const child = createConversation(db, { projectId: projectA, title: 'Child' });
+    const edge = createSpawnEdge(db, {
+      parentConversationId: convA, childConversationId: child.id, notifyParent: true,
+    });
+    resolveSpawnEdge(db, edge.id, 'resolved', 'failed');
+    const dismissedAt = Date.now();
+    dismissNeedsYouItem(db, 'errored_child', child.id, dismissedAt);
+    expect(computeNeedsYou(db, superId, dismissedAt, () => false).counts.errored_child).toBe(0);
+    const reerroredAt = dismissedAt + 1;
+    db.prepare(`UPDATE spawn_edges SET resolved_at = ? WHERE id = ?`).run(reerroredAt, edge.id);
+    const dto = computeNeedsYou(db, superId, reerroredAt, () => false);
+    expect(dto.counts.errored_child).toBe(1);
+    expect(dto.items.some((i) => i.kind === 'errored_child' && i.refId === child.id)).toBe(true);
+  });
+
+  it('hides a stale_task after dismiss', () => {
+    const task = createGlobalTask(db, {
+      projectId: projectA, conversationId: convA, sessionId: sessA,
+      conversationTitle: 'Alpha', title: 'Stale', description: '', testing: '', progress: '',
+      now: NOW - 50 * 3_600_000,
+    });
+    expect(computeNeedsYou(db, superId, NOW, () => false).counts.stale_task).toBe(1);
+    dismissNeedsYouItem(db, 'stale_task', task.id, NOW);
+    expect(computeNeedsYou(db, superId, NOW, () => false).counts.stale_task).toBe(0);
   });
 
   it('orders items by NEEDS_YOU_ORDER then since', () => {

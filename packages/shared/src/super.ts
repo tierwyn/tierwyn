@@ -264,6 +264,13 @@ export const NEEDS_YOU_ORDER: readonly NeedsYouKind[] = [
   'settled_while_disabled',
 ];
 
+/** Kinds the operator may clear from Needs you without resolving the underlying item. */
+export const DISMISSABLE_NEEDS_YOU_KINDS: readonly NeedsYouKind[] = [
+  'stuck_request',
+  'errored_child',
+  'stale_task',
+];
+
 export interface NeedsYouItem {
   kind: NeedsYouKind;
   refId: string;

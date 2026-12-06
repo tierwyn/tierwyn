@@ -13,7 +13,12 @@ import {
 } from '../repositories/super.js';
 import { exposureRows } from '../super/access.js';
 import { SuperError } from '../super/errors.js';
-import { computeNeedsYou } from '../super/needsYou.js';
+import {
+  computeNeedsYou,
+  dismissNeedsYouItem,
+  isDismissableNeedsYouKind,
+  isNeedsYouKind,
+} from '../super/needsYou.js';
 import {
   onSuperExposureChanged,
   reapSuperSessions,
@@ -108,6 +113,30 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
       const db = deps.getDb();
       const row = requireDefault(db);
       res.json(computeNeedsYou(db, row.id, Date.now(), deps.isLiveSession ?? (() => false)));
+    } catch (e) {
+      if (!sendErr(res, e)) throw e;
+    }
+  });
+
+  app.post('/super/needs-you/dismiss', (req, res) => {
+    try {
+      const db = deps.getDb();
+      requireDefault(db);
+      const body = (req.body ?? {}) as { kind?: unknown; refId?: unknown };
+      const kind = typeof body.kind === 'string' ? body.kind.trim() : '';
+      const refId = typeof body.refId === 'string' ? body.refId.trim() : '';
+      if (!kind || !refId) {
+        res.status(400).json({ error: 'kind and refId required' });
+        return;
+      }
+      if (!isNeedsYouKind(kind)) throw new SuperError('not_found');
+      if (!isDismissableNeedsYouKind(kind)) {
+        res.status(400).json({ error: 'kind is not dismissable', code: 'not_dismissable' });
+        return;
+      }
+      dismissNeedsYouItem(db, kind, refId, Date.now());
+      deps.poke?.();
+      res.json({ ok: true });
     } catch (e) {
       if (!sendErr(res, e)) throw e;
     }

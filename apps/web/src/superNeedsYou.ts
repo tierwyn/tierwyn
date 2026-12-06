@@ -1,4 +1,4 @@
-import { NEEDS_YOU_ORDER, type NeedsYouItem, type NeedsYouKind } from '@tierwyn/shared';
+import { DISMISSABLE_NEEDS_YOU_KINDS, NEEDS_YOU_ORDER, type NeedsYouItem, type NeedsYouKind } from '@tierwyn/shared';
 
 const NEEDS_YOU_HEADINGS: Record<NeedsYouKind, string> = {
   pending_card: 'Approval cards',
@@ -17,6 +17,10 @@ export function needsYouChipLabel(name: string, n: number): string | null {
 export function needsYouBadgeCount(n: number): string | null {
   if (n <= 0) return null;
   return n > 99 ? '99+' : String(n);
+}
+
+export function isNeedsYouDismissable(kind: NeedsYouKind): boolean {
+  return (DISMISSABLE_NEEDS_YOU_KINDS as readonly NeedsYouKind[]).includes(kind);
 }
 
 export function groupNeedsYou(

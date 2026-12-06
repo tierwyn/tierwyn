@@ -16,6 +16,7 @@ const EXPECTED_TABLES = [
   'memories_fts_data', 'memories_fts_docsize', 'memories_fts_idx',
   'mesh_edges', 'mesh_messages', 'remote_hosts', 'rule_presets',
   'super_agents', 'super_grants', 'super_cards', 'super_work_requests', 'super_decisions',
+  'needs_you_dismissals',
   'shell_allow', 'spawn_edges', 'spawn_requests', 'summaries', 'tts_recordings',
 ];
 
@@ -538,7 +539,7 @@ describe('baseline schema', () => {
         'id', 'card_id', 'status', 'dispatched_at', 'notified_at', 'acked_at', 'stuck_notified_at',
       ]));
       expect(cols(db, 'super_decisions')).toContain('kind');
-      expect(Math.max(...versions(db))).toBe(4);
+      expect(Math.max(...versions(db))).toBeGreaterThanOrEqual(4);
     });
 
     it('rejects invalid card origin and invalid work-request status', () => {
@@ -554,6 +555,38 @@ describe('baseline schema', () => {
         `INSERT INTO super_work_requests (id, super_id, requesting_conversation_id, card_id, project_id, mode, goal, origin, profile_id, status, created_at)
          VALUES ('r1','s','cv','c1','p','new','g','operator_asked','prof','running',1)`,
       ).run()).toThrow(/CHECK|constraint/i);
+    });
+  });
+
+  describe('005 needs-you dismissals', () => {
+    const versions = (db: Database.Database) =>
+      (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as { version: number }[])
+        .map((r) => r.version);
+
+    it('creates needs_you_dismissals and stamps schema_migrations at 5', () => {
+      const db = fresh();
+      expect(cols(db, 'needs_you_dismissals')).toEqual(
+        expect.arrayContaining(['kind', 'ref_id', 'dismissed_at']),
+      );
+      expect(Math.max(...versions(db))).toBeGreaterThanOrEqual(5);
+    });
+
+    it('upserts on (kind, ref_id)', () => {
+      const db = fresh();
+      db.prepare(
+        "INSERT INTO needs_you_dismissals (kind, ref_id, dismissed_at) VALUES ('errored_child','c1',1)",
+      ).run();
+      expect(() => db.prepare(
+        "INSERT INTO needs_you_dismissals (kind, ref_id, dismissed_at) VALUES ('errored_child','c1',2)",
+      ).run()).toThrow(/UNIQUE|constraint/i);
+      db.prepare(
+        `INSERT INTO needs_you_dismissals (kind, ref_id, dismissed_at) VALUES ('errored_child','c1',3)
+         ON CONFLICT(kind, ref_id) DO UPDATE SET dismissed_at = excluded.dismissed_at`,
+      ).run();
+      expect(
+        db.prepare("SELECT dismissed_at FROM needs_you_dismissals WHERE kind='errored_child' AND ref_id='c1'")
+          .get(),
+      ).toEqual({ dismissed_at: 3 });
     });
   });
 });

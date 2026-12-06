@@ -12,11 +12,13 @@ const here = dirname(fileURLToPath(import.meta.url));
  * 002 is the first post-squash migration; it only adds a nullable column.
  * 003 adds super_agents, super_grants, and remote_hosts.super_access.
  * 004 adds super_cards, super_work_requests, and super_decisions.
- * The next new migration must be **5**.
+ * 005 adds needs_you_dismissals (operator dismiss of Needs you rows).
+ * The next new migration must be **6**.
  */
 export const migrations: Migration[] = [
   { version: 1, sql: readFileSync(join(here, '001_baseline.sql'), 'utf-8') },
   { version: 2, sql: readFileSync(join(here, '002_remote_host_agent_selection.sql'), 'utf-8') },
   { version: 3, sql: readFileSync(join(here, '003_super_foundation.sql'), 'utf-8') },
   { version: 4, sql: readFileSync(join(here, '004_super_requests.sql'), 'utf-8') },
+  { version: 5, sql: readFileSync(join(here, '005_needs_you_dismissals.sql'), 'utf-8') },
 ];

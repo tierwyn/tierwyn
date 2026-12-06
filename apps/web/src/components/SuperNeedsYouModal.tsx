@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react';
 import type { NeedsYouItem, SuperCardDto, Project, AgentProfile } from '@tierwyn/shared';
 import { Modal } from './Modal.js';
-import { groupNeedsYou } from '../superNeedsYou.js';
-import { listSuperCards, ackWorkRequest } from '../api.js';
+import { groupNeedsYou, isNeedsYouDismissable } from '../superNeedsYou.js';
+import { listSuperCards, ackWorkRequest, dismissNeedsYou } from '../api.js';
 import { SuperCardView } from './SuperCardView.js';
 
 interface Props {
@@ -29,6 +29,7 @@ export function SuperNeedsYouModal({
   const groups = groupNeedsYou(items);
   const [cardsById, setCardsById] = useState<Record<string, SuperCardDto>>({});
   const [ackingId, setAckingId] = useState<string | null>(null);
+  const [dismissingKey, setDismissingKey] = useState<string | null>(null);
 
   const hasPendingCards = items.some((i) => i.kind === 'pending_card');
 
@@ -55,6 +56,17 @@ export function SuperNeedsYouModal({
       onRefresh?.();
     } finally {
       setAckingId(null);
+    }
+  }
+
+  async function handleDismiss(item: NeedsYouItem) {
+    const key = `${item.kind}:${item.refId}`;
+    setDismissingKey(key);
+    try {
+      await dismissNeedsYou(item.kind, item.refId);
+      onRefresh?.();
+    } finally {
+      setDismissingKey(null);
     }
   }
 
@@ -122,6 +134,16 @@ export function SuperNeedsYouModal({
                               onClick={() => onJump(item.conversationId!)}
                             >
                               Open
+                            </button>
+                          )}
+                          {isNeedsYouDismissable(item.kind) && (
+                            <button
+                              type="button"
+                              disabled={dismissingKey === `${item.kind}:${item.refId}`}
+                              className="super-needs-you-action-btn"
+                              onClick={() => handleDismiss(item)}
+                            >
+                              Dismiss
                             </button>
                           )}
                         </div>
