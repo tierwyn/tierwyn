@@ -15,6 +15,7 @@ const EXPECTED_TABLES = [
   'mcp_servers', 'memories', 'memories_fts', 'memories_fts_config', 'memories_fts_content',
   'memories_fts_data', 'memories_fts_docsize', 'memories_fts_idx',
   'mesh_edges', 'mesh_messages', 'remote_hosts', 'rule_presets',
+  'super_agents', 'super_grants',
   'shell_allow', 'spawn_edges', 'spawn_requests', 'summaries', 'tts_recordings',
 ];
 
@@ -477,6 +478,42 @@ describe('baseline schema', () => {
       runMigrations(db, migrations);
       expect(snap()).toBe(before);
       expect(versions(db)).toEqual(stamped);
+    });
+  });
+
+  describe('003 super foundation', () => {
+    const versions = (db: Database.Database) =>
+      (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as { version: number }[])
+        .map((r) => r.version);
+
+    function seedSuper(db: Database.Database) {
+      db.prepare("INSERT INTO projects (id, name, root_path, created_at) VALUES ('p','P','/p',1)").run();
+      db.prepare(
+        "INSERT INTO super_agents (id, name, enabled, project_id, settings, created_at) VALUES ('s','Super Agent',0,'p','{}',1)",
+      ).run();
+    }
+
+    it('creates super_grants.level and rejects admin / duplicate edges', () => {
+      const db = fresh();
+      expect(cols(db, 'super_grants')).toContain('level');
+      seedSuper(db);
+      db.prepare(
+        "INSERT INTO super_grants (id, super_id, target_kind, target_id, level, created_at) VALUES ('g1','s','project','p1','observe',1)",
+      ).run();
+      expect(() => db.prepare(
+        "INSERT INTO super_grants (id, super_id, target_kind, target_id, level, created_at) VALUES ('g2','s','project','p2','admin',1)",
+      ).run()).toThrow(/CHECK|constraint/i);
+      expect(() => db.prepare(
+        "INSERT INTO super_grants (id, super_id, target_kind, target_id, level, created_at) VALUES ('g3','s','project','p1','request',1)",
+      ).run()).toThrow(/UNIQUE|constraint/i);
+    });
+
+    it('defaults remote_hosts.super_access to 0 and stamps schema_migrations at 3', () => {
+      const db = fresh();
+      db.prepare("INSERT INTO remote_hosts (id, name, created_at, updated_at) VALUES ('h','H',1,1)").run();
+      expect(db.prepare('SELECT super_access FROM remote_hosts WHERE id=?').get('h'))
+        .toEqual({ super_access: 0 });
+      expect(Math.max(...versions(db))).toBe(3);
     });
   });
 });

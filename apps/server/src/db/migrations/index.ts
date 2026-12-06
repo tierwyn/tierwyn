@@ -10,9 +10,11 @@ const here = dirname(fileURLToPath(import.meta.url));
  * 001-042, 100-156) was squashed into it at release; their SQL lives in git
  * history. Existing installs were restamped to schema_migrations = {1}.
  * 002 is the first post-squash migration; it only adds a nullable column.
- * The next new migration must be **3**.
+ * 003 adds super_agents, super_grants, and remote_hosts.super_access.
+ * The next new migration must be **4**.
  */
 export const migrations: Migration[] = [
   { version: 1, sql: readFileSync(join(here, '001_baseline.sql'), 'utf-8') },
   { version: 2, sql: readFileSync(join(here, '002_remote_host_agent_selection.sql'), 'utf-8') },
+  { version: 3, sql: readFileSync(join(here, '003_super_foundation.sql'), 'utf-8') },
 ];
