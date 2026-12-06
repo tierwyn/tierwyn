@@ -29,11 +29,12 @@ type StdioRegistry = {
 
 /** Always inject a spawn that sets `PWD=cwd`. Sandboxed path also wraps bwrap. */
 const sb = (type: string, opts?: AdapterFactoryOpts) =>
-  opts?.sandbox
+  opts?.superSandbox || opts?.sandbox
     ? { spawn: sandboxSpawnFor(type, {
         customPaths: opts.sandboxPaths,
         roots: opts.sandboxRoots,
         extraDeny: opts.sandboxDeny,
+        superSandbox: opts.superSandbox,
       }), sandboxed: true as const }
     : { spawn: withPwdSpawn(nodeSpawn) };
 

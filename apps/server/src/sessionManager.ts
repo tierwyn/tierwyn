@@ -57,7 +57,11 @@ import { buildSuperPreamble, buildSuperStub } from './super/preamble.js';
 import { liveEdgeSetHash } from './mesh/edges.js';
 import { flushMeshMailbox } from './mesh/mailbox.js';
 import { globalTasksAllowed, profileAvailableOnHost, unionSandboxPaths, type RemoteHostView, type ResolvedSandbox, type SandboxPath, type SandboxSetting } from '@tierwyn/shared';
-import { SandboxError, bwrapAvailable } from './sandbox/bwrap.js';
+import { SandboxError, bwrapAvailable, type SuperSandboxLaunch } from './sandbox/bwrap.js';
+import { prepareSuperLaunch } from './super/launch.js';
+import type { SuperBridge } from './super/bridge.js';
+import { dbPathFromEnv } from './config/env.js';
+import { dirname, resolve } from 'path';
 import { hasSandboxProfile } from './sandbox/profiles.js';
 import { sandboxCapability } from './sandbox/capability.js';
 import { getSandboxSettings, resolveSandboxFor } from './repositories/sandboxSettings.js';
@@ -367,6 +371,10 @@ export interface SessionRecord {
   rulesHash?: string;
   /** Native CLI helper taskIds currently running in this session. */
   runningHelpers?: Set<string>;
+  /** Super Agent unix-socket bridge; closed in cleanup(). */
+  superBridge?: SuperBridge;
+  /** Grant+mask fingerprint at Super spawn; parked adoption requires equality. */
+  superGrantFp?: string;
 }
 
 /** ponytail: codex binds effort per turn via turn/start.effort (0.171), but that
@@ -557,6 +565,10 @@ interface Deps {
   grokBotStatus?: () => GrokBotLifecycleStatus;
   /** Live (or last-known disconnected) view of a remote host. Missing host → disconnected. */
   remoteHosts?: { view(hostId: string): RemoteHostView | undefined };
+  /** Hub data dir (`data/`); Super workspace lives under `data/super/<id>/`. */
+  dataDir?: string;
+  /** Test seam for Super sandbox launch. */
+  prepareSuperLaunch?: typeof prepareSuperLaunch;
 }
 
 function assertProfileAvailableOnHost(
@@ -638,6 +650,45 @@ function toFactoryOpts(o: ReturnType<typeof liveAdapterOpts>): AdapterFactoryOpt
     ...(o.remoteHostId ? { remoteHostId: o.remoteHostId } : {}),
     ...(o.sandboxPaths?.length ? { sandboxPaths: o.sandboxPaths } : {}),
   };
+}
+
+function resolveHubDataDir(explicit?: string): string | undefined {
+  if (explicit) return explicit;
+  const dbPath = dbPathFromEnv();
+  if (dbPath === ':memory:') return undefined;
+  return resolve(dirname(dbPath));
+}
+
+async function prepareSuperState(
+  db: ReturnType<typeof getDb>,
+  project: NonNullable<ReturnType<typeof getProject>>,
+  sessionId: string,
+  deps: Deps,
+): Promise<{ launch: SuperSandboxLaunch; bridge: SuperBridge; grantFp: string } | undefined> {
+  const superRow = getSuperByProjectId(db, project.id);
+  if (!superRow) return undefined;
+  if (project.remoteHostId) throw new SuperError('super_remote_project');
+  const dataDir = resolveHubDataDir(deps.dataDir);
+  if (!dataDir) throw new SuperError('super_sandbox_unavailable');
+  const port = parseInt(envPref('LISTEN_PORT') ?? process.env.PORT ?? '8787', 10);
+  const start = deps.prepareSuperLaunch ?? prepareSuperLaunch;
+  const { launch, bridge } = await start(db, {
+    superId: superRow.id,
+    sessionId,
+    hubPort: port,
+    dataDir,
+    childEnv: process.env,
+  });
+  return { launch, bridge, grantFp: grantFingerprint(db, superRow.id, superRow.settings.masks) };
+}
+
+function superParkedGrantFp(
+  db: ReturnType<typeof getDb>,
+  projectId: string,
+): string | undefined {
+  const superRow = getSuperByProjectId(db, projectId);
+  if (!superRow) return undefined;
+  return grantFingerprint(db, superRow.id, superRow.settings.masks);
 }
 
 function sandboxUnavailableNotice(resolved: ResolvedSandbox): string {
@@ -1021,6 +1072,7 @@ export class SessionManager {
     let record!: SessionRecord;
     const tempFiles: ReturnType<typeof writeTempAttachments> = [];
     let sandboxOn = false;
+    let superLaunchFailed: SuperError | undefined;
     let hubProject = project;
     let cwd = input.cwd
       ?? resolveConversationCwd(db, input.conversationId)
@@ -1054,7 +1106,10 @@ export class SessionManager {
       const currentTemplate = conv?.templateName ? getTemplate(db, conv.templateName) : undefined;
       const currentEnt = tokenEntitlement(db, conv, input.agent, catalogue.getProfile(input.profileId));
       const isSameProfile = parked.agentType === input.agent && parked.profileId === input.profileId;
-      const parkedSandboxOn = liveAdapterOpts(effectiveMode, hubProject, conv, db, input.agent, this.deps.remoteHosts?.view).sandbox;
+      const superFp = superParkedGrantFp(db, hubProject.id);
+      const parkedSandboxOn = superFp !== undefined
+        ? true
+        : liveAdapterOpts(effectiveMode, hubProject, conv, db, input.agent, this.deps.remoteHosts?.view).sandbox;
       const isSameTemplate = (parked.templateName ?? null) === (conv?.templateName ?? null)
         && (parked.templateHash ?? '') === getTemplateHash(currentTemplate)
         && (parked.tokenKind ?? currentEnt.kind) === currentEnt.kind
@@ -1063,6 +1118,7 @@ export class SessionManager {
         // WP-2.1: a parked session created under a different mode must be stopped, not adopted.
         && (parked.interactionMode ?? 'bypass') === effectiveMode
         && (parked.sandbox ?? false) === parkedSandboxOn
+        && (superFp === undefined || (parked.superGrantFp ?? '') === superFp)
         // Effort is per-turn on codex but sticky inside a parked process: a changed
         // level reaps so the fresh turn/start binds it.
         && !parkedEffortStale(parked, input.agent, input.effort);
@@ -1106,8 +1162,35 @@ export class SessionManager {
     sessionId = randomUUID();
     const conv = getConversation(db, input.conversationId);
     const adapterOpts = liveAdapterOpts(effectiveMode, currentProject, conv, db, input.agent, this.deps.remoteHosts?.view);
-    sandboxOn = adapterOpts.sandbox;
-    adapter = registry.create(input.agent, toFactoryOpts(adapterOpts));
+    let superState: Awaited<ReturnType<typeof prepareSuperState>>;
+    try {
+      superState = await prepareSuperState(db, currentProject, sessionId, this.deps);
+    } catch (e) {
+      if (!(e instanceof SuperError)) throw e;
+      superLaunchFailed = e;
+      createSession(db, {
+        id: sessionId,
+        conversationId: input.conversationId,
+        agentId: input.agent,
+        agentModelId: input.profileId,
+      });
+      this.persistAndBroadcast(input.conversationId, {
+        type: 'error', sessionId, seq: 0, ts: Date.now(), sender: 'system',
+        agentProfileId: input.profileId,
+        payload: { message: e.code },
+      });
+      this.persistAndBroadcast(input.conversationId, {
+        type: 'status', sessionId, seq: 0, ts: Date.now(), sender: 'system',
+        agentProfileId: input.profileId,
+        payload: { status: 'error' },
+      });
+      return;
+    }
+    sandboxOn = superState ? true : adapterOpts.sandbox;
+    adapter = registry.create(input.agent, {
+      ...toFactoryOpts(adapterOpts),
+      ...(superState ? { sandbox: true, superSandbox: superState.launch } : {}),
+    });
 
     createSession(db, {
       id: sessionId,
@@ -1122,7 +1205,7 @@ export class SessionManager {
       id: sessionId, conversationId: input.conversationId, agentType: input.agent,
       model: input.model, profileId: input.profileId, adapter, startedAt: this.now(),
       interactionMode: effectiveMode,
-      sandbox: adapterOpts.sandbox,
+      sandbox: superState ? true : adapterOpts.sandbox,
       abortController: new AbortController(), started: false,
       steerQueue: [],
       injectable: profile.steer === true && typeof adapter.steer === 'function',
@@ -1140,6 +1223,13 @@ export class SessionManager {
       templateHash: getTemplateHash(initialTemplate),
       tokenKind: tokenEntitlement(db, conv, input.agent, catalogue.getProfile(input.profileId)).kind,
       ...mcpRecordFields(resolveMcpForConversation(db, input.conversationId, input.agent, input.profileId, promptOptions)),
+      ...(superState ? {
+        disableNativeMcp: true,
+        mcpServers: undefined,
+        mcpHash: '',
+        superBridge: superState.bridge,
+        superGrantFp: superState.grantFp,
+      } : {}),
       rulesHash: !agentTakesBarePrompt(input.agent) && conv
         ? (loadRules(db, conv, currentProject)?.hash ?? '')
         : '',
@@ -1176,17 +1266,20 @@ export class SessionManager {
         ...(input.schedule ? { schedule: input.schedule } : {}),
       },
     });
-    for (const text of sandboxTurnNotices(adapterOpts)) {
-      console.warn(`[sessionManager] ${text} conversation=${input.conversationId}`);
-      this.persistAndBroadcast(input.conversationId, {
-        type: 'message', sessionId, seq: 0, ts: Date.now(), sender: 'system',
-        agentProfileId: input.profileId,
-        payload: { chunk: text, final: true },
-      });
+    if (!superState) {
+      for (const text of sandboxTurnNotices(adapterOpts)) {
+        console.warn(`[sessionManager] ${text} conversation=${input.conversationId}`);
+        this.persistAndBroadcast(input.conversationId, {
+          type: 'message', sessionId, seq: 0, ts: Date.now(), sender: 'system',
+          agentProfileId: input.profileId,
+          payload: { chunk: text, final: true },
+        });
+      }
     }
     });
 
     if (adoptedId) return adoptedId;
+    if (superLaunchFailed) return sessionId;
 
     // Detached: a missing description must never fail or delay a turn.
     void describeConversationIfFirst(db, input.conversationId, input.text, this.deps.broadcastAll)
@@ -1206,6 +1299,7 @@ export class SessionManager {
       adapterEvents.removeAllListeners('event');
       adapterEvents.removeAllListeners('error');
       adapterEvents.removeAllListeners('commands');
+      void record.superBridge?.close().catch((e) => console.warn('[super] bridge close failed:', e));
       for (const f of tempFiles) f.cleanup();
       for (const f of record.attachmentTempFiles) f.cleanup();
       const hadLiveCommands = record.liveCommands !== undefined;
@@ -1871,6 +1965,7 @@ export class SessionManager {
     let record!: SessionRecord;
     const slashText = `/${input.name}${input.args ? ` ${input.args}` : ''}`;
     let cmdSandboxOn = false;
+    let superLaunchFailed: SuperError | undefined;
     let hubProject = project;
     let cwd = input.cwd
       ?? resolveConversationCwd(db, input.conversationId)
@@ -1898,7 +1993,10 @@ export class SessionManager {
       const currentTemplate = conv?.templateName ? getTemplate(db, conv.templateName) : undefined;
       const currentEnt = tokenEntitlement(db, conv, input.agent, catalogue.getProfile(input.profileId));
       const isSameProfile = parked.agentType === input.agent && parked.profileId === input.profileId;
-      const parkedSandboxOn = liveAdapterOpts(effectiveMode, hubProject, conv, db, input.agent, this.deps.remoteHosts?.view).sandbox;
+      const superFp = superParkedGrantFp(db, hubProject.id);
+      const parkedSandboxOn = superFp !== undefined
+        ? true
+        : liveAdapterOpts(effectiveMode, hubProject, conv, db, input.agent, this.deps.remoteHosts?.view).sandbox;
       const isSameTemplate = (parked.templateName ?? null) === (conv?.templateName ?? null)
         && (parked.templateHash ?? '') === getTemplateHash(currentTemplate)
         && (parked.tokenKind ?? currentEnt.kind) === currentEnt.kind
@@ -1907,6 +2005,7 @@ export class SessionManager {
         // WP-2.1: a parked session created under a different mode must be stopped, not adopted.
         && (parked.interactionMode ?? 'bypass') === effectiveMode
         && (parked.sandbox ?? false) === parkedSandboxOn
+        && (superFp === undefined || (parked.superGrantFp ?? '') === superFp)
         // Effort is per-turn on codex but sticky inside a parked process: a changed
         // level reaps so the fresh turn/start binds it.
         && !parkedEffortStale(parked, input.agent, input.effort);
@@ -1946,8 +2045,35 @@ export class SessionManager {
     sessionId = randomUUID();
     const conv = getConversation(db, input.conversationId);
     const cmdAdapterOpts = liveAdapterOpts(effectiveMode, currentProject, conv, db, input.agent, this.deps.remoteHosts?.view);
-    cmdSandboxOn = cmdAdapterOpts.sandbox;
-    adapter = registry.create(input.agent, toFactoryOpts(cmdAdapterOpts));
+    let superState: Awaited<ReturnType<typeof prepareSuperState>>;
+    try {
+      superState = await prepareSuperState(db, currentProject, sessionId, this.deps);
+    } catch (e) {
+      if (!(e instanceof SuperError)) throw e;
+      superLaunchFailed = e;
+      createSession(db, {
+        id: sessionId,
+        conversationId: input.conversationId,
+        agentId: input.agent,
+        agentModelId: input.profileId,
+      });
+      this.persistAndBroadcast(input.conversationId, {
+        type: 'error', sessionId, seq: 0, ts: Date.now(), sender: 'system',
+        agentProfileId: input.profileId,
+        payload: { message: e.code },
+      });
+      this.persistAndBroadcast(input.conversationId, {
+        type: 'status', sessionId, seq: 0, ts: Date.now(), sender: 'system',
+        agentProfileId: input.profileId,
+        payload: { status: 'error' },
+      });
+      return;
+    }
+    cmdSandboxOn = superState ? true : cmdAdapterOpts.sandbox;
+    adapter = registry.create(input.agent, {
+      ...toFactoryOpts(cmdAdapterOpts),
+      ...(superState ? { sandbox: true, superSandbox: superState.launch } : {}),
+    });
 
     createSession(db, {
       id: sessionId,
@@ -1962,7 +2088,7 @@ export class SessionManager {
       id: sessionId, conversationId: input.conversationId, agentType: input.agent,
       model: input.model, profileId: input.profileId, adapter, startedAt: this.now(),
       interactionMode: effectiveMode,
-      sandbox: cmdAdapterOpts.sandbox,
+      sandbox: superState ? true : cmdAdapterOpts.sandbox,
       abortController: new AbortController(), started: false,
       steerQueue: [],
       // Injectable adapters (pi, grok-build, hermes) need getNextSteer + injectable
@@ -1983,6 +2109,13 @@ export class SessionManager {
       templateHash: getTemplateHash(initialTemplate),
       tokenKind: tokenEntitlement(db, conv, input.agent, catalogue.getProfile(input.profileId)).kind,
       ...mcpRecordFields(resolveMcpForConversation(db, input.conversationId, input.agent, input.profileId, promptOptions)),
+      ...(superState ? {
+        disableNativeMcp: true,
+        mcpServers: undefined,
+        mcpHash: '',
+        superBridge: superState.bridge,
+        superGrantFp: superState.grantFp,
+      } : {}),
       rulesHash: !agentTakesBarePrompt(input.agent) && conv
         ? (loadRules(db, conv, currentProject)?.hash ?? '')
         : '',
@@ -2012,17 +2145,20 @@ export class SessionManager {
         ...(record.sandbox ? { sandboxed: true as const } : {}),
       },
     });
-    for (const text of sandboxTurnNotices(cmdAdapterOpts)) {
-      console.warn(`[sessionManager] ${text} conversation=${input.conversationId}`);
-      this.persistAndBroadcast(input.conversationId, {
-        type: 'message', sessionId, seq: 0, ts: Date.now(), sender: 'system',
-        agentProfileId: input.profileId,
-        payload: { chunk: text, final: true },
-      });
+    if (!superState) {
+      for (const text of sandboxTurnNotices(cmdAdapterOpts)) {
+        console.warn(`[sessionManager] ${text} conversation=${input.conversationId}`);
+        this.persistAndBroadcast(input.conversationId, {
+          type: 'message', sessionId, seq: 0, ts: Date.now(), sender: 'system',
+          agentProfileId: input.profileId,
+          payload: { chunk: text, final: true },
+        });
+      }
     }
     });
 
     if (adoptedId) return adoptedId;
+    if (superLaunchFailed) return sessionId;
 
     const tempFiles: ReturnType<typeof writeTempAttachments> = [];
 
@@ -2039,6 +2175,7 @@ export class SessionManager {
       adapterEvents.removeAllListeners('event');
       adapterEvents.removeAllListeners('error');
       adapterEvents.removeAllListeners('commands');
+      void record.superBridge?.close().catch((e) => console.warn('[super] bridge close failed:', e));
       for (const f of tempFiles) f.cleanup();
       for (const f of record.attachmentTempFiles) f.cleanup();
       const hadLiveCommands = record.liveCommands !== undefined;

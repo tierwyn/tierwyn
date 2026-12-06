@@ -8,7 +8,7 @@ import { runMigrations } from './db/migrate.js';
 import { migrations } from './db/migrations/index.js';
 import { seedDefaultSettings, seedCatalogue, enableAllAgents } from './db/seed.js';
 import { catalogue } from './catalogue.js';
-import { registry } from './registry.js';
+import { registry, type AdapterFactoryOpts } from './registry.js';
 import { setDb } from './db/index.js';
 import { createProject } from './repositories/projects.js';
 import { createConversation } from './repositories/conversations.js';
@@ -16,6 +16,10 @@ import { ensureDefaultSuper, updateSuper } from './repositories/super.js';
 import { updateCompactionSettings, updateGlobalTasksSettings, updateGeneralSettings } from './repositories/settings.js';
 import { SessionManager } from './sessionManager.js';
 import { getLiveTokenForConversation, peekSpawnToken, validateSpawnToken } from './spawn/tokens.js';
+import { listEventsForConversation } from './repositories/events.js';
+import { SuperError } from './super/errors.js';
+import type { SuperBridge } from './super/bridge.js';
+import type { SuperSandboxLaunch } from './sandbox/bwrap.js';
 import type { AgentAdapter, SessionConfig } from '@tierwyn/shared';
 
 describe('sessionManager super entitlement', () => {
@@ -40,18 +44,33 @@ describe('sessionManager super entitlement', () => {
     rmSync(dataDir, { recursive: true, force: true });
   });
 
-  function fakeAdapter(captured: string[]): AgentAdapter {
+  function fakeAdapter(captured: string[], started: SessionConfig[] = []): AgentAdapter {
     const emitter = new EventEmitter();
     return {
       streamEvents() { return emitter; },
-      async start(_cfg: SessionConfig) {},
+      async start(cfg: SessionConfig) { started.push(cfg); },
       async sendPrompt(text: string) {
         captured.push(text);
       },
-      async stop() {},
+      async stop() { emitter.emit('end'); },
       async listSessions() { return []; },
       async loadSession() {},
       async listModels() { return []; },
+    };
+  }
+
+  function mockLaunch() {
+    const close = vi.fn(async () => {});
+    const launch: SuperSandboxLaunch = {
+      spec: { workspace: '/ws', roProjects: [], proxySock: '/p', hubSock: '/h' },
+      hubPort: 8788,
+      forwarderPath: '/fwd.mjs',
+    };
+    const bridge: SuperBridge = { proxySock: '/p', hubSock: '/h', runDir: '/r', close };
+    return {
+      close,
+      launch,
+      prepare: vi.fn(async () => ({ launch, bridge })),
     };
   }
 
@@ -67,8 +86,14 @@ describe('sessionManager super entitlement', () => {
     const regularConv = createConversation(db, { projectId: regular.id, title: 'plain' });
 
     const captured: string[] = [];
+    const ml = mockLaunch();
     registry.register('claude-code', () => fakeAdapter(captured));
-    const sm = new SessionManager({ broadcast: () => {}, getDb: () => db } as never);
+    const sm = new SessionManager({
+      broadcast: () => {},
+      getDb: () => db,
+      dataDir,
+      prepareSuperLaunch: ml.prepare,
+    } as never);
 
     await sm.handlePrompt({
       projectId: superAgent.projectId,
@@ -103,5 +128,95 @@ describe('sessionManager super entitlement', () => {
     const regularTok = getLiveTokenForConversation(regularConv.id)!;
     expect(peekSpawnToken(regularTok.token)!.scope.has('schedule')).toBe(true);
     expect(peekSpawnToken(regularTok.token)!.scope.has('super')).toBe(false);
+  });
+
+  it('passes superSandbox with sandbox:true and disables native MCP', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir);
+    updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
+    const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+    const ml = mockLaunch();
+    const capturedOpts: AdapterFactoryOpts[] = [];
+    const started: SessionConfig[] = [];
+    registry.register('claude-code', (opts) => {
+      capturedOpts.push(opts ?? {});
+      return fakeAdapter([], started);
+    });
+    const sm = new SessionManager({
+      broadcast: () => {},
+      getDb: () => db,
+      dataDir,
+      prepareSuperLaunch: ml.prepare,
+    } as never);
+
+    await sm.handlePrompt({
+      projectId: superAgent.projectId,
+      conversationId: superConv.id,
+      agent: 'claude-code',
+      model: 'claude-sonnet',
+      profileId: 'claude-code:sonnet-4.6',
+      text: 'hi',
+    });
+
+    await vi.waitFor(() => expect(started.length).toBeGreaterThan(0));
+    expect(capturedOpts[0]?.sandbox).toBe(true);
+    expect(capturedOpts[0]?.superSandbox).toEqual(ml.launch);
+    expect(started[0]?.disableNativeMcp).toBe(true);
+    expect(started[0]?.mcpServers).toBeUndefined();
+  });
+
+  it('closes the Super bridge on session end', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir);
+    updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
+    const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+    const ml = mockLaunch();
+    registry.register('claude-code', () => fakeAdapter([]));
+    const sm = new SessionManager({
+      broadcast: () => {},
+      getDb: () => db,
+      dataDir,
+      prepareSuperLaunch: ml.prepare,
+    } as never);
+
+    const sessionId = await sm.handlePrompt({
+      projectId: superAgent.projectId,
+      conversationId: superConv.id,
+      agent: 'claude-code',
+      model: 'claude-sonnet',
+      profileId: 'claude-code:sonnet-4.6',
+      text: 'hi',
+    });
+    await sm.stopSession(sessionId);
+    await vi.waitFor(() => expect(ml.close).toHaveBeenCalled());
+  });
+
+  it('emits an error and creates no adapter when Super launch fails', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir);
+    updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
+    const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+    const factory = vi.fn(() => fakeAdapter([]));
+    registry.register('claude-code', factory);
+    const sm = new SessionManager({
+      broadcast: () => {},
+      getDb: () => db,
+      dataDir,
+      prepareSuperLaunch: async () => { throw new SuperError('super_sandbox_unavailable'); },
+    } as never);
+
+    const sessionId = await sm.handlePrompt({
+      projectId: superAgent.projectId,
+      conversationId: superConv.id,
+      agent: 'claude-code',
+      model: 'claude-sonnet',
+      profileId: 'claude-code:sonnet-4.6',
+      text: 'hi',
+    });
+
+    expect(factory).not.toHaveBeenCalled();
+    await vi.waitFor(() => {
+      const events = listEventsForConversation(db, superConv.id);
+      return events.some((e) => e.type === 'error'
+        && (e.payload as { message?: string }).message === 'super_sandbox_unavailable');
+    });
+    expect(sessionId).toBeTruthy();
   });
 });

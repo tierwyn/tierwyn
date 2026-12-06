@@ -363,6 +363,7 @@ const sessionManager = new SessionManager({
   pluginHost,
   grokBotStatus: () => grokSupervisor.status(),
   remoteHosts: { view: viewRemoteHost },
+  dataDir,
   broadcastAll: (frame) => fanOpenClients(frame),
   broadcast: (conversationId, frame) => {
     sessionHub.broadcast(conversationId, frame);

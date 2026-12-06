@@ -1,0 +1,91 @@
+import { fileURLToPath } from 'url';
+import type { Database } from 'better-sqlite3';
+import { SUPER_ALWAYS_MASKS } from '@tierwyn/shared';
+import {
+  bwrapAvailable,
+  bwrapNetAvailable,
+  SUPER_CHILD_ENV,
+  type SuperBwrapSpec,
+  type SuperSandboxLaunch,
+} from '../sandbox/bwrap.js';
+import { getSuper, superWorkspaceDir } from '../repositories/super.js';
+import { grantedProjects } from './access.js';
+import { SuperError } from './errors.js';
+import { collectMaskedPaths } from './masks.js';
+import { startSuperBridge, superBridgeRunRoot, type SuperBridge } from './bridge.js';
+
+export { SUPER_CHILD_ENV };
+export type { SuperSandboxLaunch };
+
+export function forwarderPath(): string {
+  return fileURLToPath(new URL('./forwarder.mjs', import.meta.url));
+}
+
+function extraHostsFromEnv(env?: NodeJS.ProcessEnv): string[] | undefined {
+  const raw = env?.ANTHROPIC_BASE_URL;
+  if (!raw) return undefined;
+  try {
+    const host = new URL(raw).hostname;
+    return host ? [host] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function prepareSuperLaunch(
+  db: Database,
+  i: { superId: string; sessionId: string; hubPort: number; dataDir: string; childEnv?: NodeJS.ProcessEnv },
+  deps?: {
+    bwrapAvailable?: () => boolean;
+    bwrapNetAvailable?: () => boolean;
+    startBridge?: typeof startSuperBridge;
+  },
+): Promise<{ launch: SuperSandboxLaunch; bridge: SuperBridge }> {
+  const bwrapOk = deps?.bwrapAvailable ?? bwrapAvailable;
+  const netOk = deps?.bwrapNetAvailable ?? bwrapNetAvailable;
+  const start = deps?.startBridge ?? startSuperBridge;
+  if (!bwrapOk()) throw new SuperError('super_sandbox_unavailable');
+  if (!netOk()) throw new SuperError('super_netns_unavailable');
+
+  const superRow = getSuper(db, i.superId);
+  if (!superRow) throw new SuperError('not_found');
+  const workspace = superWorkspaceDir(i.dataDir, i.superId);
+  const masks = [...superRow.settings.masks, ...SUPER_ALWAYS_MASKS];
+  const roProjects: SuperBwrapSpec['roProjects'] = [];
+  for (const g of grantedProjects(db, i.superId)) {
+    if (g.hostId) continue;
+    const collected = collectMaskedPaths(g.project.rootPath, masks);
+    roProjects.push({
+      root: g.project.rootPath,
+      maskedFiles: collected.maskedFiles,
+      maskedDirs: collected.maskedDirs,
+    });
+  }
+
+  const extraHosts = extraHostsFromEnv(i.childEnv);
+  let bridge: SuperBridge;
+  try {
+    bridge = await start({
+      sessionId: i.sessionId,
+      runRoot: superBridgeRunRoot(),
+      hubPort: i.hubPort,
+      ...(extraHosts ? { extraHosts } : {}),
+    });
+  } catch (e) {
+    throw new SuperError('super_bridge_failed', e instanceof Error ? e.message : String(e));
+  }
+
+  return {
+    launch: {
+      spec: {
+        workspace,
+        roProjects,
+        proxySock: bridge.proxySock,
+        hubSock: bridge.hubSock,
+      },
+      hubPort: i.hubPort,
+      forwarderPath: forwarderPath(),
+    },
+    bridge,
+  };
+}

@@ -24,6 +24,22 @@ export interface SuperBwrapSpec {
   hubSock: string;
 }
 
+export interface SuperSandboxLaunch {
+  spec: SuperBwrapSpec;
+  hubPort: number;
+  forwarderPath: string;
+}
+
+export const SUPER_CHILD_ENV: Readonly<Record<string, string>> = {
+  HTTPS_PROXY: 'http://127.0.0.1:3128',
+  HTTP_PROXY: 'http://127.0.0.1:3128',
+  NO_PROXY: '127.0.0.1,localhost',
+  DISABLE_TELEMETRY: '1',
+  DISABLE_ERROR_REPORTING: '1',
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+  DISABLE_AUTOUPDATER: '1',
+};
+
 export type SandboxErrorCode =
   | 'sandbox_unavailable'
   | 'sandbox_unsupported_agent'
@@ -115,6 +131,7 @@ const SYSTEM_RO = [
 ] as const;
 
 let bwrapProbeCache: boolean | undefined;
+let bwrapNetProbeCache: boolean | undefined;
 
 function hubDataDir(): string | undefined {
   const dbPath = dbPathFromEnv();
@@ -537,6 +554,20 @@ export function _resetBwrapProbeForTests(): void {
   bwrapProbeCache = undefined;
 }
 
+export function bwrapNetAvailable(): boolean {
+  if (bwrapNetProbeCache !== undefined) return bwrapNetProbeCache;
+  const r = spawnSync('bwrap', ['--ro-bind', '/', '/', '--unshare-net', '--unshare-pid', 'true'], {
+    stdio: 'ignore',
+    timeout: 5000,
+  });
+  bwrapNetProbeCache = !r.error && r.status === 0;
+  return bwrapNetProbeCache;
+}
+
+export function _resetBwrapNetProbeForTests(): void {
+  bwrapNetProbeCache = undefined;
+}
+
 function resolveOnPath(cmd: string): string | undefined {
   // Packaged nodes hand the SDK an absolute claude path; join(dir, '/abs') never exists.
   if (cmd.includes('/')) return existsSync(cmd) ? cmd : undefined;
@@ -719,6 +750,7 @@ export type SandboxSpawnExtras = {
   customPaths?: SandboxPath[];
   roots?: string[];
   extraDeny?: string[];
+  superSandbox?: SuperSandboxLaunch;
 };
 
 export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawnExtras): SpawnLike {
@@ -777,9 +809,26 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
     const profile = SANDBOX_PROFILES[agent];
     const extraRo = binaryExtraRo(cmd, home);
 
+    let spawnCmd = cmd;
+    let spawnArgs = args;
+    if (extras?.superSandbox) {
+      const s = extras.superSandbox;
+      spawnCmd = process.execPath;
+      spawnArgs = [
+        s.forwarderPath,
+        '--proxy-sock', SUPER_SANDBOX_PROXY_SOCK,
+        '--hub-sock', SUPER_SANDBOX_HUB_SOCK,
+        '--proxy-port', '3128',
+        '--hub-port', String(s.hubPort),
+        '--',
+        cmd,
+        ...args,
+      ];
+    }
+
     const bwrapArgv = buildBwrapArgv({
-      cmd,
-      args,
+      cmd: spawnCmd,
+      args: spawnArgs,
       cwd,
       home,
       profile,
@@ -792,9 +841,13 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
       agentType: agent,
       roots: extras?.roots,
       extraDeny: extras?.extraDeny,
+      ...(extras?.superSandbox ? { superSandbox: extras.superSandbox.spec } : {}),
     });
 
-    const opts = applySpawnPwd(rawOpts) ?? rawOpts;
-    return wrapSandboxChild(spawn('bwrap', bwrapArgv, opts));
+    const opts = applySpawnPwd(rawOpts) ?? rawOpts ?? {};
+    const env = extras?.superSandbox
+      ? { ...(opts.env ?? process.env), ...SUPER_CHILD_ENV }
+      : opts.env;
+    return wrapSandboxChild(spawn('bwrap', bwrapArgv, env ? { ...opts, env } : opts));
   }) as SpawnLike;
 }
