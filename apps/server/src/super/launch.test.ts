@@ -5,12 +5,16 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
+import { seedCatalogue, enableAllAgents } from '../db/seed.js';
+import { catalogue } from '../catalogue.js';
 import { createProject } from '../repositories/projects.js';
 import { createPendingHost, updateRemoteHost } from '../repositories/remoteHosts.js';
-import { ensureDefaultSuper, superClaudeDir, superWorkspaceDir, updateSuper, upsertGrant } from '../repositories/super.js';
+import { ensureDefaultSuper, superHomeDir, superWorkspaceDir, updateSuper, upsertGrant } from '../repositories/super.js';
 import { SuperError } from './errors.js';
 import { prepareSuperLaunch } from './launch.js';
 import type { SuperBridge } from './bridge.js';
+
+const CLAUDE_PROFILE = 'claude-code:sonnet-4.6';
 
 function fakeBridge(runDir: string): SuperBridge {
   return {
@@ -29,8 +33,16 @@ describe('prepareSuperLaunch', () => {
     db = new Database(':memory:');
     db.pragma('foreign_keys = ON');
     runMigrations(db, migrations);
+    seedCatalogue(db);
+    enableAllAgents(db);
+    catalogue.load(db);
     dataDir = mkdtempSync(join(tmpdir(), 'tierwyn-super-launch-'));
   });
+
+  function createClaudeSuper(dir = dataDir) {
+    const s = ensureDefaultSuper(db, dir)!;
+    return updateSuper(db, s.id, { profileId: CLAUDE_PROFILE });
+  }
 
   afterEach(() => {
     db.close();
@@ -60,7 +72,7 @@ describe('prepareSuperLaunch', () => {
   });
 
   it('throws super_bridge_failed when startBridge throws', async () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
+    const superAgent = createClaudeSuper();
     await expect(prepareSuperLaunch(db, {
       superId: superAgent.id, sessionId: 's1', hubPort: 8788, dataDir,
     }, {
@@ -70,8 +82,8 @@ describe('prepareSuperLaunch', () => {
     })).rejects.toMatchObject({ code: 'super_bridge_failed' });
   });
 
-  it('builds hub-only ro binds, workspace, and extraHosts from ANTHROPIC_BASE_URL', async () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
+  it('builds hub-only ro binds, workspace, and allowHosts from ANTHROPIC_BASE_URL', async () => {
+    const superAgent = createClaudeSuper();
     const hubRoot = join(dataDir, 'hub-proj');
     mkdirSync(hubRoot, { recursive: true });
     writeFileSync(join(hubRoot, '.env'), 'x=1');
@@ -97,20 +109,52 @@ describe('prepareSuperLaunch', () => {
     });
 
     expect(launch.spec.workspace).toBe(superWorkspaceDir(dataDir, superAgent.id));
-    expect(launch.spec.dummyClaude).toBe(superClaudeDir(dataDir, superAgent.id));
-    expect(existsSync(launch.spec.dummyClaude)).toBe(true);
+    expect(launch.spec.agentType).toBe('claude-code');
+    expect(launch.spec.dummyHome).toBe(superHomeDir(dataDir, superAgent.id));
+    expect(existsSync(launch.spec.dummyHome)).toBe(true);
     expect(existsSync(join(launch.spec.workspace, '.claude'))).toBe(false);
     expect(launch.spec.roProjects).toHaveLength(1);
     expect(launch.spec.roProjects[0]!.root).toBe(hubRoot);
     expect(launch.spec.roProjects[0]!.maskedFiles).toContain(join(hubRoot, '.env'));
     expect(launch.hubPort).toBe(8788);
     expect(startBridge).toHaveBeenCalledWith(
-      expect.objectContaining({ extraHosts: ['gw.example.com'], hubPort: 8788, sessionId: 's1' }),
+      expect.objectContaining({
+        allowHosts: expect.arrayContaining(['api.anthropic.com', 'console.anthropic.com', 'platform.claude.com', 'gw.example.com']),
+        hubPort: 8788,
+        sessionId: 's1',
+      }),
+    );
+  });
+
+  it('codex Super gets codex egressHosts plus OPENAI_BASE_URL host', async () => {
+    const codexProfile = catalogue.listAllProfiles().find((p) => p.agentType === 'codex')!;
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
+    updateSuper(db, superAgent.id, { profileId: codexProfile.id });
+
+    const startBridge = vi.fn(async () => fakeBridge(join(dataDir, 'br')));
+    const { launch } = await prepareSuperLaunch(db, {
+      superId: superAgent.id,
+      sessionId: 's-codex',
+      hubPort: 8788,
+      dataDir,
+      childEnv: { OPENAI_BASE_URL: 'https://proxy.example/v1' },
+    }, {
+      bwrapAvailable: () => true,
+      bwrapNetAvailable: () => true,
+      startBridge,
+    });
+
+    expect(launch.spec.agentType).toBe('codex');
+    expect(launch.spec.dummyHome).toBe(superHomeDir(dataDir, superAgent.id));
+    expect(startBridge).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allowHosts: expect.arrayContaining(['api.openai.com', 'chatgpt.com', 'auth.openai.com', 'proxy.example']),
+      }),
     );
   });
 
   it('resolves a symlinked grant root before collecting masks (N1)', async () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
+    const superAgent = createClaudeSuper();
     const parent = join(dataDir, 'n1');
     mkdirSync(parent);
     const real = join(parent, 'real');
@@ -137,7 +181,7 @@ describe('prepareSuperLaunch', () => {
   });
 
   it('does not throw when workspace .claude is a regular file (M-new-1)', async () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
+    const superAgent = createClaudeSuper();
     const workspace = superWorkspaceDir(dataDir, superAgent.id);
     writeFileSync(join(workspace, '.claude'), 'not-a-dir');
     const { launch } = await prepareSuperLaunch(db, {
@@ -147,13 +191,12 @@ describe('prepareSuperLaunch', () => {
       bwrapNetAvailable: () => true,
       startBridge: async () => fakeBridge(join(dataDir, 'br')),
     });
-    expect(launch.spec.dummyClaude).toBe(superClaudeDir(dataDir, superAgent.id));
-    expect(existsSync(launch.spec.dummyClaude)).toBe(true);
-    expect(existsSync(join(workspace, '.claude'))).toBe(true);
+    expect(launch.spec.dummyHome).toBe(superHomeDir(dataDir, superAgent.id));
+    expect(existsSync(launch.spec.dummyHome)).toBe(true);
   });
 
   it('does not throw when workspace .claude is a dangling symlink (M-new-1)', async () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
+    const superAgent = createClaudeSuper();
     const workspace = superWorkspaceDir(dataDir, superAgent.id);
     symlinkSync(join(workspace, 'missing-target'), join(workspace, '.claude'));
     const { launch } = await prepareSuperLaunch(db, {
@@ -163,13 +206,13 @@ describe('prepareSuperLaunch', () => {
       bwrapNetAvailable: () => true,
       startBridge: async () => fakeBridge(join(dataDir, 'br')),
     });
-    expect(launch.spec.dummyClaude).toBe(superClaudeDir(dataDir, superAgent.id));
-    expect(existsSync(launch.spec.dummyClaude)).toBe(true);
+    expect(launch.spec.dummyHome).toBe(superHomeDir(dataDir, superAgent.id));
+    expect(existsSync(launch.spec.dummyHome)).toBe(true);
   });
 
   it('wipes dummy ~/.claude except credentials and does not follow a planted symlink', async () => {
-    const superAgent = ensureDefaultSuper(db, dataDir);
-    const dummy = superClaudeDir(dataDir, superAgent.id);
+    const superAgent = createClaudeSuper();
+    const dummy = join(superHomeDir(dataDir, superAgent.id), '.claude');
     mkdirSync(dummy, { recursive: true, mode: 0o700 });
     writeFileSync(join(dummy, '.credentials.json'), 'keep-me');
     writeFileSync(join(dummy, 'CLAUDE.md'), 'injected instructions');
@@ -204,7 +247,7 @@ describe('prepareSuperLaunch', () => {
     try {
       const nestedData = join(parent, 'data');
       mkdirSync(nestedData, { recursive: true });
-      const superAgent = ensureDefaultSuper(db, nestedData);
+      const superAgent = createClaudeSuper(nestedData);
       updateSuper(db, superAgent.id, { settings: { ...superAgent.settings, masks: [] } });
       writeFileSync(join(nestedData, 'prod.db'), 'SQLITE');
       const hub = createProject(db, { name: 'HubCheckout', rootPath: parent });
@@ -232,7 +275,7 @@ describe('prepareSuperLaunch', () => {
       const nestedData = join(parent, 'data');
       const insideProject = join(nestedData, 'secret-project');
       mkdirSync(insideProject, { recursive: true });
-      const superAgent = ensureDefaultSuper(db, nestedData);
+      const superAgent = createClaudeSuper(nestedData);
       updateSuper(db, superAgent.id, { settings: { ...superAgent.settings, masks: [] } });
       const proj = createProject(db, { name: 'InsideHub', rootPath: insideProject });
       upsertGrant(db, superAgent.id, proj.id, 'observe');

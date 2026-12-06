@@ -1,16 +1,17 @@
 import { existsSync, lstatSync, mkdirSync, realpathSync } from 'fs';
 import { fileURLToPath } from 'url';
 import type { Database } from 'better-sqlite3';
-import { SUPER_ALWAYS_MASKS } from '@tierwyn/shared';
+import { SUPER_ADAPTERS, SUPER_ALWAYS_MASKS } from '@tierwyn/shared';
 import {
   bwrapAvailable,
   bwrapNetAvailable,
   SUPER_CHILD_ENV,
-  wipeSuperClaudeDir,
+  wipeSuperHome,
   type SuperBwrapSpec,
   type SuperSandboxLaunch,
 } from '../sandbox/bwrap.js';
-import { getSuper, superClaudeDir, superWorkspaceDir } from '../repositories/super.js';
+import { catalogue } from '../catalogue.js';
+import { getSuper, superHomeDir, superWorkspaceDir } from '../repositories/super.js';
 import { grantedProjects } from './access.js';
 import { SuperError } from './errors.js';
 import { pathInside, resolveHubSensitiveRoots } from './hubSensitive.js';
@@ -31,12 +32,13 @@ export function superSandboxReady(): { ok: boolean; reason?: string } {
   return { ok: true };
 }
 
-function extraHostsFromEnv(env?: NodeJS.ProcessEnv): string[] | undefined {
-  const raw = env?.ANTHROPIC_BASE_URL;
+function hostFromEnv(env: NodeJS.ProcessEnv | undefined, envKey: string | undefined): string | undefined {
+  if (!envKey) return undefined;
+  const raw = env?.[envKey];
   if (!raw) return undefined;
   try {
     const host = new URL(raw).hostname;
-    return host ? [host] : undefined;
+    return host || undefined;
   } catch {
     return undefined;
   }
@@ -59,10 +61,17 @@ export async function prepareSuperLaunch(
 
   const superRow = getSuper(db, i.superId);
   if (!superRow) throw new SuperError('not_found');
+  const profile = superRow.profileId ? catalogue.getProfile(superRow.profileId) : undefined;
+  const agentType = profile?.agentType;
+  if (!agentType || !Object.hasOwn(SUPER_ADAPTERS, agentType)) {
+    throw new SuperError('super_profile_required');
+  }
+  const adapterSpec = SUPER_ADAPTERS[agentType]!;
+
   const workspace = superWorkspaceDir(i.dataDir, i.superId);
-  const dummyClaude = superClaudeDir(i.dataDir, i.superId);
-  mkdirSync(dummyClaude, { recursive: true, mode: 0o700 });
-  wipeSuperClaudeDir(dummyClaude);
+  const dummyHome = superHomeDir(i.dataDir, i.superId);
+  mkdirSync(dummyHome, { recursive: true, mode: 0o700 });
+  wipeSuperHome(dummyHome, agentType);
   const masks = [...superRow.settings.masks, ...SUPER_ALWAYS_MASKS];
   const hubSensitive = resolveHubSensitiveRoots({ dataDir: i.dataDir });
   const roProjects: SuperBwrapSpec['roProjects'] = [];
@@ -100,14 +109,17 @@ export async function prepareSuperLaunch(
     });
   }
 
-  const extraHosts = extraHostsFromEnv(i.childEnv);
+  const extraHost = hostFromEnv(i.childEnv, adapterSpec.baseUrlEnv);
+  const allowHosts = extraHost && !adapterSpec.egressHosts.includes(extraHost)
+    ? [...adapterSpec.egressHosts, extraHost]
+    : [...adapterSpec.egressHosts];
   let bridge: SuperBridge;
   try {
     bridge = await start({
       sessionId: i.sessionId,
       runRoot: superBridgeRunRoot(),
       hubPort: i.hubPort,
-      ...(extraHosts ? { extraHosts } : {}),
+      allowHosts,
     });
   } catch (e) {
     throw new SuperError('super_bridge_failed', e instanceof Error ? e.message : String(e));
@@ -117,7 +129,8 @@ export async function prepareSuperLaunch(
     launch: {
       spec: {
         workspace,
-        dummyClaude,
+        agentType,
+        dummyHome,
         roProjects,
         proxySock: bridge.proxySock,
         hubSock: bridge.hubSock,

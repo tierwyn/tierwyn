@@ -6,12 +6,6 @@ import { join } from 'path';
 import os from 'os';
 import { isPublicAddress } from '../net/outboundUrl.js';
 
-export const SUPER_ALLOW_HOSTS: readonly string[] = [
-  'api.anthropic.com',
-  'console.anthropic.com',
-  'platform.claude.com',
-];
-
 export const SUPER_HUB_PATH_ALLOW: readonly string[] = [
   '/agent/super/',
   '/agent/usage',
@@ -116,7 +110,7 @@ function denyConnect(socket: net.Socket, status: number, body?: string): void {
 }
 
 export async function startSuperBridge(
-  i: { sessionId: string; runRoot: string; hubPort: number; extraHosts?: string[] },
+  i: { sessionId: string; runRoot: string; hubPort: number; allowHosts: string[] },
   deps: SuperBridgeDeps = {},
 ): Promise<SuperBridge> {
   const runDir = join(i.runRoot, i.sessionId);
@@ -127,9 +121,7 @@ export async function startSuperBridge(
   rmSync(proxySock, { force: true });
   rmSync(hubSock, { force: true });
 
-  const allow = new Set(
-    [...SUPER_ALLOW_HOSTS, ...(i.extraHosts ?? [])].map((h) => h.toLowerCase()),
-  );
+  const allow = new Set(i.allowHosts.map((h) => h.toLowerCase()));
   const deniedLogged = new Set<string>();
   const open = new Set<net.Socket>();
   const lookup = deps.lookup ?? defaultLookup;

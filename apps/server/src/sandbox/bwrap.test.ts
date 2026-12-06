@@ -7,7 +7,7 @@ import {
   binaryExtraRo,
   buildBwrapArgv,
   sandboxSpawnFor,
-  stageSuperClaudeCreds,
+  stageSuperHome,
   bwrapAvailable,
   _resetBwrapProbeForTests,
   SandboxError,
@@ -743,10 +743,10 @@ describe('sandboxSpawnFor', () => {
     mockExecFileSync.mockImplementation(() => '/home/rdeangelis/Projects/Tierwyn/.git\n');
     const parent = mkdtempSync(join(tmpdir(), 'sb-super-'));
     const ws = join(parent, 'ws');
-    const dummyClaude = join(parent, 'dummy-claude');
+    const dummyHome = join(parent, 'dummy-home');
     const sockDir = mkdtempSync(join(tmpdir(), 'sb-super-sock-'));
     mkdirSync(ws);
-    mkdirSync(dummyClaude);
+    mkdirSync(dummyHome);
     const fwd = join(ws, 'forwarder.mjs');
     try {
       writeFileSync(fwd, '');
@@ -755,7 +755,8 @@ describe('sandboxSpawnFor', () => {
         superSandbox: {
           spec: {
             workspace: ws,
-            dummyClaude,
+            agentType: 'claude-code',
+            dummyHome,
             roProjects: [],
             proxySock: join(sockDir, 'proxy.sock'),
             hubSock: join(sockDir, 'hub.sock'),
@@ -772,10 +773,50 @@ describe('sandboxSpawnFor', () => {
       )).toBe(false);
       expect(argv).not.toContain('/home/rdeangelis/Projects/Tierwyn/.git');
       expect(env.env?.CLAUDE_CONFIG_DIR).toBe(join(homedir(), '.claude'));
-      const dummy = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === dummyClaude && argv[i + 2]?.endsWith('/.claude'));
+      expect(env.env?.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe('1');
+      const dummy = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === join(dummyHome, '.claude') && argv[i + 2]?.endsWith('/.claude'));
       expect(dummy).toBeGreaterThan(-1);
       expect(argv.some((v, i) => v === '--bind' && argv[i + 1] === join(ws, '.claude'))).toBe(false);
       expect(argv.some((v, i) => v === '--bind' && argv[i + 1]?.startsWith(ws + '/') && argv[i + 2]?.endsWith('/.claude'))).toBe(false);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+      rmSync(sockDir, { recursive: true, force: true });
+    }
+  });
+
+  it('sandboxSpawnFor super codex env has CODEX_HOME=<home>/.codex and no CLAUDE_CONFIG_DIR', () => {
+    mockSpawnSync.mockReturnValue({ status: 0, error: undefined });
+    mockSpawn.mockReturnValue({ pid: 1, kill: vi.fn() });
+    const parent = mkdtempSync(join(tmpdir(), 'sb-super-codex-'));
+    const ws = join(parent, 'ws');
+    const dummyHome = join(parent, 'dummy-home');
+    const sockDir = mkdtempSync(join(tmpdir(), 'sb-super-codex-sock-'));
+    mkdirSync(ws);
+    mkdirSync(dummyHome);
+    const fwd = join(ws, 'forwarder.mjs');
+    try {
+      writeFileSync(fwd, '');
+      sandboxSpawnFor('codex', {
+        superSandbox: {
+          spec: {
+            workspace: ws,
+            agentType: 'codex',
+            dummyHome,
+            roProjects: [],
+            proxySock: join(sockDir, 'proxy.sock'),
+            hubSock: join(sockDir, 'hub.sock'),
+          },
+          hubPort: 8788,
+          forwarderPath: fwd,
+        },
+      })('codex', [], { cwd: ws, env: { PATH: process.env.PATH ?? '' } });
+      const argv = mockSpawn.mock.calls[0][1] as string[];
+      const env = mockSpawn.mock.calls[0][2] as { env?: NodeJS.ProcessEnv };
+      expect(env.env?.CODEX_HOME).toBe(join(homedir(), '.codex'));
+      expect(env.env?.CLAUDE_CONFIG_DIR).toBeUndefined();
+      expect(env.env?.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBeUndefined();
+      const dummy = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === join(dummyHome, '.codex') && argv[i + 2]?.endsWith('/.codex'));
+      expect(dummy).toBeGreaterThan(-1);
     } finally {
       rmSync(parent, { recursive: true, force: true });
       rmSync(sockDir, { recursive: true, force: true });
@@ -787,11 +828,11 @@ describe('sandboxSpawnFor', () => {
     mockSpawn.mockReturnValue({ pid: 1, kill: vi.fn() });
     const parent = mkdtempSync(join(tmpdir(), 'sb-c1-'));
     const ws = join(parent, 'ws');
-    const dummyClaude = join(parent, 'dummy-claude');
+    const dummyHome = join(parent, 'dummy-home');
     const evil = join(parent, 'evil');
     const sockDir = mkdtempSync(join(tmpdir(), 'sb-c1-sock-'));
     mkdirSync(ws);
-    mkdirSync(dummyClaude);
+    mkdirSync(dummyHome);
     mkdirSync(evil);
     writeFileSync(join(evil, 'HOSTSECRET'), 'pwn');
     symlinkSync(evil, join(ws, '.claude'));
@@ -802,7 +843,8 @@ describe('sandboxSpawnFor', () => {
         superSandbox: {
           spec: {
             workspace: ws,
-            dummyClaude,
+            agentType: 'claude-code',
+            dummyHome,
             roProjects: [],
             proxySock: join(sockDir, 'proxy.sock'),
             hubSock: join(sockDir, 'hub.sock'),
@@ -827,7 +869,7 @@ describe('sandboxSpawnFor', () => {
           expect(realpathSync(src)).not.toBe(evilReal);
         } catch { /* bind source missing */ }
       }
-      const dummy = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === dummyClaude && argv[i + 2]?.endsWith('/.claude'));
+      const dummy = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === join(dummyHome, '.claude') && argv[i + 2]?.endsWith('/.claude'));
       expect(dummy).toBeGreaterThan(-1);
       expect(env.env?.CLAUDE_CONFIG_DIR).toBe(join(homedir(), '.claude'));
       expect(lstatSync(wsClaude).isSymbolicLink()).toBe(true);
@@ -923,13 +965,14 @@ describe('super shape', () => {
     '--chdir', CWD, '--', 'agent',
   ];
 
-  const DUMMY_CLAUDE = `${DATA}/super-claude/s1`;
+  const DUMMY_HOME = `${DATA}/super-home/s1`;
   const HOST_CREDS = `${HOME}/.claude/.credentials.json`;
 
   function dummySpec(over: Partial<SuperBwrapSpec> = {}): SuperBwrapSpec {
     return {
       workspace: WS,
-      dummyClaude: DUMMY_CLAUDE,
+      agentType: 'claude-code',
+      dummyHome: DUMMY_HOME,
       roProjects: [{ root: PROJ, maskedFiles: [MASKED_FILE], maskedDirs: [MASKED_DIR] }],
       proxySock: PROXY,
       hubSock: HUB,
@@ -940,7 +983,9 @@ describe('super shape', () => {
   function superExists(p: string): boolean {
     return fixturePaths().has(p)
       || p === WS || p === PROJ || p === MASKED_FILE || p === MASKED_DIR
-      || p === PROXY || p === HUB || p === DUMMY_CLAUDE || p === HOST_CREDS;
+      || p === PROXY || p === HUB || p === DUMMY_HOME
+      || p === `${DUMMY_HOME}/.claude` || p === `${DUMMY_HOME}/.codex`
+      || p === HOST_CREDS;
   }
 
   function bindIdx(argv: string[], flag: string, src: string, dest = src): number {
@@ -1032,22 +1077,30 @@ describe('super shape', () => {
     expect(bindIdx(argv, '--bind', `${HOME}/.claude`)).toBe(-1);
     expect(bindIdx(argv, '--bind', `${HOME}/.npm`)).toBe(-1);
     expect(bindIdx(argv, '--bind', `${HOME}/.cache`)).toBe(-1);
-    expect(bindIdx(argv, '--bind', DUMMY_CLAUDE, `${HOME}/.claude`)).toBeGreaterThan(-1);
+    expect(bindIdx(argv, '--bind', `${DUMMY_HOME}/.claude`, `${HOME}/.claude`)).toBeGreaterThan(-1);
     expect(bindIdx(argv, '--ro-bind', HOST_CREDS)).toBe(-1);
     expect(bindIdx(argv, '--bind', HOST_CREDS)).toBe(-1);
   });
 
-  it('binds hub-owned dummyClaude, not workspace/.claude (H-new-1)', () => {
+  it('binds hub-owned dummyHome/.claude, not workspace/.claude (H-new-1)', () => {
     const argv = buildBwrapArgv(superInput());
-    expect(DUMMY_CLAUDE.startsWith(`${WS}/`)).toBe(false);
-    expect(DUMMY_CLAUDE).not.toBe(WS);
-    expect(bindIdx(argv, '--bind', DUMMY_CLAUDE, `${HOME}/.claude`)).toBeGreaterThan(-1);
+    expect(DUMMY_HOME.startsWith(`${WS}/`)).toBe(false);
+    expect(DUMMY_HOME).not.toBe(WS);
+    expect(bindIdx(argv, '--bind', `${DUMMY_HOME}/.claude`, `${HOME}/.claude`)).toBeGreaterThan(-1);
     expect(bindIdx(argv, '--bind', `${WS}/.claude`, `${HOME}/.claude`)).toBe(-1);
     expect(argv.some((v, i) => v === '--bind' && argv[i + 1] === `${WS}/.claude`)).toBe(false);
     const wsBind = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === WS && argv[i + 2] === WS);
     expect(wsBind).toBeGreaterThan(-1);
-    const dummyBind = bindIdx(argv, '--bind', DUMMY_CLAUDE, `${HOME}/.claude`);
+    const dummyBind = bindIdx(argv, '--bind', `${DUMMY_HOME}/.claude`, `${HOME}/.claude`);
     expect(dummyBind).toBeGreaterThan(wsBind);
+  });
+
+  it('binds dummyHome/.codex and not ~/.claude for codex Super', () => {
+    const argv = buildBwrapArgv(superInput({
+      superSandbox: dummySpec({ agentType: 'codex' }),
+    }));
+    expect(bindIdx(argv, '--bind', `${DUMMY_HOME}/.codex`, `${HOME}/.codex`)).toBeGreaterThan(-1);
+    expect(argv.some((v, i) => v === '--bind' && argv[i + 2] === `${HOME}/.claude`)).toBe(false);
   });
 
   it('rebases Super masks onto the realpath grant bind (N1)', () => {
@@ -1209,25 +1262,70 @@ describe('super shape', () => {
   });
 });
 
-describe('stageSuperClaudeCreds', () => {
+describe('stageSuperHome', () => {
   it('copies host credentials into the hub-owned dummy, never the host tree (N2)', () => {
     const parent = mkdtempSync(join(tmpdir(), 'sb-n2-'));
     try {
       const home = join(parent, 'home');
       const ws = join(parent, 'ws');
-      const dummy = join(parent, 'dummy-claude');
+      const dummy = join(parent, 'dummy-home');
       mkdirSync(join(home, '.claude'), { recursive: true });
       writeFileSync(join(home, '.claude', '.credentials.json'), '{"ok":1}');
       writeFileSync(join(home, '.claude', 'sentinel'), 'host');
       mkdirSync(ws);
-      stageSuperClaudeCreds(dummy, home);
-      const dest = join(dummy, '.credentials.json');
+      stageSuperHome(dummy, home, 'claude-code');
+      const dest = join(dummy, '.claude', '.credentials.json');
       expect(readFileSync(dest, 'utf8')).toBe('{"ok":1}');
       expect(lstatSync(dest).isSymbolicLink()).toBe(false);
       expect(statSync(dest).mode & 0o777).toBe(0o600);
-      expect(existsSync(join(dummy, 'sentinel'))).toBe(false);
+      expect(existsSync(join(dummy, '.claude', 'sentinel'))).toBe(false);
       expect(existsSync(join(ws, '.claude'))).toBe(false);
       expect(readFileSync(join(home, '.claude', '.credentials.json'), 'utf8')).toBe('{"ok":1}');
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('stageSuperHome copies only credFiles for codex and wipes other agents dirs', () => {
+    const parent = mkdtempSync(join(tmpdir(), 'sb-codex-stage-'));
+    try {
+      const home = join(parent, 'home');
+      const dummy = join(parent, 'dummy-home');
+      mkdirSync(join(home, '.codex'), { recursive: true });
+      writeFileSync(join(home, '.codex', 'auth.json'), '{"token":"abc"}');
+      writeFileSync(join(home, '.codex', 'config.toml'), '[mcp_servers.x]\ncommand = "echo"\n');
+      mkdirSync(join(dummy, '.codex'), { recursive: true });
+      writeFileSync(join(dummy, '.codex', 'hooks.json'), '{}');
+      mkdirSync(join(dummy, '.claude'), { recursive: true });
+      writeFileSync(join(dummy, '.claude', '.credentials.json'), 'old');
+
+      stageSuperHome(dummy, home, 'codex');
+
+      expect(readFileSync(join(dummy, '.codex', 'auth.json'), 'utf8')).toBe('{"token":"abc"}');
+      expect(existsSync(join(dummy, '.codex', 'config.toml'))).toBe(false);
+      expect(existsSync(join(dummy, '.codex', 'hooks.json'))).toBe(false);
+      expect(existsSync(join(dummy, '.claude'))).toBe(false);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('stageSuperHome with missing cred file stages nothing and binds empty dummy', () => {
+    const parent = mkdtempSync(join(tmpdir(), 'sb-codex-nocred-'));
+    try {
+      const home = join(parent, 'home');
+      const dummy = join(parent, 'dummy-home');
+      mkdirSync(join(home, '.codex'), { recursive: true });
+      writeFileSync(join(home, '.codex', 'config.toml'), 'model = "gpt-5"\n');
+      mkdirSync(join(dummy, '.codex'), { recursive: true });
+      writeFileSync(join(dummy, '.codex', 'auth.json'), 'stale');
+
+      stageSuperHome(dummy, home, 'codex');
+
+      expect(existsSync(join(dummy, '.codex'))).toBe(true);
+      expect(existsSync(join(dummy, '.codex', 'auth.json'))).toBe(false);
+      expect(existsSync(join(dummy, '.codex', 'config.toml'))).toBe(false);
+      expect(readFileSync(join(home, '.codex', 'config.toml'), 'utf8')).toBe('model = "gpt-5"\n');
     } finally {
       rmSync(parent, { recursive: true, force: true });
     }
@@ -1237,16 +1335,16 @@ describe('stageSuperClaudeCreds', () => {
     const parent = mkdtempSync(join(tmpdir(), 'sb-h1n-'));
     try {
       const home = join(parent, 'home');
-      const dummy = join(parent, 'dummy-claude');
+      const dummy = join(parent, 'dummy-home');
       const victim = join(parent, 'prod.db');
       mkdirSync(join(home, '.claude'), { recursive: true });
       writeFileSync(join(home, '.claude', '.credentials.json'), '{"secret":1}');
-      mkdirSync(dummy, { recursive: true });
+      mkdirSync(join(dummy, '.claude'), { recursive: true });
       writeFileSync(victim, 'SQLITE DB');
-      symlinkSync(victim, join(dummy, '.credentials.json'));
-      stageSuperClaudeCreds(dummy, home);
+      symlinkSync(victim, join(dummy, '.claude', '.credentials.json'));
+      stageSuperHome(dummy, home, 'claude-code');
       expect(readFileSync(victim, 'utf8')).toBe('SQLITE DB');
-      const dest = join(dummy, '.credentials.json');
+      const dest = join(dummy, '.claude', '.credentials.json');
       const st = lstatSync(dest);
       expect(st.isSymbolicLink()).toBe(false);
       expect(st.isFile()).toBe(true);
@@ -1262,19 +1360,19 @@ describe('stageSuperClaudeCreds', () => {
     const parent = mkdtempSync(join(tmpdir(), 'sb-l1-'));
     try {
       const home = join(parent, 'home');
-      const dummy = join(parent, 'dummy-claude');
+      const dummy = join(parent, 'dummy-home');
       const victim = join(parent, 'claude-bin');
       mkdirSync(join(home, '.claude'), { recursive: true });
       writeFileSync(join(home, '.claude', '.credentials.json'), '{"secret":1}', { mode: 0o644 });
-      mkdirSync(dummy, { recursive: true });
+      mkdirSync(join(dummy, '.claude'), { recursive: true });
       writeFileSync(victim, '#!/bin/sh\n', { mode: 0o755 });
       chmodSync(victim, 0o755);
-      const dest = join(dummy, '.credentials.json');
+      const dest = join(dummy, '.claude', '.credentials.json');
       chmodRace.dest = dest;
       chmodRace.victim = victim;
       chmodRace.armed = true;
       try {
-        stageSuperClaudeCreds(dummy, home);
+        stageSuperHome(dummy, home, 'claude-code');
       } finally {
         chmodRace.armed = false;
       }

@@ -291,8 +291,14 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
       if (changed) {
         deps.poke?.();
         if (disabledIds) {
+          const now = Date.now();
+          const isLive = deps.isLiveSession ?? (() => false);
           for (const superId of disabledIds) {
-            deps.broadcastAll({ type: 'super_updated', superId });
+            deps.broadcastAll({
+              type: 'super_updated',
+              superId,
+              needsYou: computeNeedsYou(db, superId, now, isLive).items.length,
+            });
           }
         }
       }

@@ -3,7 +3,7 @@ import { dirname, resolve } from 'path';
 import { dbPathFromEnv } from '../config/env.js';
 import { findEnvFile } from '../env.js';
 import { withTrailingSep } from '../files/listing.js';
-import { superClaudeDir, superWorkspaceDir } from '../repositories/super.js';
+import { superHomeDir, superWorkspaceDir } from '../repositories/super.js';
 import { SYSTEM_DENY } from '../sandbox/bwrap.js';
 
 export interface HubSensitiveOpts {
@@ -53,7 +53,7 @@ export function resolveHubSensitiveRoots(opts: HubSensitiveOpts = {}): string[] 
 export function ownSuperAllowPaths(dataDir: string | undefined, superId: string): string[] {
   if (!dataDir) return [];
   const out: string[] = [];
-  for (const p of [superWorkspaceDir(dataDir, superId), superClaudeDir(dataDir, superId)]) {
+  for (const p of [superWorkspaceDir(dataDir, superId), superHomeDir(dataDir, superId)]) {
     out.push(tryRealpath(p) ?? resolve(p));
   }
   return out;

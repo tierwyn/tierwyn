@@ -113,9 +113,12 @@ describe('startSuperBridge', () => {
     rmSync(runRoot, { recursive: true, force: true });
   });
 
-  async function start(deps: Parameters<typeof startSuperBridge>[1] = {}) {
+  async function start(
+    deps: Parameters<typeof startSuperBridge>[1] = {},
+    allowHosts: string[] = ['api.anthropic.com', 'console.anthropic.com', 'platform.claude.com'],
+  ) {
     bridge = await startSuperBridge(
-      { sessionId: 'sess1', runRoot, hubPort },
+      { sessionId: 'sess1', runRoot, hubPort, allowHosts },
       deps,
     );
     return bridge;
@@ -152,6 +155,24 @@ describe('startSuperBridge', () => {
     });
     const got = await connectRequest(b.proxySock, 'evil.example:443');
     expect(got.status).toBe(403);
+  });
+
+  it('startSuperBridge({allowHosts:["api.openai.com"]}) refuses api.anthropic.com and accepts api.openai.com', async () => {
+    const pair = await connectedPair();
+    const b = await start(
+      {
+        connect: () => pair.local,
+        lookup: async () => '1.2.3.4',
+      },
+      ['api.openai.com'],
+    );
+    const denied = await connectRequest(b.proxySock, 'api.anthropic.com:443');
+    expect(denied.status).toBe(403);
+    const allowed = await connectRequest(b.proxySock, 'api.openai.com:443');
+    expect(allowed.status).toBe(200);
+    allowed.socket?.destroy();
+    pair.local.destroy();
+    pair.remote.destroy();
   });
 
   it('CONNECT to api.anthropic.com:80 is 403', async () => {

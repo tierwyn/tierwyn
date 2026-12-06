@@ -18,7 +18,7 @@ import {
   getSuper,
   listGrants,
   listSupers,
-  superClaudeDir,
+  superHomeDir,
   superWorkspaceDir,
   updateSuper,
   upsertGrant,
@@ -182,10 +182,13 @@ describe('/super/agents CRUD and delete-archive', () => {
     db.prepare('UPDATE sessions SET native_session_id = ? WHERE id = ?').run('nat-1', sess.id);
     appendEvent(db, { sessionId: sess.id, type: 'prompt', sender: 'user', payload: { type: 'prompt', text: 'hello archive' }, ts: NOW });
 
-    // Put a file in workspace and dummy claude dir to confirm cleanup
+    // Put a file in workspace, dummy home, and legacy super-claude dir to confirm cleanup
     writeFileSync(join(superWorkspaceDir(dataDir, a.id), 'STATE.md'), 'state');
-    mkdirSync(superClaudeDir(dataDir, a.id), { recursive: true });
-    writeFileSync(join(superClaudeDir(dataDir, a.id), 'dummy'), 'x');
+    mkdirSync(superHomeDir(dataDir, a.id), { recursive: true });
+    writeFileSync(join(superHomeDir(dataDir, a.id), 'dummy'), 'x');
+    const legacyClaudeDir = join(dataDir, 'super-claude', a.id);
+    mkdirSync(legacyClaudeDir, { recursive: true });
+    writeFileSync(join(legacyClaudeDir, 'old'), 'y');
 
     // Create an open work request
     const card = createCard(db, {
@@ -210,7 +213,8 @@ describe('/super/agents CRUD and delete-archive', () => {
     expect(getSuper(db, a.id)).toBeUndefined();
     expect(existsSync(join(dataDir, 'archive', `${a.conversationId!}.jsonl`))).toBe(true);
     expect(existsSync(superWorkspaceDir(dataDir, a.id))).toBe(false);
-    expect(existsSync(superClaudeDir(dataDir, a.id))).toBe(false);
+    expect(existsSync(superHomeDir(dataDir, a.id))).toBe(false);
+    expect(existsSync(legacyClaudeDir)).toBe(false);
     expect(nativeCleanupCalls).toEqual([{ agentId: 'claude-code', nativeSessionId: 'nat-1', projectId: a.projectId }]);
     expect(frames.some((f) => f.type === 'super_updated' && f.superId === a.id && f.deleted === true)).toBe(true);
 

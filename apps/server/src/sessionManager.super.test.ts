@@ -62,7 +62,7 @@ describe('sessionManager super entitlement', () => {
   function mockLaunch() {
     const close = vi.fn(async () => {});
     const launch: SuperSandboxLaunch = {
-      spec: { workspace: '/ws', dummyClaude: '/dummy-claude', roProjects: [], proxySock: '/p', hubSock: '/h' },
+      spec: { workspace: '/ws', agentType: 'claude-code', dummyHome: '/dummy-home', roProjects: [], proxySock: '/p', hubSock: '/h' },
       hubPort: 8788,
       forwarderPath: '/fwd.mjs',
     };

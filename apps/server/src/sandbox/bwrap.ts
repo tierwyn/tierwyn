@@ -4,7 +4,7 @@ import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, rea
 import { basename, dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import os from 'os';
-import type { SandboxPath } from '@tierwyn/shared';
+import { SUPER_ADAPTERS, type SandboxPath } from '@tierwyn/shared';
 import type { SandboxProfile } from './profiles.js';
 import { hasSandboxProfile, SANDBOX_PROFILES } from './profiles.js';
 import { checkCustomPath } from './customPaths.js';
@@ -19,8 +19,9 @@ export const SUPER_SANDBOX_HUB_SOCK = `${SUPER_SANDBOX_SOCK_DIR}/hub.sock`;
 
 export interface SuperBwrapSpec {
   workspace: string;
-  /** Hub-owned dummy `$HOME/.claude`; not under the Super workspace bind. */
-  dummyClaude: string;
+  agentType: string;
+  /** Hub-owned dummy `$HOME`; not under the Super workspace bind. */
+  dummyHome: string;
   roProjects: { root: string; maskedFiles: string[]; maskedDirs: string[] }[];
   proxySock: string;
   hubSock: string;
@@ -38,7 +39,6 @@ export const SUPER_CHILD_ENV: Readonly<Record<string, string>> = {
   NO_PROXY: '127.0.0.1,localhost',
   DISABLE_TELEMETRY: '1',
   DISABLE_ERROR_REPORTING: '1',
-  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
   DISABLE_AUTOUPDATER: '1',
 };
 
@@ -245,8 +245,6 @@ function rebaseUnderRoot(path: string, fromRoot: string, toRoot: string): string
   return p;
 }
 
-export const SUPER_CLAUDE_CREDENTIALS_FILE = '.credentials.json';
-
 /** Hub-owned directory at `dir`. Replaces a symlink/file; never follows. */
 function ensurePlainDir(dir: string): void {
   try {
@@ -259,56 +257,88 @@ function ensurePlainDir(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
 }
 
-/**
- * Drop everything in the dummy `$HOME/.claude` except the credentials file.
- * Uses lstat/unlink so planted symlinks are removed without touching their target.
- */
-export function wipeSuperClaudeDir(destDir: string): void {
-  ensurePlainDir(destDir);
-  let names: string[];
+function removeEntryNoFollow(abs: string): void {
+  let st;
   try {
-    names = readdirSync(destDir);
+    st = lstatSync(abs);
   } catch {
     return;
   }
-  const root = resolve(destDir);
-  for (const name of names) {
-    if (name === SUPER_CLAUDE_CREDENTIALS_FILE || name === '.' || name === '..') continue;
-    if (name.includes('/') || name.includes('\\') || name.includes('\0')) continue;
-    const abs = join(root, name);
-    if (abs !== root && !abs.startsWith(root + '/')) continue;
-    let st;
-    try {
-      st = lstatSync(abs);
-    } catch {
-      continue;
-    }
-    try {
-      if (st.isSymbolicLink() || st.isFile()) unlinkSync(abs);
-      else if (st.isDirectory()) rmSync(abs, { recursive: true, force: true });
-    } catch {
-      /* best-effort */
-    }
+  try {
+    if (st.isSymbolicLink() || st.isFile()) unlinkSync(abs);
+    else if (st.isDirectory()) rmSync(abs, { recursive: true, force: true });
+  } catch {
+    /* best-effort */
   }
 }
 
-/** Copy host Claude creds into the hub-owned dummy. Never writes the host tree. */
-export function stageSuperClaudeCreds(destDir: string, home: string): void {
-  wipeSuperClaudeDir(destDir);
-  const src = join(home, '.claude', SUPER_CLAUDE_CREDENTIALS_FILE);
-  if (!existsSync(src)) return;
-  const dest = join(destDir, SUPER_CLAUDE_CREDENTIALS_FILE);
-  try { unlinkSync(dest); } catch { /* ENOENT */ }
-  let fd: number | undefined;
+function wipeDirExcept(dir: string, keepNames: ReadonlySet<string>): void {
+  ensurePlainDir(dir);
+  let names: string[];
   try {
-    // Exclusive create + write through the fd. Never chmodSync a dest path:
-    // a live Super can swap dest for a symlink between copy and chmod (L-1).
-    fd = openSync(dest, 'wx', 0o600);
-    writeFileSync(fd, readFileSync(src));
+    names = readdirSync(dir);
   } catch {
-    /* unreadable source or exclusive-create lost a race */
-  } finally {
-    if (fd !== undefined) try { closeSync(fd); } catch { /* ignore */ }
+    return;
+  }
+  const root = resolve(dir);
+  for (const name of names) {
+    if (keepNames.has(name) || name === '.' || name === '..') continue;
+    if (name.includes('/') || name.includes('\\') || name.includes('\0')) continue;
+    const abs = join(root, name);
+    if (abs !== root && !abs.startsWith(root + '/')) continue;
+    removeEntryNoFollow(abs);
+  }
+}
+
+/**
+ * Drop everything in the hub-owned dummy `$HOME` except `agentType`'s `credFiles`.
+ * Removes every other entry including other agents' homeDirs.
+ * Uses lstat/unlink so planted symlinks are removed without touching their target.
+ */
+export function wipeSuperHome(dummyHome: string, agentType: string): void {
+  const spec = Object.hasOwn(SUPER_ADAPTERS, agentType) ? SUPER_ADAPTERS[agentType] : undefined;
+  if (!spec) {
+    wipeDirExcept(dummyHome, new Set());
+    return;
+  }
+  const allowedDirs = new Set(spec.homeDirs);
+  wipeDirExcept(dummyHome, allowedDirs);
+  const root = resolve(dummyHome);
+  for (const relDir of spec.homeDirs) {
+    const sub = join(root, relDir);
+    const keepFiles = new Set(
+      spec.credFiles
+        .filter((f) => f.startsWith(relDir + '/'))
+        .map((f) => f.slice(relDir.length + 1)),
+    );
+    wipeDirExcept(sub, keepFiles);
+  }
+}
+
+/** Copy host credentials for `agentType` into the hub-owned dummy home. Never writes the host tree. */
+export function stageSuperHome(dummyHome: string, realHome: string, agentType: string): void {
+  wipeSuperHome(dummyHome, agentType);
+  const spec = Object.hasOwn(SUPER_ADAPTERS, agentType) ? SUPER_ADAPTERS[agentType] : undefined;
+  if (!spec) return;
+  for (const relDir of spec.homeDirs) {
+    ensurePlainDir(join(dummyHome, relDir));
+  }
+  for (const rel of spec.credFiles) {
+    const src = join(realHome, rel);
+    const dest = join(dummyHome, rel);
+    try { unlinkSync(dest); } catch { /* ENOENT */ }
+    if (!existsSync(src)) continue;
+    let fd: number | undefined;
+    try {
+      // Exclusive create + write through the fd. Never chmodSync a dest path:
+      // a live Super can swap dest for a symlink between copy and chmod (L-1).
+      fd = openSync(dest, 'wx', 0o600);
+      writeFileSync(fd, readFileSync(src));
+    } catch {
+      /* unreadable source or exclusive-create lost a race */
+    } finally {
+      if (fd !== undefined) try { closeSync(fd); } catch { /* ignore */ }
+    }
   }
 }
 
@@ -649,18 +679,25 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
 
   if (superSpec) {
     pushRw(argv, boundSources, superSpec.workspace);
-    const dummyClaude = superSpec.dummyClaude;
-    if (exists(dummyClaude)) {
-      let bindDummy = true;
-      try {
-        if (!lstatSync(dummyClaude).isDirectory()) ensurePlainDir(dummyClaude);
-        if (!lstatSync(dummyClaude).isDirectory()) bindDummy = false;
-      } catch {
-        /* fixture exists() without a real path — bind the lexical dummy */
-      }
-      if (bindDummy) {
-        argv.push('--bind', normAbs(dummyClaude), join(home, '.claude'));
-        boundSources.push(normAbs(dummyClaude));
+    const adapterSpec = Object.hasOwn(SUPER_ADAPTERS, superSpec.agentType)
+      ? SUPER_ADAPTERS[superSpec.agentType]
+      : undefined;
+    if (adapterSpec) {
+      for (const relDir of adapterSpec.homeDirs) {
+        const hostDir = join(superSpec.dummyHome, relDir);
+        if (exists(hostDir) || exists(superSpec.dummyHome)) {
+          let bindDummy = true;
+          try {
+            if (!lstatSync(hostDir).isDirectory()) ensurePlainDir(hostDir);
+            if (!lstatSync(hostDir).isDirectory()) bindDummy = false;
+          } catch {
+            /* fixture exists() without a real path — bind the lexical dummy */
+          }
+          if (bindDummy) {
+            argv.push('--bind', normAbs(hostDir), join(home, relDir));
+            boundSources.push(normAbs(hostDir));
+          }
+        }
       }
     }
     argv.push('--bind', normAbs(superSpec.proxySock), SUPER_SANDBOX_PROXY_SOCK);
@@ -971,7 +1008,7 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
         : []),
     ];
     if (extras?.superSandbox) {
-      stageSuperClaudeCreds(extras.superSandbox.spec.dummyClaude, home);
+      stageSuperHome(extras.superSandbox.spec.dummyHome, home, extras.superSandbox.spec.agentType);
       try {
         extraRo.push(realpathSync(process.execPath));
       } catch { /* ignore */ }
@@ -1013,13 +1050,23 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
     });
 
     const opts = applySpawnPwd(rawOpts) ?? rawOpts ?? {};
-    const env = extras?.superSandbox
-      ? {
-          ...(opts.env ?? process.env),
-          ...SUPER_CHILD_ENV,
-          CLAUDE_CONFIG_DIR: join(home, '.claude'),
+    let env = opts.env;
+    if (extras?.superSandbox) {
+      const adapterSpec = Object.hasOwn(SUPER_ADAPTERS, extras.superSandbox.spec.agentType)
+        ? SUPER_ADAPTERS[extras.superSandbox.spec.agentType]
+        : undefined;
+      const adapterEnv: Record<string, string> = {};
+      if (adapterSpec) {
+        for (const [k, v] of Object.entries(adapterSpec.env)) {
+          adapterEnv[k] = v.replace(/\$HOME/g, home);
         }
-      : opts.env;
+      }
+      env = {
+        ...(opts.env ?? process.env),
+        ...SUPER_CHILD_ENV,
+        ...adapterEnv,
+      };
+    }
     return wrapSandboxChild(spawn('bwrap', bwrapArgv, env ? { ...opts, env } : opts));
   }) as SpawnLike;
 }

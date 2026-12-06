@@ -1,4 +1,5 @@
 import { rmSync } from 'fs';
+import { join } from 'path';
 import type { Database } from 'better-sqlite3';
 import { superAgentAllowed, type ServerFrame, type SuperAgentDto, type SuperGlobalSettings, type SuperGrantDto } from '@tierwyn/shared';
 import type { SessionManager } from '../sessionManager.js';
@@ -13,7 +14,7 @@ import {
   getSuper,
   listGrants,
   listSupers,
-  superClaudeDir,
+  superHomeDir,
   superWorkspaceDir,
   updateSuper,
 } from '../repositories/super.js';
@@ -178,8 +179,12 @@ export async function deleteSuper(
 
   const res = deleteSuperRows(db, superId);
 
-  // Best-effort workspace + dummy claude dir cleanup; DB is already consistent.
-  for (const dir of [superWorkspaceDir(dataDir, superId), superClaudeDir(dataDir, superId)]) {
+  // Best-effort workspace + dummy home (+ legacy super-claude) cleanup; DB is already consistent.
+  for (const dir of [
+    superWorkspaceDir(dataDir, superId),
+    superHomeDir(dataDir, superId),
+    join(dataDir, 'super-claude', superId),
+  ]) {
     try {
       rmSync(dir, { recursive: true, force: true });
     } catch (err) {
