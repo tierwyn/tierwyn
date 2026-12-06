@@ -23,6 +23,7 @@ const NOTIFICATION_BOOL_KEYS = [
   'scheduleRunEnded',
   'scheduleDisabled',
   'agentMessage',
+  'superApprovals',
 ] as const satisfies readonly (keyof NotificationSettings)[];
 
 export function registerGeneralSettingsRoutes(app: Express, getDb: () => Database, onGeneralChanged?: () => void): void {

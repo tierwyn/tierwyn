@@ -1,6 +1,13 @@
 import type { Express, Response } from 'express';
 import type { Database } from 'better-sqlite3';
-import type { RemoteHostView } from '@tierwyn/shared';
+import type {
+  AgentProfile,
+  NotificationInput,
+  RemoteHostView,
+  SuperUpdatedFrame,
+  WorkRequestDraft,
+  WorkRequestOrigin,
+} from '@tierwyn/shared';
 import { formatMemoryId } from '@tierwyn/shared';
 import { superGuard, superJson, type SuperCaller } from '../super/guard.js';
 import { SuperError } from '../super/errors.js';
@@ -26,6 +33,10 @@ import {
   superRead,
 } from '../super/files.js';
 import { buildAtlas } from '../super/atlas.js';
+import { LIMIT_CODES, validateProposal } from '../super/validate.js';
+import { createCard, recordDecision } from '../repositories/superRequests.js';
+import { notifyOperator } from '../notifications/notifier.js';
+import { getDefaultSuper } from '../repositories/super.js';
 
 
 export { SUPER_TRUST_NOTE, superGuard, superJson } from '../super/guard.js';
@@ -37,13 +48,18 @@ export interface SuperAgentRouteDeps {
   remoteHostView(id: string): RemoteHostView | undefined;
   sessionManager: SessionManager;
   usage: AgentUsageDeps;
+  catalogue?: { getProfile(id: string): AgentProfile | undefined };
+  notify?: (input: NotificationInput) => void;
+  poke?: (changed?: SuperUpdatedFrame['changed']) => void;
 }
 
 const WINDOW_MS = 60_000;
 const MAX_REQ = 30;
 const ATLAS_MAX = 6;
+const CARD_MAX = 10;
 const searchWindows = new Map<string, number[]>();
 const atlasWindows = new Map<string, number[]>();
+const cardWindows = new Map<string, number[]>();
 
 function takeSlot(
   windows: Map<string, number[]>,
@@ -68,6 +84,50 @@ function takeSearchSlot(conversationId: string, now: number) {
 
 function takeAtlasSlot(conversationId: string, now: number) {
   return takeSlot(atlasWindows, conversationId, now, ATLAS_MAX);
+}
+
+function takeCardSlot(conversationId: string, now: number) {
+  return takeSlot(cardWindows, conversationId, now, CARD_MAX);
+}
+
+const GRANT_CODES = new Set(['not_granted', 'blocked_by_host', 'insufficient_level']);
+
+function validationStatus(code: string): number {
+  if (LIMIT_CODES.has(code as never) || code === 'kill_switch' || code === 'super_disabled') return 409;
+  if (GRANT_CODES.has(code)) return 403;
+  return 400;
+}
+
+function isOrigin(v: unknown): v is WorkRequestOrigin {
+  return v === 'operator_asked' || v === 'super_proposed';
+}
+
+function parseDrafts(raw: unknown): WorkRequestDraft[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: WorkRequestDraft[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') return null;
+    const o = item as Record<string, unknown>;
+    if (typeof o.projectId !== 'string' || typeof o.goal !== 'string' || typeof o.profileId !== 'string') {
+      return null;
+    }
+    if (o.mode !== 'new' && o.mode !== 'existing') return null;
+    if (typeof o.delegation !== 'boolean') return null;
+    out.push({
+      projectId: o.projectId,
+      mode: o.mode,
+      targetConversationId: typeof o.targetConversationId === 'string' ? o.targetConversationId : undefined,
+      goal: o.goal,
+      intentQuote: typeof o.intentQuote === 'string' ? o.intentQuote : '',
+      pointers: Array.isArray(o.pointers) ? o.pointers as WorkRequestDraft['pointers'] : [],
+      templateName: typeof o.templateName === 'string' ? o.templateName : undefined,
+      profileId: o.profileId,
+      designation: typeof o.designation === 'string' ? o.designation : undefined,
+      delegation: o.delegation,
+      rationale: typeof o.rationale === 'string' ? o.rationale : '',
+    });
+  }
+  return out;
 }
 
 function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
@@ -307,5 +367,83 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
     } catch (e) {
       if (!sendDecision(res, e)) throw e;
     }
+  });
+
+  app.post('/agent/super/cards', (req, res) => {
+    const c = superGuard(req, res, deps);
+    if (!c) return;
+    const slot = takeCardSlot(c.conversationId, Date.now());
+    if (!slot.ok) {
+      res.status(429).json({ error: 'rate_limited', retryAfter: slot.retryAfter });
+      return;
+    }
+    const body = req.body as Record<string, unknown> | null;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      res.status(400).json({ error: 'invalid body' });
+      return;
+    }
+    for (const k of Object.keys(body)) {
+      if (k !== 'origin' && k !== 'requests') {
+        res.status(400).json({ error: 'unknown field', decision: 'bad_request' });
+        return;
+      }
+    }
+    if (!isOrigin(body.origin)) {
+      res.status(400).json({ error: 'invalid origin', decision: 'bad_request' });
+      return;
+    }
+    const drafts = parseDrafts(body.requests);
+    if (!drafts) {
+      res.status(400).json({ error: 'invalid requests', decision: 'bad_request' });
+      return;
+    }
+    const superAgent = getDefaultSuper(c.db) ?? c.superAgent;
+    const fail = validateProposal(
+      c.db,
+      superAgent,
+      { conversationId: c.conversationId, origin: body.origin, drafts },
+      {
+        quotaPct: () => undefined,
+        now: () => Date.now(),
+        catalogue: deps.catalogue ?? { getProfile: () => undefined },
+      },
+    );
+    if (fail) {
+      if (LIMIT_CODES.has(fail.code)) {
+        recordDecision(c.db, superAgent.id, 'limit_hit', null, { code: fail.code });
+      }
+      res.status(validationStatus(fail.code)).json({
+        error: fail.message,
+        decision: fail.code,
+        ...(fail.draftIndex !== undefined ? { draftIndex: fail.draftIndex } : {}),
+      });
+      return;
+    }
+    const ttlMs = superAgent.settings.cardTtlHours * 60 * 60 * 1000;
+    const card = createCard(c.db, {
+      superId: superAgent.id,
+      conversationId: c.conversationId,
+      origin: body.origin,
+      ttlMs,
+      drafts,
+    });
+    recordDecision(c.db, superAgent.id, 'proposed', card.id, {});
+    const notify = deps.notify ?? ((input: NotificationInput) => notifyOperator(c.db, input));
+    notify({
+      category: 'superApproval',
+      conversationId: c.conversationId,
+      superName: superAgent.name,
+      goal: drafts[0]?.goal,
+      extraRequestCount: Math.max(0, drafts.length - 1),
+    });
+    deps.poke?.({ cardIds: [card.id] });
+    touchSpawnToken(c.token);
+    res.status(201);
+    superJson(res, {
+      cardId: card.id,
+      status: card.status,
+      expiresAt: card.expiresAt,
+      requests: card.requests.map((r) => ({ id: r.id, projectId: r.projectId })),
+    });
   });
 }

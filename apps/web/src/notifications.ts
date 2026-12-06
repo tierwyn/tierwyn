@@ -90,7 +90,9 @@ export class NotificationDispatcher {
   private passesGate(category: NotificationCategory): boolean {
     const { settings, deviceEnabled } = this.ctx();
     if (!settings?.enabled || !deviceEnabled) return false;
-    const categoryOn = category === 'grokBotApp' ? settings.agentMessage : settings[category];
+    const categoryOn = category === 'grokBotApp' ? settings.agentMessage
+      : category === 'superApproval' ? settings.superApprovals
+      : settings[category];
     if (!categoryOn) return false;
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
     return true;

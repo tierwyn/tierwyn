@@ -835,6 +835,9 @@ registerSuperAgentRoutes(app, {
   remoteHostView: viewRemoteHost,
   sessionManager,
   usage: agentUsageDeps,
+  catalogue,
+  notify: (input) => notifyOperator(db, input),
+  poke: (changed) => superUpdates?.poke(changed),
 });
 
 app.use(requireAuth(authConfig));

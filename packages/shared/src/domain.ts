@@ -541,6 +541,8 @@ export interface NotificationSettings {
   scheduleDisabled: boolean;
   /** Unsolicited inbound agent message (Grok Bot watcher). Independent of conversationComplete. */
   agentMessage: boolean;
+  /** Super Agent card awaiting cookie approval. */
+  superApprovals: boolean;
   /** VAPID keypair, generated on first push-subscribe. Empty until then.
    *  publicKey is served to clients; privateKey never leaves the server. */
   vapidPublicKey: string;
@@ -558,6 +560,7 @@ export const NOTIFICATION_DEFAULTS: NotificationSettings = {
   scheduleRunEnded: true,
   scheduleDisabled: true,
   agentMessage: true,
+  superApprovals: true,
   vapidPublicKey: '',
   vapidPrivateKey: '',
   vapidSubject: 'mailto:operator@localhost',

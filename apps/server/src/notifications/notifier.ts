@@ -159,7 +159,9 @@ export function judgeInterrupt(db: Database, input: NotificationInput): Promise<
     const settings = getDecisionSettings(db);
     if (!settings.enabled || !settings.apiKey) return undefined;
     const notif = getNotificationSettings(db);
-    const categoryOn = input.category === 'agentMessage' || input.category === 'grokBotApp' ? notif.agentMessage : notif[input.category];
+    const categoryOn = input.category === 'agentMessage' || input.category === 'grokBotApp' ? notif.agentMessage
+      : input.category === 'superApproval' ? notif.superApprovals
+      : notif[input.category];
     if (!notif.enabled || !categoryOn) return undefined;
     // agentMessage is push-only: with no key or subscriber nothing could be delivered, so don't send anything out.
     if (input.category === 'agentMessage' && (!notif.vapidPrivateKey || listPushSubscriptions(db).length === 0)) return undefined;
@@ -187,7 +189,9 @@ export function notifyOperator(db: Database, input: NotificationInput, interrupt
   try {
     if (interruptWorthy === false) return;
     const settings = getNotificationSettings(db);
-    const categoryOn = input.category === 'grokBotApp' ? settings.agentMessage : settings[input.category];
+    const categoryOn = input.category === 'grokBotApp' ? settings.agentMessage
+      : input.category === 'superApproval' ? settings.superApprovals
+      : settings[input.category];
     if (!settings.enabled || !categoryOn || !settings.vapidPrivateKey) return;
     const built = buildNotification(input);
     if (!built) return;

@@ -3,7 +3,7 @@ import type { RunStatus } from './domain.js';
 
 export type NotificationCategory =
   | 'conversationComplete' | 'scheduleFired' | 'scheduleRunEnded' | 'scheduleDisabled'
-  | 'agentMessage' | 'grokBotApp';
+  | 'agentMessage' | 'grokBotApp' | 'superApproval';
 
 export interface NotificationInput {
   category: NotificationCategory;
@@ -24,6 +24,12 @@ export interface NotificationInput {
   runStatus?: RunStatus;
   /** done | error, for conversationComplete. */
   agentStatus?: AgentStatus;
+  /** Super Agent display name, for superApproval. */
+  superName?: string;
+  /** First work-request goal, for superApproval. */
+  goal?: string;
+  /** Additional requests on the same card, for superApproval body suffix. */
+  extraRequestCount?: number;
 }
 
 export interface BuiltNotification {
@@ -105,6 +111,19 @@ export function buildNotification(input: NotificationInput): BuiltNotification |
     case 'grokBotApp': {
       const body = input.description?.trim() || 'Grok Bot status';
       return built('Grok Bot', body, 'tierwyn:grokbot:app');
+    }
+    case 'superApproval': {
+      if (!input.conversationId) return null;
+      const name = input.superName?.trim() || 'Super Agent';
+      const goal = (input.goal ?? '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+      const extra = input.extraRequestCount ?? 0;
+      const suffix = extra > 0 ? ` (+${extra} more)` : '';
+      return built(
+        `${name} requests approval`,
+        `${goal}${suffix}`,
+        `tierwyn:super:${input.conversationId}:approval`,
+        input.conversationId,
+      );
     }
     default:
       return null;

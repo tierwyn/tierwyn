@@ -145,6 +145,30 @@ describe('notifyOperator', () => {
     });
   });
 
+  it('gates superApproval on the superApprovals toggle', async () => {
+    const db = freshDb();
+    upsertPushSubscription(db, sub);
+    updateNotificationSettings(db, {
+      enabled: true, superApprovals: false, vapidPrivateKey: 'PRIV', vapidPublicKey: 'PUB',
+    });
+    notifyOperator(db, {
+      category: 'superApproval',
+      conversationId: 'c',
+      superName: 'Ops',
+      goal: 'fix login',
+    });
+    await Promise.resolve();
+    expect(send).not.toHaveBeenCalled();
+    updateNotificationSettings(db, { superApprovals: true });
+    notifyOperator(db, {
+      category: 'superApproval',
+      conversationId: 'c',
+      superName: 'Ops',
+      goal: 'fix login',
+    });
+    await vi.waitFor(() => expect(send).toHaveBeenCalled());
+  });
+
   it('gates grokBotApp on the agentMessage toggle', async () => {
     const db = freshDb();
     upsertPushSubscription(db, sub);

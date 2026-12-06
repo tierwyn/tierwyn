@@ -147,6 +147,35 @@ describe('buildNotification agentMessage', () => {
   });
 });
 
+describe('buildNotification superApproval', () => {
+  it('titles with the Super name and bodies the first goal plus extras', () => {
+    expect(buildNotification({
+      category: 'superApproval',
+      conversationId: CID,
+      superName: 'Ops',
+      goal: 'fix the flaky login test',
+      extraRequestCount: 2,
+    })).toEqual({
+      title: 'Ops requests approval',
+      body: 'fix the flaky login test (+2 more)',
+      tag: `tierwyn:super:${CID}:approval`,
+      url: `/?c=${CID}`,
+      conversationId: CID,
+    });
+  });
+
+  it('omits the extra suffix when there is only one request', () => {
+    const out = buildNotification({
+      category: 'superApproval',
+      conversationId: CID,
+      superName: 'Super Agent',
+      goal: 'triage Beta',
+    });
+    expect(out?.body).toBe('triage Beta');
+    expect(out?.title).toBe('Super Agent requests approval');
+  });
+});
+
 describe('buildNotification grokBotApp', () => {
   it('builds a conversation-less Grok Bot payload', () => {
     expect(buildNotification({

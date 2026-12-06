@@ -1,0 +1,218 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import express from 'express';
+import { mkdtempSync, rmSync } from 'fs';
+import { join } from 'path';
+import { tmpdir } from 'os';
+import { createServer, type Server } from 'node:http';
+import Database from 'better-sqlite3';
+import type { AgentProfile, NotificationInput, WorkRequestDraft } from '@tierwyn/shared';
+import { runMigrations } from '../db/migrate.js';
+import { migrations } from '../db/migrations/index.js';
+import { seedDefaultSettings } from '../db/seed.js';
+import { createProject } from '../repositories/projects.js';
+import { createConversation } from '../repositories/conversations.js';
+import { createSession } from '../repositories/sessions.js';
+import { appendEvent } from '../repositories/events.js';
+import { ensureDefaultSuper, upsertGrant, updateSuper } from '../repositories/super.js';
+import { createCard, listRequests, listCards, transitionRequest } from '../repositories/superRequests.js';
+import {
+  issueSpawnToken,
+  CONVERSATION_CAPABILITIES,
+  SUPER_CAPABILITIES,
+} from '../spawn/tokens.js';
+import { registerSuperAgentRoutes, type SuperAgentRouteDeps } from './superAgent.js';
+
+const NOW = Date.now();
+const PROFILE_ID = 'claude-code:test-model';
+const OPERATOR_TEXT = 'please fix the flaky login test in Alpha';
+
+const profile: AgentProfile = {
+  id: PROFILE_ID,
+  agentType: 'claude-code',
+  model: 'test-model',
+  label: 'Test',
+  description: '',
+  vision: false,
+  steer: true,
+  enabled: true,
+};
+
+let db: Database.Database;
+let app: express.Express;
+let server: Server;
+let port: number;
+let dataDir: string;
+let superToken: string;
+let superConvId: string;
+let projectA: string;
+let notify: ReturnType<typeof vi.fn<(input: NotificationInput) => void>>;
+let poke: ReturnType<typeof vi.fn>;
+
+function draft(over: Partial<WorkRequestDraft> = {}): WorkRequestDraft {
+  return {
+    projectId: over.projectId ?? projectA,
+    mode: over.mode ?? 'new',
+    goal: over.goal ?? 'fix the flaky login test',
+    intentQuote: over.intentQuote ?? 'fix the flaky login test',
+    pointers: over.pointers ?? [],
+    profileId: over.profileId ?? PROFILE_ID,
+    delegation: over.delegation ?? false,
+    rationale: over.rationale ?? 'operator asked',
+    ...over,
+  };
+}
+
+function stubDeps(): SuperAgentRouteDeps {
+  return {
+    getDb: () => db,
+    nodeHub: { link: () => { throw new Error('no node'); } },
+    remoteHostView: () => undefined,
+    sessionManager: {} as SuperAgentRouteDeps['sessionManager'],
+    usage: {} as SuperAgentRouteDeps['usage'],
+    catalogue: { getProfile: (id) => (id === PROFILE_ID ? profile : undefined) },
+    notify: (input) => notify(input),
+    poke: (changed) => poke(changed),
+  };
+}
+
+beforeEach(async () => {
+  db = new Database(':memory:');
+  db.pragma('foreign_keys = ON');
+  runMigrations(db, migrations);
+  seedDefaultSettings(db);
+  dataDir = mkdtempSync(join(tmpdir(), 'tierwyn-super-cards-'));
+  notify = vi.fn();
+  poke = vi.fn();
+
+  db.prepare(`INSERT INTO agents (id, type, label, created_at) VALUES ('claude-code', 'claude-code', 'Claude Code', ?)`).run(NOW);
+  db.prepare(
+    `INSERT INTO agent_models (id, agent_id, model_name, label, enabled_flag, created_at)
+     VALUES (?, 'claude-code', 'test-model', 'Test', 1, ?)`,
+  ).run(PROFILE_ID, NOW);
+
+  const superAgent = ensureDefaultSuper(db, dataDir);
+  updateSuper(db, superAgent.id, { enabled: true, profileId: PROFILE_ID });
+
+  const pA = createProject(db, { name: 'Alpha', rootPath: '/tmp/a' });
+  projectA = pA.id;
+  upsertGrant(db, superAgent.id, projectA, 'request');
+
+  const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+  superConvId = superConv.id;
+  const superSess = createSession(db, {
+    id: 'sess-super',
+    conversationId: superConv.id,
+    agentId: 'claude-code',
+    agentModelId: PROFILE_ID,
+  });
+  appendEvent(db, {
+    sessionId: superSess.id,
+    type: 'prompt',
+    sender: 'user',
+    payload: { text: OPERATOR_TEXT },
+  });
+  superToken = issueSpawnToken(superConv.id, superSess.id, SUPER_CAPABILITIES);
+
+  app = express();
+  app.use(express.json());
+  registerSuperAgentRoutes(app, stubDeps());
+
+  await new Promise<void>((r) => {
+    server = createServer(app);
+    server.listen(0, '127.0.0.1', r);
+  });
+  port = (server.address() as { port: number }).port;
+});
+
+afterEach(async () => {
+  await new Promise<void>((r) => server.close(() => r()));
+  rmSync(dataDir, { recursive: true, force: true });
+});
+
+const auth = (t: string) => ({ authorization: `Bearer ${t}` });
+
+async function post(path: string, body: unknown, token = superToken): Promise<{ status: number; body: any }> {
+  const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+    method: 'POST',
+    headers: { ...auth(token), 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status, body: await res.json().catch(() => ({})) };
+}
+
+describe('POST /agent/super/cards', () => {
+  it('a valid proposal is 201 with a card, a decision, a superApproval notify, and a poke', async () => {
+    const res = await post('/agent/super/cards', {
+      origin: 'operator_asked',
+      requests: [draft()],
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe('proposed');
+    expect(res.body.cardId).toEqual(expect.any(String));
+    expect(res.body.requests).toEqual([{ id: expect.any(String), projectId: projectA }]);
+    expect(res.body.trust).toMatch(/UNTRUSTED/);
+
+    const superAgent = ensureDefaultSuper(db, dataDir);
+    expect(listCards(db, superAgent.id)).toHaveLength(1);
+    const decisions = db.prepare('SELECT kind FROM super_decisions').all() as { kind: string }[];
+    expect(decisions.map((d) => d.kind)).toContain('proposed');
+
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({
+      category: 'superApproval',
+      conversationId: superConvId,
+    }));
+    expect(poke).toHaveBeenCalledWith(expect.objectContaining({ cardIds: [res.body.cardId] }));
+  });
+
+  it('the 6th open request is 409 limit_open_total plus a limit_hit decision', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir);
+    for (let i = 0; i < 5; i++) {
+      const card = createCard(db, {
+        superId: superAgent.id,
+        conversationId: superConvId,
+        origin: 'operator_asked',
+        ttlMs: 86_400_000,
+        drafts: [draft({ goal: `open ${i}` })],
+      });
+      transitionRequest(db, card.requests[0]!.id, ['proposed'], 'open', { decidedAt: Date.now() });
+    }
+    const res = await post('/agent/super/cards', {
+      origin: 'operator_asked',
+      requests: [draft()],
+    });
+    expect(res.status).toBe(409);
+    expect(res.body.decision).toBe('limit_open_total');
+    const hits = db.prepare("SELECT kind FROM super_decisions WHERE kind = 'limit_hit'").all();
+    expect(hits).toHaveLength(1);
+    expect(listRequests(db, superAgent.id, { status: ['proposed'] })).toHaveLength(0);
+  });
+
+  it('kill switch is 409 kill_switch', async () => {
+    const row = ensureDefaultSuper(db, dataDir);
+    updateSuper(db, row.id, { settings: { ...row.settings, killSwitch: true } });
+    const res = await post('/agent/super/cards', {
+      origin: 'operator_asked',
+      requests: [draft()],
+    });
+    expect(res.status).toBe(409);
+    expect(res.body.decision).toBe('kill_switch');
+  });
+
+  it('a non-super token is 403', async () => {
+    const tok = issueSpawnToken(superConvId, 'sess-sched', CONVERSATION_CAPABILITIES);
+    const res = await post('/agent/super/cards', {
+      origin: 'operator_asked',
+      requests: [draft()],
+    }, tok);
+    expect(res.status).toBe(403);
+  });
+
+  it('unknown body fields are 400', async () => {
+    const res = await post('/agent/super/cards', {
+      origin: 'operator_asked',
+      requests: [draft()],
+      extra: true,
+    });
+    expect(res.status).toBe(400);
+  });
+});
