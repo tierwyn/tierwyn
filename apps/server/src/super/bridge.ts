@@ -73,10 +73,26 @@ function closeServer(server: http.Server): Promise<void> {
   });
 }
 
-function hubPathAllowed(url: string | undefined, method: string | undefined): boolean {
-  if (!url || (method !== 'GET' && method !== 'POST')) return false;
-  const path = url.split('?')[0] ?? url;
-  return SUPER_HUB_PATH_ALLOW.some((p) => path.startsWith(p));
+function resolveHubPath(url: string | undefined, method: string | undefined): string | undefined {
+  if (!url || (method !== 'GET' && method !== 'POST')) return undefined;
+  if (!url.startsWith('/')) return undefined;
+  if (/[\\#\x00-\x1f]/.test(url)) return undefined;
+  if (/%2e/i.test(url) || /%2f/i.test(url)) return undefined;
+  if (url.includes('..')) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(url, 'http://127.0.0.1');
+  } catch {
+    return undefined;
+  }
+  const pathname = parsed.pathname;
+  if (pathname.includes('..') || /%2e/i.test(pathname) || pathname.includes('\\')) return undefined;
+  const superOk = pathname.startsWith('/agent/super/');
+  const usageOk = pathname === '/agent/usage' || pathname.startsWith('/agent/usage/');
+  const helpOk = pathname.startsWith('/agent/help/');
+  if (superOk) return pathname + parsed.search;
+  if (method === 'GET' && (usageOk || helpOk)) return pathname + parsed.search;
+  return undefined;
 }
 
 function stripForwarded(headers: http.IncomingHttpHeaders): http.OutgoingHttpHeaders {
@@ -190,7 +206,8 @@ export async function startSuperBridge(
   });
 
   const hubServer = http.createServer((req, res) => {
-    if (!hubPathAllowed(req.url, req.method)) {
+    const hubPath = resolveHubPath(req.url, req.method);
+    if (!hubPath) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'path not reachable from the Super sandbox' }));
       return;
@@ -201,7 +218,7 @@ export async function startSuperBridge(
       {
         hostname: hubHost,
         port: i.hubPort,
-        path: req.url,
+        path: hubPath,
         method: req.method,
         headers,
       },

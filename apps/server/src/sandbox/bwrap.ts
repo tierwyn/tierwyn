@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from 'child_process';
 import { gitSync } from '../git/gitExec.js';
-import { existsSync, readdirSync, readFileSync, statSync, realpathSync } from 'fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, realpathSync } from 'fs';
 import { basename, dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import os from 'os';
@@ -323,15 +323,36 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
   const skipCwdDeny = superWorkspace !== undefined && cwd === superWorkspace;
 
   if (superSpec) {
+    gitCommonDir = undefined;
+    gitDir = undefined;
     for (const proj of superSpec.roProjects) {
-      const root = normAbs(proj.root);
-      if (root === '/') {
+      let root: string;
+      try {
+        root = normAbs(realpath(normAbs(proj.root)));
+      } catch {
         throw new SandboxError('sandbox_path_denied');
       }
-      for (const rel of HOME_DENY) {
-        if (pathEqualOrInside(root, resolve(home, rel))) {
+      if (root === '/' || pathEqualOrInside(home, root)) {
+        throw new SandboxError('sandbox_path_denied');
+      }
+      for (const d of deny) {
+        if (pathEqualOrInside(root, d)) {
           throw new SandboxError('sandbox_path_denied');
         }
+      }
+      for (const rel of HOME_DENY) {
+        if (pathEqualOrInside(resolve(home, rel), root)) {
+          throw new SandboxError('sandbox_path_denied');
+        }
+      }
+      for (const d of SYSTEM_DENY) {
+        if (pathEqualOrInside(d, root)) {
+          throw new SandboxError('sandbox_path_denied');
+        }
+      }
+      const data = hubDataDir();
+      if (data && pathEqualOrInside(root, normAbs(data))) {
+        throw new SandboxError('sandbox_path_denied');
       }
     }
   }
@@ -348,7 +369,7 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
   const boundSources: string[] = [];
 
   argv.push('--die-with-parent', '--unshare-pid');
-  if (superSpec) argv.push('--unshare-net');
+  if (superSpec) argv.push('--unshare-net', '--unshare-ipc');
   argv.push('--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp');
 
   for (const d of SYSTEM_RO) {
@@ -364,12 +385,14 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
   const gitconfig = join(home, '.gitconfig');
   if (exists(gitconfig)) pushRo(argv, boundSources, gitconfig);
 
-  for (const rel of i.profile.ro ?? []) {
-    const p = join(home, rel);
-    if (exists(p)) pushRo(argv, boundSources, p);
+  if (!superSpec) {
+    for (const rel of i.profile.ro ?? []) {
+      const p = join(home, rel);
+      if (exists(p)) pushRo(argv, boundSources, p);
+    }
   }
 
-  if (exists(tierwynRoot)) pushRo(argv, boundSources, tierwynRoot);
+  if (!superSpec && exists(tierwynRoot)) pushRo(argv, boundSources, tierwynRoot);
 
   for (const p of i.extraRo ?? []) {
     if (exists(p)) pushRo(argv, boundSources, p);
@@ -402,10 +425,12 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
     return false;
   };
 
-  const rwHomePaths = ['.npm', '.cache', ...i.profile.rw];
-  for (const rel of rwHomePaths) {
-    const p = join(home, rel);
-    if (exists(p)) pushRw(argv, boundSources, p);
+  if (!superSpec) {
+    const rwHomePaths = ['.npm', '.cache', ...i.profile.rw];
+    for (const rel of rwHomePaths) {
+      const p = join(home, rel);
+      if (exists(p)) pushRw(argv, boundSources, p);
+    }
   }
 
   if (!skipCwdDeny) {
@@ -430,8 +455,9 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
     ...(i.roots?.length ? { roots: i.roots } : {}),
     ...(i.extraDeny?.length ? { extraDeny: i.extraDeny } : {}),
   };
-  const customList = dedupeCustomPaths(i.customPaths ?? [])
-    .sort((a, b) => a.path.length - b.path.length);
+  const customList = superSpec
+    ? []
+    : dedupeCustomPaths(i.customPaths ?? []).sort((a, b) => a.path.length - b.path.length);
   for (const p of customList) {
     const checked = checkCustomPath(p, customCtx);
     if (!checked.ok) {
@@ -484,6 +510,27 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
   }
   if (exists(dotGit) && isFile(dotGit)) argv.push('--ro-bind', dotGit, dotGit);
 
+  if (superSpec) {
+    const projects = [...superSpec.roProjects].sort(
+      (a, b) => normAbs(a.root).length - normAbs(b.root).length,
+    );
+    for (const proj of projects) {
+      let root = normAbs(proj.root);
+      try {
+        root = normAbs(realpath(root));
+      } catch {
+        continue;
+      }
+      pushRo(argv, boundSources, root);
+      for (const f of proj.maskedFiles) {
+        argv.push('--ro-bind', '/dev/null', normAbs(f));
+      }
+      for (const d of proj.maskedDirs) {
+        argv.push('--tmpfs', normAbs(d));
+      }
+    }
+  }
+
   for (const d of deny) {
     if (!exists(d)) continue;
     let masked = false;
@@ -502,16 +549,16 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
   }
 
   if (superSpec) {
-    for (const proj of superSpec.roProjects) {
-      pushRo(argv, boundSources, proj.root);
-      for (const f of proj.maskedFiles) {
-        argv.push('--ro-bind', '/dev/null', normAbs(f));
-      }
-      for (const d of proj.maskedDirs) {
-        argv.push('--tmpfs', normAbs(d));
-      }
-    }
     pushRw(argv, boundSources, superSpec.workspace);
+    const dummyClaude = join(superSpec.workspace, '.claude');
+    if (exists(dummyClaude)) {
+      argv.push('--bind', normAbs(dummyClaude), join(home, '.claude'));
+      boundSources.push(normAbs(dummyClaude));
+    }
+    const creds = join(home, '.claude', '.credentials.json');
+    if (exists(creds)) {
+      argv.push('--ro-bind', creds, creds);
+    }
     argv.push('--bind', normAbs(superSpec.proxySock), SUPER_SANDBOX_PROXY_SOCK);
     argv.push('--bind', normAbs(superSpec.hubSock), SUPER_SANDBOX_HUB_SOCK);
   }
@@ -776,29 +823,31 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
 
     let gitCommonDir: string | undefined;
     let gitDir: string | undefined;
-    try {
-      const raw = gitSync(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
-        skipConfigScan: true,
-      }).trim();
+    if (!extras?.superSandbox) {
       try {
-        gitCommonDir = realpathSync(raw);
+        const raw = gitSync(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
+          skipConfigScan: true,
+        }).trim();
+        try {
+          gitCommonDir = realpathSync(raw);
+        } catch {
+          gitCommonDir = raw;
+        }
       } catch {
-        gitCommonDir = raw;
+        gitCommonDir = undefined;
       }
-    } catch {
-      gitCommonDir = undefined;
-    }
-    try {
-      const raw = gitSync(cwd, ['rev-parse', '--path-format=absolute', '--git-dir'], {
-        skipConfigScan: true,
-      }).trim();
       try {
-        gitDir = realpathSync(raw);
+        const raw = gitSync(cwd, ['rev-parse', '--path-format=absolute', '--git-dir'], {
+          skipConfigScan: true,
+        }).trim();
+        try {
+          gitDir = realpathSync(raw);
+        } catch {
+          gitDir = raw;
+        }
       } catch {
-        gitDir = raw;
+        gitDir = undefined;
       }
-    } catch {
-      gitDir = undefined;
     }
 
     const home = os.homedir();
@@ -807,7 +856,22 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
       '../../../..',
     );
     const profile = SANDBOX_PROFILES[agent];
-    const extraRo = binaryExtraRo(cmd, home);
+    const extraRo = [
+      ...binaryExtraRo(cmd, home),
+      ...(extras?.superSandbox
+        ? [
+            ...binaryExtraRo(process.execPath, home),
+            extras.superSandbox.forwarderPath,
+            process.execPath,
+          ]
+        : []),
+    ];
+    if (extras?.superSandbox) {
+      mkdirSync(join(extras.superSandbox.spec.workspace, '.claude'), { recursive: true, mode: 0o700 });
+      try {
+        extraRo.push(realpathSync(process.execPath));
+      } catch { /* ignore */ }
+    }
 
     let spawnCmd = cmd;
     let spawnArgs = args;
@@ -837,7 +901,7 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
       tierwynRoot,
       exists: existsSync,
       extraRo,
-      customPaths: extras?.customPaths,
+      customPaths: extras?.superSandbox ? undefined : extras?.customPaths,
       agentType: agent,
       roots: extras?.roots,
       extraDeny: extras?.extraDeny,
@@ -846,7 +910,11 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
 
     const opts = applySpawnPwd(rawOpts) ?? rawOpts ?? {};
     const env = extras?.superSandbox
-      ? { ...(opts.env ?? process.env), ...SUPER_CHILD_ENV }
+      ? {
+          ...(opts.env ?? process.env),
+          ...SUPER_CHILD_ENV,
+          CLAUDE_CONFIG_DIR: join(extras.superSandbox.spec.workspace, '.claude'),
+        }
       : opts.env;
     return wrapSandboxChild(spawn('bwrap', bwrapArgv, env ? { ...opts, env } : opts));
   }) as SpawnLike;

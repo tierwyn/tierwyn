@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { spawn } from 'child_process';
-import { existsSync, mkdtempSync, rmSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
@@ -718,6 +718,45 @@ describe('sandboxSpawnFor', () => {
     }
   });
 
+  it('Super spawn skips git discovery and does not --ro-bind the worktree root', () => {
+    mockSpawnSync.mockReturnValue({ status: 0, error: undefined });
+    mockSpawn.mockReturnValue({ pid: 1, kill: vi.fn() });
+    mockExecFileSync.mockImplementation(() => '/home/rdeangelis/Projects/Tierwyn/.git\n');
+    const ws = mkdtempSync(join(tmpdir(), 'sb-super-'));
+    const sockDir = mkdtempSync(join(tmpdir(), 'sb-super-sock-'));
+    const fwd = join(ws, 'forwarder.mjs');
+    try {
+      mkdirSync(join(ws, '.claude'), { recursive: true });
+      writeFileSync(fwd, '');
+      sandboxSpawnFor('claude-code', {
+        customPaths: [{ path: '/srv/models', mode: 'rw' }],
+        superSandbox: {
+          spec: {
+            workspace: ws,
+            roProjects: [],
+            proxySock: join(sockDir, 'proxy.sock'),
+            hubSock: join(sockDir, 'hub.sock'),
+          },
+          hubPort: 8788,
+          forwarderPath: fwd,
+        },
+      })('claude', [], { cwd: ws });
+      expect(mockExecFileSync).not.toHaveBeenCalled();
+      const argv = mockSpawn.mock.calls[0][1] as string[];
+      const env = mockSpawn.mock.calls[0][2] as { env?: NodeJS.ProcessEnv };
+      expect(argv.filter((_, i) => argv[i - 1] === '--ro-bind' && argv[i] === argv[i + 1]).some((r) =>
+        existsSync(join(r, 'packages/shared')) || existsSync(join(r, 'apps/server')),
+      )).toBe(false);
+      expect(argv).not.toContain('/home/rdeangelis/Projects/Tierwyn/.git');
+      expect(env.env?.CLAUDE_CONFIG_DIR).toBe(join(ws, '.claude'));
+      const dummy = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === join(ws, '.claude') && argv[i + 2]?.endsWith('/.claude'));
+      expect(dummy).toBeGreaterThan(-1);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+      rmSync(sockDir, { recursive: true, force: true });
+    }
+  });
+
   it('withPwdSpawn sets PWD from cwd on the unsandboxed path', () => {
     const inner = vi.fn().mockReturnValue({ pid: 9 });
     withPwdSpawn(inner as typeof spawn)('cmd', [], { cwd: '/work/p', env: { A: '1' } });
@@ -803,10 +842,36 @@ describe('super shape', () => {
     '--chdir', CWD, '--', 'agent',
   ];
 
+  const DUMMY_CLAUDE = `${WS}/.claude`;
+  const HOST_CREDS = `${HOME}/.claude/.credentials.json`;
+
   function superExists(p: string): boolean {
     return fixturePaths().has(p)
       || p === WS || p === PROJ || p === MASKED_FILE || p === MASKED_DIR
-      || p === PROXY || p === HUB;
+      || p === PROXY || p === HUB || p === DUMMY_CLAUDE || p === HOST_CREDS;
+  }
+
+  function bindIdx(argv: string[], flag: string, src: string, dest = src): number {
+    return argv.findIndex((v, i) => v === flag && argv[i + 1] === src && argv[i + 2] === dest);
+  }
+
+  function expectGrantDenied(root: string, extra?: Partial<Parameters<typeof buildBwrapArgv>[0]>): void {
+    const input = superInput({
+      superSandbox: {
+        workspace: WS,
+        roProjects: [{ root, maskedFiles: [], maskedDirs: [] }],
+        proxySock: PROXY,
+        hubSock: HUB,
+      },
+      ...extra,
+    });
+    expect(() => buildBwrapArgv(input)).toThrow(SandboxError);
+    try {
+      buildBwrapArgv(input);
+    } catch (e) {
+      expect(e).toBeInstanceOf(SandboxError);
+      expect((e as SandboxError).code).toBe('sandbox_path_denied');
+    }
   }
 
   function superInput(overrides: Partial<Parameters<typeof buildBwrapArgv>[0]> = {}) {
@@ -838,12 +903,14 @@ describe('super shape', () => {
     expect(() => buildBwrapArgv(superInput())).not.toThrow();
   });
 
-  it('binds workspace after the dataDir tmpfs mask', () => {
+  it('binds workspace after any hub dataDir tmpfs mask', () => {
     const argv = buildBwrapArgv(superInput());
-    const dataMask = maskIndex(argv, DATA);
     const wsBind = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === WS && argv[i + 2] === WS);
-    expect(dataMask).toBeGreaterThan(-1);
-    expect(wsBind).toBeGreaterThan(dataMask);
+    expect(wsBind).toBeGreaterThan(-1);
+    expect(bindIdx(argv, '--bind', DATA)).toBe(-1);
+    expect(bindIdx(argv, '--ro-bind', DATA)).toBe(-1);
+    const dataMask = maskIndex(argv, DATA);
+    if (dataMask >= 0) expect(wsBind).toBeGreaterThan(dataMask);
   });
 
   it('masks files after the project ro-bind', () => {
@@ -886,6 +953,122 @@ describe('super shape', () => {
       expect(e).toBeInstanceOf(SandboxError);
       expect((e as SandboxError).code).toBe('sandbox_path_denied');
     }
+  });
+
+  it('does not RW-bind host ~/.claude, ~/.npm, or ~/.cache (F1)', () => {
+    const argv = buildBwrapArgv(superInput());
+    expect(bindIdx(argv, '--bind', `${HOME}/.claude`)).toBe(-1);
+    expect(bindIdx(argv, '--bind', `${HOME}/.npm`)).toBe(-1);
+    expect(bindIdx(argv, '--bind', `${HOME}/.cache`)).toBe(-1);
+    expect(bindIdx(argv, '--bind', DUMMY_CLAUDE, `${HOME}/.claude`)).toBeGreaterThan(-1);
+    expect(bindIdx(argv, '--ro-bind', HOST_CREDS)).toBeGreaterThan(-1);
+  });
+
+  it('rejects $HOME, /etc, and hub data/ as grant roots (F2)', () => {
+    expectGrantDenied(HOME);
+    expectGrantDenied('/home');
+    expectGrantDenied('/etc');
+    expectGrantDenied(DATA);
+  });
+
+  it('rejects a grant root whose realpath is a HOME_DENY tree (F2)', () => {
+    const link = '/work/ssh-link';
+    expectGrantDenied(link, {
+      exists: (p) => superExists(p) || p === link,
+      realpath: (p) => (p === link ? `${HOME}/.ssh` : p),
+    });
+  });
+
+  it('fail-closes when realpath of a grant root throws (F2)', () => {
+    expectGrantDenied(PROJ, {
+      realpath: (p) => {
+        if (p === PROJ) throw new Error('ENOENT');
+        return p;
+      },
+    });
+  });
+
+  it('granting tierwynRoot does not shadow the hub data tmpfs (F2)', () => {
+    const argv = buildBwrapArgv(superInput({
+      superSandbox: {
+        workspace: WS,
+        roProjects: [{ root: K_ROOT, maskedFiles: [`${K_ROOT}/.env`], maskedDirs: [] }],
+        proxySock: PROXY,
+        hubSock: HUB,
+      },
+    }));
+    let lastRootRo = -1;
+    for (let i = 0; i < argv.length; i++) {
+      if (argv[i] === '--ro-bind' && argv[i + 1] === K_ROOT && argv[i + 2] === K_ROOT) lastRootRo = i;
+    }
+    const dataMask = maskIndex(argv, DATA);
+    const envMask = argv.findIndex((v, i) => v === '--ro-bind' && argv[i + 1] === '/dev/null' && argv[i + 2] === `${K_ROOT}/.env`);
+    const wsBind = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === WS && argv[i + 2] === WS);
+    expect(lastRootRo).toBeGreaterThan(-1);
+    expect(dataMask).toBeGreaterThan(lastRootRo);
+    expect(envMask).toBeGreaterThan(lastRootRo);
+    expect(wsBind).toBeGreaterThan(dataMask);
+  });
+
+  it('sorts nested roProjects so a child mask survives the parent bind (F2)', () => {
+    const parent = '/work/tree';
+    const child = '/work/tree/nested';
+    const childMask = '/work/tree/nested/.secret';
+    const argv = buildBwrapArgv(superInput({
+      exists: (p) => superExists(p) || p === parent || p === child || p === childMask,
+      isFile: (p) => p === childMask || p === MASKED_FILE || p === `${K_ROOT}/.env`,
+      superSandbox: {
+        workspace: WS,
+        roProjects: [
+          { root: child, maskedFiles: [childMask], maskedDirs: [] },
+          { root: parent, maskedFiles: [], maskedDirs: [] },
+        ],
+        proxySock: PROXY,
+        hubSock: HUB,
+      },
+    }));
+    const parentRo = bindIdx(argv, '--ro-bind', parent);
+    const childRo = bindIdx(argv, '--ro-bind', child);
+    const mask = argv.findIndex((v, i) => v === '--ro-bind' && argv[i + 1] === '/dev/null' && argv[i + 2] === childMask);
+    expect(parentRo).toBeGreaterThan(-1);
+    expect(childRo).toBeGreaterThan(parentRo);
+    expect(mask).toBeGreaterThan(childRo);
+  });
+
+  it('does not RW-bind a live git-common-dir walked from the Super workspace (F3)', () => {
+    const liveGit = `${K_ROOT}/.git`;
+    const argv = buildBwrapArgv(superInput({
+      gitCommonDir: liveGit,
+      gitDir: liveGit,
+      exists: (p) => superExists(p) || p === liveGit,
+    }));
+    expect(bindIdx(argv, '--bind', liveGit)).toBe(-1);
+  });
+
+  it('does not --ro-bind the whole ungranted tierwynRoot (F4)', () => {
+    const argv = buildBwrapArgv(superInput());
+    expect(bindIdx(argv, '--ro-bind', K_ROOT)).toBe(-1);
+  });
+
+  it('still ro-binds Super extraRo launch artifacts when tierwynRoot is skipped (F4)', () => {
+    const fwd = '/repo/apps/server/src/super/forwarder.mjs';
+    const argv = buildBwrapArgv(superInput({
+      extraRo: [fwd],
+      exists: (p) => superExists(p) || p === fwd,
+      isFile: (p) => p === fwd || p === MASKED_FILE || p === `${K_ROOT}/.env` || p === HOST_CREDS,
+    }));
+    expect(bindIdx(argv, '--ro-bind', K_ROOT)).toBe(-1);
+    expect(bindIdx(argv, '--ro-bind', fwd)).toBeGreaterThan(-1);
+  });
+
+  it('ignores hub customPaths when superSandbox is set (F5)', () => {
+    const extra = '/srv/models';
+    const argv = buildBwrapArgv(superInput({
+      customPaths: [{ path: extra, mode: 'rw' }],
+      exists: (p) => superExists(p) || p === extra,
+    }));
+    expect(bindIdx(argv, '--bind', extra)).toBe(-1);
+    expect(bindIdx(argv, '--ro-bind', extra)).toBe(-1);
   });
 });
 

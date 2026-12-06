@@ -87,12 +87,19 @@ describe('startSuperBridge', () => {
     lastCookie = undefined;
     lastFwd = undefined;
     const app = express();
-    app.get('/agent/super/atlas', (req, res) => {
+    const atlas = (req: express.Request, res: express.Response) => {
       lastAuth = req.headers.authorization;
       lastCookie = req.headers.cookie;
       lastFwd = req.headers['x-forwarded-for'] as string | undefined;
       res.json({ ok: true });
-    });
+    };
+    app.get('/agent/super/atlas', atlas);
+    app.post('/agent/super/atlas', atlas);
+    app.get('/agent/usage', (_req, res) => { res.json({ usage: true }); });
+    app.get('/agent/usage/:target', (req, res) => { res.json({ target: req.params.target }); });
+    app.get('/agent/help/:topic', (req, res) => { res.json({ topic: req.params.topic }); });
+    app.get('/agent/usage-admin', (_req, res) => { res.json({ leaked: true }); });
+    app.post('/super/cards/:id/approve', (_req, res) => { res.json({ approved: true }); });
     hub = http.createServer(app);
     await new Promise<void>((r) => hub!.listen(0, '127.0.0.1', () => r()));
     hubPort = (hub.address() as AddressInfo).port;
@@ -196,6 +203,29 @@ describe('startSuperBridge', () => {
     const b = await start();
     const got = await unixRequest(b.hubSock, 'GET', '/settings/super');
     expect(got.status).toBe(403);
+  });
+
+  it('rejects dot-segment and percent-encoded traversal (F6)', async () => {
+    const b = await start();
+    for (const path of [
+      '/agent/super/../../super/cards/x/approve',
+      '/agent/super/%2e%2e/%2e%2e/super/cards/x/approve',
+      '/agent/super/%2E%2E/../super/cards/x/approve',
+    ]) {
+      const got = await unixRequest(b.hubSock, 'POST', path);
+      expect(got.status).toBe(403);
+    }
+  });
+
+  it('GET /agent/usage is allowed; /agent/usage-admin and POST /agent/usage are not (F6)', async () => {
+    const b = await start();
+    expect((await unixRequest(b.hubSock, 'GET', '/agent/usage')).status).toBe(200);
+    expect((await unixRequest(b.hubSock, 'GET', '/agent/usage/claude-code')).status).toBe(200);
+    expect((await unixRequest(b.hubSock, 'GET', '/agent/usage-admin')).status).toBe(403);
+    expect((await unixRequest(b.hubSock, 'POST', '/agent/usage')).status).toBe(403);
+    expect((await unixRequest(b.hubSock, 'GET', '/agent/help/spawn')).status).toBe(200);
+    expect((await unixRequest(b.hubSock, 'POST', '/agent/help/spawn')).status).toBe(403);
+    expect((await unixRequest(b.hubSock, 'POST', '/agent/super/atlas')).status).toBe(200);
   });
 
   it('close() removes the run dir', async () => {

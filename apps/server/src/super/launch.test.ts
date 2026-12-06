@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Database from 'better-sqlite3';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { runMigrations } from '../db/migrate.js';
@@ -97,6 +97,7 @@ describe('prepareSuperLaunch', () => {
     });
 
     expect(launch.spec.workspace).toBe(superWorkspaceDir(dataDir, superAgent.id));
+    expect(existsSync(join(launch.spec.workspace, '.claude'))).toBe(true);
     expect(launch.spec.roProjects).toHaveLength(1);
     expect(launch.spec.roProjects[0]!.root).toBe(hubRoot);
     expect(launch.spec.roProjects[0]!.maskedFiles).toContain(join(hubRoot, '.env'));
