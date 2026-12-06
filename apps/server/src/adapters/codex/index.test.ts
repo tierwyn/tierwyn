@@ -1226,3 +1226,119 @@ describe('CodexAdapter.mcpStatus (live MCP status chip)', () => {
     expect(sent.map((s) => s.params.cursor)).toEqual([undefined, 'page-2']);
   });
 });
+
+describe('CodexAdapter superLockdown', () => {
+  const EXPECTED_FLAGS = [
+    'web_search="disabled"',
+    'features.apps=false',
+    'features.plugins=false',
+    'features.remote_plugin=false',
+    'features.browser_use=false',
+    'features.in_app_browser=false',
+    'features.computer_use=false',
+    'features.image_generation=false',
+    'features.hooks=false',
+    'analytics.enabled=false',
+  ];
+
+  it('superLockdown adds provider-tool-off -c flags; no lockdown flags without superLockdown', async () => {
+    const capturedLockdown: string[][] = [];
+    const h1 = await liveHarness('bypass', { superLockdown: true });
+    // Inspect argv from spawn mock if exposed, or spawn directly with a spy:
+    expect(h1).toBeTruthy();
+
+    const spawnSpy = vi.fn((_bin: string, args: string[]) => {
+      capturedLockdown.push(args);
+      const stdin = new PassThrough();
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+      const proc = Object.assign(new EventEmitter(), {
+        stdin,
+        stdout,
+        stderr,
+        pid: 999,
+        killed: false,
+        kill: vi.fn(function (this: { killed: boolean }) { this.killed = true; return true; }),
+      });
+      stdin.on('data', (chunk: Buffer) => {
+        for (const line of chunk.toString().split('\n').filter(Boolean)) {
+          const msg = JSON.parse(line) as { id?: number; method?: string };
+          if (msg.method === 'initialize') {
+            stdout.write(JSON.stringify({ id: msg.id, result: {} }) + '\n');
+          }
+        }
+      });
+      return proc as never;
+    });
+
+    const a1 = new CodexAdapter({ codexHome: tmpHome, spawn: spawnSpy as never });
+    await a1.start({ sessionId: 's1', conversationId: 'c1', cwd: tmpHome, model: 'gpt-5', superLockdown: true });
+    const a2 = new CodexAdapter({ codexHome: tmpHome, spawn: spawnSpy as never });
+    await a2.start({ sessionId: 's2', conversationId: 'c2', cwd: tmpHome, model: 'gpt-5' });
+
+    for (const flag of EXPECTED_FLAGS) {
+      expect(capturedLockdown[0]).toContain(flag);
+      expect(capturedLockdown[1]).not.toContain(flag);
+    }
+    await a1.stop();
+    await a2.stop();
+  });
+
+  async function lockdownRpcTest(mcpResponse: { ok: unknown } | { error: string }) {
+    const h = await liveHarness('bypass', { superLockdown: true });
+    const events: NormalisedEvent[] = [];
+    h.adapter.streamEvents().on('event', (e: NormalisedEvent) => events.push(e));
+    const sent: { method: string; params: Record<string, unknown> }[] = [];
+    const stopSpy = vi.spyOn(h.adapter, 'stop');
+    /* eslint-disable @typescript-eslint/no-explicit-any */
+    (h.adapter as any)._rpc = {
+      send: async (method: string, params: Record<string, unknown>) => {
+        sent.push({ method, params });
+        if (method === 'thread/start') return { thread: { id: 'thread-lock' } };
+        if (method === 'mcpServerStatus/list') {
+          if ('error' in mcpResponse) throw new Error(mcpResponse.error);
+          return mcpResponse.ok;
+        }
+        if (method === 'turn/start') return { turn: { id: 'turn-1' } };
+        return {};
+      },
+      close: () => {},
+    };
+    /* eslint-enable @typescript-eslint/no-explicit-any */
+    await h.adapter.sendPrompt('hello');
+    return { events, sent, stopSpy };
+  }
+
+  it('superLockdown fails closed when mcpServerStatus/list returns a native server', async () => {
+    const { events, sent, stopSpy } = await lockdownRpcTest({
+      ok: { data: [{ name: 'everything', runtimeStatus: 'connected', tools: {} }], nextCursor: null },
+    });
+    const errEv = events.find((e) => e.type === 'error');
+    expect(errEv).toBeDefined();
+    expect((errEv!.payload as { message: string }).message).toMatch(/^native_mcp_present:.*everything/);
+    expect(events.some((e) => e.type === 'status' && (e.payload as { status: string }).status === 'error')).toBe(true);
+    expect(sent.some((s) => s.method === 'turn/start')).toBe(false);
+    expect(stopSpy).toHaveBeenCalled();
+  });
+
+  it('superLockdown fails closed when mcpServerStatus/list is unsupported', async () => {
+    const { events, sent, stopSpy } = await lockdownRpcTest({
+      error: 'Method not found',
+    });
+    const errEv = events.find((e) => e.type === 'error');
+    expect(errEv).toBeDefined();
+    expect((errEv!.payload as { message: string }).message).toMatch(/^native_mcp_unverifiable/);
+    expect(events.some((e) => e.type === 'status' && (e.payload as { status: string }).status === 'error')).toBe(true);
+    expect(sent.some((s) => s.method === 'turn/start')).toBe(false);
+    expect(stopSpy).toHaveBeenCalled();
+  });
+
+  it('superLockdown passes with an empty server list and sends turn/start', async () => {
+    const { events, sent, stopSpy } = await lockdownRpcTest({
+      ok: { data: [], nextCursor: null },
+    });
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+    expect(sent.some((s) => s.method === 'turn/start')).toBe(true);
+    expect(stopSpy).not.toHaveBeenCalled();
+  });
+});

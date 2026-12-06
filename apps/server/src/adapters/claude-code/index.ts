@@ -345,6 +345,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   /** Spawn-time MCP server configs. Unremovable via setMcpServers even with initialize delivery (probe c). */
   private _mcpSpawn: Record<string, ClaudeMcpConfig> = {};
   private _disableNativeMcp = false;
+  private _superLockdown = false;
   private _disabledNativeMcp: string[] = [];
 
   // Live input queue for mid-turn steering. _pushInput resolves the generator's
@@ -381,6 +382,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     this._textOnly = config.textOnly === true;
     this._trustRepoConfig = config.trustRepoConfig === true;
     this._disableNativeMcp = config.disableNativeMcp === true;
+    this._superLockdown = config.superLockdown === true;
     this._disabledNativeMcp = config.disabledNativeMcp ?? [];
     this._mcp = !this._textOnly && config.mcpServers?.length ? toClaudeSdkMcp(config.mcpServers) : undefined;
     this._mcpSpawn = this._mcp?.mcpServers ? { ...this._mcp.mcpServers } : {};
@@ -624,6 +626,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
             };
           })(),
           ...(this._disableNativeMcp ? { strictMcpConfig: true } : {}),
+          ...(this._superLockdown ? { disallowedTools: ['WebSearch', 'WebFetch'] } : {}),
           ...this._sdkSpawnProcessOpt(),
           ...execOpt,
           settingSources: this._textOnly ? [] : (this._trustRepoConfig ? undefined : ['user']),
@@ -1167,6 +1170,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     // Scrub PORT/HOST/secrets/plugin keys so MCP children cannot steal the listen
     // port or inherit server-held credentials.
     if (this._disableNativeMcp) args.push('--strict-mcp-config');
+    if (this._superLockdown) args.push('--disallowedTools', 'WebSearch,WebFetch');
     if (this._mcp) args.push('--mcp-config', JSON.stringify({ mcpServers: this._mcp.mcpServers }));
     const child = this._spawn('claude', args, {
       cwd: this._cwd || undefined,

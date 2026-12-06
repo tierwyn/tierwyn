@@ -592,6 +592,25 @@ describe('ClaudeCodeAdapter prompt options', () => {
     expect(opts.strictMcpConfig).toBe(true);
   });
 
+  it('superLockdown adds WebSearch and WebFetch to disallowedTools', async () => {
+    const queryFn = vi.fn((_args: unknown) => resultIterable({
+      type: 'result',
+      is_error: false,
+      result: 'ok',
+      usage: { output_tokens: 4 },
+    }));
+    const adapter = new CCAdapter({ queryFn: queryFn as never });
+    await adapter.start({
+      sessionId: 's-lock', conversationId: 'c-lock', cwd: '/tmp', model: 'claude-sonnet-4-6',
+      disableNativeMcp: true,
+      superLockdown: true,
+    });
+    await adapter.sendPrompt('hi');
+    const opts = (queryFn.mock.calls[0]![0] as { options: Record<string, unknown> }).options;
+    expect(opts.disallowedTools).toEqual(expect.arrayContaining(['WebSearch', 'WebFetch']));
+    expect(opts.strictMcpConfig).toBe(true);
+  });
+
   it('initialize delivery keeps placeholders out of argv', async () => {
     const queryFn = vi.fn((_args: unknown) => resultIterable({
       type: 'result',

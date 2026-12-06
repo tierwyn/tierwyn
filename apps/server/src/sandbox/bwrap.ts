@@ -440,6 +440,7 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
   const skipCwdDeny = superWorkspace !== undefined && cwd === superWorkspace;
 
   if (superSpec) {
+    if (!deny.includes('/etc/codex')) deny.push('/etc/codex');
     gitCommonDir = undefined;
     gitDir = undefined;
     const homeResolved = tryRealpath(home, realpath);

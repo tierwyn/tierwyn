@@ -484,5 +484,37 @@ describe('sessionManager super entitlement', () => {
       text: 'hi',
     });
     await vi.waitFor(() => expect(started.length).toBeGreaterThan(0));
+    expect(started[0]?.superLockdown).toBe(true);
+  });
+
+  it('passes superLockdown: true on the command path for a Super session', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
+    updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
+    const superConv = { id: superAgent.conversationId! };
+
+    const started: SessionConfig[] = [];
+    const runCommand = vi.fn(async () => {});
+    registry.register('claude-code', () => ({
+      ...fakeAdapter([], started),
+      runCommand,
+    }));
+    const ml = mockLaunch();
+    const sm = new SessionManager({
+      broadcast: () => {},
+      getDb: () => db,
+      dataDir,
+      prepareSuperLaunch: ml.prepare,
+    } as never);
+
+    await sm.handleCommand({
+      projectId: superAgent.projectId,
+      conversationId: superConv.id,
+      agent: 'claude-code',
+      model: 'claude-sonnet',
+      profileId: 'claude-code:sonnet-4.6',
+      name: 'help',
+    });
+    await vi.waitFor(() => expect(started.length).toBeGreaterThan(0));
+    expect(started[0]?.superLockdown).toBe(true);
   });
 });

@@ -381,6 +381,7 @@ export interface SessionRecord {
   mcpServers?: ResolvedMcpServer[];
   /** When true, ignore native CLI MCP configs. */
   disableNativeMcp?: boolean;
+  superLockdown?: boolean;
   /** Specific native CLI MCP server names to disable. */
   disabledNativeMcp?: string[];
   /** Hash of operator rules injected at spawn / last adoption (D6 hold-open). */
@@ -1259,6 +1260,7 @@ export class SessionManager {
       ...mcpRecordFields(resolveMcpForConversation(db, input.conversationId, input.agent, input.profileId, promptOptions)),
       ...(superState ? {
         disableNativeMcp: true,
+        superLockdown: true,
         mcpServers: undefined,
         mcpHash: '',
         superBridge: superState.bridge,
@@ -1736,6 +1738,7 @@ export class SessionManager {
         ...(promptOptions ? { options: promptOptions } : {}),
         ...(record.mcpServers?.length ? { mcpServers: record.mcpServers } : {}),
         ...(record.disableNativeMcp ? { disableNativeMcp: true } : {}),
+        ...(record.superLockdown ? { superLockdown: true } : {}),
         ...(record.disabledNativeMcp?.length ? { disabledNativeMcp: record.disabledNativeMcp } : {}),
       });
       record.started = true;
@@ -2168,6 +2171,7 @@ export class SessionManager {
       ...mcpRecordFields(resolveMcpForConversation(db, input.conversationId, input.agent, input.profileId, promptOptions)),
       ...(superState ? {
         disableNativeMcp: true,
+        superLockdown: true,
         mcpServers: undefined,
         mcpHash: '',
         superBridge: superState.bridge,
@@ -2418,6 +2422,7 @@ export class SessionManager {
         ...(promptOptions ? { options: promptOptions } : {}),
         ...(record.mcpServers?.length ? { mcpServers: record.mcpServers } : {}),
         ...(record.disableNativeMcp ? { disableNativeMcp: true } : {}),
+        ...(record.superLockdown ? { superLockdown: true } : {}),
         ...(record.disabledNativeMcp?.length ? { disabledNativeMcp: record.disabledNativeMcp } : {}),
       });
       record.started = true;

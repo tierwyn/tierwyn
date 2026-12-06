@@ -72,6 +72,19 @@ export function resolveCodexSandbox(options?: PromptOptions | null): string {
   return 'workspace-write';
 }
 
+const CODEX_SUPER_LOCKDOWN_ARGS: readonly string[] = [
+  '-c', 'web_search="disabled"',
+  '-c', 'features.apps=false',
+  '-c', 'features.plugins=false',
+  '-c', 'features.remote_plugin=false',
+  '-c', 'features.browser_use=false',
+  '-c', 'features.in_app_browser=false',
+  '-c', 'features.computer_use=false',
+  '-c', 'features.image_generation=false',
+  '-c', 'features.hooks=false',
+  '-c', 'analytics.enabled=false',
+];
+
 export class CodexAdapter implements AgentAdapter {
   // ── Config ────────────────────────────────────────────────────────────────
   private readonly _bin = 'codex';
@@ -123,6 +136,7 @@ export class CodexAdapter implements AgentAdapter {
  *  else codex lists comes from its own config.toml / plugins (`native`). Empty on
  *  text-only sessions, which inject nothing. */
   private _injectedMcp: ReadonlySet<string> = new Set();
+  private _superLockdown = false;
 
   // ── Account rate limits (pushed via account/rateLimits/updated) ────────────
   private _lastRateLimits?: ProbedRateLimits;
@@ -195,11 +209,13 @@ export class CodexAdapter implements AgentAdapter {
     const servers = config.textOnly ? [] : (config.mcpServers ?? []);
     const mcp = config.textOnly ? { args: [], env: {} } : toCodexArgs(servers);
     this._injectedMcp = new Set(servers.map((s) => s.id));
+    this._superLockdown = config.superLockdown === true;
     // workspace-write blocks all sockets by default — including loopback, so the
     // agent couldn't reach Tierwyn's own API (/spawn, /agent/plugins, …). Keep the
     // file-write jail, allow network. No effect in read-only / danger-full-access.
     const netArgs = ['-c', 'sandbox_workspace_write.network_access=true'];
-    const proc = this._spawn(this._bin, ['app-server', ...netArgs, ...effortArgs, ...mcp.args], {
+    const lockdownArgs = this._superLockdown ? [...CODEX_SUPER_LOCKDOWN_ARGS] : [];
+    const proc = this._spawn(this._bin, ['app-server', ...netArgs, ...lockdownArgs, ...effortArgs, ...mcp.args], {
       cwd: this._cwd || undefined,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: buildChildEnv(mcp.env, undefined, 'codex'),
@@ -340,7 +356,7 @@ export class CodexAdapter implements AgentAdapter {
     const sandbox = this._effectiveSandbox(options);
     this._resetThreadIfSandboxChanged(sandbox);
 
-    await this._ensureThread(activeModel, sandbox);
+    if (!(await this._ensureThread(activeModel, sandbox))) return;
 
     // Build user input array (§2.8 — vision support)
     const input = buildUserInput(text, attachments);
@@ -530,7 +546,7 @@ export class CodexAdapter implements AgentAdapter {
     this._emitE({ type: 'status', payload: { status: 'running' } });
     const sandbox = this._effectiveSandbox(options);
     this._resetThreadIfSandboxChanged(sandbox);
-    await this._ensureThread(undefined, sandbox);
+    if (!(await this._ensureThread(undefined, sandbox))) return;
 
     if (name === 'review') {
       const target = args?.trim()
@@ -700,10 +716,31 @@ export class CodexAdapter implements AgentAdapter {
     }
   }
 
+  private async _verifyNoNativeMcp(): Promise<boolean> {
+    let servers: McpLiveStatus[];
+    try {
+      servers = await this.mcpStatus();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this._emitE({ type: 'error', payload: { message: `native_mcp_unverifiable: ${msg}` } });
+      this._emitE({ type: 'status', payload: { status: 'error' } });
+      await this.stop();
+      return false;
+    }
+    const nativeNames = servers.filter((s) => s.source === 'native').map((s) => s.name);
+    if (nativeNames.length > 0) {
+      this._emitE({ type: 'error', payload: { message: `native_mcp_present: ${nativeNames.join(', ')}` } });
+      this._emitE({ type: 'status', payload: { status: 'error' } });
+      await this.stop();
+      return false;
+    }
+    return true;
+  }
+
   /** Idempotent thread start/resume. Guards on _threadStarted so caller can call multiple times. */
-  private async _ensureThread(model?: string, sandbox = 'workspace-write'): Promise<void> {
-    if (this._threadStarted) return;
-    if (!this._rpc) return;
+  private async _ensureThread(model?: string, sandbox = 'workspace-write'): Promise<boolean> {
+    if (this._threadStarted) return true;
+    if (!this._rpc) return false;
     const activeModel = model ?? this._model;
     const approvalPolicy = this._interactionMode !== 'bypass' ? 'on-request' : 'never';
     let result: { thread: Thread };
@@ -725,7 +762,12 @@ export class CodexAdapter implements AgentAdapter {
     }
     this._threadId = result.thread.id;
     this._threadSandbox = sandbox;
+    if (this._superLockdown) {
+      const ok = await this._verifyNoNativeMcp();
+      if (!ok) return false;
+    }
     this._threadStarted = true;
+    return true;
   }
 
   /**

@@ -1103,6 +1103,14 @@ describe('super shape', () => {
     expect(argv.some((v, i) => v === '--bind' && argv[i + 2] === `${HOME}/.claude`)).toBe(false);
   });
 
+  it('tmpfs-masks /etc/codex in Super bwrap when it exists', () => {
+    const argv = buildBwrapArgv(superInput({
+      exists: (p) => superExists(p) || p === '/etc/codex',
+      superSandbox: dummySpec({ agentType: 'codex' }),
+    }));
+    expect(maskIndex(argv, '/etc/codex')).toBeGreaterThan(-1);
+  });
+
   it('rebases Super masks onto the realpath grant bind (N1)', () => {
     const link = '/work/link';
     const real = '/work/real';
