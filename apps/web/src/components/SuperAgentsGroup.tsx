@@ -319,10 +319,10 @@ export function SuperAgentsGroup({
             </span>
           )}
         </button>
-        <div className="project-actions">
+        <div className="project-actions super-agents-actions">
           <button
             type="button"
-            className="project-action-btn"
+            className="sidebar-add super-agents-add-btn"
             aria-label="New Super Agent"
             title="New Super Agent"
             onClick={(e) => {

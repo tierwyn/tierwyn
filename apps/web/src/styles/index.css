@@ -24582,6 +24582,18 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  padding: 2px 4px;
+}
+
+.super-agents-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.super-agents-add-btn {
+  flex-shrink: 0;
+  line-height: 1;
 }
 
 .super-agents-header-toggle {
