@@ -1395,6 +1395,65 @@ describe('stageSuperHome', () => {
       rmSync(parent, { recursive: true, force: true });
     }
   });
+
+  it('preserveSession:true keeps native session files while refreshing credentials safely', () => {
+    const parent = mkdtempSync(join(tmpdir(), 'sb-preserve-'));
+    try {
+      const home = join(parent, 'home');
+      const dummy = join(parent, 'dummy-home');
+      const victim = join(parent, 'victim.txt');
+      writeFileSync(victim, 'untouched');
+
+      mkdirSync(join(home, '.claude'), { recursive: true });
+      writeFileSync(join(home, '.claude', '.credentials.json'), '{"token":"fresh"}');
+
+      const sessDir = join(dummy, '.claude', 'projects', 'ws');
+      mkdirSync(sessDir, { recursive: true });
+      const sessFile = join(sessDir, 'native-1.jsonl');
+      writeFileSync(sessFile, '{"turn":1}\n');
+      symlinkSync(victim, join(dummy, '.claude', '.credentials.json'));
+
+      stageSuperHome(dummy, home, 'claude-code', { preserveSession: true });
+
+      expect(readFileSync(sessFile, 'utf8')).toBe('{"turn":1}\n');
+      const dest = join(dummy, '.claude', '.credentials.json');
+      expect(lstatSync(dest).isSymbolicLink()).toBe(false);
+      expect(statSync(dest).mode & 0o777).toBe(0o600);
+      expect(readFileSync(dest, 'utf8')).toBe('{"token":"fresh"}');
+      expect(readFileSync(victim, 'utf8')).toBe('untouched');
+
+      // Explicit reset (preserveSession: false) wipes the session file.
+      stageSuperHome(dummy, home, 'claude-code', { preserveSession: false });
+      expect(existsSync(sessFile)).toBe(false);
+      expect(readFileSync(dest, 'utf8')).toBe('{"token":"fresh"}');
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('preserveSession:true keeps codex session files while refreshing auth.json', () => {
+    const parent = mkdtempSync(join(tmpdir(), 'sb-preserve-codex-'));
+    try {
+      const home = join(parent, 'home');
+      const dummy = join(parent, 'dummy-home');
+
+      mkdirSync(join(home, '.codex'), { recursive: true });
+      writeFileSync(join(home, '.codex', 'auth.json'), '{"token":"refreshed"}');
+
+      const sessDir = join(dummy, '.codex', 'sessions', '2026', '12', '06');
+      mkdirSync(sessDir, { recursive: true });
+      const sessFile = join(sessDir, 'rollout-1-thread.jsonl');
+      writeFileSync(sessFile, '{"thread":1}\n');
+      writeFileSync(join(dummy, '.codex', 'auth.json'), '{"token":"stale"}');
+
+      stageSuperHome(dummy, home, 'codex', { preserveSession: true });
+
+      expect(readFileSync(sessFile, 'utf8')).toBe('{"thread":1}\n');
+      expect(readFileSync(join(dummy, '.codex', 'auth.json'), 'utf8')).toBe('{"token":"refreshed"}');
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('binaryExtraRo', () => {

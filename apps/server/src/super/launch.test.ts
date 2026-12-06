@@ -349,4 +349,46 @@ describe('prepareSuperLaunch', () => {
       rmSync(outsideDir, { recursive: true, force: true });
     }
   });
+
+  it('preserveSession:true keeps super-home native session files and sets launch.preserveSession, while still wiping workspace config', async () => {
+    const superAgent = createClaudeSuper();
+    const workspace = superWorkspaceDir(dataDir, superAgent.id);
+    writeFileSync(join(workspace, 'CLAUDE.md'), 'planted');
+
+    const sessDir = join(superHomeDir(dataDir, superAgent.id), '.claude', 'projects', 'ws');
+    mkdirSync(sessDir, { recursive: true, mode: 0o700 });
+    const sessFile = join(sessDir, 'native-abc.jsonl');
+    writeFileSync(sessFile, '{"turn":1}\n');
+
+    const { launch } = await prepareSuperLaunch(db, {
+      superId: superAgent.id,
+      sessionId: 's-flow',
+      hubPort: 8788,
+      dataDir,
+      preserveSession: true,
+    }, {
+      bwrapAvailable: () => true,
+      bwrapNetAvailable: () => true,
+      startBridge: async () => fakeBridge(join(dataDir, 'br')),
+    });
+
+    expect(launch.preserveSession).toBe(true);
+    expect(readFileSync(sessFile, 'utf8')).toBe('{"turn":1}\n');
+    expect(existsSync(join(workspace, 'CLAUDE.md'))).toBe(false);
+
+    const { launch: resetLaunch } = await prepareSuperLaunch(db, {
+      superId: superAgent.id,
+      sessionId: 's-reset',
+      hubPort: 8788,
+      dataDir,
+      preserveSession: false,
+    }, {
+      bwrapAvailable: () => true,
+      bwrapNetAvailable: () => true,
+      startBridge: async () => fakeBridge(join(dataDir, 'br2')),
+    });
+
+    expect(resetLaunch.preserveSession).toBeUndefined();
+    expect(existsSync(sessFile)).toBe(false);
+  });
 });

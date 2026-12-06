@@ -55,7 +55,7 @@ import { grantedProjects, grantFingerprint } from './super/access.js';
 import { SuperError } from './super/errors.js';
 import { buildSuperPreamble, buildSuperStub } from './super/preamble.js';
 import { buildSuperContext } from './super/context.js';
-import { decideSuperResume } from './super/resume.js';
+import { decideSuperResume, type SuperResumeDecision } from './super/resume.js';
 import { liveEdgeSetHash } from './mesh/edges.js';
 import { flushMeshMailbox } from './mesh/mailbox.js';
 import { globalTasksAllowed, profileAvailableOnHost, superAgentAllowed, unionSandboxPaths, type RemoteHostView, type ResolvedSandbox, type SandboxPath, type SandboxSetting } from '@tierwyn/shared';
@@ -681,11 +681,36 @@ function resolveHubDataDir(explicit?: string): string | undefined {
   return resolve(dirname(dbPath));
 }
 
+function lazyCompactorEstimate(db: Database): (t: string) => number {
+  let loaded = false;
+  let fn: ((t: string) => number) | undefined;
+  return (t: string) => {
+    if (!loaded) {
+      loaded = true;
+      fn = compactorTokenEstimator(db);
+    }
+    return estimateTokens(t, fn);
+  };
+}
+
+function shouldPreserveSuperHome(
+  db: ReturnType<typeof getDb>,
+  conversationId: string,
+  agentId: string,
+  handoffOverride: HandoffOverride | undefined,
+  superDecision: SuperResumeDecision | undefined,
+): boolean {
+  if (handoffOverride || superDecision?.reason !== 'flowing') return false;
+  const last = lastSessionForConversation(db, conversationId);
+  return last?.agentId === agentId && Boolean(last.nativeSessionId);
+}
+
 async function prepareSuperState(
   db: ReturnType<typeof getDb>,
   project: NonNullable<ReturnType<typeof getProject>>,
   sessionId: string,
   deps: Deps,
+  preserveSession = false,
 ): Promise<{ launch: SuperSandboxLaunch; bridge: SuperBridge; grantFp: string } | undefined> {
   const superRow = getSuperByProjectId(db, project.id);
   if (!superRow) return undefined;
@@ -700,6 +725,7 @@ async function prepareSuperState(
     hubPort: port,
     dataDir,
     childEnv: process.env,
+    preserveSession,
   });
   return { launch, bridge, grantFp: grantFingerprint(db, superRow.id, superRow.settings.masks) };
 }
@@ -1119,6 +1145,7 @@ export class SessionManager {
     const tempFiles: ReturnType<typeof writeTempAttachments> = [];
     let sandboxOn = false;
     let superLaunchFailed: SuperError | undefined;
+    let superDecision: SuperResumeDecision | undefined;
     let hubProject = project;
     let cwd = input.cwd
       ?? resolveConversationCwd(db, input.conversationId)
@@ -1220,9 +1247,25 @@ export class SessionManager {
     sessionId = randomUUID();
     const conv = getConversation(db, input.conversationId);
     const adapterOpts = liveAdapterOpts(effectiveMode, currentProject, conv, db, input.agent, this.deps.remoteHosts?.view);
+    superDecision = superRow
+      ? decideSuperResume(db, {
+        conversationId: input.conversationId,
+        now: Date.now(),
+        idleResetMinutes: superRow.settings.idleResetMinutes,
+        contextWindowFor: (id) => (id ? catalogue.getProfile(id)?.contextWindow : undefined),
+        estimate: lazyCompactorEstimate(db),
+      })
+      : undefined;
+    const preserveSuperHome = shouldPreserveSuperHome(
+      db,
+      input.conversationId,
+      input.agent,
+      handoffOverride,
+      superDecision,
+    );
     let superState: Awaited<ReturnType<typeof prepareSuperState>>;
     try {
-      superState = await prepareSuperState(db, currentProject, sessionId, this.deps);
+      superState = await prepareSuperState(db, currentProject, sessionId, this.deps, preserveSuperHome);
     } catch (e) {
       if (!(e instanceof SuperError)) throw e;
       superLaunchFailed = e;
@@ -1684,16 +1727,6 @@ export class SessionManager {
         ?? (() => Promise.resolve(false));
       const settings = getCompactionSettings(db);
       const estimate = compactorTokenEstimator(db, settings);
-      const superDecision = superRow
-        ? decideSuperResume(db, {
-          conversationId: input.conversationId,
-          excludeSessionId: sessionId,
-          now: Date.now(),
-          idleResetMinutes: superRow.settings.idleResetMinutes,
-          contextWindowFor: (id) => (id ? catalogue.getProfile(id)?.contextWindow : undefined),
-          estimate,
-        })
-        : undefined;
       const resumeOverride: HandoffOverride | undefined = isSuper
         ? (handoffOverride ?? superDecision!.override)
         : handoffOverride;
@@ -2081,6 +2114,7 @@ export class SessionManager {
     const slashText = `/${input.name}${input.args ? ` ${input.args}` : ''}`;
     let cmdSandboxOn = false;
     let superLaunchFailed: SuperError | undefined;
+    let superDecision: SuperResumeDecision | undefined;
     let hubProject = project;
     let cwd = input.cwd
       ?? resolveConversationCwd(db, input.conversationId)
@@ -2172,9 +2206,25 @@ export class SessionManager {
     sessionId = randomUUID();
     const conv = getConversation(db, input.conversationId);
     const cmdAdapterOpts = liveAdapterOpts(effectiveMode, currentProject, conv, db, input.agent, this.deps.remoteHosts?.view);
+    superDecision = superRow
+      ? decideSuperResume(db, {
+        conversationId: input.conversationId,
+        now: Date.now(),
+        idleResetMinutes: superRow.settings.idleResetMinutes,
+        contextWindowFor: (id) => (id ? catalogue.getProfile(id)?.contextWindow : undefined),
+        estimate: lazyCompactorEstimate(db),
+      })
+      : undefined;
+    const preserveSuperHome = shouldPreserveSuperHome(
+      db,
+      input.conversationId,
+      input.agent,
+      handoffOverride,
+      superDecision,
+    );
     let superState: Awaited<ReturnType<typeof prepareSuperState>>;
     try {
-      superState = await prepareSuperState(db, currentProject, sessionId, this.deps);
+      superState = await prepareSuperState(db, currentProject, sessionId, this.deps, preserveSuperHome);
     } catch (e) {
       if (!(e instanceof SuperError)) throw e;
       superLaunchFailed = e;
@@ -2426,16 +2476,6 @@ export class SessionManager {
         ?? (() => Promise.resolve(false));
       const settings = getCompactionSettings(db);
       const estimate = compactorTokenEstimator(db, settings);
-      const superDecision = superRow
-        ? decideSuperResume(db, {
-          conversationId: input.conversationId,
-          excludeSessionId: sessionId,
-          now: Date.now(),
-          idleResetMinutes: superRow.settings.idleResetMinutes,
-          contextWindowFor: (id) => (id ? catalogue.getProfile(id)?.contextWindow : undefined),
-          estimate,
-        })
-        : undefined;
       const resumeOverride: HandoffOverride | undefined = isSuper
         ? (handoffOverride ?? superDecision!.override)
         : handoffOverride;

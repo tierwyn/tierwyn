@@ -124,11 +124,12 @@ describe('SessionManager Super hybrid resume', () => {
     const prompts: string[] = [];
     registerFakeClaude({ nativeAvailable: true, started, prompts });
 
+    const ml = mockLaunch();
     const sm = new SessionManager({
       broadcast: () => {},
       getDb: () => db,
       dataDir,
-      prepareSuperLaunch: mockLaunch().prepare,
+      prepareSuperLaunch: ml.prepare,
     } as never);
 
     await sm.handlePrompt({
@@ -141,6 +142,7 @@ describe('SessionManager Super hybrid resume', () => {
     });
 
     await vi.waitFor(() => expect(prompts.length).toBe(1));
+    expect(ml.prepare).toHaveBeenCalledWith(db, expect.objectContaining({ preserveSession: false }));
     expect(started[0]?.nativeSessionId).toBeUndefined();
     expect(prompts[0]).toContain('Inbox tail');
     expect(prompts[0]).toContain('Can you check why the Tierwyn build is red?');
@@ -174,11 +176,12 @@ describe('SessionManager Super hybrid resume', () => {
     const prompts: string[] = [];
     registerFakeClaude({ nativeAvailable: true, started, prompts });
 
+    const ml = mockLaunch();
     const sm = new SessionManager({
       broadcast: () => {},
       getDb: () => db,
       dataDir,
-      prepareSuperLaunch: mockLaunch().prepare,
+      prepareSuperLaunch: ml.prepare,
     } as never);
 
     await sm.handlePrompt({
@@ -191,6 +194,7 @@ describe('SessionManager Super hybrid resume', () => {
     });
 
     await vi.waitFor(() => expect(prompts.length).toBe(1));
+    expect(ml.prepare).toHaveBeenCalledWith(db, expect.objectContaining({ preserveSession: true }));
     expect(started[0]?.nativeSessionId).toBe('native-super-1');
     expect(prompts[0]).toContain('Overseer session continues.');
     expect(prompts[0]).not.toContain('Inbox tail');
@@ -229,11 +233,12 @@ describe('SessionManager Super hybrid resume', () => {
       prompts,
     });
 
+    const ml = mockLaunch();
     const sm = new SessionManager({
       broadcast: () => {},
       getDb: () => db,
       dataDir,
-      prepareSuperLaunch: mockLaunch().prepare,
+      prepareSuperLaunch: ml.prepare,
     } as never);
 
     await sm.handlePrompt({
@@ -246,6 +251,7 @@ describe('SessionManager Super hybrid resume', () => {
     });
 
     await vi.waitFor(() => expect(prompts.length).toBe(1));
+    expect(ml.prepare).toHaveBeenCalledWith(db, expect.objectContaining({ preserveSession: false }));
     expect(summaryCalls).toBe(1);
     expect(started[0]?.nativeSessionId).toBeUndefined();
     expect(prompts[0]).toContain('SUMMARY-COMPACTED-SUPER');
@@ -367,11 +373,12 @@ describe('SessionManager Super hybrid resume', () => {
     const prompts: string[] = [];
     registerFakeClaude({ nativeAvailable: true, started, prompts });
 
+    const ml = mockLaunch();
     const sm = new SessionManager({
       broadcast: () => {},
       getDb: () => db,
       dataDir,
-      prepareSuperLaunch: mockLaunch().prepare,
+      prepareSuperLaunch: ml.prepare,
     } as never);
 
     await sm.handleCommand({
@@ -385,10 +392,101 @@ describe('SessionManager Super hybrid resume', () => {
     });
 
     await vi.waitFor(() => expect(prompts.length).toBe(1));
+    expect(ml.prepare).toHaveBeenCalledWith(db, expect.objectContaining({ preserveSession: false }));
     expect(started[0]?.nativeSessionId).toBeUndefined();
     expect(prompts[0]).toContain('You are the Overseer');
     expect(prompts[0]).toContain('Inbox tail');
     expect(prompts[0]).toContain('Earlier operator request before slash command');
     expect(prompts[0]).toContain('/status check');
+  });
+
+  it('7. explicit handoffOverride on a flowing turn wipes super-home (preserveSession: false)', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
+    updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
+    const inboxId = superAgent.conversationId!;
+    const fiveMinAgo = Date.now() - 5 * 60_000;
+
+    db.prepare(
+      `INSERT INTO sessions (id, conversation_id, agent_id, agent_model_id, native_session_id, context_window_pct, created_at, updated_at)
+       VALUES (?, ?, 'claude-code', 'claude-code:sonnet-4.6', 'native-super-1', 10, ?, ?)`,
+    ).run('prior-explicit-reset', inboxId, fiveMinAgo, fiveMinAgo);
+    appendEvent(db, {
+      sessionId: 'prior-explicit-reset',
+      type: 'prompt',
+      sender: 'user',
+      ts: fiveMinAgo,
+      payload: { text: 'earlier question' },
+    });
+
+    const started: SessionConfig[] = [];
+    const prompts: string[] = [];
+    registerFakeClaude({ nativeAvailable: true, started, prompts });
+
+    const ml = mockLaunch();
+    const sm = new SessionManager({
+      broadcast: () => {},
+      getDb: () => db,
+      dataDir,
+      prepareSuperLaunch: ml.prepare,
+    } as never);
+
+    await sm.handlePrompt({
+      projectId: superAgent.projectId,
+      conversationId: inboxId,
+      agent: 'claude-code',
+      model: 'claude-sonnet',
+      profileId: 'claude-code:sonnet-4.6',
+      text: 'start over',
+      handoffOverride: 'fresh',
+    });
+
+    await vi.waitFor(() => expect(prompts.length).toBe(1));
+    expect(ml.prepare).toHaveBeenCalledWith(db, expect.objectContaining({ preserveSession: false }));
+    expect(started[0]?.nativeSessionId).toBeUndefined();
+  });
+
+  it('8. flowing handleCommand preserves super-home (preserveSession: true)', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
+    updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
+    const inboxId = superAgent.conversationId!;
+    const fiveMinAgo = Date.now() - 5 * 60_000;
+
+    db.prepare(
+      `INSERT INTO sessions (id, conversation_id, agent_id, agent_model_id, native_session_id, context_window_pct, created_at, updated_at)
+       VALUES (?, ?, 'claude-code', 'claude-code:sonnet-4.6', 'native-super-1', 10, ?, ?)`,
+    ).run('prior-cmd-flow', inboxId, fiveMinAgo, fiveMinAgo);
+    appendEvent(db, {
+      sessionId: 'prior-cmd-flow',
+      type: 'prompt',
+      sender: 'user',
+      ts: fiveMinAgo,
+      payload: { text: 'earlier question' },
+    });
+
+    const started: SessionConfig[] = [];
+    const prompts: string[] = [];
+    registerFakeClaude({ nativeAvailable: true, started, prompts });
+
+    const ml = mockLaunch();
+    const sm = new SessionManager({
+      broadcast: () => {},
+      getDb: () => db,
+      dataDir,
+      prepareSuperLaunch: ml.prepare,
+    } as never);
+
+    await sm.handleCommand({
+      projectId: superAgent.projectId,
+      conversationId: inboxId,
+      agent: 'claude-code',
+      model: 'claude-sonnet',
+      profileId: 'claude-code:sonnet-4.6',
+      name: 'status',
+      args: 'check',
+    });
+
+    await vi.waitFor(() => expect(prompts.length).toBe(1));
+    expect(ml.prepare).toHaveBeenCalledWith(db, expect.objectContaining({ preserveSession: true }));
+    expect(started[0]?.nativeSessionId).toBe('native-super-1');
   });
 });

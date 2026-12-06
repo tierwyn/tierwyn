@@ -70,7 +70,15 @@ export function wipeSuperWorkspaceConfig(workspace: string): void {
 
 export async function prepareSuperLaunch(
   db: Database,
-  i: { superId: string; sessionId: string; hubPort: number; dataDir: string; childEnv?: NodeJS.ProcessEnv },
+  i: {
+    superId: string;
+    sessionId: string;
+    hubPort: number;
+    dataDir: string;
+    childEnv?: NodeJS.ProcessEnv;
+    /** When true (flowing native-resume turn), keep `super-home/<id>` intact instead of wiping it. */
+    preserveSession?: boolean;
+  },
   deps?: {
     bwrapAvailable?: () => boolean;
     bwrapNetAvailable?: () => boolean;
@@ -96,7 +104,9 @@ export async function prepareSuperLaunch(
   wipeSuperWorkspaceConfig(workspace);
   const dummyHome = superHomeDir(i.dataDir, i.superId);
   mkdirSync(dummyHome, { recursive: true, mode: 0o700 });
-  wipeSuperHome(dummyHome, agentType);
+  if (!i.preserveSession) {
+    wipeSuperHome(dummyHome, agentType);
+  }
   const masks = [...superRow.settings.masks, ...SUPER_ALWAYS_MASKS];
   const hubSensitive = resolveHubSensitiveRoots({ dataDir: i.dataDir });
   const roProjects: SuperBwrapSpec['roProjects'] = [];
@@ -162,6 +172,7 @@ export async function prepareSuperLaunch(
       },
       hubPort: i.hubPort,
       forwarderPath: forwarderPath(),
+      ...(i.preserveSession ? { preserveSession: true } : {}),
     },
     bridge,
   };

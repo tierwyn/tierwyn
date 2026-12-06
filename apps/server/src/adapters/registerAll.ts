@@ -44,6 +44,7 @@ export function registerStdioAdapters(
 ): void {
   reg.register('claude-code', (opts) => new ClaudeCodeAdapter({
     interactionMode: opts?.interactionMode ?? defaultMode(),
+    ...(opts?.superSandbox ? { claudeHome: join(opts.superSandbox.spec.dummyHome, '.claude') } : {}),
     ...sb('claude-code', opts),
   }), 'Claude Code');
   reg.register('pi', (opts) => new PiAdapter({ ...sb('pi', opts), interactionMode: opts?.interactionMode ?? defaultMode() }), 'Pi');
@@ -78,6 +79,7 @@ export function registerStdioAdapters(
   }), 'Hermes');
   reg.register('codex', (opts) => new CodexAdapter({
     interactionMode: opts?.interactionMode ?? defaultMode(),
+    ...(opts?.superSandbox ? { codexHome: join(opts.superSandbox.spec.dummyHome, '.codex') } : {}),
     ...sb('codex', opts),
   }), 'Codex');
   reg.register('grok-build', (opts) => new GrokBuildAdapter({

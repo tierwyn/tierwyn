@@ -31,6 +31,8 @@ export interface SuperSandboxLaunch {
   spec: SuperBwrapSpec;
   hubPort: number;
   forwarderPath: string;
+  /** When true (flowing native-resume turn), keep session files in `dummyHome` and only refresh credentials. */
+  preserveSession?: boolean;
 }
 
 export const SUPER_CHILD_ENV: Readonly<Record<string, string>> = {
@@ -316,8 +318,17 @@ export function wipeSuperHome(dummyHome: string, agentType: string): void {
 }
 
 /** Copy host credentials for `agentType` into the hub-owned dummy home. Never writes the host tree. */
-export function stageSuperHome(dummyHome: string, realHome: string, agentType: string): void {
-  wipeSuperHome(dummyHome, agentType);
+export function stageSuperHome(
+  dummyHome: string,
+  realHome: string,
+  agentType: string,
+  opts?: { preserveSession?: boolean },
+): void {
+  if (!opts?.preserveSession) {
+    wipeSuperHome(dummyHome, agentType);
+  } else {
+    ensurePlainDir(dummyHome);
+  }
   const spec = Object.hasOwn(SUPER_ADAPTERS, agentType) ? SUPER_ADAPTERS[agentType] : undefined;
   if (!spec) return;
   for (const relDir of spec.homeDirs) {
@@ -326,7 +337,7 @@ export function stageSuperHome(dummyHome: string, realHome: string, agentType: s
   for (const rel of spec.credFiles) {
     const src = join(realHome, rel);
     const dest = join(dummyHome, rel);
-    try { unlinkSync(dest); } catch { /* ENOENT */ }
+    removeEntryNoFollow(dest);
     if (!existsSync(src)) continue;
     let fd: number | undefined;
     try {
@@ -1009,7 +1020,12 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
         : []),
     ];
     if (extras?.superSandbox) {
-      stageSuperHome(extras.superSandbox.spec.dummyHome, home, extras.superSandbox.spec.agentType);
+      stageSuperHome(
+        extras.superSandbox.spec.dummyHome,
+        home,
+        extras.superSandbox.spec.agentType,
+        { preserveSession: extras.superSandbox.preserveSession },
+      );
       try {
         extraRo.push(realpathSync(process.execPath));
       } catch { /* ignore */ }
