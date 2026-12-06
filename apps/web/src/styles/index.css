@@ -24126,6 +24126,11 @@ html[data-theme="light"] .tl-tooltip {
   padding-top: 2px;
 }
 
+.super-card-toggle-hint {
+  font-weight: 400;
+  color: var(--text-3);
+}
+
 .super-card-rationale {
   font-size: 12px;
   color: var(--text-3);

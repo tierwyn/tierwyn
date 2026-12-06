@@ -68,6 +68,40 @@ describe('superCards', () => {
     expect(next.requests[0].dirty).toBe(true);
   });
 
+  it('editRequest selecting a template when previously unset enables delegation', () => {
+    const state = initDraft(
+      makeCard({
+        requests: [makeRequest({ templateName: undefined, delegation: false })],
+      }),
+    );
+    const next = editRequest(state, 'wr-1', { templateName: 'team-tpl' });
+    expect(next.requests[0].templateName).toBe('team-tpl');
+    expect(next.requests[0].delegation).toBe(true);
+    expect(next.requests[0].dirty).toBe(true);
+  });
+
+  it('editRequest switching templates preserves an explicit delegation=false', () => {
+    const state = initDraft(
+      makeCard({
+        requests: [makeRequest({ templateName: 'tpl-a', delegation: false })],
+      }),
+    );
+    const next = editRequest(state, 'wr-1', { templateName: 'tpl-b' });
+    expect(next.requests[0].templateName).toBe('tpl-b');
+    expect(next.requests[0].delegation).toBe(false);
+  });
+
+  it('editRequest selecting a template respects explicit delegation: false in the same patch', () => {
+    const state = initDraft(
+      makeCard({
+        requests: [makeRequest({ templateName: undefined, delegation: false })],
+      }),
+    );
+    const next = editRequest(state, 'wr-1', { templateName: 'team-tpl', delegation: false });
+    expect(next.requests[0].templateName).toBe('team-tpl');
+    expect(next.requests[0].delegation).toBe(false);
+  });
+
   it('editRequest flipping mode to new clears targetConversationId', () => {
     const state = initDraft(makeCard());
     const next = editRequest(state, 'wr-1', { mode: 'new' });

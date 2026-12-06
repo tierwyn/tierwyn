@@ -2171,14 +2171,3 @@ export function listProjectConversations(
   return getJson<{ conversations: Conversation[] }>(`/projects/${encodeURIComponent(projectId)}/conversations${qs}`);
 }
 
-export interface ProjectTemplateDto {
-  name: string;
-  roster?: string[];
-}
-
-export function listProjectTemplates(
-  projectId: string,
-): Promise<{ templates: ProjectTemplateDto[] }> {
-  return getJson<{ templates: ProjectTemplateDto[] }>(`/projects/${encodeURIComponent(projectId)}/templates`);
-}
-

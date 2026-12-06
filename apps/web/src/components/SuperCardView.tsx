@@ -4,6 +4,7 @@ import type {
   Project,
   Conversation,
   AgentProfile,
+  SpawnTemplate,
 } from '@tierwyn/shared';
 import {
   initDraft,
@@ -14,12 +15,11 @@ import {
   type CardDraftState,
 } from '../superCards.js';
 import {
+  api,
   patchWorkRequest,
   approveSuperCard,
   rejectSuperCard,
   listProjectConversations,
-  listProjectTemplates,
-  type ProjectTemplateDto,
 } from '../api.js';
 import { SelectDropdown, type SelectDropdownOption } from './SelectDropdown.js';
 
@@ -63,11 +63,23 @@ export function SuperCardView({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [decisionMsg, setDecisionMsg] = useState<string | null>(null);
   const [convsByProject, setConvsByProject] = useState<Record<string, Conversation[]>>({});
-  const [templatesByProject, setTemplatesByProject] = useState<Record<string, ProjectTemplateDto[]>>({});
+  const [templates, setTemplates] = useState<SpawnTemplate[]>([]);
 
   useEffect(() => {
     setDraft(initDraft(card));
   }, [card]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api.listTemplates()
+      .then((list) => {
+        if (!cancelled) setTemplates(list);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const projectIds = Array.from(new Set(card.requests.map((r) => r.projectId)));
@@ -79,15 +91,6 @@ export function SuperCardView({
           setConvsByProject((prev) => ({
             ...prev,
             [pid]: res.conversations.filter((c) => !c.parentConversationId),
-          }));
-        })
-        .catch(() => {});
-      listProjectTemplates(pid)
-        .then((res) => {
-          if (cancelled) return;
-          setTemplatesByProject((prev) => ({
-            ...prev,
-            [pid]: res.templates,
           }));
         })
         .catch(() => {});
@@ -181,10 +184,10 @@ export function SuperCardView({
         {draft.requests.map((req) => {
           const project = projects.find((p) => p.id === req.projectId);
           const projectConvs = convsByProject[req.projectId] ?? [];
-          const projectTemplates = templatesByProject[req.projectId] ?? [];
-          const activeTemplate = projectTemplates.find((t) => t.name === req.templateName);
-          const availableProfiles = activeTemplate?.roster?.length
-            ? enabledProfiles.filter((p) => activeTemplate.roster!.includes(p.id))
+          const activeTemplate = templates.find((t) => t.name === req.templateName);
+          const activeRoster = activeTemplate ? activeTemplate.roles.map((r) => r.profileId) : [];
+          const availableProfiles = activeRoster.length > 0
+            ? enabledProfiles.filter((p) => activeRoster.includes(p.id))
             : enabledProfiles;
           const reqErrors = errors[req.id] ?? [];
 
@@ -207,11 +210,11 @@ export function SuperCardView({
 
           const templateOptions: SelectDropdownOption<string>[] = [
             { value: '', label: 'None' },
-            ...projectTemplates.map((t) => ({ value: t.name, label: t.name })),
+            ...templates.map((t) => ({ value: t.name, label: t.name })),
           ];
           if (
             req.templateName &&
-            !projectTemplates.some((t) => t.name === req.templateName)
+            !templates.some((t) => t.name === req.templateName)
           ) {
             templateOptions.push({ value: req.templateName, label: req.templateName });
           }
@@ -352,7 +355,12 @@ export function SuperCardView({
               </div>
 
               <div className="super-card-toggle-row">
-                <span className="modal-label">Allow delegation</span>
+                <span className="modal-label">
+                  Allow delegation
+                  {req.templateName && !req.delegation && (
+                    <span className="super-card-toggle-hint"> (off — template won&apos;t attach)</span>
+                  )}
+                </span>
                 <button
                   type="button"
                   role="switch"

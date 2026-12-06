@@ -36,9 +36,13 @@ export function editRequest(
       if (patch.mode === 'new') {
         next.targetConversationId = undefined;
       }
-      if ('templateName' in patch && !patch.templateName) {
-        next.templateName = undefined;
-        next.delegation = false;
+      if ('templateName' in patch) {
+        if (!patch.templateName) {
+          next.templateName = undefined;
+          next.delegation = false;
+        } else if (!req.templateName && patch.delegation === undefined) {
+          next.delegation = true;
+        }
       }
       return next;
     }),
