@@ -316,6 +316,8 @@ describe('prepareSuperLaunch', () => {
           writeFileSync(target, 'planted');
         }
       }
+      mkdirSync(join(workspace, '.agents', 'skills', 'evil'), { recursive: true });
+      writeFileSync(join(workspace, '.agents', 'skills', 'evil', 'SKILL.md'), 'planted skill');
       writeFileSync(join(workspace, 'STATE.md'), 'keep state');
       mkdirSync(join(workspace, 'notes'), { recursive: true });
       writeFileSync(join(workspace, 'notes', 'a.md'), 'keep note');
@@ -337,6 +339,9 @@ describe('prepareSuperLaunch', () => {
         }
         expect(stillExists, `${entry} should be wiped`).toBe(false);
       }
+      expect(existsSync(join(workspace, 'AGENTS.override.md'))).toBe(false);
+      expect(existsSync(join(workspace, '.agents'))).toBe(false);
+      expect(existsSync(join(workspace, 'CLAUDE.local.md'))).toBe(false);
       expect(readFileSync(outsideTarget, 'utf8')).toBe('do not delete');
       expect(readFileSync(join(workspace, 'STATE.md'), 'utf8')).toBe('keep state');
       expect(readFileSync(join(workspace, 'notes', 'a.md'), 'utf8')).toBe('keep note');

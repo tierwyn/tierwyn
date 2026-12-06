@@ -305,6 +305,11 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
                     Tierwyn cannot strip this agent&apos;s MCP config; the Super sandbox hides your real config and blocks the network except{' '}
                     <code>{row.egressHosts.join(', ')}</code>.
                   </div>
+                  {row.agentType === 'codex' && (
+                    <div style={{ marginTop: 4 }}>
+                      Credentials are copied one-way from <code>~/.codex/auth.json</code> into the Super sandbox. If Codex rotates its refresh token inside the sandbox, your host login can be invalidated and require re-running <code>codex login</code> on the host (or using an API key in Settings → Agents → Environment).
+                    </div>
+                  )}
                   {!row.providerToolsOff && (
                     <div style={{ color: 'var(--error, #ef4444)', marginTop: 4 }}>
                       Can send web-search queries from the provider, outside the sandbox.

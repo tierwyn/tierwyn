@@ -112,7 +112,10 @@ describe('Phase 5: super global & SUPER_ADAPTERS', () => {
   it('exports confirm phrase and workspace wipe list', () => {
     expect(SUPER_OTHER_AGENTS_CONFIRM).toBe('allow other super agents');
     expect(SUPER_WORKSPACE_WIPE).toContain('.codex');
+    expect(SUPER_WORKSPACE_WIPE).toContain('.agents');
     expect(SUPER_WORKSPACE_WIPE).toContain('.mcp.json');
     expect(SUPER_WORKSPACE_WIPE).toContain('AGENTS.md');
+    expect(SUPER_WORKSPACE_WIPE).toContain('AGENTS.override.md');
+    expect(SUPER_WORKSPACE_WIPE).toContain('CLAUDE.local.md');
   });
 });

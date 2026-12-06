@@ -114,13 +114,16 @@ export const SUPER_WORKSPACE_WIPE: readonly string[] = [
   '.mcp.json',
   '.claude',
   '.codex',
+  '.agents',
   '.kiro',
   '.qwen',
   '.opencode',
   '.kilocode',
   '.gemini',
   'AGENTS.md',
+  'AGENTS.override.md',
   'CLAUDE.md',
+  'CLAUDE.local.md',
 ];
 
 export function superAgentAllowed(
