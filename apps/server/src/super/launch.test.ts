@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Database from 'better-sqlite3';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { runMigrations } from '../db/migrate.js';
@@ -105,5 +105,32 @@ describe('prepareSuperLaunch', () => {
     expect(startBridge).toHaveBeenCalledWith(
       expect.objectContaining({ extraHosts: ['gw.example.com'], hubPort: 8788, sessionId: 's1' }),
     );
+  });
+
+  it('resolves a symlinked grant root before collecting masks (N1)', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir);
+    const parent = join(dataDir, 'n1');
+    mkdirSync(parent);
+    const real = join(parent, 'real');
+    const link = join(parent, 'link');
+    mkdirSync(real);
+    writeFileSync(join(real, '.env'), 'TOPSECRET');
+    symlinkSync(real, link);
+    const hub = createProject(db, { name: 'Linked', rootPath: link });
+    upsertGrant(db, superAgent.id, hub.id, 'observe');
+
+    const { launch } = await prepareSuperLaunch(db, {
+      superId: superAgent.id, sessionId: 's1', hubPort: 8788, dataDir,
+    }, {
+      bwrapAvailable: () => true,
+      bwrapNetAvailable: () => true,
+      startBridge: async () => fakeBridge(join(dataDir, 'br')),
+    });
+
+    const resolved = realpathSync(link);
+    expect(launch.spec.roProjects).toHaveLength(1);
+    expect(launch.spec.roProjects[0]!.root).toBe(resolved);
+    expect(launch.spec.roProjects[0]!.maskedFiles).toContain(join(resolved, '.env'));
+    expect(launch.spec.roProjects[0]!.maskedFiles).not.toContain(join(link, '.env'));
   });
 });

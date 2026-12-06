@@ -1,12 +1,13 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { spawn } from 'child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
   binaryExtraRo,
   buildBwrapArgv,
   sandboxSpawnFor,
+  stageSuperClaudeCreds,
   bwrapAvailable,
   _resetBwrapProbeForTests,
   SandboxError,
@@ -18,6 +19,7 @@ import {
   SUPER_SANDBOX_PROXY_SOCK,
   SUPER_SANDBOX_HUB_SOCK,
 } from './bwrap.js';
+import { collectMaskedPaths } from '../super/masks.js';
 import { SANDBOX_PROFILES } from './profiles.js';
 
 const mockSpawn = vi.fn();
@@ -749,8 +751,11 @@ describe('sandboxSpawnFor', () => {
       )).toBe(false);
       expect(argv).not.toContain('/home/rdeangelis/Projects/Tierwyn/.git');
       expect(env.env?.CLAUDE_CONFIG_DIR).toBe(join(ws, '.claude'));
-      const dummy = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === join(ws, '.claude') && argv[i + 2]?.endsWith('/.claude'));
+      const dummySrc = join(ws, '.claude');
+      const dummy = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === dummySrc && argv[i + 2]?.endsWith('/.claude'));
       expect(dummy).toBeGreaterThan(-1);
+      expect(env.env?.CLAUDE_CONFIG_DIR).toBe(dummySrc);
+      expect(argv.some((v, i) => v === '--bind' && argv[i + 1]?.endsWith('/.claude') && argv[i + 1] !== dummySrc)).toBe(false);
     } finally {
       rmSync(ws, { recursive: true, force: true });
       rmSync(sockDir, { recursive: true, force: true });
@@ -961,7 +966,71 @@ describe('super shape', () => {
     expect(bindIdx(argv, '--bind', `${HOME}/.npm`)).toBe(-1);
     expect(bindIdx(argv, '--bind', `${HOME}/.cache`)).toBe(-1);
     expect(bindIdx(argv, '--bind', DUMMY_CLAUDE, `${HOME}/.claude`)).toBeGreaterThan(-1);
-    expect(bindIdx(argv, '--ro-bind', HOST_CREDS)).toBeGreaterThan(-1);
+    expect(bindIdx(argv, '--ro-bind', HOST_CREDS)).toBe(-1);
+    expect(bindIdx(argv, '--bind', HOST_CREDS)).toBe(-1);
+  });
+
+  it('rebases Super masks onto the realpath grant bind (N1)', () => {
+    const link = '/work/link';
+    const real = '/work/real';
+    const argv = buildBwrapArgv(superInput({
+      exists: (p) => superExists(p) || p === link || p === real || p === `${link}/.env` || p === `${real}/.env`,
+      realpath: (p) => (p === link || p.startsWith(`${link}/`) ? real + p.slice(link.length) : p),
+      superSandbox: {
+        workspace: WS,
+        roProjects: [{ root: link, maskedFiles: [`${link}/.env`], maskedDirs: [] }],
+        proxySock: PROXY,
+        hubSock: HUB,
+      },
+    }));
+    expect(bindIdx(argv, '--ro-bind', real)).toBeGreaterThan(-1);
+    expect(bindIdx(argv, '--ro-bind', link)).toBe(-1);
+    expect(argv.findIndex((v, i) => v === '--ro-bind' && argv[i + 1] === '/dev/null' && argv[i + 2] === `${real}/.env`)).toBeGreaterThan(-1);
+    expect(argv.findIndex((v, i) => v === '--ro-bind' && argv[i + 1] === '/dev/null' && argv[i + 2] === `${link}/.env`)).toBe(-1);
+  });
+
+  it('masks .env on a symlinked grant root at the realpath bind (N1)', () => {
+    const parent = mkdtempSync(join(tmpdir(), 'sb-n1-'));
+    try {
+      const real = join(parent, 'real');
+      const link = join(parent, 'link');
+      mkdirSync(real);
+      writeFileSync(join(real, '.env'), 'TOPSECRET');
+      symlinkSync(real, link);
+      const root = realpathSync(link);
+      const collected = collectMaskedPaths(root, ['.env']);
+      const argv = buildBwrapArgv(superInput({
+        exists: (p) => superExists(p) || existsSync(p),
+        realpath: (p) => {
+          try { return realpathSync(p); } catch { return p; }
+        },
+        superSandbox: {
+          workspace: WS,
+          roProjects: [{ root: link, maskedFiles: collected.maskedFiles, maskedDirs: collected.maskedDirs }],
+          proxySock: PROXY,
+          hubSock: HUB,
+        },
+      }));
+      expect(collected.maskedFiles).toContain(join(root, '.env'));
+      expect(bindIdx(argv, '--ro-bind', root)).toBeGreaterThan(-1);
+      expect(argv.findIndex((v, i) => v === '--ro-bind' && argv[i + 1] === '/dev/null' && argv[i + 2] === join(root, '.env'))).toBeGreaterThan(-1);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects a grant of realpath($HOME) when $HOME is a symlink (N1)', () => {
+    const homeLink = '/home/u';
+    const homeReal = '/var/home/u';
+    expectGrantDenied(homeReal, {
+      home: homeLink,
+      deny: [`${homeReal}/.ssh`, `${homeReal}/.gnupg`, `${homeReal}/.git-credentials`, `${homeReal}/.config/tierwyn`, DATA],
+      realpath: (p) => {
+        if (p === homeLink || p === homeReal) return homeReal;
+        if (p.startsWith(`${homeLink}/`)) return homeReal + p.slice(homeLink.length);
+        return p;
+      },
+    });
   });
 
   it('rejects $HOME, /etc, and hub data/ as grant roots (F2)', () => {
@@ -1069,6 +1138,27 @@ describe('super shape', () => {
     }));
     expect(bindIdx(argv, '--bind', extra)).toBe(-1);
     expect(bindIdx(argv, '--ro-bind', extra)).toBe(-1);
+  });
+});
+
+describe('stageSuperClaudeCreds', () => {
+  it('copies host credentials into the Super workspace, never the host tree (N2)', () => {
+    const parent = mkdtempSync(join(tmpdir(), 'sb-n2-'));
+    try {
+      const home = join(parent, 'home');
+      const ws = join(parent, 'ws');
+      mkdirSync(join(home, '.claude'), { recursive: true });
+      writeFileSync(join(home, '.claude', '.credentials.json'), '{"ok":1}');
+      writeFileSync(join(home, '.claude', 'sentinel'), 'host');
+      mkdirSync(ws);
+      stageSuperClaudeCreds(ws, home);
+      const dest = join(ws, '.claude', '.credentials.json');
+      expect(readFileSync(dest, 'utf8')).toBe('{"ok":1}');
+      expect(existsSync(join(ws, '.claude', 'sentinel'))).toBe(false);
+      expect(readFileSync(join(home, '.claude', '.credentials.json'), 'utf8')).toBe('{"ok":1}');
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
   });
 });
 

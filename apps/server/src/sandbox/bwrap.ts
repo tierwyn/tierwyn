@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from 'child_process';
 import { gitSync } from '../git/gitExec.js';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, realpathSync } from 'fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, realpathSync } from 'fs';
 import { basename, dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import os from 'os';
@@ -225,6 +225,37 @@ function dedupeCustomPaths(paths: readonly SandboxPath[]): SandboxPath[] {
   return [...by.values()];
 }
 
+function tryRealpath(p: string, realpath: (p: string) => string): string | undefined {
+  try {
+    return normAbs(realpath(normAbs(p)));
+  } catch {
+    return undefined;
+  }
+}
+
+function rebaseUnderRoot(path: string, fromRoot: string, toRoot: string): string {
+  const p = normAbs(path);
+  const from = normAbs(fromRoot);
+  const to = normAbs(toRoot);
+  if (from === to) return p;
+  if (p === from) return to;
+  if (p.startsWith(from + '/')) return to + p.slice(from.length);
+  return p;
+}
+
+/** Copy host Claude creds into the Super workspace. Never writes the host tree. */
+export function stageSuperClaudeCreds(workspace: string, home: string): void {
+  const destDir = join(workspace, '.claude');
+  mkdirSync(destDir, { recursive: true, mode: 0o700 });
+  try {
+    const dest = join(destDir, '.credentials.json');
+    copyFileSync(join(home, '.claude', '.credentials.json'), dest);
+    chmodSync(dest, 0o600);
+  } catch {
+    /* no host creds */
+  }
+}
+
 function pathEqualOrInside(inner: string, outer: string): boolean {
   const i = normAbs(inner);
   const o = normAbs(outer);
@@ -325,34 +356,45 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
   if (superSpec) {
     gitCommonDir = undefined;
     gitDir = undefined;
+    const homeResolved = tryRealpath(home, realpath);
     for (const proj of superSpec.roProjects) {
-      let root: string;
-      try {
-        root = normAbs(realpath(normAbs(proj.root)));
-      } catch {
-        throw new SandboxError('sandbox_path_denied');
-      }
-      if (root === '/' || pathEqualOrInside(home, root)) {
+      if (!homeResolved) throw new SandboxError('sandbox_path_denied');
+      const root = tryRealpath(proj.root, realpath);
+      if (!root) throw new SandboxError('sandbox_path_denied');
+      if (root === '/' || pathEqualOrInside(home, root) || pathEqualOrInside(homeResolved, root)) {
         throw new SandboxError('sandbox_path_denied');
       }
       for (const d of deny) {
-        if (pathEqualOrInside(root, d)) {
+        const dReal = tryRealpath(d, realpath);
+        if (pathEqualOrInside(root, d) || (dReal && pathEqualOrInside(root, dReal))) {
           throw new SandboxError('sandbox_path_denied');
         }
       }
       for (const rel of HOME_DENY) {
-        if (pathEqualOrInside(resolve(home, rel), root)) {
+        const lexical = resolve(home, rel);
+        const resolved = resolve(homeResolved, rel);
+        const real = tryRealpath(lexical, realpath) ?? tryRealpath(resolved, realpath);
+        if (
+          pathEqualOrInside(lexical, root)
+          || pathEqualOrInside(resolved, root)
+          || (real && pathEqualOrInside(real, root))
+        ) {
           throw new SandboxError('sandbox_path_denied');
         }
       }
       for (const d of SYSTEM_DENY) {
-        if (pathEqualOrInside(d, root)) {
+        const dReal = tryRealpath(d, realpath);
+        if (pathEqualOrInside(d, root) || (dReal && pathEqualOrInside(dReal, root))) {
           throw new SandboxError('sandbox_path_denied');
         }
       }
       const data = hubDataDir();
-      if (data && pathEqualOrInside(root, normAbs(data))) {
-        throw new SandboxError('sandbox_path_denied');
+      if (data) {
+        const dataAbs = normAbs(data);
+        const dataReal = tryRealpath(dataAbs, realpath) ?? dataAbs;
+        if (pathEqualOrInside(root, dataAbs) || pathEqualOrInside(root, dataReal)) {
+          throw new SandboxError('sandbox_path_denied');
+        }
       }
     }
   }
@@ -515,7 +557,8 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
       (a, b) => normAbs(a.root).length - normAbs(b.root).length,
     );
     for (const proj of projects) {
-      let root = normAbs(proj.root);
+      const lexical = normAbs(proj.root);
+      let root = lexical;
       try {
         root = normAbs(realpath(root));
       } catch {
@@ -523,10 +566,10 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
       }
       pushRo(argv, boundSources, root);
       for (const f of proj.maskedFiles) {
-        argv.push('--ro-bind', '/dev/null', normAbs(f));
+        argv.push('--ro-bind', '/dev/null', rebaseUnderRoot(f, lexical, root));
       }
       for (const d of proj.maskedDirs) {
-        argv.push('--tmpfs', normAbs(d));
+        argv.push('--tmpfs', rebaseUnderRoot(d, lexical, root));
       }
     }
   }
@@ -554,10 +597,6 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
     if (exists(dummyClaude)) {
       argv.push('--bind', normAbs(dummyClaude), join(home, '.claude'));
       boundSources.push(normAbs(dummyClaude));
-    }
-    const creds = join(home, '.claude', '.credentials.json');
-    if (exists(creds)) {
-      argv.push('--ro-bind', creds, creds);
     }
     argv.push('--bind', normAbs(superSpec.proxySock), SUPER_SANDBOX_PROXY_SOCK);
     argv.push('--bind', normAbs(superSpec.hubSock), SUPER_SANDBOX_HUB_SOCK);
@@ -867,7 +906,7 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
         : []),
     ];
     if (extras?.superSandbox) {
-      mkdirSync(join(extras.superSandbox.spec.workspace, '.claude'), { recursive: true, mode: 0o700 });
+      stageSuperClaudeCreds(extras.superSandbox.spec.workspace, home);
       try {
         extraRo.push(realpathSync(process.execPath));
       } catch { /* ignore */ }

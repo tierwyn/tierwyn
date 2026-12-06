@@ -49,9 +49,12 @@ Super refuses to start only when bubblewrap, `--unshare-net`, or the per-session
 The shape includes:
 
 - `--unshare-net` plus a CONNECT proxy allowlist (port **443** only)
-- Read-only binds of **hub** granted project roots with secret **masks** applied as deny overlays
+- Read-only binds of **hub** granted project roots (at `realpath`) with secret **masks** applied as deny overlays on that same path
 - A private workspace under `<dataDir>/super/<superId>/`
+- Dummy `<workspace>/.claude` as `$HOME/.claude` plus `CLAUDE_CONFIG_DIR`; host credentials copied into the workspace (never RW-bind host `~/.claude`)
 - Two Unix sockets per session, bridged by `forwarder.mjs`: outbound HTTPS proxy and a hub-API proxy
+
+Live auth smoke (manual, before treating Super as GO): session must start authenticated; a token refresh must not mutate host `~/.claude/.credentials.json`.
 
 Remote Host projects are **not** bind-mounted; reads go through `/agent/super/files/*` over the existing node RPCs (see [Remote reads](#remote-reads)).
 

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from 'fs';
+import { existsSync, mkdirSync, realpathSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import type { Database } from 'better-sqlite3';
@@ -64,9 +64,15 @@ export async function prepareSuperLaunch(
   const roProjects: SuperBwrapSpec['roProjects'] = [];
   for (const g of grantedProjects(db, i.superId)) {
     if (g.hostId) continue;
-    const collected = collectMaskedPaths(g.project.rootPath, masks);
+    let root: string;
+    try {
+      root = realpathSync(g.project.rootPath);
+    } catch {
+      continue;
+    }
+    const collected = collectMaskedPaths(root, masks);
     roProjects.push({
-      root: g.project.rootPath,
+      root,
       maskedFiles: collected.maskedFiles,
       maskedDirs: collected.maskedDirs,
     });
