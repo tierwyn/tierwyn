@@ -55,9 +55,13 @@ describe('SessionManager Super Phase 2 fresh wakeups', () => {
     rmSync(dataDir, { recursive: true, force: true });
   });
 
-  it('7. starts a Super conversation fresh (no nativeSessionId) with full preamble + STATE.md even when a prior native session is available', async () => {
+  it('7. starts a Super conversation fresh (no nativeSessionId) with full preamble + STATE.md when idleResetMinutes is 0 even with a prior native session', async () => {
     const superAgent = ensureDefaultSuper(db, dataDir)!;
-    updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
+    updateSuper(db, superAgent.id, {
+      profileId: 'claude-code:sonnet-4.6',
+      enabled: true,
+      settings: { idleResetMinutes: 0 },
+    });
     const superConv = { id: superAgent.conversationId! };
     writeFileSync(join(superWorkspaceDir(dataDir, superAgent.id), 'STATE.md'), 'Remember alpha', 'utf8');
 
@@ -116,9 +120,13 @@ describe('SessionManager Super Phase 2 fresh wakeups', () => {
     expect(prompts[0]).not.toContain('Overseer session continues.');
   });
 
-  it('8. stops a parked Super session instead of adopting it, even with matching grant fp', async () => {
+  it('8. stops a parked Super session instead of adopting it when idleResetMinutes is 0, even with matching grant fp', async () => {
     const superAgent = ensureDefaultSuper(db, dataDir)!;
-    updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
+    updateSuper(db, superAgent.id, {
+      profileId: 'claude-code:sonnet-4.6',
+      enabled: true,
+      settings: { idleResetMinutes: 0 },
+    });
     const superConv = { id: superAgent.conversationId! };
 
     const startedAdapters: { stopCalled: boolean; startCount: number; promptCount: number }[] = [];

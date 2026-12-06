@@ -12,6 +12,13 @@ export const SUPER_ALWAYS_MASKS: readonly string[] = ['.git/config'];
 export const SUPER_STATE_MAX_BYTES = 4096;
 /** Decisions shown in the fresh-start digest (D2). */
 export const SUPER_DIGEST_DECISIONS = 20;
+/** Inbox idle this long → next Super session starts fresh with the tail injected. */
+export const SUPER_IDLE_RESET_MS = 60 * 60_000;
+/** Occupancy at/over this on the last Super session → next session is compacted. */
+export const SUPER_COMPACT_AT_TOKENS = 100_000;
+export const SUPER_TAIL_MESSAGES = 6;
+export const SUPER_TAIL_ITEM_CHARS = 600;
+export const SUPER_TAIL_MAX_BYTES = 4096;
 
 export interface SuperLimits {
   maxOpenRequests: number;
@@ -26,6 +33,10 @@ export interface SuperSettings {
   stuckTimeoutHours: number;
   cardTtlHours: number;
   continueWithinDays: number;
+  /** Inbox idle minutes before next Super session resets fresh (0 = always fresh; 0..1440). */
+  idleResetMinutes: number;
+  /** Number of recent inbox messages injected on fresh reset (0 = no tail; 0..20). */
+  tailMessages: number;
   masks: string[];
   killSwitch: boolean;
 }
@@ -41,6 +52,8 @@ export const SUPER_SETTINGS_DEFAULTS: SuperSettings = {
   stuckTimeoutHours: 6,
   cardTtlHours: 24,
   continueWithinDays: 7,
+  idleResetMinutes: 60,
+  tailMessages: SUPER_TAIL_MESSAGES,
   masks: [...DEFAULT_SUPER_MASKS],
   killSwitch: false,
 };
@@ -263,6 +276,8 @@ export function sanitiseSuperSettings(raw: unknown): SuperSettings {
     stuckTimeoutHours: intInRange(r.stuckTimeoutHours, 0, 720, d.stuckTimeoutHours),
     cardTtlHours: intInRange(r.cardTtlHours, 1, 720, d.cardTtlHours),
     continueWithinDays: intInRange(r.continueWithinDays, 0, 365, d.continueWithinDays),
+    idleResetMinutes: intInRange(r.idleResetMinutes, 0, 1440, d.idleResetMinutes),
+    tailMessages: intInRange(r.tailMessages, 0, 20, d.tailMessages),
     masks: sanitiseMasks(r.masks),
     killSwitch: typeof r.killSwitch === 'boolean' ? r.killSwitch : d.killSwitch,
   };

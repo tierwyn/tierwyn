@@ -141,8 +141,10 @@ Text fields pass through `redactAll()`. The Super token **never** inherits to wo
 |---|---|
 | `GET /agent/super/atlas` | Granted projects summary (`profiles[]`, `roles[]`; remote projects may add `profileIds`) |
 | `GET /agent/super/search` | Scoped conversation search |
+| `GET /agent/super/self/tail` | Own inbox recent messages (`?n=6&offset=0&maxChars=8000&includeTools=0`; `n` 1–20) |
+| `GET /agent/super/self/search` | Own inbox FTS search (`?q=&limit=15`; rate-limited 30/min) |
 | `GET /agent/super/memories` | Read-only memory recall (no `memory` capability on token; server-side read) |
-| `GET /agent/super/conversations/:id/context` | Transcript slice for a granted project |
+| `GET /agent/super/conversations/:id/context` | Transcript slice for a granted project, or the caller's own inbox (`:id === conversationId`, no grant required) |
 | `GET /agent/super/files/list` | Directory listing |
 | `GET /agent/super/files/read` | File read |
 | `GET /agent/super/files/grep` | Grep (remote: `files.grep` RPC) |
@@ -154,6 +156,19 @@ Hub socket proxy from inside the sandbox allows only path prefixes in `SUPER_HUB
 ### Atlas roster
 
 Atlas `profiles` is the compact catalogue Super uses when naming agents on cards (id, label, agentType, permissionCapable). Caps: **40 profiles per `agentType`**, then **800** overall (medium-effort labels preferred within each type). `roles` maps spawn-template role names to those ids. With zero grants, `profiles` is still the hub-enabled set. A remote-bound project whose usable set differs from the hub set (host-only rows) carries `profileIds` so Super can still resolve host-only models. Card-POST details: `GET /agent/help/super`.
+
+### Hybrid context & self-search
+
+Super inbox sessions stay continuous while flowing, reset cleanly after an idle gap, and compact when context grows large (`apps/server/src/super/resume.ts`, `decideSuperResume`):
+
+| Behaviour | Trigger | Resume mode | Extra context |
+|---|---|---|---|
+| **Flowing** | Last inbox event `< idleResetMinutes` (default **60 min**) **and** occupancy `< 100K` tokens | `native` (or `fresh` + tail if native unavailable) | Stub preamble when fingerprint (`v: 2`) matches |
+| **Idle reset** | Last inbox event `≥ idleResetMinutes` (or `idleResetMinutes = 0`) | `fresh` | Full preamble + `buildSuperContext` + **inbox tail** (last `tailMessages`, default **6**, 600 chars/item, 4 KB cap, redacted) |
+| **Budget compaction** | Flowing, but last session occupancy `≥ 100,000` tokens (`SUPER_COMPACT_AT_TOKENS`) | `summary` → `compacted` (or `fresh` + tail if compaction disabled) | Full preamble + `buildSuperContext` (no tail; summary covers it) |
+| **Self recall** | Agent needs older inbox history | n/a | `GET /agent/super/self/tail?n=&offset=`, `GET /agent/super/self/search?q=`, own-inbox `GET /agent/super/conversations/:id/context` |
+
+Occupancy uses `context_window_pct × contextWindow(profile)` when known, falling back to token estimation over the active `native_session_id` chain. Per-Super settings `idleResetMinutes` (`0..1440`, default `60`; `0` = always fresh) and `tailMessages` (`0..20`, default `6`; `0` = no tail) are stored in `super_agents.settings_json` and exposed in Settings → Super Agent → Timing. Live in-flight turns are always steered and never killed mid-turn to compact.
 
 ---
 

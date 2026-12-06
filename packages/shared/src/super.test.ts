@@ -23,6 +23,8 @@ describe('SUPER_SETTINGS_DEFAULTS', () => {
     });
     expect(SUPER_SETTINGS_DEFAULTS.stuckTimeoutHours).toBe(6);
     expect(SUPER_SETTINGS_DEFAULTS.cardTtlHours).toBe(24);
+    expect(SUPER_SETTINGS_DEFAULTS.idleResetMinutes).toBe(60);
+    expect(SUPER_SETTINGS_DEFAULTS.tailMessages).toBe(6);
   });
 });
 
@@ -30,10 +32,18 @@ describe('sanitiseSuperSettings', () => {
   it('replaces invalid integers with defaults', () => {
     expect(sanitiseSuperSettings({ limits: { maxOpenRequests: -3, quotaFloorPct: 300 } }).limits.maxOpenRequests).toBe(5);
     expect(sanitiseSuperSettings({ limits: { quotaFloorPct: 300 } }).limits.quotaFloorPct).toBe(85);
+    expect(sanitiseSuperSettings({ idleResetMinutes: -1, tailMessages: 25 }).idleResetMinutes).toBe(60);
+    expect(sanitiseSuperSettings({ idleResetMinutes: 2000, tailMessages: -1 }).tailMessages).toBe(6);
   });
 
-  it('keeps stuckTimeoutHours 0 as never', () => {
+  it('keeps stuckTimeoutHours 0, idleResetMinutes 0, and tailMessages 0', () => {
     expect(sanitiseSuperSettings({ stuckTimeoutHours: 0 }).stuckTimeoutHours).toBe(0);
+    expect(sanitiseSuperSettings({ idleResetMinutes: 0 }).idleResetMinutes).toBe(0);
+    expect(sanitiseSuperSettings({ tailMessages: 0 }).tailMessages).toBe(0);
+    expect(sanitiseSuperSettings({ idleResetMinutes: 1440, tailMessages: 20 })).toMatchObject({
+      idleResetMinutes: 1440,
+      tailMessages: 20,
+    });
   });
 
   it('trims masks, drops empty and non-strings', () => {

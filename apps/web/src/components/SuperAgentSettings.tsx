@@ -815,6 +815,36 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
                 }}
               />
             </div>
+            <div className="modal-field">
+              <label className="modal-label" htmlFor="super-timing-idle-reset">Idle reset (minutes, 0 = always fresh)</label>
+              <input
+                id="super-timing-idle-reset"
+                type="number"
+                className="modal-input"
+                min={0}
+                max={1440}
+                value={s.idleResetMinutes}
+                onChange={(e) => {
+                  const v = parseInt(e.target.value, 10);
+                  if (!isNaN(v)) void patchSuper({ settings: { idleResetMinutes: v } });
+                }}
+              />
+            </div>
+            <div className="modal-field">
+              <label className="modal-label" htmlFor="super-timing-tail-messages">Tail messages on reset (0 = none)</label>
+              <input
+                id="super-timing-tail-messages"
+                type="number"
+                className="modal-input"
+                min={0}
+                max={20}
+                value={s.tailMessages}
+                onChange={(e) => {
+                  const v = parseInt(e.target.value, 10);
+                  if (!isNaN(v)) void patchSuper({ settings: { tailMessages: v } });
+                }}
+              />
+            </div>
           </div>
         </div>
       </div>

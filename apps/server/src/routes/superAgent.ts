@@ -1,17 +1,19 @@
 import type { Express, Response } from 'express';
 import type { Database } from 'better-sqlite3';
 import type {
+  AgentContextItem,
   NotificationInput,
   RemoteHostView,
   SuperUpdatedFrame,
   WorkRequestDraft,
   WorkRequestOrigin,
 } from '@tierwyn/shared';
-import { formatMemoryId } from '@tierwyn/shared';
+import { formatMemoryId, SUPER_TAIL_MESSAGES } from '@tierwyn/shared';
 import { superGuard, superJson, type SuperCaller } from '../super/guard.js';
 import { SuperError } from '../super/errors.js';
 import { grantedProjects, requireGrant } from '../super/access.js';
 import { getConversation } from '../repositories/conversations.js';
+import { listEventsForConversation } from '../repositories/events.js';
 import { getProject } from '../repositories/projects.js';
 import { listTemplates } from '../repositories/settings.js';
 import type { ProfileCatalogue } from '../catalogue.js';
@@ -19,6 +21,8 @@ import { resolveSuperProfile, usableSuperProfiles } from '../super/resolveProfil
 import { extractRecallKeywords, searchVisibleMemories } from '../repositories/memories.js';
 import { toMatchQuery } from './search.js';
 import {
+  applyMaxChars,
+  coalesceEvents,
   groupHits,
   loadAgentConversationContext,
   searchAgentConversations,
@@ -137,6 +141,10 @@ function clampInt(raw: unknown, fallback: number, min: number, max: number): num
   const n = Number.parseInt(String(raw ?? ''), 10);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, n));
+}
+
+function truthy(v: unknown): boolean {
+  return v === '1' || v === 'true';
 }
 
 function statusFor(code: string): number {
@@ -271,6 +279,68 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
     }
   });
 
+  app.get('/agent/super/self/tail', (req, res) => {
+    const c = superGuard(req, res, deps);
+    if (!c) return;
+    const slot = takeSearchSlot(c.conversationId, Date.now());
+    if (!slot.ok) {
+      res.status(429).json({ error: 'rate_limited', retryAfter: slot.retryAfter });
+      return;
+    }
+    const n = clampInt(req.query.n, SUPER_TAIL_MESSAGES, 1, 20);
+    const offset = clampInt(req.query.offset, 0, 0, Number.MAX_SAFE_INTEGER);
+    const maxChars = clampInt(req.query.maxChars, 8000, 500, 32_000);
+    const all = coalesceEvents(
+      listEventsForConversation(c.db, c.conversationId),
+      truthy(req.query.includeTools),
+    );
+    const end = Math.max(0, all.length - offset);
+    const start = Math.max(0, end - n);
+    const sliced: AgentContextItem[] = all.slice(start, end).map((item) => ({
+      eventId: item.eventId,
+      type: item.type,
+      sender: item.sender,
+      ts: item.ts,
+      text: item.text,
+      isAnchor: false,
+    }));
+    const items = applyMaxChars(sliced, maxChars);
+    touchSpawnToken(c.token);
+    superJson(res, { conversationId: c.conversationId, items, hasMore: start > 0 });
+  });
+
+  app.get('/agent/super/self/search', (req, res) => {
+    const c = superGuard(req, res, deps);
+    if (!c) return;
+    const raw = typeof req.query.q === 'string' ? req.query.q : '';
+    const match = toMatchQuery(raw);
+    if (match === null) {
+      res.status(400).json({ error: 'q required' });
+      return;
+    }
+    const slot = takeSearchSlot(c.conversationId, Date.now());
+    if (!slot.ok) {
+      res.status(429).json({ error: 'rate_limited', retryAfter: slot.retryAfter });
+      return;
+    }
+    try {
+      const limit = clampInt(req.query.limit, 15, 1, 50);
+      const rows = searchAgentConversations(c.db, match, {
+        projectIds: [c.superAgent.projectId],
+        onlyConversationId: c.conversationId,
+        limit,
+        matchesPerConversation: 3,
+      });
+      const hits = groupHits(rows, c.db, literalTokens(raw));
+      touchSpawnToken(c.token);
+      superJson(res, { query: raw, hits });
+    } catch (e) {
+      console.warn('[super-self-search] MATCH failed:', e instanceof Error ? e.message : e);
+      touchSpawnToken(c.token);
+      superJson(res, { query: raw, hits: [] });
+    }
+  });
+
   app.get('/agent/super/conversations/:id/context', (req, res) => {
     const c = superGuard(req, res, deps);
     if (!c) return;
@@ -279,11 +349,13 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
       res.status(404).json({ error: 'conversation not found' });
       return;
     }
-    try {
-      requireGrant(c.db, c.superAgent.id, target.projectId, 'observe');
-    } catch (e) {
-      if (!sendDecision(res, e)) throw e;
-      return;
+    if (target.id !== c.conversationId) {
+      try {
+        requireGrant(c.db, c.superAgent.id, target.projectId, 'observe');
+      } catch (e) {
+        if (!sendDecision(res, e)) throw e;
+        return;
+      }
     }
     const loaded = loadAgentConversationContext(c.db, target, req.query);
     if (!loaded.ok) {

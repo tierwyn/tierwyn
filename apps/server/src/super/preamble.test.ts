@@ -50,6 +50,9 @@ describe('buildSuperPreamble', () => {
 
   it('lists the Super API and UNTRUSTED rule', () => {
     expect(text).toContain('/agent/super/atlas');
+    expect(text).toContain('/agent/super/self/tail?n=&offset=');
+    expect(text).toContain('/agent/super/self/search?q=');
+    expect(text).toContain('check self/tail or self/search');
     expect(text).toContain('/agent/super/cards');
     expect(text).toContain('/agent/usage');
     expect(text).toContain('UNTRUSTED');

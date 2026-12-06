@@ -751,5 +751,20 @@ describe('observer framing (BTW)', () => {
     expect(plan.primingPrompt).toContain(BTW_OBSERVER_RULES);
     expect(runner).toHaveBeenCalled();
   });
+
+  it('nonNativeFallback: fresh returns fresh without calling runner when native is unavailable and no override', async () => {
+    const { db, conversationId } = boot();
+    forceSummaryPath(db);
+    db.prepare(`UPDATE sessions SET native_session_id = 'nat-lost' WHERE id = 's1'`).run();
+    const runner = vi.fn(async () => 'SHOULD-NOT-RUN');
+    const plan = await buildResumePlan(db, conversationId, {
+      runner,
+      isNativeAvailable: async () => false,
+      agentId: 'claude-code',
+      nonNativeFallback: 'fresh',
+    });
+    expect(plan).toEqual({ mode: 'fresh' });
+    expect(runner).not.toHaveBeenCalled();
+  });
 });
 

@@ -283,6 +283,9 @@ export async function buildResumePlan(
     /** /btw observer framing: skip attachments and wrap with BTW_OBSERVER_RULES.
      *  Resume framing: only lowers the body budget for argv-prompt adapters. */
     priming?: { framing: 'resume' | 'observer'; maxBytes: number };
+    /** Super: never summarise the whole history just because the CLI lost its session;
+     *  start fresh and let the caller inject a tail. */
+    nonNativeFallback?: 'fresh';
   },
 ): Promise<ResumePlan> {
   // Look at the conversation's GLOBALLY-most-recent session (excluding the
@@ -311,6 +314,8 @@ export async function buildResumePlan(
   ) {
     return { mode: 'native', nativeSessionId: lastGlobal.nativeSessionId };
   }
+
+  if (!deps.override && deps.nonNativeFallback === 'fresh') return { mode: 'fresh' };
 
   // Cross-adapter switch (A → B), return-to-adapter after an intervening
   // adapter (A → B → A), or prior session has no resumable native id (e.g.

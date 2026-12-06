@@ -132,6 +132,7 @@ export function searchAgentConversations(
   opts: {
     projectIds: string[] | null;
     excludeSelfId?: string;
+    onlyConversationId?: string;
     limit: number;
     matchesPerConversation: number;
   },
@@ -149,6 +150,11 @@ export function searchAgentConversations(
   if (opts.excludeSelfId) {
     excludeClause = 'AND c.id <> ?';
     params.push(opts.excludeSelfId);
+  }
+  let onlyClause = '';
+  if (opts.onlyConversationId) {
+    onlyClause = 'AND c.id = ?';
+    params.push(opts.onlyConversationId);
   }
   params.push(opts.matchesPerConversation, opts.limit);
   return db.prepare(
@@ -180,6 +186,7 @@ export function searchAgentConversations(
           AND COALESCE(json_extract(e.payload, '$.spawnMarker.kind'), '') <> 'heartbeat'
           ${projectClause}
           ${excludeClause}
+          ${onlyClause}
      ),
      capped AS (
        SELECT * FROM ranked WHERE rn <= ?
@@ -254,7 +261,7 @@ function shouldSkipMessage(payload: Record<string, unknown>): boolean {
   return sm?.kind === 'heartbeat';
 }
 
-interface Coalesced {
+export interface Coalesced {
   eventId: string;
   mergedIds: string[];
   type: AgentContextItem['type'];
@@ -276,7 +283,7 @@ function toolText(type: 'tool_call' | 'tool_result', payload: Record<string, unk
   }
 }
 
-function coalesceEvents(events: TranscriptEvent[], includeTools: boolean): Coalesced[] {
+export function coalesceEvents(events: TranscriptEvent[], includeTools: boolean): Coalesced[] {
   const out: Coalesced[] = [];
   const helperIdxByTask = new Map<string, number>();
   let buf: TranscriptEvent[] = [];
@@ -388,7 +395,7 @@ function coalesceEvents(events: TranscriptEvent[], includeTools: boolean): Coale
   return out;
 }
 
-function applyMaxChars(items: AgentContextItem[], maxChars: number): AgentContextItem[] {
+export function applyMaxChars(items: AgentContextItem[], maxChars: number): AgentContextItem[] {
   const out = items.map((i) => ({ ...i, text: redactAll(i.text) }));
   const anchor = out.find((i) => i.isAnchor);
   const anchorNeed = anchor ? Math.min(anchor.text.length, Math.floor(maxChars / 2)) : 0;
