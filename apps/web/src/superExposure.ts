@@ -33,3 +33,16 @@ export function nextLevel(current: SuperLevel | null): SuperLevel | null {
   if (current === 'observe') return 'request';
   return null;
 }
+
+/**
+ * Returns true when no project has an active Super Agent grant
+ * (all projects are either 'none' or 'blocked').
+ */
+export function hasZeroGrantedProjects(badges: Iterable<ExposureBadge>): boolean {
+  for (const badge of badges) {
+    if (badge !== 'none' && badge !== 'blocked') {
+      return false;
+    }
+  }
+  return true;
+}

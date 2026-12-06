@@ -44,6 +44,7 @@ import { AgentActivityModal } from './components/AgentActivityModal.js';
 import { GlobalTasksModal } from './components/GlobalTasksModal.js';
 import { SuperNeedsYouModal } from './components/SuperNeedsYouModal.js';
 import { SuperCardsPanel } from './components/SuperCardsPanel.js';
+import { hasZeroGrantedProjects } from './superExposure.js';
 import { needsYouChipLabel } from './superNeedsYou.js';
 import { MemoriesModal } from './components/MemoriesModal.js';
 import { memoryBadgeCount } from './memories.js';
@@ -4601,7 +4602,23 @@ function Shell({ onDeauthenticate }: ShellProps) {
         {selection?.type !== 'schedule_job' && selection?.type !== 'schedule_calendar' && (
           <>
           {conversation && superProjectId && conversation.projectId === superProjectId && (
-            <SuperCardsPanel
+            <>
+              {superBadgeByProject.size > 0 && hasZeroGrantedProjects(superBadgeByProject.values()) && (
+                <div className="super-empty-exposure-hint" style={{ padding: '6px 12px', fontSize: '12px', color: 'var(--text-2)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span>No projects granted. Open Settings → Super Agent → Project Exposure.</span>
+                  <button
+                    type="button"
+                    className="modal-btn"
+                    onClick={() => {
+                      setSettingsTab('super');
+                      setShowSettings(true);
+                    }}
+                  >
+                    Open Settings
+                  </button>
+                </div>
+              )}
+              <SuperCardsPanel
               conversationId={conversation.id}
               projects={directoryRef.current.projects}
               profiles={profiles}
@@ -4610,6 +4627,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
                 void selectConversationById(cid);
               }}
             />
+            </>
           )}
           <InputBar
             ref={inputBarRef}

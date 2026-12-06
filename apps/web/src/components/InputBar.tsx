@@ -2481,7 +2481,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
               <span className="remote-agent-badge-label">Grok Bot · {botName}</span>
             </div>
           ) : lockedProfileLabel ? (
-            <div className="remote-agent-badge" title={lockedProfileLabel}>
+            <div className="remote-agent-badge remote-agent-badge--model" title={lockedProfileLabel}>
               <span className="remote-agent-badge-label">{lockedProfileLabel}</span>
             </div>
           ) : (
@@ -2505,9 +2505,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
             />
           )}
           {isSuper ? (
-            <div className="remote-agent-badge" title="Super sandbox">
-              <span className="remote-agent-badge-label">Super sandbox</span>
-            </div>
+            <span className="super-sandbox-chip" title="Super sandbox — locked">🔒 Sandbox</span>
           ) : !isGrokBot && onSandboxChange ? (
             <SandboxPill
               state={sandboxState ?? null}
@@ -2853,7 +2851,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
                     <span className="remote-agent-badge-label">Grok Bot · {botName}</span>
                   </div>
                 ) : lockedProfileLabel ? (
-                  <div className="remote-agent-badge" title={lockedProfileLabel}>
+                  <div className="remote-agent-badge remote-agent-badge--model" title={lockedProfileLabel}>
                     <span className="remote-agent-badge-label">{lockedProfileLabel}</span>
                   </div>
                 ) : (
@@ -2877,9 +2875,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
                   />
                 )}
                 {isSuper ? (
-                  <div className="remote-agent-badge" title="Super sandbox">
-                    <span className="remote-agent-badge-label">Super sandbox</span>
-                  </div>
+                  <span className="super-sandbox-chip" title="Super sandbox — locked">🔒 Sandbox</span>
                 ) : !isGrokBot && onSandboxChange ? (
                   <SandboxPill
                     state={sandboxState ?? null}

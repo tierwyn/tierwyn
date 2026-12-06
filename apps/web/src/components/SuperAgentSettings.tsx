@@ -261,6 +261,70 @@ export function SuperAgentSettings({ onChanged }: Props) {
       <div className="settings-card">
         <div className="settings-card-header">
           <div className="settings-card-title-group">
+            <span className="settings-card-title">Project Exposure</span>
+          </div>
+          <button
+            type="button"
+            className="modal-btn danger"
+            onClick={() => setShowRevokeConfirm(true)}
+          >
+            Revoke all grants
+          </button>
+        </div>
+        <div className="settings-card-body">
+          {exposure.length === 0 ? (
+            <div className="modal-hint">No projects found.</div>
+          ) : (
+            <table className="exposure-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <thead>
+                <tr>
+                  <th style={{ textAlign: 'left', padding: '6px 8px' }}>Project</th>
+                  <th style={{ textAlign: 'left', padding: '6px 8px' }}>Host</th>
+                  <th style={{ textAlign: 'left', padding: '6px 8px' }}>Level</th>
+                  <th style={{ textAlign: 'left', padding: '6px 8px' }}>Host Opt-in</th>
+                  <th style={{ textAlign: 'left', padding: '6px 8px' }}>Masks</th>
+                </tr>
+              </thead>
+              <tbody>
+                {exposure.map((row) => {
+                  const badge = exposureBadge(row);
+                  return (
+                    <tr key={row.projectId}>
+                      <td style={{ padding: '6px 8px' }}>{row.projectName}</td>
+                      <td style={{ padding: '6px 8px' }}>{row.hostName ?? 'Hub'}</td>
+                      <td style={{ padding: '6px 8px' }}>
+                        <button
+                          type="button"
+                          className={`modal-btn exposure-level-${badge}`}
+                          disabled={row.blocked === 'host_opt_in'}
+                          onClick={() => {
+                            void handleCycleGrant(row);
+                          }}
+                        >
+                          {LEVEL_LABELS[badge]}
+                        </button>
+                        {row.blocked === 'host_opt_in' && (
+                          <div className="modal-hint">
+                            Blocked by host: enable Super access in Settings → Remote Hosts
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ padding: '6px 8px' }}>
+                        {row.hostId === null ? 'N/A' : row.hostOptIn ? 'Enabled' : 'Disabled'}
+                      </td>
+                      <td style={{ padding: '6px 8px' }}>masks apply</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+
+      <div className="settings-card">
+        <div className="settings-card-header">
+          <div className="settings-card-title-group">
             <span className="settings-card-title">Limits</span>
           </div>
         </div>
@@ -456,70 +520,6 @@ export function SuperAgentSettings({ onChanged }: Props) {
               Add
             </button>
           </div>
-        </div>
-      </div>
-
-      <div className="settings-card">
-        <div className="settings-card-header">
-          <div className="settings-card-title-group">
-            <span className="settings-card-title">Project Exposure</span>
-          </div>
-          <button
-            type="button"
-            className="modal-btn danger"
-            onClick={() => setShowRevokeConfirm(true)}
-          >
-            Revoke all grants
-          </button>
-        </div>
-        <div className="settings-card-body">
-          {exposure.length === 0 ? (
-            <div className="modal-hint">No projects found.</div>
-          ) : (
-            <table className="exposure-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
-              <thead>
-                <tr>
-                  <th style={{ textAlign: 'left', padding: '6px 8px' }}>Project</th>
-                  <th style={{ textAlign: 'left', padding: '6px 8px' }}>Host</th>
-                  <th style={{ textAlign: 'left', padding: '6px 8px' }}>Level</th>
-                  <th style={{ textAlign: 'left', padding: '6px 8px' }}>Host Opt-in</th>
-                  <th style={{ textAlign: 'left', padding: '6px 8px' }}>Masks</th>
-                </tr>
-              </thead>
-              <tbody>
-                {exposure.map((row) => {
-                  const badge = exposureBadge(row);
-                  return (
-                    <tr key={row.projectId}>
-                      <td style={{ padding: '6px 8px' }}>{row.projectName}</td>
-                      <td style={{ padding: '6px 8px' }}>{row.hostName ?? 'Hub'}</td>
-                      <td style={{ padding: '6px 8px' }}>
-                        <button
-                          type="button"
-                          className={`modal-btn exposure-level-${badge}`}
-                          disabled={row.blocked === 'host_opt_in'}
-                          onClick={() => {
-                            void handleCycleGrant(row);
-                          }}
-                        >
-                          {LEVEL_LABELS[badge]}
-                        </button>
-                        {row.blocked === 'host_opt_in' && (
-                          <div className="modal-hint">
-                            Blocked by host: enable Super access in Settings → Remote Hosts
-                          </div>
-                        )}
-                      </td>
-                      <td style={{ padding: '6px 8px' }}>
-                        {row.hostId === null ? 'N/A' : row.hostOptIn ? 'Enabled' : 'Disabled'}
-                      </td>
-                      <td style={{ padding: '6px 8px' }}>masks apply</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
         </div>
       </div>
 
