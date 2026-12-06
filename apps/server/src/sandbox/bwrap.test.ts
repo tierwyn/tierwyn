@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { spawn } from 'child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
@@ -762,6 +762,58 @@ describe('sandboxSpawnFor', () => {
     }
   });
 
+  it('does not --bind a planted <ws>/.claude symlink target (C1)', () => {
+    mockSpawnSync.mockReturnValue({ status: 0, error: undefined });
+    mockSpawn.mockReturnValue({ pid: 1, kill: vi.fn() });
+    const parent = mkdtempSync(join(tmpdir(), 'sb-c1-'));
+    const ws = join(parent, 'ws');
+    const evil = join(parent, 'evil');
+    const sockDir = mkdtempSync(join(tmpdir(), 'sb-c1-sock-'));
+    mkdirSync(ws);
+    mkdirSync(evil);
+    writeFileSync(join(evil, 'HOSTSECRET'), 'pwn');
+    symlinkSync(evil, join(ws, '.claude'));
+    const fwd = join(ws, 'forwarder.mjs');
+    writeFileSync(fwd, '');
+    try {
+      sandboxSpawnFor('claude-code', {
+        superSandbox: {
+          spec: {
+            workspace: ws,
+            roProjects: [],
+            proxySock: join(sockDir, 'proxy.sock'),
+            hubSock: join(sockDir, 'hub.sock'),
+          },
+          hubPort: 8788,
+          forwarderPath: fwd,
+        },
+      })('claude', [], { cwd: ws });
+      const argv = mockSpawn.mock.calls[0][1] as string[];
+      const dummySrc = join(ws, '.claude');
+      const evilReal = realpathSync(evil);
+      expect(argv).not.toContain(evilReal);
+      for (let i = 0; i < argv.length; i++) {
+        if (argv[i] !== '--bind' && argv[i] !== '--ro-bind') continue;
+        const src = argv[i + 1];
+        if (!src || src.startsWith('--')) continue;
+        expect(src).not.toBe(evilReal);
+        try {
+          expect(realpathSync(src)).not.toBe(evilReal);
+        } catch { /* bind source missing */ }
+      }
+      const st = lstatSync(dummySrc);
+      expect(st.isSymbolicLink()).toBe(false);
+      expect(st.isDirectory()).toBe(true);
+      expect(realpathSync(dummySrc)).not.toBe(evilReal);
+      const dummy = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === dummySrc && argv[i + 2]?.endsWith('/.claude'));
+      expect(dummy).toBeGreaterThan(-1);
+      expect(readFileSync(join(evil, 'HOSTSECRET'), 'utf8')).toBe('pwn');
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+      rmSync(sockDir, { recursive: true, force: true });
+    }
+  });
+
   it('withPwdSpawn sets PWD from cwd on the unsandboxed path', () => {
     const inner = vi.fn().mockReturnValue({ pid: 9 });
     withPwdSpawn(inner as typeof spawn)('cmd', [], { cwd: '/work/p', env: { A: '1' } });
@@ -1156,6 +1208,31 @@ describe('stageSuperClaudeCreds', () => {
       expect(readFileSync(dest, 'utf8')).toBe('{"ok":1}');
       expect(existsSync(join(ws, '.claude', 'sentinel'))).toBe(false);
       expect(readFileSync(join(home, '.claude', '.credentials.json'), 'utf8')).toBe('{"ok":1}');
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('does not follow a planted dest symlink when copying credentials (H1n)', () => {
+    const parent = mkdtempSync(join(tmpdir(), 'sb-h1n-'));
+    try {
+      const home = join(parent, 'home');
+      const ws = join(parent, 'ws');
+      const victim = join(parent, 'prod.db');
+      mkdirSync(join(home, '.claude'), { recursive: true });
+      writeFileSync(join(home, '.claude', '.credentials.json'), '{"secret":1}');
+      mkdirSync(join(ws, '.claude'), { recursive: true });
+      writeFileSync(victim, 'SQLITE DB');
+      symlinkSync(victim, join(ws, '.claude', '.credentials.json'));
+      stageSuperClaudeCreds(ws, home);
+      expect(readFileSync(victim, 'utf8')).toBe('SQLITE DB');
+      const dest = join(ws, '.claude', '.credentials.json');
+      const st = lstatSync(dest);
+      expect(st.isSymbolicLink()).toBe(false);
+      expect(st.isFile()).toBe(true);
+      expect(st.mode & 0o777).toBe(0o600);
+      expect(statSync(dest).isFile()).toBe(true);
+      expect(readFileSync(dest, 'utf8')).toBe('{"secret":1}');
     } finally {
       rmSync(parent, { recursive: true, force: true });
     }

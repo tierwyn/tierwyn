@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from 'child_process';
 import { gitSync } from '../git/gitExec.js';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, realpathSync } from 'fs';
+import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, realpathSync, unlinkSync } from 'fs';
 import { basename, dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import os from 'os';
@@ -243,16 +243,31 @@ function rebaseUnderRoot(path: string, fromRoot: string, toRoot: string): string
   return p;
 }
 
+/** Hub-owned directory at `dir`. Replaces a symlink/file; never follows. */
+function ensurePlainDir(dir: string): void {
+  try {
+    if (lstatSync(dir).isDirectory()) return;
+  } catch {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    return;
+  }
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+}
+
 /** Copy host Claude creds into the Super workspace. Never writes the host tree. */
 export function stageSuperClaudeCreds(workspace: string, home: string): void {
   const destDir = join(workspace, '.claude');
-  mkdirSync(destDir, { recursive: true, mode: 0o700 });
+  ensurePlainDir(destDir);
+  const src = join(home, '.claude', '.credentials.json');
+  if (!existsSync(src)) return;
+  const dest = join(destDir, '.credentials.json');
+  try { unlinkSync(dest); } catch { /* ENOENT */ }
   try {
-    const dest = join(destDir, '.credentials.json');
-    copyFileSync(join(home, '.claude', '.credentials.json'), dest);
+    copyFileSync(src, dest, constants.COPYFILE_EXCL);
     chmodSync(dest, 0o600);
   } catch {
-    /* no host creds */
+    /* unreadable source or exclusive-create lost a race */
   }
 }
 
@@ -595,8 +610,17 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
     pushRw(argv, boundSources, superSpec.workspace);
     const dummyClaude = join(superSpec.workspace, '.claude');
     if (exists(dummyClaude)) {
-      argv.push('--bind', normAbs(dummyClaude), join(home, '.claude'));
-      boundSources.push(normAbs(dummyClaude));
+      let bindDummy = true;
+      try {
+        if (!lstatSync(dummyClaude).isDirectory()) ensurePlainDir(dummyClaude);
+        if (!lstatSync(dummyClaude).isDirectory()) bindDummy = false;
+      } catch {
+        /* fixture exists() without a real path — bind the lexical dummy */
+      }
+      if (bindDummy) {
+        argv.push('--bind', normAbs(dummyClaude), join(home, '.claude'));
+        boundSources.push(normAbs(dummyClaude));
+      }
     }
     argv.push('--bind', normAbs(superSpec.proxySock), SUPER_SANDBOX_PROXY_SOCK);
     argv.push('--bind', normAbs(superSpec.hubSock), SUPER_SANDBOX_HUB_SOCK);
