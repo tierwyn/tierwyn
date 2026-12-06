@@ -893,6 +893,8 @@ registerSuperRoutes(app, {
   dataDir,
   ...superLifecycle,
   isLiveSession: (id) => sessionManager.getSession(id) !== undefined,
+  catalogue,
+  poke: (changed) => superUpdates?.poke(changed),
 });
 pushRemoteHost = pushHost;
 applyRemoteLoginEvent = applyLoginEvent;

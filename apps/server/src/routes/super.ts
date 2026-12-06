@@ -1,6 +1,6 @@
 import type { Express, Response } from 'express';
 import type { Database } from 'better-sqlite3';
-import type { SuperLevel } from '@tierwyn/shared';
+import type { AgentProfile, SuperLevel, SuperUpdatedFrame, WorkRequestDraft, WorkRequestDto } from '@tierwyn/shared';
 import { getRemoteHost } from '../repositories/remoteHosts.js';
 import {
   deleteGrant,
@@ -20,11 +20,30 @@ import {
   superSandboxReady,
   type SuperLifecycleDeps,
 } from '../super/lifecycle.js';
+import {
+  approveCard,
+  rejectCard,
+  sweepExpiredCards,
+  type DispatchResult,
+  type SuperCardDeps,
+} from '../super/cards.js';
+import {
+  getRequest,
+  listCards,
+  listRequests,
+  recordDecision,
+  transitionRequest,
+  updateRequestDraft,
+} from '../repositories/superRequests.js';
 
-export interface SuperRouteDeps extends SuperLifecycleDeps {
+export interface SuperRouteDeps extends SuperLifecycleDeps, Partial<SuperCardDeps> {
   getDb: () => Database;
   dataDir: string;
   isLiveSession?: (sessionId: string) => boolean;
+  catalogue?: { getProfile(id: string): AgentProfile | undefined };
+  dispatchWorkRequest?: (db: Database, requestId: string, now: number) => Promise<DispatchResult>;
+  poke?: (changed?: SuperUpdatedFrame['changed']) => void;
+  deliverNotify?: (req: WorkRequestDto, kind: 'settled' | 'stuck') => Promise<'delivered' | 'stored'>;
 }
 
 function statusFor(code: string): number {
@@ -40,10 +59,25 @@ function statusFor(code: string): number {
       return 409;
     case 'insufficient_level':
       return 403;
+    case 'card_not_pending':
+    case 'not_pending':
+      return 409;
     default:
       return 400;
   }
 }
+
+function sendDecision(res: Response, e: unknown): boolean {
+  if (!(e instanceof SuperError)) return false;
+  const status = e.code === 'not_found' ? 404 : 409;
+  res.status(status).json({ error: e.message, code: e.code, decision: e.code });
+  return true;
+}
+
+const EDIT_FIELDS = [
+  'mode', 'targetConversationId', 'goal', 'templateName', 'profileId',
+  'designation', 'delegation', 'pointers',
+] as const satisfies readonly (keyof WorkRequestDraft)[];
 
 function sendErr(res: Response, e: unknown): boolean {
   if (!(e instanceof SuperError)) return false;
@@ -171,6 +205,104 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
       res.json({ revoked });
     } catch (e) {
       if (!sendErr(res, e)) throw e;
+    }
+  });
+
+  app.get('/super/cards', (req, res) => {
+    try {
+      const db = deps.getDb();
+      const row = requireDefault(db);
+      sweepExpiredCards(db, Date.now());
+      const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+      const conversationId = typeof req.query.conversationId === 'string' ? req.query.conversationId : undefined;
+      const allowed = status === 'proposed' || status === 'approved' || status === 'rejected' || status === 'expired'
+        ? status : undefined;
+      res.json(listCards(db, row.id, { status: allowed, conversationId }));
+    } catch (e) {
+      if (!sendErr(res, e)) throw e;
+    }
+  });
+
+  app.get('/super/work-requests', (req, res) => {
+    try {
+      const db = deps.getDb();
+      const row = requireDefault(db);
+      const raw = typeof req.query.status === 'string' ? req.query.status.split(',').filter(Boolean) : undefined;
+      res.json(listRequests(db, row.id, raw ? { status: raw as never } : undefined));
+    } catch (e) {
+      if (!sendErr(res, e)) throw e;
+    }
+  });
+
+  app.patch('/super/work-requests/:id', (req, res) => {
+    try {
+      const db = deps.getDb();
+      const existing = getRequest(db, req.params.id);
+      if (!existing) throw new SuperError('not_found');
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const patch: Partial<WorkRequestDraft> = {};
+      const fields: string[] = [];
+      for (const key of EDIT_FIELDS) {
+        if (body[key] !== undefined) {
+          (patch as Record<string, unknown>)[key] = body[key];
+          fields.push(key);
+        }
+      }
+      const updated = updateRequestDraft(db, existing.id, patch);
+      recordDecision(db, existing.superId, 'edited', existing.id, { fields });
+      deps.poke?.({ requestIds: [existing.id] });
+      res.json(updated);
+    } catch (e) {
+      if (!sendDecision(res, e)) throw e;
+    }
+  });
+
+  app.post('/super/cards/:id/approve', async (req, res) => {
+    try {
+      const db = deps.getDb();
+      requireDefault(db);
+      const now = Date.now();
+      const result = await approveCard(db, {
+        catalogue: deps.catalogue,
+        dispatchWorkRequest: deps.dispatchWorkRequest ?? (async () => 'skipped'),
+        poke: deps.poke,
+      }, req.params.id, now);
+      res.json(result);
+    } catch (e) {
+      if (!sendDecision(res, e)) throw e;
+    }
+  });
+
+  app.post('/super/cards/:id/reject', (req, res) => {
+    try {
+      const db = deps.getDb();
+      requireDefault(db);
+      const card = rejectCard(db, req.params.id, Date.now());
+      deps.poke?.({ cardIds: [card.id] });
+      res.json(card);
+    } catch (e) {
+      if (!sendDecision(res, e)) throw e;
+    }
+  });
+
+  app.post('/super/work-requests/:id/ack', async (req, res) => {
+    try {
+      const db = deps.getDb();
+      requireDefault(db);
+      const reqRow = getRequest(db, req.params.id);
+      if (!reqRow) throw new SuperError('not_found');
+      if (reqRow.status !== 'settled') throw new SuperError('card_not_pending');
+      if (reqRow.notifiedAt != null) throw new SuperError('card_not_pending');
+      const deliver = Boolean((req.body as { deliver?: unknown } | undefined)?.deliver);
+      if (deliver) {
+        await deps.deliverNotify?.(reqRow, 'settled');
+      } else {
+        transitionRequest(db, reqRow.id, ['settled'], 'settled', { ackedAt: Date.now() });
+      }
+      deps.poke?.({ requestIds: [reqRow.id] });
+      res.json(getRequest(db, reqRow.id));
+    } catch (e) {
+      if (!sendDecision(res, e)) throw e;
     }
   });
 }

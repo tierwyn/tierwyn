@@ -160,10 +160,55 @@ function staleTasks(db: Database, projectIds: string[], now: number): NeedsYouIt
   return items;
 }
 
-/** P4 kinds stay empty until Task 22 adds super_cards / work-request rows. */
-function p4Items(db: Database, _superId: string, _now: number): NeedsYouItem[] {
+function p4Items(db: Database, superId: string, _now: number): NeedsYouItem[] {
   if (!tableExists(db, 'super_cards')) return [];
-  return [];
+  const items: NeedsYouItem[] = [];
+  const cards = db.prepare(
+    `SELECT c.id, c.conversation_id, c.created_at,
+            (SELECT r.project_id FROM super_work_requests r WHERE r.card_id = c.id ORDER BY r.created_at LIMIT 1) AS project_id,
+            (SELECT r.goal FROM super_work_requests r WHERE r.card_id = c.id ORDER BY r.created_at LIMIT 1) AS goal
+       FROM super_cards c WHERE c.super_id = ? AND c.status = 'proposed'`,
+  ).all(superId) as { id: string; conversation_id: string; created_at: number; project_id: string | null; goal: string | null }[];
+  for (const c of cards) {
+    items.push({
+      kind: 'pending_card',
+      refId: c.id,
+      projectId: c.project_id,
+      conversationId: c.conversation_id,
+      title: c.goal ?? 'Card awaiting approval',
+      since: c.created_at,
+    });
+  }
+  const stuck = db.prepare(
+    `SELECT id, project_id, requesting_conversation_id, goal, decided_at, created_at
+       FROM super_work_requests WHERE super_id = ? AND status = 'stuck'`,
+  ).all(superId) as { id: string; project_id: string; requesting_conversation_id: string; goal: string; decided_at: number | null; created_at: number }[];
+  for (const r of stuck) {
+    items.push({
+      kind: 'stuck_request',
+      refId: r.id,
+      projectId: r.project_id,
+      conversationId: r.requesting_conversation_id,
+      title: r.goal,
+      since: r.decided_at ?? r.created_at,
+    });
+  }
+  const stored = db.prepare(
+    `SELECT id, project_id, requesting_conversation_id, goal, settled_at, created_at
+       FROM super_work_requests
+      WHERE super_id = ? AND status = 'settled' AND notified_at IS NULL AND acked_at IS NULL`,
+  ).all(superId) as { id: string; project_id: string; requesting_conversation_id: string; goal: string; settled_at: number | null; created_at: number }[];
+  for (const r of stored) {
+    items.push({
+      kind: 'settled_while_disabled',
+      refId: r.id,
+      projectId: r.project_id,
+      conversationId: r.requesting_conversation_id,
+      title: r.goal,
+      since: r.settled_at ?? r.created_at,
+    });
+  }
+  return items;
 }
 
 export function computeNeedsYou(

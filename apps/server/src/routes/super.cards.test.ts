@@ -1,0 +1,257 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import express from 'express';
+import type { Server } from 'http';
+import { mkdtempSync, rmSync } from 'fs';
+import { join } from 'path';
+import { tmpdir } from 'os';
+import { openDb, setDb, getDb } from '../db/index.js';
+import { runMigrations } from '../db/migrate.js';
+import { migrations } from '../db/migrations/index.js';
+import { seedCatalogue, seedDefaultSettings, enableAllAgents } from '../db/seed.js';
+import { catalogue } from '../catalogue.js';
+import { createProject } from '../repositories/projects.js';
+import { createConversation } from '../repositories/conversations.js';
+import { createSession } from '../repositories/sessions.js';
+import { appendEvent } from '../repositories/events.js';
+import { ensureDefaultSuper, upsertGrant, deleteGrant, updateSuper, listGrants } from '../repositories/super.js';
+import {
+  createCard,
+  getCard,
+  getRequest,
+  listCards,
+  listRequests,
+  transitionRequest,
+} from '../repositories/superRequests.js';
+import { requireAuth } from '../auth/middleware.js';
+import { registerSuperRoutes, type SuperRouteDeps } from './super.js';
+import { setSuperEnabled } from '../super/lifecycle.js';
+import { computeNeedsYou } from '../super/needsYou.js';
+import { issueSpawnToken, SUPER_CAPABILITIES } from '../spawn/tokens.js';
+import type { WorkRequestDraft } from '@tierwyn/shared';
+
+const PROFILE_ID = 'claude-code:sonnet-4.6';
+const OPERATOR_TEXT = 'please fix the flaky login test in Alpha';
+
+let server: Server;
+let base: string;
+let dataDir: string;
+let superId: string;
+let projectA: string;
+let convSuper: string;
+let convA: string;
+let dispatch: ReturnType<typeof vi.fn>;
+let poke: ReturnType<typeof vi.fn>;
+let deliver: ReturnType<typeof vi.fn>;
+
+function draft(over: Partial<WorkRequestDraft> = {}): WorkRequestDraft {
+  return {
+    projectId: over.projectId ?? projectA,
+    mode: over.mode ?? 'new',
+    goal: over.goal ?? 'fix the flaky login test',
+    intentQuote: over.intentQuote ?? 'fix the flaky login test',
+    pointers: over.pointers ?? [],
+    profileId: over.profileId ?? PROFILE_ID,
+    delegation: over.delegation ?? false,
+    rationale: over.rationale ?? 'asked',
+    targetConversationId: over.targetConversationId,
+    templateName: over.templateName,
+    designation: over.designation,
+  };
+}
+
+function deps(): SuperRouteDeps {
+  return {
+    getDb,
+    dataDir,
+    sessionManager: {
+      inFlightSessionForConversation: () => undefined,
+      stopSession: vi.fn(async () => ({ stopped: false })),
+      reapParkedSessions: vi.fn(async () => 0),
+    },
+    broadcastAll: () => {},
+    catalogue,
+    dispatchWorkRequest: dispatch,
+    poke,
+    deliverNotify: deliver,
+  };
+}
+
+beforeEach(async () => {
+  dispatch = vi.fn(async () => 'dispatched' as const);
+  poke = vi.fn();
+  deliver = vi.fn(async () => 'delivered' as const);
+  dataDir = mkdtempSync(join(tmpdir(), 'tierwyn-super-cards-rt-'));
+  const db = openDb(':memory:');
+  runMigrations(db, migrations);
+  seedDefaultSettings(db);
+  seedCatalogue(db);
+  enableAllAgents(db);
+  setDb(db);
+  catalogue.load(db);
+
+  const superAgent = ensureDefaultSuper(db, dataDir);
+  superId = superAgent.id;
+  updateSuper(db, superId, { enabled: true, profileId: PROFILE_ID });
+  const pA = createProject(db, { name: 'Alpha', rootPath: '/tmp/alpha' });
+  projectA = pA.id;
+  upsertGrant(db, superId, projectA, 'request');
+  convA = createConversation(db, { projectId: projectA, title: 'Alpha chat' }).id;
+  const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
+  convSuper = superConv.id;
+  const sess = createSession(db, {
+    id: 'sess-super-cards',
+    conversationId: convSuper,
+    agentId: 'claude-code',
+    agentModelId: PROFILE_ID,
+  });
+  appendEvent(db, {
+    sessionId: sess.id,
+    type: 'prompt',
+    sender: 'user',
+    payload: { text: OPERATOR_TEXT },
+  });
+
+  const app = express();
+  app.use(express.json());
+  registerSuperRoutes(app, deps());
+  await new Promise<void>((r) => { server = app.listen(0, '127.0.0.1', () => r()); });
+  base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+});
+
+afterEach(async () => {
+  await new Promise<void>((r) => server.close(() => r()));
+  rmSync(dataDir, { recursive: true, force: true });
+});
+
+async function json(method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: res.status, body: await res.json().catch(() => ({})) };
+}
+
+describe('cookie card review', () => {
+  it('Bearer-only approve is 401 when requireAuth is on', async () => {
+    const app = express();
+    app.use(express.json());
+    app.use(requireAuth({
+      disabled: false,
+      configured: true,
+      sessionSecret: 'unit-test-session-secret-value-32bytes',
+      passwordHash: 'not-used',
+      cookieSecure: false,
+    }));
+    registerSuperRoutes(app, deps());
+    const authed = app.listen(0);
+    const port = (authed.address() as { port: number }).port;
+    try {
+      const tok = issueSpawnToken(convSuper, 's', SUPER_CAPABILITIES);
+      const r = await fetch(`http://127.0.0.1:${port}/super/cards/x/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+        body: '{}',
+      });
+      expect(r.status).toBe(401);
+    } finally {
+      await new Promise<void>((r) => authed.close(() => r()));
+    }
+  });
+
+  it('approve after the grant was revoked is 409 not_granted and the card stays proposed', async () => {
+    const card = createCard(getDb(), {
+      superId, conversationId: convSuper, origin: 'operator_asked', ttlMs: 86_400_000, drafts: [draft()],
+    });
+    const grant = listGrants(getDb(), superId)[0]!;
+    deleteGrant(getDb(), superId, grant.id);
+    const res = await json('POST', `/super/cards/${card.id}/approve`);
+    expect(res.status).toBe(409);
+    expect(res.body.decision ?? res.body.code).toBe('not_granted');
+    expect(getCard(getDb(), card.id)?.status).toBe('proposed');
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('an expired card is 409 card_not_pending and status expired', async () => {
+    const card = createCard(getDb(), {
+      superId, conversationId: convSuper, origin: 'operator_asked', ttlMs: 1, drafts: [draft()],
+    });
+    getDb().prepare('UPDATE super_cards SET expires_at = ? WHERE id = ?').run(Date.now() - 1000, card.id);
+    const res = await json('POST', `/super/cards/${card.id}/approve`);
+    expect(res.status).toBe(409);
+    expect(res.body.decision ?? res.body.code).toBe('card_not_pending');
+    expect(getCard(getDb(), card.id)?.status).toBe('expired');
+  });
+
+  it('edit flips new → existing with a valid target; edit on an approved card is 409', async () => {
+    const card = createCard(getDb(), {
+      superId, conversationId: convSuper, origin: 'operator_asked', ttlMs: 86_400_000, drafts: [draft()],
+    });
+    const id = card.requests[0]!.id;
+    const patched = await json('PATCH', `/super/work-requests/${id}`, {
+      mode: 'existing',
+      targetConversationId: convA,
+    });
+    expect(patched.status).toBe(200);
+    expect(patched.body.mode).toBe('existing');
+    expect(patched.body.targetConversationId).toBe(convA);
+    const decisions = getDb().prepare("SELECT kind FROM super_decisions WHERE kind = 'edited'").all();
+    expect(decisions).toHaveLength(1);
+
+    await json('POST', `/super/cards/${card.id}/approve`);
+    const again = await json('PATCH', `/super/work-requests/${id}`, { goal: 'nope' });
+    expect(again.status).toBe(409);
+  });
+
+  it('reject marks all requests rejected', async () => {
+    const card = createCard(getDb(), {
+      superId, conversationId: convSuper, origin: 'operator_asked', ttlMs: 86_400_000,
+      drafts: [draft(), draft({ goal: 'second' })],
+    });
+    const res = await json('POST', `/super/cards/${card.id}/reject`);
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('rejected');
+    expect(getCard(getDb(), card.id)?.requests.every((r) => r.status === 'rejected')).toBe(true);
+  });
+
+  it('setSuperEnabled(false) expires all proposed cards', async () => {
+    createCard(getDb(), {
+      superId, conversationId: convSuper, origin: 'operator_asked', ttlMs: 86_400_000, drafts: [draft()],
+    });
+    await setSuperEnabled(getDb(), {
+      sessionManager: {
+        inFlightSessionForConversation: () => undefined,
+        stopSession: vi.fn(async () => ({ stopped: false })),
+        reapParkedSessions: vi.fn(async () => 0),
+      },
+      broadcastAll: () => {},
+    }, superId, false);
+    expect(listCards(getDb(), superId, { status: 'proposed' })).toHaveLength(0);
+    expect(listCards(getDb(), superId, { status: 'expired' })).toHaveLength(1);
+    expect(listRequests(getDb(), superId).every((r) => r.status === 'expired')).toBe(true);
+  });
+
+  it('Needs you counts pending, stuck, and settled-while-disabled', async () => {
+    createCard(getDb(), {
+      superId, conversationId: convSuper, origin: 'operator_asked', ttlMs: 86_400_000, drafts: [draft({ goal: 'pending' })],
+    });
+    const stuckCard = createCard(getDb(), {
+      superId, conversationId: convSuper, origin: 'operator_asked', ttlMs: 86_400_000, drafts: [draft({ goal: 'stuck' })],
+    });
+    transitionRequest(getDb(), stuckCard.requests[0]!.id, ['proposed'], 'stuck', { decidedAt: Date.now() });
+    const settledCard = createCard(getDb(), {
+      superId, conversationId: convSuper, origin: 'operator_asked', ttlMs: 86_400_000, drafts: [draft({ goal: 'stored' })],
+    });
+    transitionRequest(getDb(), settledCard.requests[0]!.id, ['proposed'], 'settled', { settledAt: Date.now() });
+
+    const dto = computeNeedsYou(getDb(), superId, Date.now(), () => false);
+    expect(dto.counts.pending_card).toBeGreaterThanOrEqual(1);
+    expect(dto.counts.stuck_request).toBe(1);
+    expect(dto.counts.settled_while_disabled).toBe(1);
+
+    const ack = await json('POST', `/super/work-requests/${settledCard.requests[0]!.id}/ack`, { deliver: false });
+    expect(ack.status).toBe(200);
+    const after = computeNeedsYou(getDb(), superId, Date.now(), () => false);
+    expect(after.counts.settled_while_disabled).toBe(0);
+  });
+});
