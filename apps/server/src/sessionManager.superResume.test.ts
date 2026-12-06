@@ -344,4 +344,51 @@ describe('SessionManager Super hybrid resume', () => {
     expect(started[0]?.nativeSessionId).toBe('native-super-1');
     expect(prompts[0]).not.toContain('Inbox tail');
   });
+
+  it('6. handleCommand after idle reset gets full Super preamble and Inbox tail (M1)', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
+    updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
+    const inboxId = superAgent.conversationId!;
+    const twoHoursAgo = Date.now() - 2 * 60 * 60_000;
+
+    db.prepare(
+      `INSERT INTO sessions (id, conversation_id, agent_id, agent_model_id, native_session_id, context_window_pct, created_at, updated_at)
+       VALUES (?, ?, 'claude-code', 'claude-code:sonnet-4.6', 'native-super-1', 10, ?, ?)`,
+    ).run('prior-cmd-idle', inboxId, twoHoursAgo, twoHoursAgo);
+    appendEvent(db, {
+      sessionId: 'prior-cmd-idle',
+      type: 'prompt',
+      sender: 'user',
+      ts: twoHoursAgo,
+      payload: { text: 'Earlier operator request before slash command' },
+    });
+
+    const started: SessionConfig[] = [];
+    const prompts: string[] = [];
+    registerFakeClaude({ nativeAvailable: true, started, prompts });
+
+    const sm = new SessionManager({
+      broadcast: () => {},
+      getDb: () => db,
+      dataDir,
+      prepareSuperLaunch: mockLaunch().prepare,
+    } as never);
+
+    await sm.handleCommand({
+      projectId: superAgent.projectId,
+      conversationId: inboxId,
+      agent: 'claude-code',
+      model: 'claude-sonnet',
+      profileId: 'claude-code:sonnet-4.6',
+      name: 'status',
+      args: 'check',
+    });
+
+    await vi.waitFor(() => expect(prompts.length).toBe(1));
+    expect(started[0]?.nativeSessionId).toBeUndefined();
+    expect(prompts[0]).toContain('You are the Overseer');
+    expect(prompts[0]).toContain('Inbox tail');
+    expect(prompts[0]).toContain('Earlier operator request before slash command');
+    expect(prompts[0]).toContain('/status check');
+  });
 });

@@ -51,7 +51,10 @@ describe('buildSuperPreamble', () => {
   it('lists the Super API and UNTRUSTED rule', () => {
     expect(text).toContain('/agent/super/atlas');
     expect(text).toContain('/agent/super/self/tail?n=&offset=');
+    expect(text).toContain('offset counts merged messages back from newest');
     expect(text).toContain('/agent/super/self/search?q=');
+    expect(text).toContain('after an idle period');
+    expect(text).not.toContain('after an idle hour');
     expect(text).toContain('check self/tail or self/search');
     expect(text).toContain('/agent/super/cards');
     expect(text).toContain('/agent/usage');

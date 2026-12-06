@@ -283,7 +283,11 @@ function toolText(type: 'tool_call' | 'tool_result', payload: Record<string, unk
   }
 }
 
-export function coalesceEvents(events: TranscriptEvent[], includeTools: boolean): Coalesced[] {
+export function coalesceEvents(
+  events: TranscriptEvent[],
+  includeTools: boolean,
+  opts?: { includeSubagentNotify?: boolean },
+): Coalesced[] {
   const out: Coalesced[] = [];
   const helperIdxByTask = new Map<string, number>();
   let buf: TranscriptEvent[] = [];
@@ -334,7 +338,7 @@ export function coalesceEvents(events: TranscriptEvent[], includeTools: boolean)
     }
     flush();
     if (e.type === 'prompt') {
-      if ((e.payload as { source?: string }).source === 'subagent_notify') continue;
+      if ((e.payload as { source?: string }).source === 'subagent_notify' && !opts?.includeSubagentNotify) continue;
       out.push({
         eventId: e.id,
         mergedIds: [e.id],

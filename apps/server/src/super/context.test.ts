@@ -406,13 +406,13 @@ describe('buildSuperContext', () => {
         payload: { chunk: `${i}`, final: true },
       });
     }
-    // 9th message: server/system notify
+    // 9th message: server/system settlement notify (source: 'subagent_notify')
     appendEvent(db, {
       sessionId: 'sess-1',
       type: 'prompt',
       sender: 'system',
       ts: base + 20_000,
-      payload: { text: 'work request settled' },
+      payload: { text: 'work request settled', source: 'subagent_notify' },
     });
     // Event from excludeSessionId must be ignored
     appendEvent(db, {

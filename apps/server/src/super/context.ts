@@ -209,6 +209,7 @@ function readInboxTail(
   const items = coalesceEvents(
     listEventsForConversation(db, conversationId).filter((e) => e.sessionId !== excludeSessionId),
     false,
+    { includeSubagentNotify: true },
   )
     .filter((it) => (it.type === 'prompt' || it.type === 'message') && it.text.trim())
     .slice(-tailMessages);

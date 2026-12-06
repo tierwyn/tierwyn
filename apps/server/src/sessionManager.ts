@@ -713,6 +713,20 @@ function superParkedGrantFp(
   return grantFingerprint(db, superRow.id, superRow.settings.masks);
 }
 
+function compactorTokenEstimator(
+  db: Database,
+  settings = getCompactionSettings(db),
+): ((text: string) => number) | undefined {
+  const preferredAgentType = settings.preferredProfileId.split(':')[0];
+  const compactor = registry.has(preferredAgentType)
+    // ponytail: tool-free summariser needs the agent on the hub
+    ? registry.create(preferredAgentType)
+    : undefined;
+  return compactor?.estimateTokenCount
+    ? (t: string) => compactor.estimateTokenCount!(t)
+    : undefined;
+}
+
 function sandboxUnavailableNotice(resolved: ResolvedSandbox): string {
   const why = resolved.reason ? ` (${resolved.reason})` : '';
   return `Sandbox: off (host can't sandbox)${why}. This turn ran unsandboxed.`;
@@ -1168,6 +1182,7 @@ export class SessionManager {
           now: Date.now(),
           idleResetMinutes: superRow.settings.idleResetMinutes,
           contextWindowFor: (id) => (id ? catalogue.getProfile(id)?.contextWindow : undefined),
+          estimate: compactorTokenEstimator(db),
         }).override)
         : handoffOverride;
       if (isSameProfile && isSameTemplate && !parkedOverride && promptOptionsEqual(promptOptions, parked.appliedOptions)) {
@@ -1344,6 +1359,7 @@ export class SessionManager {
       adapterEvents.removeAllListeners('event');
       adapterEvents.removeAllListeners('error');
       adapterEvents.removeAllListeners('commands');
+      revokeSpawnTokensForSession(sessionId);
       void record.superBridge?.close().catch((e) => console.warn('[super] bridge close failed:', e));
       for (const f of tempFiles) f.cleanup();
       for (const f of record.attachmentTempFiles) f.cleanup();
@@ -1667,14 +1683,7 @@ export class SessionManager {
       const isNativeAvailable = adapter.isNativeSessionAvailable?.bind(adapter)
         ?? (() => Promise.resolve(false));
       const settings = getCompactionSettings(db);
-      const preferredAgentType = settings.preferredProfileId.split(':')[0];
-      const compactor = registry.has(preferredAgentType)
-        // ponytail: tool-free summariser needs the agent on the hub
-        ? registry.create(preferredAgentType)
-        : undefined;
-      const estimate = compactor?.estimateTokenCount
-        ? (t: string) => compactor.estimateTokenCount!(t)
-        : undefined;
+      const estimate = compactorTokenEstimator(db, settings);
       const superDecision = superRow
         ? decideSuperResume(db, {
           conversationId: input.conversationId,
@@ -1792,39 +1801,17 @@ export class SessionManager {
         ? loadRules(db, conv, project)
         : undefined;
       if (ent.kind === 'super' && conv) {
-        const superRow = getSuper(db, ent.superId);
-        if (superRow) {
-          const spawnToken = issueSpawnToken(conv.id, sessionId, SUPER_CAPABILITIES, SUPER_CAP_PROFILE);
-          const granted = grantedProjects(db, superRow.id).map((g) => ({
-            id: g.project.id,
-            name: g.project.name,
-            level: g.level,
-            remote: g.hostId != null,
-          }));
-          const grantFp = grantFingerprint(db, superRow.id, superRow.settings.masks);
-          wantFp = makeFingerprint('super', { v: 2, grantFp, limits: superRow.settings.limits });
-          build = async (m) => m === 'full'
-            ? buildSuperPreamble({
-              superName: superRow.name,
-              conversationId: conv.id,
-              token: spawnToken,
-              port,
-              granted,
-              settings: superRow.settings,
-              globalKillSwitch: getSuperGlobalSettings(db).killSwitch,
-              context: this.deps.dataDir
-                ? await buildSuperContext({
-                  db,
-                  dataDir: this.deps.dataDir,
-                  superAgent: superRow,
-                  conversationId: conv.id,
-                  excludeSessionId: sessionId,
-                  now: Date.now(),
-                  includeTail: plan.mode === 'fresh',
-                })
-                : '',
-            })
-            : buildSuperStub({ token: spawnToken, port, grantFp });
+        const superBuild = this.buildSuperPreambleClosure({
+          db,
+          superId: ent.superId,
+          conversationId: conv.id,
+          sessionId,
+          port,
+          resumeMode: plan.mode,
+        });
+        if (superBuild) {
+          wantFp = superBuild.wantFp;
+          build = superBuild.build;
         }
       }
       if (ent.kind === 'spawn' && conv) {
@@ -2012,6 +1999,50 @@ export class SessionManager {
     return sessionId;
   }
 
+  private buildSuperPreambleClosure(opts: {
+    db: Database;
+    superId: string;
+    conversationId: string;
+    sessionId: string;
+    port: number;
+    resumeMode: 'native' | 'compacted' | 'fresh' | 'transcript';
+  }): { wantFp: string; build: (mode: 'full' | 'stub') => Promise<string> } | undefined {
+    const superRow = getSuper(opts.db, opts.superId);
+    if (!superRow) return undefined;
+    const spawnToken = issueSpawnToken(opts.conversationId, opts.sessionId, SUPER_CAPABILITIES, SUPER_CAP_PROFILE);
+    const granted = grantedProjects(opts.db, superRow.id).map((g) => ({
+      id: g.project.id,
+      name: g.project.name,
+      level: g.level,
+      remote: g.hostId != null,
+    }));
+    const grantFp = grantFingerprint(opts.db, superRow.id, superRow.settings.masks);
+    const wantFp = makeFingerprint('super', { v: 2, grantFp, limits: superRow.settings.limits });
+    const build = async (m: 'full' | 'stub') => m === 'full'
+      ? buildSuperPreamble({
+        superName: superRow.name,
+        conversationId: opts.conversationId,
+        token: spawnToken,
+        port: opts.port,
+        granted,
+        settings: superRow.settings,
+        globalKillSwitch: getSuperGlobalSettings(opts.db).killSwitch,
+        context: this.deps.dataDir
+          ? await buildSuperContext({
+            db: opts.db,
+            dataDir: this.deps.dataDir,
+            superAgent: superRow,
+            conversationId: opts.conversationId,
+            excludeSessionId: opts.sessionId,
+            now: Date.now(),
+            includeTail: opts.resumeMode === 'fresh',
+          })
+          : '',
+      })
+      : buildSuperStub({ token: spawnToken, port: opts.port, grantFp });
+    return { wantFp, build };
+  }
+
   async handleCommand(input: CommandInput): Promise<string> {
     const db = getDb();
     const convRow = getConversation(db, input.conversationId);
@@ -2107,6 +2138,7 @@ export class SessionManager {
           now: Date.now(),
           idleResetMinutes: superRow.settings.idleResetMinutes,
           contextWindowFor: (id) => (id ? catalogue.getProfile(id)?.contextWindow : undefined),
+          estimate: compactorTokenEstimator(db),
         }).override)
         : handoffOverride;
       if (isSameProfile && isSameTemplate && !parkedOverride && promptOptionsEqual(promptOptions, parked.appliedOptions)) {
@@ -2271,6 +2303,7 @@ export class SessionManager {
       adapterEvents.removeAllListeners('event');
       adapterEvents.removeAllListeners('error');
       adapterEvents.removeAllListeners('commands');
+      revokeSpawnTokensForSession(sessionId);
       void record.superBridge?.close().catch((e) => console.warn('[super] bridge close failed:', e));
       for (const f of tempFiles) f.cleanup();
       for (const f of record.attachmentTempFiles) f.cleanup();
@@ -2392,14 +2425,7 @@ export class SessionManager {
       const isNativeAvailable = adapter.isNativeSessionAvailable?.bind(adapter)
         ?? (() => Promise.resolve(false));
       const settings = getCompactionSettings(db);
-      const preferredAgentType = settings.preferredProfileId.split(':')[0];
-      const compactor = registry.has(preferredAgentType)
-        // ponytail: tool-free summariser needs the agent on the hub
-        ? registry.create(preferredAgentType)
-        : undefined;
-      const estimate = compactor?.estimateTokenCount
-        ? (t: string) => compactor.estimateTokenCount!(t)
-        : undefined;
+      const estimate = compactorTokenEstimator(db, settings);
       const superDecision = superRow
         ? decideSuperResume(db, {
           conversationId: input.conversationId,
@@ -2494,9 +2520,36 @@ export class SessionManager {
           && !!plan.primingPrompt
           && grokBotBarePrimingEnabled(db, input.conversationId, input.projectId);
         const facts = this.hostFactsFor(project);
+        const conv = getConversation(db, input.conversationId);
+        const ent = tokenEntitlement(db, conv, profile.agentType, catalogue.getProfile(input.profileId));
+        let delegationPreamble = '';
+        if (ent.kind === 'super' && conv) {
+          const superBuild = this.buildSuperPreambleClosure({
+            db,
+            superId: ent.superId,
+            conversationId: conv.id,
+            sessionId,
+            port: facts.port,
+            resumeMode: plan.mode,
+          });
+          if (superBuild) {
+            const { mode, nextFp } = choosePreambleMode({
+              want: superBuild.wantFp,
+              prev: lastPreambleFp(db, input.conversationId, { excludeId: sessionId }),
+              resumeMode: plan.mode,
+            });
+            delegationPreamble = await superBuild.build(mode);
+            try {
+              setPreambleFp(db, sessionId, nextFp);
+            } catch (err) {
+              console.warn('failed to persist preamble_fp', err);
+            }
+          }
+        }
         const textToSend = assembleAgentPromptText({
           barePrompt,
           userText: slashText,
+          delegationPreamble,
           primingPrompt: barePrompt && !barePriming ? undefined : plan.primingPrompt,
           hostNote: !barePrompt && facts.remote ? remoteHostNote(facts, cwd, input.conversationId) : undefined,
           barePrimingNote: barePriming

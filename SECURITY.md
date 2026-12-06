@@ -539,6 +539,7 @@ Card **approve**, **reject**, grant edits, enable/disable, kill switch, and mask
 | Risk | Notes |
 |---|---|
 | **Data in model API requests** | Granted file and transcript content is sent to Anthropic (or `ANTHROPIC_BASE_URL`) inside the sandboxed CLI. Masks reduce secret exposure; they do not remove business logic or non-masked paths from the model context. |
+| **Budget compaction outside the Super sandbox** | When a flowing Super inbox exceeds the 100K-token budget, `summary` compaction sends the redacted inbox transcript to the hub's configured compaction summariser (`preferredProfileId`, tool-free) outside the Super sandbox. |
 | **Cross-project text in cards** | Card prose may summarise work spanning multiple granted projects; the operator sees it in the approval UI—treat as untrusted narrative, not as standing instructions. |
 | **Prompt injection in notifies** | Settlement notify prose is UNTRUSTED-framed (`frameSubagentProse`); same residual as other bridged agent text. |
 | **Codex `auth.json` refresh-token rotation** | Host `~/.codex/auth.json` is copied one-way into the dummy home on launch (never RW-bound). Because OpenAI rotates ChatGPT OAuth refresh tokens, a refresh inside a Codex Super sandbox can invalidate the host token so both host `codex` sessions and later Super launches require re-running `codex login` on the host. Use `OPENAI_API_KEY` in the per-agent env vault to avoid OAuth rotation. |

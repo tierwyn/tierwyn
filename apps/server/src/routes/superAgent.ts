@@ -293,6 +293,7 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
     const all = coalesceEvents(
       listEventsForConversation(c.db, c.conversationId),
       truthy(req.query.includeTools),
+      { includeSubagentNotify: true },
     );
     const end = Math.max(0, all.length - offset);
     const start = Math.max(0, end - n);

@@ -29,11 +29,21 @@ describe('SUPER_SETTINGS_DEFAULTS', () => {
 });
 
 describe('sanitiseSuperSettings', () => {
-  it('replaces invalid integers with defaults', () => {
+  it('replaces invalid integers with defaults and clamps idleResetMinutes/tailMessages', () => {
     expect(sanitiseSuperSettings({ limits: { maxOpenRequests: -3, quotaFloorPct: 300 } }).limits.maxOpenRequests).toBe(5);
     expect(sanitiseSuperSettings({ limits: { quotaFloorPct: 300 } }).limits.quotaFloorPct).toBe(85);
-    expect(sanitiseSuperSettings({ idleResetMinutes: -1, tailMessages: 25 }).idleResetMinutes).toBe(60);
-    expect(sanitiseSuperSettings({ idleResetMinutes: 2000, tailMessages: -1 }).tailMessages).toBe(6);
+    expect(sanitiseSuperSettings({ idleResetMinutes: -1, tailMessages: 25 })).toMatchObject({
+      idleResetMinutes: 0,
+      tailMessages: 20,
+    });
+    expect(sanitiseSuperSettings({ idleResetMinutes: 2000, tailMessages: -1 })).toMatchObject({
+      idleResetMinutes: 1440,
+      tailMessages: 0,
+    });
+    expect(sanitiseSuperSettings({ idleResetMinutes: NaN, tailMessages: 'bad' })).toMatchObject({
+      idleResetMinutes: 60,
+      tailMessages: 6,
+    });
   });
 
   it('keeps stuckTimeoutHours 0, idleResetMinutes 0, and tailMessages 0', () => {

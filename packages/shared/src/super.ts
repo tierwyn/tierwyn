@@ -248,6 +248,12 @@ function intInRange(v: unknown, min: number, max: number, dflt: number): number 
   return n >= min && n <= max ? n : dflt;
 }
 
+function clampIntInRange(v: unknown, min: number, max: number, dflt: number): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return dflt;
+  const n = Math.floor(v);
+  return Math.max(min, Math.min(max, n));
+}
+
 function sanitiseMasks(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [...SUPER_SETTINGS_DEFAULTS.masks];
   const out: string[] = [];
@@ -276,8 +282,8 @@ export function sanitiseSuperSettings(raw: unknown): SuperSettings {
     stuckTimeoutHours: intInRange(r.stuckTimeoutHours, 0, 720, d.stuckTimeoutHours),
     cardTtlHours: intInRange(r.cardTtlHours, 1, 720, d.cardTtlHours),
     continueWithinDays: intInRange(r.continueWithinDays, 0, 365, d.continueWithinDays),
-    idleResetMinutes: intInRange(r.idleResetMinutes, 0, 1440, d.idleResetMinutes),
-    tailMessages: intInRange(r.tailMessages, 0, 20, d.tailMessages),
+    idleResetMinutes: clampIntInRange(r.idleResetMinutes, 0, 1440, d.idleResetMinutes),
+    tailMessages: clampIntInRange(r.tailMessages, 0, 20, d.tailMessages),
     masks: sanitiseMasks(r.masks),
     killSwitch: typeof r.killSwitch === 'boolean' ? r.killSwitch : d.killSwitch,
   };

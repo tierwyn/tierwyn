@@ -221,6 +221,21 @@ describe('Super Agent self routes (self/tail, self/search, own-inbox context)', 
     expect(rCap.body.items.every((x: any) => !x.text.includes('granted project message'))).toBe(true);
   });
 
+  it('self/tail includes subagent_notify settlement prompts (M2)', async () => {
+    appendEvent(db, {
+      sessionId: superSessId,
+      type: 'prompt',
+      sender: 'system',
+      ts: NOW + 1000,
+      payload: { text: 'Work request wr_12345678 settled: done', source: 'subagent_notify' },
+    });
+    const r = await get('/agent/super/self/tail?n=1', superToken);
+    expect(r.status).toBe(200);
+    expect(r.body.items).toHaveLength(1);
+    expect(r.body.items[0].sender).toBe('system');
+    expect(r.body.items[0].text).toContain('Work request wr_12345678 settled: done');
+  });
+
   it('self/tail redacts a live spawn token inside a message', async () => {
     const leakToken = issueSpawnToken(grantedConvId, 'other-sess-redact', SPAWN_CAPABILITIES);
     try {

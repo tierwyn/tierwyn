@@ -58,6 +58,8 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
   const [exposure, setExposure] = useState<SuperExposureRow[]>([]);
   const [allProfiles, setAllProfiles] = useState<AgentProfile[]>([]);
   const [nameDraft, setNameDraft] = useState('');
+  const [idleResetDraft, setIdleResetDraft] = useState('');
+  const [tailMessagesDraft, setTailMessagesDraft] = useState('');
   const [newMask, setNewMask] = useState('');
   const [showRevokeConfirm, setShowRevokeConfirm] = useState(false);
   const [busyRevoke, setBusyRevoke] = useState(false);
@@ -114,6 +116,11 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
   useEffect(() => {
     setNameDraft(superDto?.name ?? '');
   }, [superDto?.id, superDto?.name]);
+
+  useEffect(() => {
+    setIdleResetDraft(superDto ? String(superDto.settings.idleResetMinutes) : '');
+    setTailMessagesDraft(superDto ? String(superDto.settings.tailMessages) : '');
+  }, [superDto?.id, superDto?.settings.idleResetMinutes, superDto?.settings.tailMessages]);
 
   const loadExposure = useCallback(async (sid: string) => {
     try {
@@ -226,6 +233,34 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
       setError(err instanceof Error ? err.message : 'Failed to revoke grants');
     } finally {
       setBusyRevoke(false);
+    }
+  };
+
+  const commitIdleReset = () => {
+    if (!superDto) return;
+    const v = parseInt(idleResetDraft, 10);
+    if (isNaN(v)) {
+      setIdleResetDraft(String(superDto.settings.idleResetMinutes));
+      return;
+    }
+    const clamped = Math.max(0, Math.min(1440, v));
+    setIdleResetDraft(String(clamped));
+    if (clamped !== superDto.settings.idleResetMinutes) {
+      void patchSuper({ settings: { idleResetMinutes: clamped } });
+    }
+  };
+
+  const commitTailMessages = () => {
+    if (!superDto) return;
+    const v = parseInt(tailMessagesDraft, 10);
+    if (isNaN(v)) {
+      setTailMessagesDraft(String(superDto.settings.tailMessages));
+      return;
+    }
+    const clamped = Math.max(0, Math.min(20, v));
+    setTailMessagesDraft(String(clamped));
+    if (clamped !== superDto.settings.tailMessages) {
+      void patchSuper({ settings: { tailMessages: clamped } });
     }
   };
 
@@ -823,10 +858,13 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
                 className="modal-input"
                 min={0}
                 max={1440}
-                value={s.idleResetMinutes}
-                onChange={(e) => {
-                  const v = parseInt(e.target.value, 10);
-                  if (!isNaN(v)) void patchSuper({ settings: { idleResetMinutes: v } });
+                value={idleResetDraft}
+                onChange={(e) => setIdleResetDraft(e.target.value)}
+                onBlur={commitIdleReset}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.currentTarget.blur();
+                  }
                 }}
               />
             </div>
@@ -838,10 +876,13 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
                 className="modal-input"
                 min={0}
                 max={20}
-                value={s.tailMessages}
-                onChange={(e) => {
-                  const v = parseInt(e.target.value, 10);
-                  if (!isNaN(v)) void patchSuper({ settings: { tailMessages: v } });
+                value={tailMessagesDraft}
+                onChange={(e) => setTailMessagesDraft(e.target.value)}
+                onBlur={commitTailMessages}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.currentTarget.blur();
+                  }
                 }}
               />
             </div>
