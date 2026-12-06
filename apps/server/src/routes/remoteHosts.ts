@@ -411,6 +411,8 @@ export function registerRemoteHostRoutes(
     broadcast?: (host: RemoteHostView) => void;
     /** Stop parked sessions on this host (toggle flips change its vault access). */
     reapParkedForHost?: (hostId: string) => Promise<void>;
+    /** Grant/mask/host-opt-in change: reap the Super session (G4). */
+    onSuperExposureChanged?: () => Promise<void>;
     /** Catalogue/registry lookup for selection reconcile. Tests inject a stub. */
     lookup?: HostSelectionLookup;
   },
@@ -559,7 +561,7 @@ export function registerRemoteHostRoutes(
     res.json({ host: viewed(getRemoteHost(deps.db(), host.id)!) });
   });
 
-  app.patch('/remote-hosts/:id', (req, res) => {
+  app.patch('/remote-hosts/:id', async (req, res) => {
     const host = getRemoteHost(deps.db(), req.params.id);
     if (!host) { res.status(404).json({ error: 'no such host' }); return; }
     const body = (req.body ?? {}) as {
@@ -569,6 +571,7 @@ export function registerRemoteHostRoutes(
       description?: unknown;
       allowAgentEnvSecrets?: unknown;
       agentSelection?: unknown;
+      superAccess?: unknown;
     };
 
     let nextSelection: HostAgentSelection | null | undefined;
@@ -615,6 +618,7 @@ export function registerRemoteHostRoutes(
       description?: string | null;
       allowAgentEnvSecrets?: boolean;
       agentSelection?: HostAgentSelection | null;
+      superAccess?: boolean;
     } = {};
     if (typeof body.name === 'string') {
       const name = body.name.trim();
@@ -622,6 +626,7 @@ export function registerRemoteHostRoutes(
       patch.name = name;
     }
     if (typeof body.allowMcpSecrets === 'boolean') patch.allowMcpSecrets = body.allowMcpSecrets;
+    if (typeof body.superAccess === 'boolean') patch.superAccess = body.superAccess;
     if (typeof body.allowAgentEnvSecrets === 'boolean') patch.allowAgentEnvSecrets = body.allowAgentEnvSecrets;
     if (typeof body.description === 'string') {
       const description = body.description.trim();
@@ -634,10 +639,11 @@ export function registerRemoteHostRoutes(
     // A flip (not a same-value write) must push/clear env on the node, then
     // reap parked sessions whose host just gained/lost the vault.
     const toggled = patch.allowAgentEnvSecrets !== undefined && patch.allowAgentEnvSecrets !== host.allowAgentEnvSecrets;
+    const superFlipped = patch.superAccess !== undefined && patch.superAccess !== host.superAccess;
     if (
       patch.name !== undefined || patch.allowMcpSecrets !== undefined
       || patch.description !== undefined || patch.allowAgentEnvSecrets !== undefined
-      || patch.agentSelection !== undefined
+      || patch.agentSelection !== undefined || patch.superAccess !== undefined
     ) {
       try {
         updateRemoteHost(deps.db(), host.id, patch);
@@ -647,6 +653,13 @@ export function registerRemoteHostRoutes(
           return;
         }
         throw e;
+      }
+    }
+    if (superFlipped) {
+      try {
+        await deps.onSuperExposureChanged?.();
+      } catch (e) {
+        console.warn('[remote-host %s] super exposure reap failed: %s', host.id, e instanceof Error ? e.message : String(e));
       }
     }
     const updated = viewed(getRemoteHost(deps.db(), host.id)!);

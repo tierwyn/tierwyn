@@ -52,6 +52,7 @@ import { ensureProjectStateGitExclude } from './git/exclude.js';
 import { issueSpawnToken, revokeSpawnTokensForSession, revokeSpawnTokensForConversation, touchSpawnToken, touchSpawnTokensForSession, getLiveTokenForConversation, peekSpawnToken, SPAWN_CAPABILITIES, SCHEDULE_CAPABILITIES, CONVERSATION_CAPABILITIES, SUPER_CAPABILITIES, SUPER_CAP_PROFILE, getSpawnTokenTtlMs, type TokenCapability } from './spawn/tokens.js';
 import { getSuper, getSuperByProjectId } from './repositories/super.js';
 import { grantedProjects, grantFingerprint } from './super/access.js';
+import { SuperError } from './super/errors.js';
 import { buildSuperPreamble, buildSuperStub } from './super/preamble.js';
 import { liveEdgeSetHash } from './mesh/edges.js';
 import { flushMeshMailbox } from './mesh/mailbox.js';
@@ -83,6 +84,17 @@ type TokenEntitlement =
   | { kind: 'spawn'; template: SpawnTemplate }
   | { kind: 'schedule' }
   | { kind: 'super'; superId: string };
+
+function assertSuperProjectTurn(
+  db: ReturnType<typeof getDb>,
+  projectId: string,
+  agentType: string,
+): void {
+  const superRow = getSuperByProjectId(db, projectId);
+  if (!superRow) return;
+  if (!superRow.enabled) throw new SuperError('super_disabled');
+  if (agentType !== 'claude-code') throw new SuperError('super_agent_type');
+}
 
 function tokenEntitlement(
   db: ReturnType<typeof getDb>,
@@ -986,6 +998,7 @@ export class SessionManager {
       );
     }
     if (!project) throw new Error(`Unknown project: ${input.projectId}`);
+    assertSuperProjectTurn(db, project.id, profile.agentType);
     if (isProjectMoving(project.id)) throw new Error(PROJECT_MOVING_ERROR);
     assertProfileAvailableOnHost(project, profile, this.deps.remoteHosts?.view);
     assertHostSupportsUntrustedProject(project, this.deps.remoteHosts?.view);
@@ -1843,6 +1856,7 @@ export class SessionManager {
       throw new Error(`Unknown or disabled profile: ${input.profileId}`);
     }
     if (!project) throw new Error(`Unknown project: ${input.projectId}`);
+    assertSuperProjectTurn(db, project.id, profile.agentType);
     if (isProjectMoving(project.id)) throw new Error(PROJECT_MOVING_ERROR);
     assertProfileAvailableOnHost(project, profile, this.deps.remoteHosts?.view);
     assertHostSupportsUntrustedProject(project, this.deps.remoteHosts?.view);

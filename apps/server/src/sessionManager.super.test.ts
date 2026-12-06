@@ -12,7 +12,7 @@ import { registry } from './registry.js';
 import { setDb } from './db/index.js';
 import { createProject } from './repositories/projects.js';
 import { createConversation } from './repositories/conversations.js';
-import { ensureDefaultSuper } from './repositories/super.js';
+import { ensureDefaultSuper, updateSuper } from './repositories/super.js';
 import { updateCompactionSettings, updateGlobalTasksSettings, updateGeneralSettings } from './repositories/settings.js';
 import { SessionManager } from './sessionManager.js';
 import { getLiveTokenForConversation, peekSpawnToken, validateSpawnToken } from './spawn/tokens.js';
@@ -61,6 +61,7 @@ describe('sessionManager super entitlement', () => {
     updateGeneralSettings(db, { memories: true });
 
     const superAgent = ensureDefaultSuper(db, dataDir);
+    updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
     const superConv = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' });
     const regular = createProject(db, { name: 'App', rootPath: '/tmp/app' });
     const regularConv = createConversation(db, { projectId: regular.id, title: 'plain' });

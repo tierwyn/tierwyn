@@ -35,6 +35,8 @@ import { registerConversationBulkRoutes } from './routes/conversationsBulk.js';
 import { registerScheduleBulkRoutes } from './routes/schedulesBulk.js';
 import type { ScheduleRouteDeps } from './routes/schedules.js';
 import { registerProjectMutationRoutes } from './routes/projects.js';
+import { registerSuperRoutes } from './routes/super.js';
+import { onSuperExposureChanged } from './super/lifecycle.js';
 import { registerProjectBrowseRoutes } from './routes/projectBrowse.js';
 import { registerRulePresetRoutes } from './routes/rulePresets.js';
 import { registerSearchRoutes } from './routes/search.js';
@@ -851,13 +853,20 @@ sidecarDeps.hostView = viewRemoteHost;
 // Checkpoint code snapshots ride git.call for remote-host projects (git.shadow).
 setCheckpointNodeHub(nodeHub);
 
+const superLifecycle = {
+  sessionManager,
+  broadcastAll: (frame: ServerFrame) => fanOpenClients(frame),
+};
+
 // Cookie-only remote host catalogue. NodeHub owns /ws/node (wired at attachAuthenticatedWss).
 const { pushHost, applyLoginEvent } = registerRemoteHostRoutes(app, {
   db: () => db,
   hub: nodeHub,
   broadcast: (host) => fanOpenClients({ type: 'remote_host_status', host }),
   reapParkedForHost: (id) => sessionManager.reapParkedSessionsByHost(id),
+  onSuperExposureChanged: () => onSuperExposureChanged(db, superLifecycle),
 });
+registerSuperRoutes(app, { getDb: () => db, dataDir, ...superLifecycle });
 pushRemoteHost = pushHost;
 applyRemoteLoginEvent = applyLoginEvent;
 

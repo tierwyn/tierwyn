@@ -8,6 +8,7 @@ import type {
 } from '@tierwyn/shared';
 import { isCloneUrlAllowed, hostHasFeature, parseSandboxPathList, type SandboxPath } from '@tierwyn/shared';
 import { createProject, getProject, listProjects, updateProject, moveProjectRoot } from '../repositories/projects.js';
+import { getDefaultSuper } from '../repositories/super.js';
 import { getConversation } from '../repositories/conversations.js';
 import { getRemoteHost, type RemoteHostRow } from '../repositories/remoteHosts.js';
 import { RpcError } from '../node/rpc.js';
@@ -88,7 +89,13 @@ export function registerProjectMutationRoutes(
   },
 ): void {
   app.get('/projects', (_req, res) => {
-    const body: ProjectsResponse = { projects: listProjects(getDb()) };
+    const db = getDb();
+    let projects = listProjects(db);
+    const superAgent = getDefaultSuper(db);
+    if (superAgent && !superAgent.enabled) {
+      projects = projects.filter((p) => p.id !== superAgent.projectId);
+    }
+    const body: ProjectsResponse = { projects };
     res.json(body);
   });
 
