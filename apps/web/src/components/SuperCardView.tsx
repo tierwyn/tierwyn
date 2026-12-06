@@ -21,6 +21,7 @@ import {
   listProjectTemplates,
   type ProjectTemplateDto,
 } from '../api.js';
+import { SelectDropdown, type SelectDropdownOption } from './SelectDropdown.js';
 
 const DESIGNATIONS = [
   '',
@@ -36,6 +37,11 @@ const DESIGNATIONS = [
   'documentation-lead',
   'testing-specialist',
 ] as const;
+
+const DESIGNATION_OPTIONS: SelectDropdownOption<string>[] = DESIGNATIONS.map((d) => ({
+  value: d,
+  label: d || 'None',
+}));
 
 export interface SuperCardViewProps {
   card: SuperCardDto;
@@ -146,32 +152,32 @@ export function SuperCardView({
   }
 
   return (
-    <div className="rounded-lg border border-zinc-700/70 bg-zinc-900/80 p-3 text-xs text-zinc-200 space-y-3">
-      <div className="flex items-center justify-between gap-2 border-b border-zinc-800 pb-2">
-        <div className="flex items-center gap-2">
-          <span className="font-semibold text-zinc-100">Approval Card</span>
+    <div className="super-card">
+      <div className="super-card-header">
+        <div className="super-card-header-left">
+          <span className="super-card-title">Approval Card</span>
           {badge && (
-            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-300 border border-amber-500/30">
+            <span className="super-card-badge">
               {badge}
             </span>
           )}
-          <span className="text-zinc-400">{expiry}</span>
+          <span className="super-card-expiry">{expiry}</span>
         </div>
         {onSelectConversation ? (
           <button
             type="button"
-            className="text-indigo-400 hover:underline truncate max-w-[180px]"
+            className="super-card-conv-link"
             onClick={() => onSelectConversation(card.conversationId)}
             title={card.conversationId}
           >
             conv:{card.conversationId.slice(0, 8)}
           </button>
         ) : (
-          <span className="text-zinc-500 font-mono">{card.conversationId.slice(0, 8)}</span>
+          <span className="super-card-conv-id">{card.conversationId.slice(0, 8)}</span>
         )}
       </div>
 
-      <div className="space-y-3">
+      <div className="super-card-requests">
         {draft.requests.map((req) => {
           const project = projects.find((p) => p.id === req.projectId);
           const projectConvs = convsByProject[req.projectId] ?? [];
@@ -182,27 +188,67 @@ export function SuperCardView({
             : enabledProfiles;
           const reqErrors = errors[req.id] ?? [];
 
+          const convOptions: SelectDropdownOption<string>[] = [
+            { value: '', label: 'Select conversation…' },
+            ...projectConvs.map((c) => ({
+              value: c.id,
+              label: c.title || c.id.slice(0, 8),
+            })),
+          ];
+          if (
+            req.targetConversationId &&
+            !projectConvs.some((c) => c.id === req.targetConversationId)
+          ) {
+            convOptions.push({
+              value: req.targetConversationId,
+              label: req.targetConversationId.slice(0, 8),
+            });
+          }
+
+          const templateOptions: SelectDropdownOption<string>[] = [
+            { value: '', label: 'None' },
+            ...projectTemplates.map((t) => ({ value: t.name, label: t.name })),
+          ];
+          if (
+            req.templateName &&
+            !projectTemplates.some((t) => t.name === req.templateName)
+          ) {
+            templateOptions.push({ value: req.templateName, label: req.templateName });
+          }
+
+          const profileOptions: SelectDropdownOption<string>[] = [
+            { value: '', label: 'Select model…' },
+            ...availableProfiles.map((p) => ({
+              value: p.id,
+              label: p.label || p.id,
+            })),
+          ];
+          if (
+            req.profileId &&
+            !availableProfiles.some((p) => p.id === req.profileId)
+          ) {
+            profileOptions.push({ value: req.profileId, label: req.profileId });
+          }
+
           return (
-            <div key={req.id} className="rounded border border-zinc-800 bg-zinc-950/60 p-2.5 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-medium text-zinc-100">
+            <div key={req.id} className="super-card-request">
+              <div className="super-card-request-head">
+                <span className="super-card-project">
                   {project ? project.name : req.projectId}
                 </span>
-                <div className="flex items-center gap-1 rounded bg-zinc-900 p-0.5 border border-zinc-800">
+                <div className="super-card-seg" role="group" aria-label="Target mode">
                   <button
                     type="button"
-                    className={`px-2 py-0.5 rounded text-[11px] ${
-                      req.mode === 'new' ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
-                    }`}
+                    aria-pressed={req.mode === 'new'}
+                    className={`super-card-seg-btn${req.mode === 'new' ? ' is-active' : ''}`}
                     onClick={() => setDraft((s) => editRequest(s, req.id, { mode: 'new' }))}
                   >
                     New
                   </button>
                   <button
                     type="button"
-                    className={`px-2 py-0.5 rounded text-[11px] ${
-                      req.mode === 'existing' ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
-                    }`}
+                    aria-pressed={req.mode === 'existing'}
+                    className={`super-card-seg-btn${req.mode === 'existing' ? ' is-active' : ''}`}
                     onClick={() => setDraft((s) => editRequest(s, req.id, { mode: 'existing' }))}
                   >
                     Existing
@@ -211,45 +257,43 @@ export function SuperCardView({
               </div>
 
               {req.mode === 'existing' && (
-                <div>
-                  <label className="block text-[11px] text-zinc-400 mb-1">Target conversation</label>
-                  <select
-                    className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+                <div className="modal-field">
+                  <span className="modal-label">Target conversation</span>
+                  <SelectDropdown<string>
+                    options={convOptions}
                     value={req.targetConversationId ?? ''}
-                    onChange={(e) =>
+                    onChange={(v) =>
                       setDraft((s) =>
-                        editRequest(s, req.id, { targetConversationId: e.target.value || undefined }),
+                        editRequest(s, req.id, { targetConversationId: v || undefined }),
                       )
                     }
-                  >
-                    <option value="">Select conversation...</option>
-                    {projectConvs.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.title || c.id.slice(0, 8)}
-                      </option>
-                    ))}
-                  </select>
+                    placement="bottom"
+                    searchable={projectConvs.length > 8}
+                  />
                 </div>
               )}
 
-              <div>
-                <label className="block text-[11px] text-zinc-400 mb-1">Goal</label>
+              <div className="modal-field">
+                <label className="modal-label" htmlFor={`super-card-goal-${req.id}`}>
+                  Goal
+                </label>
                 <textarea
+                  id={`super-card-goal-${req.id}`}
                   rows={2}
-                  className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+                  className="modal-input super-card-textarea"
                   value={req.goal}
                   onChange={(e) => setDraft((s) => editRequest(s, req.id, { goal: e.target.value }))}
                 />
               </div>
 
               {req.intentQuote && (
-                <blockquote className="border-l-2 border-zinc-700 pl-2 italic text-zinc-400">
+                <blockquote className="super-card-quote">
                   “{req.intentQuote}”
                 </blockquote>
               )}
 
               {req.pointers.length > 0 && (
-                <ul className="list-disc list-inside text-[11px] text-zinc-400 space-y-0.5">
+                <ul className="super-card-pointers">
                   {req.pointers.map((p, idx) => (
                     <li key={idx}>
                       {p.kind === 'file'
@@ -262,90 +306,81 @@ export function SuperCardView({
                 </ul>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <div>
-                  <label className="block text-[11px] text-zinc-400 mb-1">Template</label>
-                  <select
-                    className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+              <div className="super-card-grid">
+                <div className="modal-field">
+                  <span className="modal-label">Template</span>
+                  <SelectDropdown<string>
+                    options={templateOptions}
                     value={req.templateName ?? ''}
-                    onChange={(e) =>
+                    onChange={(v) =>
                       setDraft((s) =>
                         editRequest(s, req.id, {
-                          templateName: e.target.value || undefined,
+                          templateName: v || undefined,
                         }),
                       )
                     }
-                  >
-                    <option value="">None</option>
-                    {projectTemplates.map((t) => (
-                      <option key={t.name} value={t.name}>
-                        {t.name}
-                      </option>
-                    ))}
-                  </select>
+                    placement="bottom"
+                  />
                 </div>
 
-                <div>
-                  <label className="block text-[11px] text-zinc-400 mb-1">Model</label>
-                  <select
-                    className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+                <div className="modal-field">
+                  <span className="modal-label">Model</span>
+                  <SelectDropdown<string>
+                    options={profileOptions}
                     value={req.profileId}
-                    onChange={(e) =>
-                      setDraft((s) => editRequest(s, req.id, { profileId: e.target.value }))
+                    onChange={(v) =>
+                      setDraft((s) => editRequest(s, req.id, { profileId: v }))
                     }
-                  >
-                    <option value="">Select model...</option>
-                    {availableProfiles.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.label || p.id}
-                      </option>
-                    ))}
-                  </select>
+                    placement="bottom"
+                    searchable={availableProfiles.length > 8}
+                  />
                 </div>
 
-                <div>
-                  <label className="block text-[11px] text-zinc-400 mb-1">Designation</label>
-                  <select
-                    className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+                <div className="modal-field">
+                  <span className="modal-label">Designation</span>
+                  <SelectDropdown<string>
+                    options={DESIGNATION_OPTIONS}
                     value={req.designation ?? ''}
-                    onChange={(e) =>
+                    onChange={(v) =>
                       setDraft((s) =>
-                        editRequest(s, req.id, { designation: e.target.value || undefined }),
+                        editRequest(s, req.id, { designation: v || undefined }),
                       )
                     }
-                  >
-                    {DESIGNATIONS.map((d) => (
-                      <option key={d} value={d}>
-                        {d || 'None'}
-                      </option>
-                    ))}
-                  </select>
+                    placement="bottom"
+                  />
                 </div>
               </div>
 
-              <label className="flex items-center gap-2 text-[11px] text-zinc-300">
-                <input
-                  type="checkbox"
+              <div className="super-card-toggle-row">
+                <span className="modal-label">Allow delegation</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={req.delegation}
+                  aria-label="Allow delegation"
                   disabled={!req.templateName}
-                  checked={req.delegation}
-                  onChange={(e) =>
-                    setDraft((s) => editRequest(s, req.id, { delegation: e.target.checked }))
+                  className={`toggle-switch${req.delegation ? ' on' : ''}`}
+                  onClick={() =>
+                    setDraft((s) => editRequest(s, req.id, { delegation: !req.delegation }))
                   }
-                />
-                <span>Allow delegation</span>
-              </label>
+                >
+                  <span className="toggle-knob" />
+                </button>
+              </div>
 
               {req.rationale && (
-                <details className="text-[11px] text-zinc-400">
-                  <summary className="cursor-pointer hover:text-zinc-200">Rationale</summary>
-                  <p className="mt-1 whitespace-pre-wrap">{req.rationale}</p>
+                <details className="super-card-rationale">
+                  <summary className="super-card-rationale-summary">Rationale</summary>
+                  <p className="super-card-rationale-body">{req.rationale}</p>
                 </details>
               )}
 
               {reqErrors.length > 0 && (
-                <ul className="text-[11px] text-rose-400 space-y-0.5">
+                <ul className="super-card-req-errors">
                   {reqErrors.map((err, i) => (
-                    <li key={i}>{err}</li>
+                    <li key={i} className="modal-field-error">
+                      {err}
+                    </li>
                   ))}
                 </ul>
               )}
@@ -355,22 +390,22 @@ export function SuperCardView({
       </div>
 
       {decisionMsg && (
-        <div className="rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-amber-200">
+        <div className="super-card-banner super-card-banner--decision">
           {decisionMsg}
         </div>
       )}
       {errorMsg && (
-        <div className="rounded border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-rose-200">
+        <div className="super-card-banner super-card-banner--error spawn-approval-error">
           {errorMsg}
         </div>
       )}
 
-      <div className="flex items-center justify-end gap-2 pt-1">
+      <div className="super-card-actions">
         <button
           type="button"
           disabled={busy}
           onClick={handleReject}
-          className="rounded border border-zinc-700 bg-zinc-800 px-3 py-1 text-xs text-zinc-200 hover:bg-zinc-700 disabled:opacity-50"
+          className="modal-btn danger"
         >
           Reject
         </button>
@@ -378,9 +413,9 @@ export function SuperCardView({
           type="button"
           disabled={busy || hasErrors}
           onClick={handleApprove}
-          className="rounded bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+          className="modal-btn primary"
         >
-          {busy ? 'Working...' : 'Approve'}
+          {busy ? 'Working…' : 'Approve'}
         </button>
       </div>
     </div>

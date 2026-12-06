@@ -188,6 +188,11 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
     { value: 'project', label: 'This project' },
     { value: 'all', label: 'All projects' },
   ];
+  const SUPER_ACCESS_OPTIONS: SelectDropdownOption<string>[] = [
+    { value: '', label: 'None' },
+    { value: 'observe', label: 'Observe' },
+    { value: 'request', label: 'Request' },
+  ];
 
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -327,29 +332,27 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
             </>
           )}
               {superRow && (
-                <label className="modal-field">
+                <div className="modal-field" style={{ marginTop: 12 }}>
                   <span className="modal-label">Super Agent access</span>
-                  <select
+                  <SelectDropdown<string>
+                    options={SUPER_ACCESS_OPTIONS}
                     value={superRow.level ?? ''}
                     disabled={superRow.blocked === 'host_opt_in'}
-                    onChange={(e) => {
-                      const val = e.target.value as SuperLevel | '';
+                    onChange={(v) => {
+                      const val = v as SuperLevel | '';
                       const prev = superRow;
                       setSuperRow({ ...superRow, level: val === '' ? null : val });
                       const op = val === '' ? deleteSuperGrant(project.id) : putSuperGrant(project.id, val);
                       op.catch(() => setSuperRow(prev));
                     }}
-                  >
-                    <option value="">None</option>
-                    <option value="observe">Observe</option>
-                    <option value="request">Request</option>
-                  </select>
+                    placement="bottom"
+                  />
                   {superRow.blocked === 'host_opt_in' && (
                     <span className="modal-hint">
                       Blocked by host: enable Super access in Settings → Remote Hosts
                     </span>
                   )}
-                </label>
+                </div>
               )}
               {error && <div className="error">{error}</div>}
         </div>

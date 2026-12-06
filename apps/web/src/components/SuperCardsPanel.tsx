@@ -35,7 +35,7 @@ export function SuperCardsPanel({
   if (cards.length === 0) return null;
 
   return (
-    <div className="px-3 pt-2 space-y-2 max-h-[50vh] overflow-y-auto border-t border-zinc-800 bg-zinc-950/70">
+    <div className="super-card-panel">
       {cards.map((card) => (
         <SuperCardView
           key={card.id}

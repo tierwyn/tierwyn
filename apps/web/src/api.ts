@@ -2136,7 +2136,7 @@ export function patchWorkRequest(
 export async function approveSuperCard(
   id: string,
 ): Promise<{ card: SuperCardDto; results: unknown[] }> {
-  const r = await fetch(`/api/super/cards/${encodeURIComponent(id)}/approve`, {
+  const r = await fetch(`${base}/super/cards/${encodeURIComponent(id)}/approve`, {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
