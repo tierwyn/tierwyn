@@ -30,6 +30,7 @@ import type {
   MemoryDto, MemoryCounts, ListMemoriesResponse,
   ConversationMcpView, McpControlAction, McpLiveStatus, McpNativeInstallInput, McpNativeInstallResult,
   SuperSettingsResponse, SuperExposureRow, SuperLevel, SuperSettings, SuperGrantDto, NeedsYouDto, NeedsYouKind,
+  SuperAgentDto, SuperAgentListItem, SuperAgentsListResponse, SuperGlobalSettings,
   McpNativeRemoveResult, McpNativeView, McpNativeWriteScope, McpSecretKind, McpServerDef, McpServerInput,
   BtwAskResponse, BtwListResponse, BtwSettings, BtwAvailability, BtwForkResponse,
   ConversationTimer, ConversationTimerResponse, ConversationTimersResponse,
@@ -2081,53 +2082,169 @@ export function getSubtreeTimeline(conversationId: string, signal?: AbortSignal)
   return getJson<SubtreeTimeline>(`/conversations/${encodeURIComponent(conversationId)}/subtree-timeline`, signal);
 }
 
-export function getSuperSettings(signal?: AbortSignal): Promise<SuperSettingsResponse> {
-  return getJson<SuperSettingsResponse>('/settings/super', signal);
+function superIdQuery(superId?: string): string {
+  return superId ? `?superId=${encodeURIComponent(superId)}` : '';
 }
 
-export function saveSuperSettings(patch: {
-  name?: string;
-  enabled?: boolean;
-  profileId?: string | null;
-  settings?: Partial<SuperSettings>;
-}): Promise<SuperSettingsResponse> {
+export function listSuperAgents(signal?: AbortSignal): Promise<SuperAgentsListResponse> {
+  return getJson<SuperAgentsListResponse>('/super/agents', signal);
+}
+
+export function createSuperAgent(body: {
+  name: string;
+  profileId: string | null;
+}): Promise<{ super: SuperAgentDto }> {
+  return postJson<{ super: SuperAgentDto }>('/super/agents', body);
+}
+
+export function patchSuperAgent(
+  id: string,
+  patch: {
+    name?: string;
+    enabled?: boolean;
+    profileId?: string | null;
+    settings?: Partial<SuperSettings>;
+  },
+): Promise<SuperSettingsResponse & { droppedGrants?: SuperGrantDto[] }> {
+  return patchJson<SuperSettingsResponse & { droppedGrants?: SuperGrantDto[] }>(
+    `/super/agents/${encodeURIComponent(id)}`,
+    patch,
+  );
+}
+
+export interface DeleteSuperError extends Error {
+  status?: number;
+  code?: string;
+  count?: number;
+}
+
+export async function deleteSuperAgent(
+  id: string,
+  opts?: { force?: boolean },
+): Promise<{ ok: boolean; deletedIds: string[] }> {
+  const qs = opts?.force ? '?force=1' : '';
+  const path = `/super/agents/${encodeURIComponent(id)}${qs}`;
+  const r = await fetch(`${base}${path}`, {
+    method: 'DELETE',
+    credentials: 'include',
+  });
+  if (r.status === 401) throw new UnauthorizedError(path);
+  const data = await r.json().catch(() => ({})) as {
+    ok?: boolean;
+    deletedIds?: string[];
+    error?: string;
+    code?: string;
+    count?: number;
+  };
+  if (!r.ok) {
+    const err = new Error(data.error || `DELETE ${path} -> ${r.status}`) as DeleteSuperError;
+    err.status = r.status;
+    err.code = data.code;
+    err.count = typeof data.count === 'number' ? data.count : undefined;
+    throw err;
+  }
+  return {
+    ok: Boolean(data.ok),
+    deletedIds: Array.isArray(data.deletedIds) ? data.deletedIds : [],
+  };
+}
+
+export function getSuperGlobalSettings(signal?: AbortSignal): Promise<{ global: SuperGlobalSettings }> {
+  return getJson<{ global: SuperGlobalSettings }>('/settings/super/global', signal);
+}
+
+export function updateSuperGlobalSettings(
+  patch: { killSwitch?: boolean },
+): Promise<{ global: SuperGlobalSettings }> {
+  return postJson<{ global: SuperGlobalSettings }>('/settings/super/global', patch);
+}
+
+export const getSuperGlobal = getSuperGlobalSettings;
+export const setSuperGlobal = updateSuperGlobalSettings;
+
+export function getSuperSettings(
+  superIdOrSignal?: string | AbortSignal,
+  signal?: AbortSignal,
+): Promise<SuperSettingsResponse> {
+  const superId = typeof superIdOrSignal === 'string' ? superIdOrSignal : undefined;
+  const sig = typeof superIdOrSignal === 'string' ? signal : superIdOrSignal;
+  return getJson<SuperSettingsResponse>(`/settings/super${superIdQuery(superId)}`, sig);
+}
+
+export function saveSuperSettings(
+  patch: {
+    name?: string;
+    enabled?: boolean;
+    profileId?: string | null;
+    settings?: Partial<SuperSettings>;
+  },
+  superId?: string,
+): Promise<SuperSettingsResponse> {
+  if (superId) {
+    return patchSuperAgent(superId, patch);
+  }
   return postJson<SuperSettingsResponse>('/settings/super', patch);
 }
 
-export async function getSuperExposure(signal?: AbortSignal): Promise<{ rows: SuperExposureRow[] }> {
-  const raw = await getJson<SuperExposureRow[] | { rows: SuperExposureRow[] }>('/super/exposure', signal);
+export async function getSuperExposure(
+  superIdOrSignal?: string | AbortSignal,
+  signal?: AbortSignal,
+): Promise<{ rows: SuperExposureRow[] }> {
+  const superId = typeof superIdOrSignal === 'string' ? superIdOrSignal : undefined;
+  const sig = typeof superIdOrSignal === 'string' ? signal : superIdOrSignal;
+  const raw = await getJson<SuperExposureRow[] | { rows: SuperExposureRow[] }>(
+    `/super/exposure${superIdQuery(superId)}`,
+    sig,
+  );
   const rows = Array.isArray(raw) ? raw : (Array.isArray(raw?.rows) ? raw.rows : []);
   return { rows };
 }
 
-export function putSuperGrant(projectId: string, level: SuperLevel): Promise<{ grant: SuperGrantDto }> {
-  return putJson<{ grant: SuperGrantDto }>('/super/grants', { targetKind: 'project', targetId: projectId, level });
+export function putSuperGrant(
+  projectId: string,
+  level: SuperLevel,
+  superId?: string,
+): Promise<{ grant: SuperGrantDto }> {
+  return putJson<{ grant: SuperGrantDto }>(
+    `/super/grants${superIdQuery(superId)}`,
+    { targetKind: 'project', targetId: projectId, level },
+  );
 }
 
-export function deleteSuperGrant(projectId: string): Promise<void> {
-  return del(`/super/grants/${encodeURIComponent(projectId)}`);
+export function deleteSuperGrant(projectId: string, superId?: string): Promise<void> {
+  return del(`/super/grants/${encodeURIComponent(projectId)}${superIdQuery(superId)}`);
 }
 
-export function revokeAllSuperGrants(): Promise<{ ok: boolean }> {
-  return postJson<{ ok: boolean }>('/super/grants/revoke-all', {});
+export function revokeAllSuperGrants(superId?: string): Promise<{ ok: boolean }> {
+  return postJson<{ ok: boolean }>(`/super/grants/revoke-all${superIdQuery(superId)}`, {});
 }
 
-export function getSuperNeedsYou(signal?: AbortSignal): Promise<NeedsYouDto> {
-  return getJson<NeedsYouDto>('/super/needs-you', signal);
+export function getSuperNeedsYou(
+  superIdOrSignal?: string | AbortSignal,
+  signal?: AbortSignal,
+): Promise<NeedsYouDto> {
+  const superId = typeof superIdOrSignal === 'string' ? superIdOrSignal : undefined;
+  const sig = typeof superIdOrSignal === 'string' ? signal : superIdOrSignal;
+  return getJson<NeedsYouDto>(`/super/needs-you${superIdQuery(superId)}`, sig);
 }
 
 export function dismissNeedsYou(
   kind: NeedsYouKind,
   refId: string,
+  superId?: string,
 ): Promise<{ ok: boolean }> {
-  return postJson<{ ok: boolean }>('/super/needs-you/dismiss', { kind, refId });
+  return postJson<{ ok: boolean }>(
+    `/super/needs-you/dismiss${superIdQuery(superId)}`,
+    { kind, refId },
+  );
 }
 
 export function listSuperCards(
-  opts?: { conversationId?: string; status?: SuperCardDto['status'] },
+  opts?: { conversationId?: string; status?: SuperCardDto['status']; superId?: string },
   signal?: AbortSignal,
 ): Promise<{ cards: SuperCardDto[] }> {
   const params = new URLSearchParams();
+  if (opts?.superId) params.set('superId', opts.superId);
   if (opts?.conversationId) params.set('conversationId', opts.conversationId);
   if (opts?.status) params.set('status', opts.status);
   const qs = params.toString();
@@ -2137,14 +2254,19 @@ export function listSuperCards(
 export function patchWorkRequest(
   id: string,
   patch: WorkRequestEditPatch,
+  superId?: string,
 ): Promise<{ request: WorkRequestDto }> {
-  return patchJson<{ request: WorkRequestDto }>(`/super/work-requests/${encodeURIComponent(id)}`, patch);
+  return patchJson<{ request: WorkRequestDto }>(
+    `/super/work-requests/${encodeURIComponent(id)}${superIdQuery(superId)}`,
+    patch,
+  );
 }
 
 export async function approveSuperCard(
   id: string,
+  superId?: string,
 ): Promise<{ card: SuperCardDto; results: unknown[] }> {
-  const r = await fetch(`${base}/super/cards/${encodeURIComponent(id)}/approve`, {
+  const r = await fetch(`${base}/super/cards/${encodeURIComponent(id)}/approve${superIdQuery(superId)}`, {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
@@ -2160,15 +2282,22 @@ export async function approveSuperCard(
   return data;
 }
 
-export function rejectSuperCard(id: string): Promise<{ card: SuperCardDto }> {
-  return postJson<{ card: SuperCardDto }>(`/super/cards/${encodeURIComponent(id)}/reject`, {});
+export function rejectSuperCard(id: string, superId?: string): Promise<{ card: SuperCardDto }> {
+  return postJson<{ card: SuperCardDto }>(
+    `/super/cards/${encodeURIComponent(id)}/reject${superIdQuery(superId)}`,
+    {},
+  );
 }
 
 export function ackWorkRequest(
   id: string,
   action: 'deliver' | 'dismiss',
+  superId?: string,
 ): Promise<{ ok: boolean }> {
-  return postJson<{ ok: boolean }>(`/super/work-requests/${encodeURIComponent(id)}/ack`, { action });
+  return postJson<{ ok: boolean }>(
+    `/super/work-requests/${encodeURIComponent(id)}/ack${superIdQuery(superId)}`,
+    { action, deliver: action === 'deliver' },
+  );
 }
 
 export function listProjectConversations(

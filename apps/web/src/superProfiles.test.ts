@@ -30,11 +30,14 @@ describe('profilesForSuperProject', () => {
 });
 
 describe('isSuperProject', () => {
-  it('is true only when both ids match', () => {
-    expect(isSuperProject('super-1', 'super-1')).toBe(true);
-    expect(isSuperProject('other', 'super-1')).toBe(false);
+  it('is true only when projectId is in superProjectIds', () => {
+    const ids = new Set(['super-1', 'super-2']);
+    expect(isSuperProject('super-1', ids)).toBe(true);
+    expect(isSuperProject('super-2', ids)).toBe(true);
+    expect(isSuperProject('other', ids)).toBe(false);
+    expect(isSuperProject('super-1', new Set())).toBe(false);
     expect(isSuperProject('super-1', null)).toBe(false);
-    expect(isSuperProject(undefined, 'super-1')).toBe(false);
+    expect(isSuperProject(undefined, ids)).toBe(false);
   });
 });
 

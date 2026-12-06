@@ -224,6 +224,8 @@ interface Props {
    *  treat the initial [] as "no agents enabled". */
   profilesLoaded?: boolean;
   initialTab?: Tab;
+  initialSuperId?: string | null;
+  onSuperChanged?: () => void;
   onClose: () => void;
   onCompactionChanged?: (s: CompactionSettings) => void;
   onSandboxChanged?: (s: SandboxSettingsDoc) => void;
@@ -402,6 +404,8 @@ export function SettingsModal({
   profiles,
   profilesLoaded: agentProfilesLoaded = true,
   initialTab = 'general',
+  initialSuperId = null,
+  onSuperChanged,
   onClose,
   onCompactionChanged,
   onSandboxChanged,
@@ -3406,7 +3410,7 @@ export function SettingsModal({
             )}
 
             {tab === 'super' && (
-              <SuperAgentSettings />
+              <SuperAgentSettings superId={initialSuperId} onChanged={onSuperChanged} />
             )}
 
             {tab === 'rulePresets' && (

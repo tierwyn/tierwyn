@@ -6,9 +6,9 @@ export function profilesForSuperProject(profiles: AgentProfile[]): AgentProfile[
 
 export function isSuperProject(
   projectId: string | undefined,
-  superProjectId: string | null | undefined,
+  superProjectIds: ReadonlySet<string> | null | undefined,
 ): boolean {
-  return Boolean(projectId && superProjectId && projectId === superProjectId);
+  return Boolean(projectId && superProjectIds && superProjectIds.has(projectId));
 }
 
 export function lockedSuperProfileLabel(profile: Pick<AgentProfile, 'label'> | undefined): string {

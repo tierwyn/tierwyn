@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { ExposureBadge } from '../superExposure.js';
-import type { Project, Conversation, AgentStatus, SpawnTemplate, AgentProfile, ScheduleJob, ScheduleRun, Workdir, ScheduleKind, SchedulePack, CreateScheduleJobRequest, GrokBotLifecycleState, GrokBotLifecycleStatus, CapabilityProfile, RemoteHostView, ProjectBrowseRoots, SandboxPath, SandboxSetting, SandboxSettings, ExecutionMode, PendingHandoffMode } from '@tierwyn/shared';
-import { formatDateTimeInTimezone, collectKnownTags, matchesTagQuery, suggestTags, validateSchedulePack, REMOTE_AGENTS_PROJECT_ID, BUILTIN_DESIGNATIONS, BUILTIN_CAPABILITY_PROFILES, normaliseTags, MAX_TAGS, MAX_TAG_LENGTH, isCloneUrlAllowed, SCHEDULE_INHERIT_PROFILE_ID } from '@tierwyn/shared';
+import type { Project, Conversation, AgentStatus, SpawnTemplate, AgentProfile, ScheduleJob, ScheduleRun, Workdir, ScheduleKind, SchedulePack, CreateScheduleJobRequest, GrokBotLifecycleState, GrokBotLifecycleStatus, CapabilityProfile, RemoteHostView, ProjectBrowseRoots, SandboxPath, SandboxSetting, SandboxSettings, ExecutionMode, PendingHandoffMode, SuperAgentListItem, SuperGlobalSettings } from '@tierwyn/shared';
+import { formatDateTimeInTimezone, collectKnownTags, matchesTagQuery, suggestTags, validateSchedulePack, REMOTE_AGENTS_PROJECT_ID, BUILTIN_DESIGNATIONS, BUILTIN_CAPABILITY_PROFILES, normaliseTags, MAX_TAGS, MAX_TAG_LENGTH, isCloneUrlAllowed, SCHEDULE_INHERIT_PROFILE_ID, SUPER_GLOBAL_DEFAULTS } from '@tierwyn/shared';
 import { hostRunsOnSummary } from '../hostSelectionDraft.js';
 import { remotePathHint, repoNameFromUrl, type PathHint } from '../remotePathHint.js';
 import { remoteHostMatchesSearch, remoteHostSidebarLabel, remoteHostSidebarTooltip } from '../remoteHostSidebar.js';
@@ -88,6 +88,7 @@ import { bulkCountLabel, canPin, summariseBulkResults, summariseScheduleBulkResu
 import { ShellAllowModal } from './ShellAllowModal.js';
 import { isGrokBotProject, isRemoteAgentsProject } from '../remoteAgentsProfile.js';
 import { isSuperProject } from '../superProfiles.js';
+import { SuperAgentsGroup } from './SuperAgentsGroup.js';
 import { shouldNudgeRoster } from '../rosterNudge.js';
 import { filterGrokBotProject, statusDotColor } from '../grokBotStatus.js';
 import { GrokBotIcon } from './GrokBotIcon.js';
@@ -108,7 +109,14 @@ interface Props {
   selectedProjectId: string | null;
   selectedConversationId: string | null;
   superBadgeByProject?: Map<string, ExposureBadge>;
-  superProjectId?: string | null;
+  superProjectIds?: ReadonlySet<string>;
+  superAgents?: SuperAgentListItem[];
+  superGlobal?: SuperGlobalSettings;
+  superSandboxReady?: { ok: boolean; reason?: string };
+  onOpenSuperConversation?: (conversationId: string) => void;
+  onOpenSuperSettings?: (superId: string) => void;
+  onSuperMutated?: () => void;
+  onSuperDeleted?: (superId: string, deletedIds: string[]) => void;
   onSelectConversation: (project: Project, conversation: Conversation, focusEventId?: string, opts?: { keepSidebarOpen?: boolean; focusQuery?: string }) => void;
   /** Lightweight patch for the selected conversation after a rename / metadata
    *  edit. Updates App's selection.conversation IN PLACE — does NOT route
@@ -450,7 +458,14 @@ export function Sidebar({
   selectedProjectId,
   selectedConversationId,
   superBadgeByProject,
-  superProjectId,
+  superProjectIds,
+  superAgents = [],
+  superGlobal = SUPER_GLOBAL_DEFAULTS,
+  superSandboxReady = { ok: false },
+  onOpenSuperConversation,
+  onOpenSuperSettings,
+  onSuperMutated,
+  onSuperDeleted,
   onSelectConversation,
   onConversationRenamed,
   liveConversationMeta,
@@ -467,6 +482,7 @@ export function Sidebar({
   clearUnread,
   selectedBadgeStatus,
   isOpen,
+  onClose,
   isPinned = true,
   onTogglePin,
   onMouseEnter,
@@ -2343,7 +2359,6 @@ export function Sidebar({
   const createRosterProfiles = createSelectedTemplate?.roles ?? [];
   const createRosterProfileIds = createRosterProfiles.map((r) => r.profileId);
   const creatingRemoteBot = isRemoteAgentsProject((createConvTargetProject ?? createConvProject)?.id);
-  const creatingSuper = isSuperProject((createConvTargetProject ?? createConvProject)?.id, superProjectId);
 
   // Commits the uncommitted tag chip input. Same normaliseTags the server runs,
   // so a tag accepted here can never 400 on create.
@@ -2373,12 +2388,12 @@ export function Sidebar({
         : await api.createConversation(
           targetProject.id,
           newConvTitle.trim(),
-          creatingSuper ? undefined : templateOverride || undefined,
-          creatingSuper ? undefined : newConvSpawnWorkdir || undefined,
+          templateOverride || undefined,
+          newConvSpawnWorkdir || undefined,
           undefined,
           newConvDesignation || undefined,
           pending.tags.length ? pending.tags : undefined,
-          creatingSuper ? undefined : newConvCapabilityProfile || undefined,
+          newConvCapabilityProfile || undefined,
         );
       await loadConversations(targetProject.id);
       onSelectConversation(targetProject, conv);
@@ -4523,6 +4538,28 @@ export function Sidebar({
           );
         };
 
+        const superAgentsGroupEl = (
+          <SuperAgentsGroup
+            agents={superAgents}
+            global={superGlobal}
+            sandboxReady={superSandboxReady}
+            profiles={profiles}
+            activeConversationId={selectedConversationId}
+            statusFor={(cid) => conversationStatuses[cid]}
+            onOpen={(cid) => {
+              onOpenSuperConversation?.(cid);
+              onClose?.();
+            }}
+            onSettings={(sid) => {
+              onOpenSuperSettings?.(sid);
+              onClose?.();
+            }}
+            onMutated={onSuperMutated}
+            onDeleted={onSuperDeleted}
+            onToast={(msg) => showAlert(msg, 'Super Agent')}
+          />
+        );
+
         const renderHostView = () => {
           const hostGroups = groupProjectsByHost(orderedProjects, remoteHosts);
           const hasActiveFilter = !!(searchQuery || activeTag || (statusFilter && statusFilter.size > 0));
@@ -4608,6 +4645,7 @@ export function Sidebar({
           return (
             <>
               {renderedPinned}
+              {superAgentsGroupEl}
               {renderedGroups}
             </>
           );
@@ -5017,15 +5055,22 @@ export function Sidebar({
             }}
           >
             {groupBy === 'project' && (() => {
-              const rendered = projectsWithPinned.map((p) => renderProjectGroup(p)).filter(Boolean);
-              if (rendered.length === 0 && (searchQuery || activeTag || (statusFilter && statusFilter.size > 0))) {
+              const renderedPinned = pinnedConvs.length > 0 ? renderProjectGroup(pinnedPseudoProject()) : null;
+              const renderedProjects = orderedProjects.map((p) => renderProjectGroup(p)).filter(Boolean);
+              if (!renderedPinned && renderedProjects.length === 0 && (searchQuery || activeTag || (statusFilter && statusFilter.size > 0))) {
                 return (
                   <div className="sidebar-search-hint" style={{ padding: '16px 12px', textAlign: 'center' }}>
                     {scopeProjectId ? 'No conversations in this project match the current filter' : 'No conversations match the current filter'}
                   </div>
                 );
               }
-              return rendered;
+              return (
+                <>
+                  {renderedPinned}
+                  {superAgentsGroupEl}
+                  {renderedProjects}
+                </>
+              );
             })()}
             {groupBy === 'host' && renderHostView()}
             {groupBy === 'recent' && renderRecentView()}
@@ -6025,7 +6070,7 @@ export function Sidebar({
                   maxLength={creatingRemoteBot ? 120 : undefined}
                 />
               </div>
-              {!creatingRemoteBot && !creatingSuper && templates.length > 0 && (
+              {!creatingRemoteBot && templates.length > 0 && (
                 <div className="modal-field">
                   <label className="modal-label">Delegation template / Roster (optional)</label>
                   <div className="template-dropdown-row">
@@ -6050,7 +6095,7 @@ export function Sidebar({
                 </div>
               )}
               {!creatingRemoteBot && (<>
-              {!creatingSuper && <div className="modal-field">
+              <div className="modal-field">
                 <label className="modal-label">Delegate workdir</label>
                 <SelectDropdown
                   options={[
@@ -6065,7 +6110,7 @@ export function Sidebar({
                 <div className="modal-hint" style={{ opacity: 0.7, fontStyle: 'italic', marginTop: 4 }}>
                   Pin overrides per-role defaults for every spawn from this conversation.
                 </div>
-              </div>}
+              </div>
               <div className="modal-field">
                 <label className="modal-label">Designation</label>
                 <SelectDropdown
@@ -6162,7 +6207,7 @@ export function Sidebar({
                   Up to {MAX_TAGS} tags, {MAX_TAG_LENGTH} characters each.
                 </div>
               </div>
-              {!creatingSuper && <div className="modal-field">
+              <div className="modal-field">
                 <label className="modal-label">Capability profile</label>
                 {(() => {
                   const defProfile = capabilityProfileOptions.find((p) => p.id === defaultCapabilityProfileId);
@@ -6196,7 +6241,7 @@ export function Sidebar({
                 <div className="modal-hint" style={{ opacity: 0.7, fontStyle: 'italic', marginTop: 4 }}>
                   Restricts plugin capabilities and usage telemetry for this conversation and its delegates.
                 </div>
-              </div>}
+              </div>
               <div className="modal-field">
                 <label className="modal-label">Project</label>
                 <SelectDropdown
@@ -6282,7 +6327,7 @@ export function Sidebar({
       {renameConvData && (
         <EditConversationModal
           conversation={renameConvData.conv}
-          isSuper={isSuperProject(renameConvData.conv.projectId, superProjectId)}
+          isSuper={isSuperProject(renameConvData.conv.projectId, superProjectIds)}
           profileLabels={profileLabels}
           knownTags={knownTags}
           onClose={() => setRenameConvData(null)}

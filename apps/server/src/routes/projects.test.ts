@@ -7,6 +7,7 @@ import Database from 'better-sqlite3';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
 import { createProject, getProject } from '../repositories/projects.js';
+import { createSuper, updateSuper } from '../repositories/super.js';
 import { createConversation } from '../repositories/conversations.js';
 import { createPendingHost, setRemoteHostStatus } from '../repositories/remoteHosts.js';
 import { ensureRemoteAgentsProject, REMOTE_AGENTS_PROJECT_ID } from '../db/seed.js';
@@ -699,5 +700,34 @@ describe('POST /projects local clone & createIfMissing', () => {
     expect(res.status).toBe(400);
     expect(res.json.error).toBe(`rootPath does not exist on disk: ${target}`);
     expect(existsSync(target)).toBe(false);
+  });
+});
+
+describe('GET /projects (Super hiding)', () => {
+  const dirs: string[] = [];
+  afterAll(() => {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  });
+  const mkTmp = () => {
+    const d = mkdtempSync(join(tmpdir(), 'tierwyn-proj-super-'));
+    dirs.push(d);
+    return d;
+  };
+
+  it('hides both disabled and enabled Super Agent projects unconditionally', async () => {
+    const dataDir = mkTmp();
+    const root = mkTmp();
+    const { app, db } = boot();
+    const normal = createProject(db, { name: 'Normal', rootPath: root });
+    const disabledSuper = createSuper(db, dataDir, { name: 'Disabled Super', profileId: 'claude-code:sonnet' });
+    const enabledSuper = createSuper(db, dataDir, { name: 'Enabled Super', profileId: 'claude-code:sonnet' });
+    updateSuper(db, enabledSuper.id, { enabled: true });
+
+    const res = await request(app, 'GET', '/projects');
+    expect(res.status).toBe(200);
+    const ids = (res.json.projects as Array<{ id: string }>).map((p) => p.id);
+    expect(ids).toContain(normal.id);
+    expect(ids).not.toContain(disabledSuper.projectId);
+    expect(ids).not.toContain(enabledSuper.projectId);
   });
 });

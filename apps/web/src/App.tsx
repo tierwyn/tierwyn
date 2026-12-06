@@ -44,7 +44,6 @@ import { AgentActivityModal } from './components/AgentActivityModal.js';
 import { GlobalTasksModal } from './components/GlobalTasksModal.js';
 import { SuperNeedsYouModal } from './components/SuperNeedsYouModal.js';
 import { SuperCardsPanel } from './components/SuperCardsPanel.js';
-import { hasZeroGrantedProjects } from './superExposure.js';
 import { needsYouBadgeCount, needsYouChipLabel } from './superNeedsYou.js';
 import { MemoriesModal } from './components/MemoriesModal.js';
 import { memoryBadgeCount } from './memories.js';
@@ -61,7 +60,7 @@ import { FileModal } from './components/FileModal.js';
 import { Modal } from './components/Modal.js';
 import { ConfirmDialog } from './components/ConfirmDialog.js';
 import { collectHelpers, helpersSignature, latestTodos, runningHelperCount } from './subagents';
-import { BARE_PROMPT_ADAPTERS, slashCommandUnsupportedMessage, ttsSummarizeConfigured, DEFAULT_EFFORT, resolveEffortForModel, REMOTE_AGENTS_PROJECT_ID, promptOptionsFor, sanitisePromptOptions, sessionBoundOptions, stripCommandIncompatibleOptions, agentSupportsPermissionMode, type InteractionMode, type PromptOptions, type AgentStatus, type AgentProfile, type Project, type Conversation, type NormalisedEvent, type HandoffMode, type HandoffOverride, type PendingHandoffMode, type Handoff, type SpawnTemplate, type Summary, type TtsRecording, type VoiceTtsSettings, type TtsProvider, type BtwQuery, type BtwUpdatedFrame, type SpawnRequestRow, type SpawnRequestUpdatedFrame, type Checkpoint, type CheckpointsUpdatedFrame, type GitCommitDraftUpdatedFrame, type ScheduleUpdatedFrame, type ConversationsChangedFrame, type Workdir, type EffortLevel, type EffortPreference, type GrokBotLifecycleStatus, type GlobalTasksSettings, type GlobalTaskCounts, type GlobalTaskUpdatedFrame, type RemoteHostView, type SandboxSetting, type SandboxSettings, SANDBOX_SETTINGS_DEFAULTS, type NeedsYouItem } from '@tierwyn/shared';
+import { BARE_PROMPT_ADAPTERS, slashCommandUnsupportedMessage, ttsSummarizeConfigured, DEFAULT_EFFORT, resolveEffortForModel, REMOTE_AGENTS_PROJECT_ID, promptOptionsFor, sanitisePromptOptions, sessionBoundOptions, stripCommandIncompatibleOptions, agentSupportsPermissionMode, type InteractionMode, type PromptOptions, type AgentStatus, type AgentProfile, type Project, type Conversation, type NormalisedEvent, type HandoffMode, type HandoffOverride, type PendingHandoffMode, type Handoff, type SpawnTemplate, type Summary, type TtsRecording, type VoiceTtsSettings, type TtsProvider, type BtwQuery, type BtwUpdatedFrame, type SpawnRequestRow, type SpawnRequestUpdatedFrame, type Checkpoint, type CheckpointsUpdatedFrame, type GitCommitDraftUpdatedFrame, type ScheduleUpdatedFrame, type ConversationsChangedFrame, type Workdir, type EffortLevel, type EffortPreference, type GrokBotLifecycleStatus, type GlobalTasksSettings, type GlobalTaskCounts, type GlobalTaskUpdatedFrame, type RemoteHostView, type SandboxSetting, type SandboxSettings, SANDBOX_SETTINGS_DEFAULTS, type NeedsYouItem, type SuperAgentListItem, type SuperGlobalSettings, SUPER_GLOBAL_DEFAULTS, type SuperUpdatedFrame } from '@tierwyn/shared';
 import { sandboxControlState } from './sandboxControl.js';
 import { loadSticky, saveSticky, clearSticky } from './promptOptionsSticky.js';
 import { pickSeedProfile } from './profileSeed.js';
@@ -77,7 +76,7 @@ import { isRemoteAgentsProject, resolveConversationProfile } from './remoteAgent
 import { filterChatProfilesForHost, remoteProfileAvailability } from './remoteProfileAvailability.js';
 import { applyGrokBotStatus, grokBotEnabledFromProfiles, isGrokBotChat, statusBanner } from './grokBotStatus.js';
 import { filterProfilesForProjectChats } from './grokBotProjectChats.js';
-import { getSuperExposure, getSuperSettings, getSuperNeedsYou } from './api.js';
+import { getSuperExposure, getSuperNeedsYou, listSuperAgents } from './api.js';
 import { exposureBadge, type ExposureBadge } from './superExposure.js';
 import { isSuperProject, lockedSuperProfileLabel, profilesForSuperProject } from './superProfiles.js';
 import { decideSteerDispatch } from './steerSend.js';
@@ -531,11 +530,8 @@ function Shell({ onDeauthenticate }: ShellProps) {
       setMemoryCounts(f.counts);
       setMemoryRefreshKey((k) => k + 1);
     },
-    onSuperUpdated: () => {
-      getSuperNeedsYou()
-        .then((res) => setSuperNeedsYouItems(res.items))
-        .catch(() => {});
-      setSuperCardsRefreshKey((k) => k + 1);
+    onSuperUpdated: (frame: SuperUpdatedFrame) => {
+      onSuperUpdatedHandlerRef.current(frame);
     },
     onCatalogueUpdated: () => setCatalogueVersion((v) => v + 1),
   });
@@ -633,11 +629,34 @@ function Shell({ onDeauthenticate }: ShellProps) {
   const [rulesPromoteRef, setRulesPromoteRef] = useState<{ memoryId: string; text: string } | null>(null);
   const [rulesPrefill, setRulesPrefill] = useState<string | undefined>(undefined);
 
-  const [superEnabled, setSuperEnabled] = useState(false);
-  const [superName, setSuperName] = useState('Super Agent');
-  const [superNeedsYouItems, setSuperNeedsYouItems] = useState<NeedsYouItem[]>([]);
+  const [superAgents, setSuperAgents] = useState<SuperAgentListItem[]>([]);
+  const superAgentsRef = useRef<SuperAgentListItem[]>([]);
+  superAgentsRef.current = superAgents;
+  const [superGlobal, setSuperGlobal] = useState<SuperGlobalSettings>(SUPER_GLOBAL_DEFAULTS);
+  const [superSandboxReady, setSuperSandboxReady] = useState<{ ok: boolean; reason?: string }>({ ok: false });
+  const [superNeedsYouBySuper, setSuperNeedsYouBySuper] = useState<Record<string, NeedsYouItem[]>>({});
   const [superCardsRefreshKey, setSuperCardsRefreshKey] = useState(0);
   const [showSuperNeedsYou, setShowSuperNeedsYou] = useState(false);
+  const [settingsSuperId, setSettingsSuperId] = useState<string | null>(null);
+  const onSuperUpdatedHandlerRef = useRef<(frame: SuperUpdatedFrame) => void>(() => {});
+  const superRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const superEnabled = useMemo(() => superAgents.some((a) => a.enabled), [superAgents]);
+  const superProjectIds = useMemo(() => new Set(superAgents.map((a) => a.projectId)), [superAgents]);
+  const superNeedsYouSections = useMemo(
+    () =>
+      superAgents
+        .filter((a) => a.enabled)
+        .map((a) => ({
+          superId: a.id,
+          superName: a.name,
+          items: superNeedsYouBySuper[a.id] ?? [],
+        })),
+    [superAgents, superNeedsYouBySuper],
+  );
+  const totalSuperNeedsYou = useMemo(
+    () => superNeedsYouSections.reduce((sum, s) => sum + s.items.length, 0),
+    [superNeedsYouSections],
+  );
 
   // Fetch global task settings + counts when connected / on reconnect. When the
   // feature is disabled the header icon is hidden and the counts route 403s,
@@ -659,17 +678,6 @@ function Shell({ onDeauthenticate }: ShellProps) {
     if (memoriesEnabled) {
       api.memoryCounts(ac.signal).then(setMemoryCounts).catch(swallow);
     }
-    getSuperSettings(ac.signal)
-      .then((res) => {
-        setSuperEnabled(res.super.enabled);
-        setSuperName(res.super.name);
-        if (!res.super.enabled) {
-          setSuperNeedsYouItems([]);
-          return;
-        }
-        return getSuperNeedsYou(ac.signal).then((ny) => setSuperNeedsYouItems(ny.items));
-      })
-      .catch(swallow);
     return () => ac.abort();
   }, [connState, memoriesEnabled]);
 
@@ -1793,7 +1801,28 @@ function Shell({ onDeauthenticate }: ShellProps) {
     try {
       const target = await api.getConversation(cid);
       const projects = await api.listProjects();
-      const p = projects.find((proj) => proj.id === target.projectId);
+      let p = projects.find((proj) => proj.id === target.projectId);
+      if (!p) {
+        let agents = superAgentsRef.current;
+        if (agents.length === 0) {
+          try {
+            const res = await listSuperAgents();
+            agents = res.agents;
+          } catch {
+            agents = [];
+          }
+        }
+        const matchedSuper = agents.find((a) => a.projectId === target.projectId);
+        if (matchedSuper) {
+          p = {
+            id: matchedSuper.projectId,
+            name: matchedSuper.name,
+            rootPath: '',
+            createdAt: matchedSuper.createdAt,
+            system: true,
+          };
+        }
+      }
       if (!p) return;
       setSidebarRevealTick((t) => t + 1);
       await onSelectConversation(p, target);
@@ -2491,10 +2520,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
     return () => { cancelled = true; };
   }, [hostForCurrent?.id, hostSelectionKey, catalogueVersion, selectedProfileId]);
 
-  // Declared before chatProfiles: its memo reads superProjectId during render (TDZ otherwise).
   const [superBadgeByProject, setSuperBadgeByProject] = useState<Map<string, ExposureBadge>>(() => new Map());
-  const [superProjectId, setSuperProjectId] = useState<string | null>(null);
-  const [superProfileId, setSuperProfileId] = useState<string | null>(null);
 
   const chatProfiles = useMemo(
     () => {
@@ -2509,7 +2535,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
           grokBotStatus,
         });
       const activePid = conversation?.projectId ?? project?.id;
-      const superFiltered = activePid && activePid === superProjectId
+      const superFiltered = activePid && isSuperProject(activePid, superProjectIds)
         ? profilesForSuperProject(filtered)
         : filtered;
       return filterChatProfilesForHost(
@@ -2518,31 +2544,99 @@ function Shell({ onDeauthenticate }: ShellProps) {
         selectedProfileId,
       );
     },
-    [profiles, hostProfiles, conversation?.projectId, project?.id, grokBotInProjectChats, grokBotStatus, hostForCurrent, selectedProfileId, superProjectId],
+    [profiles, hostProfiles, conversation?.projectId, project?.id, grokBotInProjectChats, grokBotStatus, hostForCurrent, selectedProfileId, superProjectIds],
   );
 
 
-  const refreshSuper = useCallback(async () => {
+  const refreshSuper = useCallback(async (signal?: AbortSignal) => {
     try {
-      const [exp, settings] = await Promise.all([
-        getSuperExposure(),
-        getSuperSettings(),
-      ]);
-      const next = new Map<string, ExposureBadge>();
-      for (const row of exp.rows) {
-        next.set(row.projectId, exposureBadge(row));
+      const listRes = await listSuperAgents(signal);
+      if (signal?.aborted) return;
+      const agents = Array.isArray(listRes.agents) ? listRes.agents : [];
+      setSuperAgents(agents);
+      setSuperGlobal(listRes.global ?? SUPER_GLOBAL_DEFAULTS);
+      setSuperSandboxReady(listRes.sandboxReady ?? { ok: false });
+
+      const enabledAgents = agents.filter((a) => a.enabled);
+      if (enabledAgents.length === 0) {
+        setSuperNeedsYouBySuper({});
+        setSuperBadgeByProject(new Map());
+        return;
       }
-      setSuperBadgeByProject(next);
-      setSuperProjectId(settings.super.projectId);
-      setSuperProfileId(settings.super.profileId);
+
+      const [needsResults, exposureResults] = await Promise.all([
+        Promise.all(
+          enabledAgents.map((a) =>
+            getSuperNeedsYou(a.id, signal)
+              .then((ny) => [a.id, ny.items] as const)
+              .catch(() => [a.id, [] as NeedsYouItem[]] as const),
+          ),
+        ),
+        Promise.all(
+          enabledAgents.map((a) =>
+            getSuperExposure(a.id, signal)
+              .then((exp) => exp.rows)
+              .catch(() => []),
+          ),
+        ),
+      ]);
+      if (signal?.aborted) return;
+
+      const nextNeeds: Record<string, NeedsYouItem[]> = {};
+      for (const [sid, items] of needsResults) {
+        nextNeeds[sid] = items;
+      }
+      setSuperNeedsYouBySuper(nextNeeds);
+
+      const rank: Record<ExposureBadge, number> = { none: 0, blocked: 1, observe: 2, request: 3 };
+      const nextBadges = new Map<string, ExposureBadge>();
+      for (const rows of exposureResults) {
+        for (const row of rows) {
+          const b = exposureBadge(row);
+          const cur = nextBadges.get(row.projectId);
+          if (!cur || rank[b] > rank[cur]) {
+            nextBadges.set(row.projectId, b);
+          }
+        }
+      }
+      setSuperBadgeByProject(nextBadges);
     } catch {
       // Ignore if super routes are unavailable
     }
   }, []);
 
   useEffect(() => {
-    void refreshSuper();
-  }, [refreshSuper]);
+    if (connState !== 'connected') return;
+    const ac = new AbortController();
+    void refreshSuper(ac.signal);
+    return () => ac.abort();
+  }, [connState, refreshSuper]);
+
+  useEffect(() => {
+    onSuperUpdatedHandlerRef.current = (frame: SuperUpdatedFrame) => {
+      if (frame.deleted) {
+        const deletedAgent = superAgentsRef.current.find((a) => a.id === frame.superId);
+        const curConvId = selectedConversationIdRef.current;
+        if (
+          deletedAgent
+          && curConvId
+          && (deletedAgent.conversationId === curConvId || conversation?.projectId === deletedAgent.projectId)
+        ) {
+          onConversationDeleted(curConvId);
+        }
+      }
+      if (superRefreshTimerRef.current) clearTimeout(superRefreshTimerRef.current);
+      superRefreshTimerRef.current = setTimeout(() => {
+        superRefreshTimerRef.current = null;
+        void refreshSuper();
+      }, 150);
+      setSuperCardsRefreshKey((k) => k + 1);
+    };
+  }, [refreshSuper, onConversationDeleted, conversation?.projectId]);
+
+  useEffect(() => () => {
+    if (superRefreshTimerRef.current) clearTimeout(superRefreshTimerRef.current);
+  }, []);
 
   const selectedProfile = useMemo(
     () => resolveConversationProfile(
@@ -2554,9 +2648,13 @@ function Shell({ onDeauthenticate }: ShellProps) {
     ),
     [chatProfiles, selectedProfileId, conversation?.projectId, lastSessionProfileId, conversation?.title],
   );
-  const isSuper = isSuperProject(conversation?.projectId, superProjectId);
-  const superLockedProfile = isSuper && superProfileId
-    ? profiles.find((p) => p.id === superProfileId) ?? selectedProfile
+  const activeSuperAgent = useMemo(
+    () => superAgents.find((a) => a.projectId === conversation?.projectId) ?? null,
+    [superAgents, conversation?.projectId],
+  );
+  const isSuper = isSuperProject(conversation?.projectId, superProjectIds);
+  const superLockedProfile = isSuper && activeSuperAgent?.profileId
+    ? profiles.find((p) => p.id === activeSuperAgent.profileId) ?? selectedProfile
     : undefined;
   const composerProfile = superLockedProfile ?? selectedProfile;
 
@@ -3793,8 +3891,11 @@ function Shell({ onDeauthenticate }: ShellProps) {
             </svg>
           </button>
           {superEnabled && (() => {
-            const label = needsYouChipLabel(superName, superNeedsYouItems.length);
-            const badge = needsYouBadgeCount(superNeedsYouItems.length);
+            const chipName = superNeedsYouSections.length === 1
+              ? superNeedsYouSections[0].superName
+              : 'Super Agents';
+            const label = needsYouChipLabel(chipName, totalSuperNeedsYou);
+            const badge = needsYouBadgeCount(totalSuperNeedsYou);
             if (!label || !badge) return null;
             return (
               <button
@@ -4163,7 +4264,20 @@ function Shell({ onDeauthenticate }: ShellProps) {
 
       <Sidebar
         superBadgeByProject={superBadgeByProject}
-        superProjectId={superProjectId}
+        superProjectIds={superProjectIds}
+        superAgents={superAgents}
+        superGlobal={superGlobal}
+        superSandboxReady={superSandboxReady}
+        onOpenSuperConversation={(cid) => { void selectConversationById(cid); }}
+        onOpenSuperSettings={(sid) => {
+          setSettingsSuperId(sid);
+          setSettingsTab('super');
+          setShowSettings(true);
+        }}
+        onSuperMutated={() => { void refreshSuper(); }}
+        onSuperDeleted={(_sid, deletedIds) => {
+          if (deletedIds.length > 0) onConversationDeleted(deletedIds);
+        }}
         selectedProjectId={project?.id ?? null}
         selectedConversationId={conversation?.id ?? null}
         onSelectConversation={onSelectConversation}
@@ -4412,7 +4526,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
                 grokBotInProjectChats,
                 grokBotStatus,
               });
-              return selection.project.id === superProjectId
+              return isSuperProject(selection.project.id, superProjectIds)
                 ? profilesForSuperProject(filtered)
                 : filtered;
             })()}
@@ -4620,15 +4734,16 @@ function Shell({ onDeauthenticate }: ShellProps) {
         )}
         {selection?.type !== 'schedule_job' && selection?.type !== 'schedule_calendar' && (
           <>
-          {conversation && superProjectId && conversation.projectId === superProjectId && (
+          {conversation && activeSuperAgent && (
             <>
-              {superBadgeByProject.size > 0 && hasZeroGrantedProjects(superBadgeByProject.values()) && (
+              {activeSuperAgent.grantCount === 0 && (
                 <div className="super-empty-exposure-hint" style={{ padding: '6px 12px', fontSize: '12px', color: 'var(--text-2)', display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <span>No projects granted. Open Settings → Super Agent → Project Exposure.</span>
                   <button
                     type="button"
                     className="modal-btn"
                     onClick={() => {
+                      setSettingsSuperId(activeSuperAgent.id);
                       setSettingsTab('super');
                       setShowSettings(true);
                     }}
@@ -4638,6 +4753,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
                 </div>
               )}
               <SuperCardsPanel
+              superId={activeSuperAgent.id}
               conversationId={conversation.id}
               projects={directoryRef.current.projects}
               profiles={profiles}
@@ -4750,14 +4866,11 @@ function Shell({ onDeauthenticate }: ShellProps) {
       )}
       {showSuperNeedsYou && superEnabled && (
         <SuperNeedsYouModal
-          superName={superName}
-          items={superNeedsYouItems}
+          sections={superNeedsYouSections}
           projects={directoryRef.current.projects}
           profiles={profiles}
           onRefresh={() => {
-            getSuperNeedsYou()
-              .then((res) => setSuperNeedsYouItems(res.items))
-              .catch(() => {});
+            void refreshSuper();
             setSuperCardsRefreshKey((k) => k + 1);
           }}
           onClose={() => setShowSuperNeedsYou(false)}
@@ -4817,11 +4930,13 @@ function Shell({ onDeauthenticate }: ShellProps) {
       )}
       {showSettings && (
         <SettingsModal
-          key={settingsTab}
+          key={`${settingsTab}:${settingsSuperId ?? ''}`}
           profiles={profiles}
           profilesLoaded={profilesLoaded}
           initialTab={settingsTab}
-          onClose={() => { setShowSettings(false); void refreshSuper(); }}
+          initialSuperId={settingsSuperId}
+          onSuperChanged={() => { void refreshSuper(); }}
+          onClose={() => { setShowSettings(false); setSettingsSuperId(null); void refreshSuper(); }}
           onCompactionChanged={(updated) => {
             setHandoffMode(updated.handoffMode);
             setDefaultSpawnWorkdir(updated.defaultSpawnWorkdir);

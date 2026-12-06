@@ -117,10 +117,10 @@ export function SuperCardView({
     try {
       for (const req of draft.requests) {
         if (req.dirty) {
-          await patchWorkRequest(req.id, requestPatch(req));
+          await patchWorkRequest(req.id, requestPatch(req), card.superId);
         }
       }
-      await approveSuperCard(card.id);
+      await approveSuperCard(card.id, card.superId);
       onSettled?.();
     } catch (err: unknown) {
       const e = err as { status?: number; decision?: string; message?: string };
@@ -140,7 +140,7 @@ export function SuperCardView({
     setErrorMsg(null);
     setDecisionMsg(null);
     try {
-      await rejectSuperCard(card.id);
+      await rejectSuperCard(card.id, card.superId);
       onSettled?.();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to reject card');

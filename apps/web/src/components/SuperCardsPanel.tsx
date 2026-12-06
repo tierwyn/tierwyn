@@ -4,6 +4,7 @@ import { listSuperCards } from '../api.js';
 import { SuperCardView } from './SuperCardView.js';
 
 export interface SuperCardsPanelProps {
+  superId?: string;
   conversationId: string;
   projects: Project[];
   profiles: AgentProfile[];
@@ -12,6 +13,7 @@ export interface SuperCardsPanelProps {
 }
 
 export function SuperCardsPanel({
+  superId,
   conversationId,
   projects,
   profiles,
@@ -22,11 +24,11 @@ export function SuperCardsPanel({
 
   const load = useCallback(() => {
     const ac = new AbortController();
-    listSuperCards({ conversationId, status: 'proposed' }, ac.signal)
+    listSuperCards({ superId, conversationId, status: 'proposed' }, ac.signal)
       .then((res) => setCards(res.cards))
       .catch(() => {});
     return () => ac.abort();
-  }, [conversationId]);
+  }, [superId, conversationId]);
 
   useEffect(() => {
     return load();

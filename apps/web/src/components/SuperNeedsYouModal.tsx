@@ -1,13 +1,18 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import type { NeedsYouItem, SuperCardDto, Project, AgentProfile } from '@tierwyn/shared';
 import { Modal } from './Modal.js';
 import { groupNeedsYou, isNeedsYouDismissable } from '../superNeedsYou.js';
 import { listSuperCards, ackWorkRequest, dismissNeedsYou } from '../api.js';
 import { SuperCardView } from './SuperCardView.js';
 
-interface Props {
+export interface SuperNeedsYouSection {
+  superId: string;
   superName: string;
   items: NeedsYouItem[];
+}
+
+interface Props {
+  sections: SuperNeedsYouSection[];
   loading?: boolean;
   projects?: Project[];
   profiles?: AgentProfile[];
@@ -17,8 +22,7 @@ interface Props {
 }
 
 export function SuperNeedsYouModal({
-  superName,
-  items,
+  sections,
   loading = false,
   projects = [],
   profiles = [],
@@ -26,51 +30,81 @@ export function SuperNeedsYouModal({
   onClose,
   onJump,
 }: Props) {
-  const groups = groupNeedsYou(items);
   const [cardsById, setCardsById] = useState<Record<string, SuperCardDto>>({});
   const [ackingId, setAckingId] = useState<string | null>(null);
   const [dismissingKey, setDismissingKey] = useState<string | null>(null);
 
-  const hasPendingCards = items.some((i) => i.kind === 'pending_card');
+  const totalCount = useMemo(
+    () => sections.reduce((sum, s) => sum + s.items.length, 0),
+    [sections],
+  );
+  const nonEmptySections = useMemo(
+    () => sections.filter((s) => s.items.length > 0),
+    [sections],
+  );
+  const showSuperHeaders = sections.length > 1;
+
+  const pendingSuperIdsKey = useMemo(
+    () =>
+      sections
+        .filter((s) => s.items.some((i) => i.kind === 'pending_card'))
+        .map((s) => `${s.superId}:${s.items.filter((i) => i.kind === 'pending_card').length}`)
+        .join(','),
+    [sections],
+  );
 
   useEffect(() => {
-    if (!hasPendingCards) {
+    const superIdsWithCards = sections
+      .filter((s) => s.items.some((i) => i.kind === 'pending_card'))
+      .map((s) => s.superId);
+    if (superIdsWithCards.length === 0) {
       setCardsById({});
       return;
     }
     const ac = new AbortController();
-    listSuperCards({ status: 'proposed' }, ac.signal)
-      .then((res) => {
+    Promise.all(
+      superIdsWithCards.map((sid) =>
+        listSuperCards({ superId: sid, status: 'proposed' }, ac.signal)
+          .then((res) => res.cards)
+          .catch(() => [] as SuperCardDto[]),
+      ),
+    )
+      .then((lists) => {
+        if (ac.signal.aborted) return;
         const map: Record<string, SuperCardDto> = {};
-        for (const c of res.cards) map[c.id] = c;
+        for (const list of lists) {
+          for (const c of list) map[c.id] = c;
+        }
         setCardsById(map);
       })
       .catch(() => {});
     return () => ac.abort();
-  }, [hasPendingCards, items]);
+  }, [pendingSuperIdsKey, sections]);
 
-  async function handleAck(workRequestId: string, action: 'deliver' | 'dismiss') {
+  async function handleAck(superId: string, workRequestId: string, action: 'deliver' | 'dismiss') {
     setAckingId(workRequestId);
     try {
-      await ackWorkRequest(workRequestId, action);
+      await ackWorkRequest(workRequestId, action, superId);
       onRefresh?.();
     } finally {
       setAckingId(null);
     }
   }
 
-  async function handleDismiss(item: NeedsYouItem) {
-    const key = `${item.kind}:${item.refId}`;
+  async function handleDismiss(superId: string, item: NeedsYouItem) {
+    const key = `${superId}:${item.kind}:${item.refId}`;
     setDismissingKey(key);
     try {
-      await dismissNeedsYou(item.kind, item.refId);
+      await dismissNeedsYou(item.kind, item.refId, superId);
       onRefresh?.();
     } finally {
       setDismissingKey(null);
     }
   }
 
-  const modalTitleText = `${superName} · Needs you`;
+  const modalTitleText = sections.length === 1
+    ? `${sections[0].superName} · Needs you`
+    : 'Super Agents · Needs you';
 
   return (
     <Modal
@@ -82,89 +116,103 @@ export function SuperNeedsYouModal({
         <span className="super-needs-you-modal-title">
           <span className="super-needs-you-modal-dot" aria-hidden="true" />
           <span className="super-needs-you-modal-title-text">{modalTitleText}</span>
-          {items.length > 0 && (
+          {totalCount > 0 && (
             <span className="super-needs-you-modal-count" aria-hidden="true">
-              {items.length}
+              {totalCount}
             </span>
           )}
         </span>
       }
     >
       <div className="super-needs-you-modal">
-        {loading && items.length === 0 ? (
+        {loading && totalCount === 0 ? (
           <div className="super-needs-you-empty">Loading…</div>
-        ) : groups.length === 0 ? (
+        ) : nonEmptySections.length === 0 ? (
           <div className="super-needs-you-empty">Nothing needs your attention right now.</div>
         ) : (
-          groups.map((group) => (
-            <section key={group.kind} className="super-needs-you-group">
-              <h3 className="super-needs-you-heading">{group.heading}</h3>
-              <ul className="super-needs-you-list">
-                {group.items.map((item) => {
-                  const card = item.kind === 'pending_card' ? cardsById[item.refId] : undefined;
-                  return (
-                    <li key={`${item.kind}:${item.refId}`} className="super-needs-you-item">
-                      <div className="super-needs-you-item-row">
-                        <span className="super-needs-you-title">{item.title}</span>
-                        <div className="super-needs-you-actions">
-                          {item.kind === 'settled_while_disabled' && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={ackingId === item.refId}
-                                className="super-needs-you-action-btn super-needs-you-action-btn--primary"
-                                onClick={() => handleAck(item.refId, 'deliver')}
-                              >
-                                Deliver to Super
-                              </button>
-                              <button
-                                type="button"
-                                disabled={ackingId === item.refId}
-                                className="super-needs-you-action-btn"
-                                onClick={() => handleAck(item.refId, 'dismiss')}
-                              >
-                                Dismiss
-                              </button>
-                            </>
-                          )}
-                          {item.conversationId && (
-                            <button
-                              type="button"
-                              className="super-needs-you-action-btn super-needs-you-action-btn--primary super-needs-you-jump"
-                              onClick={() => onJump(item.conversationId!)}
-                            >
-                              Open
-                            </button>
-                          )}
-                          {isNeedsYouDismissable(item.kind) && (
-                            <button
-                              type="button"
-                              disabled={dismissingKey === `${item.kind}:${item.refId}`}
-                              className="super-needs-you-action-btn"
-                              onClick={() => handleDismiss(item)}
-                            >
-                              Dismiss
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                      {card && (
-                        <div className="super-needs-you-card-wrap">
-                          <SuperCardView
-                            card={card}
-                            projects={projects}
-                            profiles={profiles}
-                            onSelectConversation={onJump}
-                            onSettled={onRefresh}
-                          />
-                        </div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          ))
+          nonEmptySections.map((sec) => {
+            const groups = groupNeedsYou(sec.items);
+            return (
+              <div key={sec.superId} className="super-needs-you-super-section">
+                {showSuperHeaders && (
+                  <h2 className="super-needs-you-super-heading">
+                    {sec.superName}
+                    <span className="super-needs-you-super-count">{sec.items.length}</span>
+                  </h2>
+                )}
+                {groups.map((group) => (
+                  <section key={`${sec.superId}:${group.kind}`} className="super-needs-you-group">
+                    <h3 className="super-needs-you-heading">{group.heading}</h3>
+                    <ul className="super-needs-you-list">
+                      {group.items.map((item) => {
+                        const card = item.kind === 'pending_card' ? cardsById[item.refId] : undefined;
+                        const dismissKey = `${sec.superId}:${item.kind}:${item.refId}`;
+                        return (
+                          <li key={`${item.kind}:${item.refId}`} className="super-needs-you-item">
+                            <div className="super-needs-you-item-row">
+                              <span className="super-needs-you-title">{item.title}</span>
+                              <div className="super-needs-you-actions">
+                                {item.kind === 'settled_while_disabled' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={ackingId === item.refId}
+                                      className="super-needs-you-action-btn super-needs-you-action-btn--primary"
+                                      onClick={() => handleAck(sec.superId, item.refId, 'deliver')}
+                                    >
+                                      Deliver to Super
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={ackingId === item.refId}
+                                      className="super-needs-you-action-btn"
+                                      onClick={() => handleAck(sec.superId, item.refId, 'dismiss')}
+                                    >
+                                      Dismiss
+                                    </button>
+                                  </>
+                                )}
+                                {item.conversationId && (
+                                  <button
+                                    type="button"
+                                    className="super-needs-you-action-btn super-needs-you-action-btn--primary super-needs-you-jump"
+                                    onClick={() => onJump(item.conversationId!)}
+                                  >
+                                    Open
+                                  </button>
+                                )}
+                                {isNeedsYouDismissable(item.kind) && (
+                                  <button
+                                    type="button"
+                                    disabled={dismissingKey === dismissKey}
+                                    className="super-needs-you-action-btn"
+                                    onClick={() => handleDismiss(sec.superId, item)}
+                                  >
+                                    Dismiss
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            {card && (
+                              <div className="super-needs-you-card-wrap">
+                                <SuperCardView
+                                  card={card}
+                                  projects={projects}
+                                  profiles={profiles}
+                                  onSelectConversation={onJump}
+                                  onSettled={onRefresh}
+                                />
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
+                ))}
+              </div>
+            );
+          })
         )}
       </div>
     </Modal>

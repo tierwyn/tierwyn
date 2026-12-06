@@ -2,20 +2,23 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   DEFAULT_SUPER_MASKS,
   SUPER_ALWAYS_MASKS,
+  SUPER_GLOBAL_DEFAULTS,
   type AgentProfile,
   type SuperAgentDto,
+  type SuperAgentListItem,
   type SuperExposureRow,
-  type SuperLevel,
+  type SuperGlobalSettings,
   type SuperSettings,
 } from '@tierwyn/shared';
 import {
   api,
   deleteSuperGrant,
   getSuperExposure,
-  getSuperSettings,
+  listSuperAgents,
+  patchSuperAgent,
   putSuperGrant,
   revokeAllSuperGrants,
-  saveSuperSettings,
+  setSuperGlobal,
 } from '../api.js';
 import { exposureBadge, nextLevel, sortExposureRows } from '../superExposure.js';
 import { profilesForSuperProject } from '../superProfiles.js';
@@ -23,6 +26,7 @@ import { ConfirmDialog } from './ConfirmDialog.js';
 import { Modal } from './Modal.js';
 
 interface Props {
+  superId?: string | null;
   onChanged?: () => void;
 }
 
@@ -40,12 +44,15 @@ function maskCodeChips(items: readonly string[]) {
   ));
 }
 
-export function SuperAgentSettings({ onChanged }: Props) {
-  const [superDto, setSuperDto] = useState<SuperAgentDto | null>(null);
+export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props) {
+  const [agents, setAgents] = useState<SuperAgentListItem[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(initialSuperId ?? null);
+  const [globalSettings, setGlobalSettings] = useState<SuperGlobalSettings>(SUPER_GLOBAL_DEFAULTS);
   const [sandboxReady, setSandboxReady] = useState<{ ok: boolean; reason?: string }>({
     ok: false,
     reason: 'not_checked',
   });
+  const [loaded, setLoaded] = useState(false);
   const [exposure, setExposure] = useState<SuperExposureRow[]>([]);
   const [profiles, setProfiles] = useState<AgentProfile[]>([]);
   const [nameDraft, setNameDraft] = useState('');
@@ -54,31 +61,69 @@ export function SuperAgentSettings({ onChanged }: Props) {
   const [busyRevoke, setBusyRevoke] = useState(false);
   const [pendingRemovePattern, setPendingRemovePattern] = useState<string | null>(null);
   const [showRestoreDefaults, setShowRestoreDefaults] = useState(false);
+  const [showGlobalKillConfirm, setShowGlobalKillConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadAll = useCallback(async () => {
+  useEffect(() => {
+    if (initialSuperId) {
+      setSelectedId(initialSuperId);
+    }
+  }, [initialSuperId]);
+
+  const loadListAndProfiles = useCallback(async () => {
     try {
-      const [settingsRes, exposureRes, profilesRes] = await Promise.all([
-        getSuperSettings(),
-        getSuperExposure(),
+      const [listRes, profilesRes] = await Promise.all([
+        listSuperAgents(),
         api.listProfiles().catch(() => [] as AgentProfile[]),
       ]);
-      setSuperDto(settingsRes.super);
-      setSandboxReady(settingsRes.sandboxReady ?? { ok: false, reason: 'not_checked' });
-      setNameDraft(settingsRes.super?.name ?? '');
-      const rawRows = Array.isArray(exposureRes?.rows) ? exposureRes.rows : [];
-      setExposure(sortExposureRows(rawRows));
+      const nextAgents = Array.isArray(listRes.agents) ? listRes.agents : [];
+      setAgents(nextAgents);
+      setGlobalSettings(listRes.global ?? SUPER_GLOBAL_DEFAULTS);
+      setSandboxReady(listRes.sandboxReady ?? { ok: false, reason: 'not_checked' });
       const rawProfiles = Array.isArray(profilesRes) ? profilesRes : [];
       setProfiles(profilesForSuperProject(rawProfiles));
+      setSelectedId((prev) => {
+        if (prev && nextAgents.some((a) => a.id === prev)) return prev;
+        if (initialSuperId && nextAgents.some((a) => a.id === initialSuperId)) return initialSuperId;
+        return nextAgents[0]?.id ?? null;
+      });
+      setLoaded(true);
       setError(null);
     } catch (err) {
+      setLoaded(true);
       setError(err instanceof Error ? err.message : 'Failed to load Super Agent settings');
+    }
+  }, [initialSuperId]);
+
+  useEffect(() => {
+    void loadListAndProfiles();
+  }, [loadListAndProfiles]);
+
+  const superDto: SuperAgentDto | null =
+    agents.find((a) => a.id === selectedId) ?? agents[0] ?? null;
+  const activeSuperId = superDto?.id ?? null;
+
+  useEffect(() => {
+    setNameDraft(superDto?.name ?? '');
+  }, [superDto?.id, superDto?.name]);
+
+  const loadExposure = useCallback(async (sid: string) => {
+    try {
+      const exposureRes = await getSuperExposure(sid);
+      const rawRows = Array.isArray(exposureRes?.rows) ? exposureRes.rows : [];
+      setExposure(sortExposureRows(rawRows));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load project exposure');
     }
   }, []);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    if (!activeSuperId) {
+      setExposure([]);
+      return;
+    }
+    void loadExposure(activeSuperId);
+  }, [activeSuperId, loadExposure]);
 
   const patchSuper = async (patch: {
     name?: string;
@@ -86,9 +131,12 @@ export function SuperAgentSettings({ onChanged }: Props) {
     profileId?: string | null;
     settings?: Partial<SuperSettings>;
   }) => {
+    if (!activeSuperId) return;
     try {
-      const res = await saveSuperSettings(patch);
-      setSuperDto(res.super);
+      const res = await patchSuperAgent(activeSuperId, patch);
+      setAgents((prev) =>
+        prev.map((a) => (a.id === res.super.id ? { ...a, ...res.super } : a)),
+      );
       setSandboxReady(res.sandboxReady ?? { ok: false, reason: 'not_checked' });
       setNameDraft(res.super?.name ?? '');
       onChanged?.();
@@ -98,17 +146,27 @@ export function SuperAgentSettings({ onChanged }: Props) {
     }
   };
 
+  const applyGlobalKillSwitch = async (next: boolean) => {
+    try {
+      const res = await setSuperGlobal({ killSwitch: next });
+      setGlobalSettings(res.global);
+      onChanged?.();
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update global kill switch');
+    }
+  };
+
   const handleCycleGrant = async (row: SuperExposureRow) => {
-    if (row.blocked === 'host_opt_in') return;
+    if (!activeSuperId || row.blocked === 'host_opt_in') return;
     const target = nextLevel(row.level);
     try {
       if (target === null) {
-        await deleteSuperGrant(row.projectId);
+        await deleteSuperGrant(row.projectId, activeSuperId);
       } else {
-        await putSuperGrant(row.projectId, target);
+        await putSuperGrant(row.projectId, target, activeSuperId);
       }
-      const exp = await getSuperExposure();
-      setExposure(sortExposureRows(Array.isArray(exp?.rows) ? exp.rows : []));
+      await loadExposure(activeSuperId);
       onChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update grant');
@@ -116,11 +174,11 @@ export function SuperAgentSettings({ onChanged }: Props) {
   };
 
   const handleRevokeAll = async () => {
+    if (!activeSuperId) return;
     setBusyRevoke(true);
     try {
-      await revokeAllSuperGrants();
-      const exp = await getSuperExposure();
-      setExposure(sortExposureRows(Array.isArray(exp?.rows) ? exp.rows : []));
+      await revokeAllSuperGrants(activeSuperId);
+      await loadExposure(activeSuperId);
       onChanged?.();
       setShowRevokeConfirm(false);
     } catch (err) {
@@ -158,15 +216,98 @@ export function SuperAgentSettings({ onChanged }: Props) {
     void patchSuper({ settings: { masks: next } });
   };
 
-  if (!superDto) {
+  if (!loaded) {
     return (
       <div className="settings-section">
         <div className="settings-section-title">Super Agent</div>
         <div className="settings-card">
           <div className="settings-card-body">
-            {error ? <p className="field-error">{error}</p> : <p className="modal-hint">Loading Super Agent settings…</p>}
+            <p className="modal-hint">Loading Super Agent settings…</p>
           </div>
         </div>
+      </div>
+    );
+  }
+
+  const globalControls = (
+    <div className="settings-card">
+      <div className="settings-card-header">
+        <div className="settings-card-title-group">
+          <span className="settings-card-title">Global Controls</span>
+        </div>
+      </div>
+      <div className="settings-card-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div className="settings-row">
+          <div className="settings-row-label">
+            <strong>Global kill switch</strong>
+            <div className="settings-row-desc">
+              Stops every Super Agent&apos;s sessions and expires pending cards.
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={globalSettings.killSwitch}
+            className={`toggle-switch${globalSettings.killSwitch ? ' on' : ''}`}
+            onClick={() => {
+              if (!globalSettings.killSwitch) {
+                setShowGlobalKillConfirm(true);
+              } else {
+                void applyGlobalKillSwitch(false);
+              }
+            }}
+          >
+            <span className="toggle-knob" />
+          </button>
+        </div>
+
+        {agents.length > 1 && (
+          <div className="modal-field">
+            <label className="modal-label" htmlFor="super-agent-select">Super Agent</label>
+            <select
+              id="super-agent-select"
+              className="modal-input"
+              value={activeSuperId ?? ''}
+              onChange={(e) => setSelectedId(e.target.value)}
+            >
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}{a.enabled ? '' : ' (Disabled)'}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  if (!superDto) {
+    return (
+      <div className="settings-section super-agent-settings">
+        <div className="settings-section-title">Super Agent</div>
+        {error && <p className="field-error">{error}</p>}
+        {globalControls}
+        <div className="settings-card">
+          <div className="settings-card-body">
+            <p className="modal-hint">
+              No Super Agents yet. Use the + button in the Super Agents sidebar group to create one.
+            </p>
+          </div>
+        </div>
+        {showGlobalKillConfirm && (
+          <ConfirmDialog
+            title="Enable global kill switch?"
+            body="Stops every Super Agent's sessions and expires pending cards."
+            confirmLabel="Enable global kill switch"
+            danger
+            onConfirm={() => {
+              setShowGlobalKillConfirm(false);
+              void applyGlobalKillSwitch(true);
+            }}
+            onCancel={() => setShowGlobalKillConfirm(false)}
+          />
+        )}
       </div>
     );
   }
@@ -182,6 +323,8 @@ export function SuperAgentSettings({ onChanged }: Props) {
     <div className="settings-section super-agent-settings">
       <div className="settings-section-title">Super Agent</div>
       {error && <p className="field-error">{error}</p>}
+
+      {globalControls}
 
       <div className="settings-card">
         <div className="settings-card-header">
@@ -261,7 +404,11 @@ export function SuperAgentSettings({ onChanged }: Props) {
           <div className="settings-row">
             <div className="settings-row-label">
               <strong>Kill switch</strong>
-              <div className="settings-row-desc">Immediately halt all Super Agent activity.</div>
+              <div className="settings-row-desc">
+                {globalSettings.killSwitch
+                  ? 'Global kill switch is also active above.'
+                  : 'Immediately halt this Super Agent.'}
+              </div>
             </div>
             <button
               type="button"
@@ -546,10 +693,24 @@ export function SuperAgentSettings({ onChanged }: Props) {
         </div>
       </div>
 
+      {showGlobalKillConfirm && (
+        <ConfirmDialog
+          title="Enable global kill switch?"
+          body="Stops every Super Agent's sessions and expires pending cards."
+          confirmLabel="Enable global kill switch"
+          danger
+          onConfirm={() => {
+            setShowGlobalKillConfirm(false);
+            void applyGlobalKillSwitch(true);
+          }}
+          onCancel={() => setShowGlobalKillConfirm(false)}
+        />
+      )}
+
       {showRevokeConfirm && (
         <ConfirmDialog
-          title="Revoke all Super Agent grants?"
-          body="This will remove Super Agent access from all projects."
+          title={`Revoke all grants for ${superDto.name}?`}
+          body="This will remove Super Agent access from all projects for this Super Agent."
           confirmLabel={busyRevoke ? 'Revoking…' : 'Revoke all'}
           danger
           onConfirm={() => {

@@ -91,13 +91,7 @@ export function registerProjectMutationRoutes(
   app.get('/projects', (_req, res) => {
     const db = getDb();
     let projects = listProjects(db);
-    // ponytail: delete HIDE_SUPER_PROJECTS in Phase 4 when the Super Agents sidebar group ships.
-    const HIDE_SUPER_PROJECTS = false;
-    const hiddenSuperProjects = new Set(
-      listSupers(db)
-        .filter((s) => HIDE_SUPER_PROJECTS || !s.enabled)
-        .map((s) => s.projectId),
-    );
+    const hiddenSuperProjects = new Set(listSupers(db).map((s) => s.projectId));
     if (hiddenSuperProjects.size > 0) {
       projects = projects.filter((p) => !hiddenSuperProjects.has(p.id));
     }
