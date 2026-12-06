@@ -119,4 +119,16 @@ describe('protocol frames', () => {
     expect(frame.type).toBe('commands_updated');
     expect(frame.conversationId).toBe('c1');
   });
+
+  it('accepts super_updated with superId and needsYou count', () => {
+    const frame: ServerFrame = {
+      type: 'super_updated',
+      superId: 's1',
+      needsYou: 3,
+      changed: { cardIds: ['c1'], requestIds: ['r1'] },
+    };
+    expect(frame.type).toBe('super_updated');
+    expect(frame.needsYou).toBe(3);
+    expect(frame.changed?.cardIds).toEqual(['c1']);
+  });
 });

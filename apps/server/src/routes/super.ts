@@ -13,6 +13,7 @@ import {
 } from '../repositories/super.js';
 import { exposureRows } from '../super/access.js';
 import { SuperError } from '../super/errors.js';
+import { computeNeedsYou } from '../super/needsYou.js';
 import {
   onSuperExposureChanged,
   setSuperEnabled,
@@ -23,6 +24,7 @@ import {
 export interface SuperRouteDeps extends SuperLifecycleDeps {
   getDb: () => Database;
   dataDir: string;
+  isLiveSession?: (sessionId: string) => boolean;
 }
 
 function statusFor(code: string): number {
@@ -60,6 +62,16 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
     try {
       const superAgent = requireDefault(deps.getDb());
       res.json({ super: superAgent, sandboxReady: superSandboxReady() });
+    } catch (e) {
+      if (!sendErr(res, e)) throw e;
+    }
+  });
+
+  app.get('/super/needs-you', (_req, res) => {
+    try {
+      const db = deps.getDb();
+      const row = requireDefault(db);
+      res.json(computeNeedsYou(db, row.id, Date.now(), deps.isLiveSession ?? (() => false)));
     } catch (e) {
       if (!sendErr(res, e)) throw e;
     }

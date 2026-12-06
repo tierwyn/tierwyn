@@ -1,0 +1,253 @@
+import type { Database } from 'better-sqlite3';
+import {
+  isTaskStale,
+  NEEDS_YOU_ORDER,
+  type NeedsYouDto,
+  type NeedsYouItem,
+  type NeedsYouKind,
+  type ServerFrame,
+  type SuperUpdatedFrame,
+} from '@tierwyn/shared';
+import { grantedProjects } from './access.js';
+import { getDefaultSuper, getSuper } from '../repositories/super.js';
+import { getGlobalTasksSettings } from '../repositories/settings.js';
+import { listGlobalTaskDtos } from '../repositories/globalTasks.js';
+
+export { NEEDS_YOU_ORDER };
+
+const ERRORED_WINDOW_MS = 24 * 3_600_000;
+const DEFAULT_DEBOUNCE_MS = 2000;
+const ERRORED_OUTCOMES = ['failed', 'degenerate', 'stalled'] as const;
+
+const SUPER_POKE_TYPES = new Set([
+  'session_ended',
+  'conversation_updated',
+  'global_task_updated',
+  'timers_changed',
+  'spawn_request_updated',
+]);
+
+export function shouldPokeSuper(payload: object): boolean {
+  const type = (payload as { type?: string }).type;
+  return !!type && SUPER_POKE_TYPES.has(type);
+}
+
+function emptyCounts(): Record<NeedsYouKind, number> {
+  return {
+    pending_card: 0,
+    stuck_request: 0,
+    waiting_interaction: 0,
+    errored_child: 0,
+    stale_task: 0,
+    settled_while_disabled: 0,
+  };
+}
+
+function emptyDto(superId: string): NeedsYouDto {
+  return { superId, items: [], counts: emptyCounts() };
+}
+
+function tableExists(db: Database, name: string): boolean {
+  const r = db.prepare(
+    `SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ?`,
+  ).get(name) as { ok: number } | undefined;
+  return !!r;
+}
+
+function placeholders(n: number): string {
+  return Array.from({ length: n }, () => '?').join(',');
+}
+
+function waitingInteractions(
+  db: Database,
+  projectIds: string[],
+  isLiveSession: (sessionId: string) => boolean,
+): NeedsYouItem[] {
+  if (!projectIds.length) return [];
+  const rows = db.prepare(
+    `SELECT e.session_id AS sessionId, e.ts, e.seq, e.payload,
+            s.conversation_id AS conversationId, c.project_id AS projectId, c.title
+       FROM events e
+       JOIN sessions s ON s.id = e.session_id
+       JOIN conversations c ON c.id = s.conversation_id
+      WHERE e.type = 'interaction_request'
+        AND c.project_id IN (${placeholders(projectIds.length)})
+      ORDER BY e.ts ASC, e.seq ASC`,
+  ).all(...projectIds) as Array<{
+    sessionId: string; ts: number; seq: number; payload: string;
+    conversationId: string; projectId: string; title: string;
+  }>;
+
+  const resolvedStmt = db.prepare(
+    `SELECT 1 AS ok FROM events
+      WHERE session_id = ? AND type = 'interaction_resolved'
+        AND json_extract(payload, '$.requestId') = ?
+        AND (ts > ? OR (ts = ? AND seq > ?))
+      LIMIT 1`,
+  );
+
+  const items: NeedsYouItem[] = [];
+  for (const row of rows) {
+    if (!isLiveSession(row.sessionId)) continue;
+    let requestId = '';
+    try {
+      const payload = JSON.parse(row.payload) as { requestId?: unknown };
+      requestId = typeof payload.requestId === 'string' ? payload.requestId : '';
+    } catch {
+      continue;
+    }
+    if (!requestId) continue;
+    const resolved = resolvedStmt.get(row.sessionId, requestId, row.ts, row.ts, row.seq) as { ok: number } | undefined;
+    if (resolved) continue;
+    items.push({
+      kind: 'waiting_interaction',
+      refId: requestId,
+      projectId: row.projectId,
+      conversationId: row.conversationId,
+      title: row.title,
+      since: row.ts,
+    });
+  }
+  return items;
+}
+
+function erroredChildren(db: Database, projectIds: string[], now: number): NeedsYouItem[] {
+  if (!projectIds.length) return [];
+  const since = now - ERRORED_WINDOW_MS;
+  return (db.prepare(
+    `SELECT e.child_conversation_id AS childId, e.resolved_at AS resolvedAt,
+            c.project_id AS projectId, c.title
+       FROM spawn_edges e
+       JOIN conversations c ON c.id = e.child_conversation_id
+      WHERE e.outcome IN (${placeholders(ERRORED_OUTCOMES.length)})
+        AND e.resolved_at IS NOT NULL
+        AND e.resolved_at >= ?
+        AND c.project_id IN (${placeholders(projectIds.length)})`,
+  ).all(...ERRORED_OUTCOMES, since, ...projectIds) as Array<{
+    childId: string; resolvedAt: number; projectId: string; title: string;
+  }>).map((r) => ({
+    kind: 'errored_child' as const,
+    refId: r.childId,
+    projectId: r.projectId,
+    conversationId: r.childId,
+    title: r.title,
+    since: r.resolvedAt,
+  }));
+}
+
+function staleTasks(db: Database, projectIds: string[], now: number): NeedsYouItem[] {
+  if (!projectIds.length) return [];
+  const staleHours = getGlobalTasksSettings(db).staleAfterHours;
+  const items: NeedsYouItem[] = [];
+  for (const projectId of projectIds) {
+    const { tasks } = listGlobalTaskDtos(db, {
+      view: 'in_progress',
+      projectId,
+      isLive: () => false,
+    });
+    for (const t of tasks) {
+      if (!isTaskStale(t, now, staleHours)) continue;
+      items.push({
+        kind: 'stale_task',
+        refId: t.id,
+        projectId: t.projectId,
+        conversationId: t.conversationId ?? null,
+        title: t.title,
+        since: t.updatedAt,
+      });
+    }
+  }
+  return items;
+}
+
+/** P4 kinds stay empty until Task 22 adds super_cards / work-request rows. */
+function p4Items(db: Database, _superId: string, _now: number): NeedsYouItem[] {
+  if (!tableExists(db, 'super_cards')) return [];
+  return [];
+}
+
+export function computeNeedsYou(
+  db: Database,
+  superId: string,
+  now: number,
+  isLiveSession: (sessionId: string) => boolean,
+): NeedsYouDto {
+  const row = getSuper(db, superId);
+  if (!row) return emptyDto(superId);
+  const grantedIds = grantedProjects(db, superId, 'observe').map((g) => g.project.id);
+  const waitScope = row.projectId && !grantedIds.includes(row.projectId)
+    ? [...grantedIds, row.projectId]
+    : grantedIds.length ? grantedIds : row.projectId ? [row.projectId] : [];
+
+  const items: NeedsYouItem[] = [
+    ...p4Items(db, superId, now),
+    ...waitingInteractions(db, waitScope, isLiveSession),
+    ...erroredChildren(db, grantedIds, now),
+    ...staleTasks(db, grantedIds, now),
+  ];
+  items.sort((a, b) => {
+    const d = NEEDS_YOU_ORDER.indexOf(a.kind) - NEEDS_YOU_ORDER.indexOf(b.kind);
+    return d !== 0 ? d : a.since - b.since;
+  });
+  const counts = emptyCounts();
+  for (const item of items) counts[item.kind]++;
+  return { superId, items, counts };
+}
+
+function mergeChanged(
+  a: SuperUpdatedFrame['changed'] | undefined,
+  b: SuperUpdatedFrame['changed'] | undefined,
+): SuperUpdatedFrame['changed'] | undefined {
+  if (!a && !b) return undefined;
+  const cardIds = [...new Set([...(a?.cardIds ?? []), ...(b?.cardIds ?? [])])];
+  const requestIds = [...new Set([...(a?.requestIds ?? []), ...(b?.requestIds ?? [])])];
+  const out: NonNullable<SuperUpdatedFrame['changed']> = {};
+  if (cardIds.length) out.cardIds = cardIds;
+  if (requestIds.length) out.requestIds = requestIds;
+  return Object.keys(out).length ? out : undefined;
+}
+
+export function createSuperUpdateScheduler(i: {
+  getDb(): Database;
+  broadcastAll(f: ServerFrame): void;
+  debounceMs?: number;
+  isLiveSession?: (sessionId: string) => boolean;
+}): { poke(changed?: SuperUpdatedFrame['changed']): void; stop(): void } {
+  const debounceMs = i.debounceMs ?? DEFAULT_DEBOUNCE_MS;
+  const isLiveSession = i.isLiveSession ?? (() => false);
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let pendingChanged: SuperUpdatedFrame['changed'] | undefined;
+  let lastKey: string | undefined;
+
+  function flush(): void {
+    timer = null;
+    const changed = pendingChanged;
+    pendingChanged = undefined;
+    const db = i.getDb();
+    const row = getDefaultSuper(db);
+    if (!row) return;
+    const dto = computeNeedsYou(db, row.id, Date.now(), isLiveSession);
+    const key = `${dto.items.length}:${JSON.stringify(changed ?? null)}`;
+    if (key === lastKey) return;
+    lastKey = key;
+    const frame: SuperUpdatedFrame = {
+      type: 'super_updated',
+      superId: row.id,
+      needsYou: dto.items.length,
+    };
+    if (changed) frame.changed = changed;
+    i.broadcastAll(frame);
+  }
+
+  return {
+    poke(changed) {
+      pendingChanged = mergeChanged(pendingChanged, changed);
+      if (timer) return;
+      timer = setTimeout(flush, debounceMs);
+    },
+    stop() {
+      if (timer) clearTimeout(timer);
+      timer = null;
+    },
+  };
+}

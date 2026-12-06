@@ -180,3 +180,35 @@ export interface SuperAtlas {
   projects: AtlasProject[];
   quotas: AgentUsageAgentView[];
 }
+
+export type NeedsYouKind =
+  | 'pending_card'
+  | 'stuck_request'
+  | 'waiting_interaction'
+  | 'errored_child'
+  | 'stale_task'
+  | 'settled_while_disabled';
+
+export const NEEDS_YOU_ORDER: readonly NeedsYouKind[] = [
+  'pending_card',
+  'stuck_request',
+  'waiting_interaction',
+  'errored_child',
+  'stale_task',
+  'settled_while_disabled',
+];
+
+export interface NeedsYouItem {
+  kind: NeedsYouKind;
+  refId: string;
+  projectId: string | null;
+  conversationId: string | null;
+  title: string;
+  since: number;
+}
+
+export interface NeedsYouDto {
+  superId: string;
+  items: NeedsYouItem[];
+  counts: Record<NeedsYouKind, number>;
+}

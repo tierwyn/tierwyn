@@ -37,6 +37,7 @@ import type { ScheduleRouteDeps } from './routes/schedules.js';
 import { registerProjectMutationRoutes } from './routes/projects.js';
 import { registerSuperRoutes } from './routes/super.js';
 import { onSuperExposureChanged } from './super/lifecycle.js';
+import { createSuperUpdateScheduler, shouldPokeSuper } from './super/needsYou.js';
 import { registerProjectBrowseRoutes } from './routes/projectBrowse.js';
 import { registerRulePresetRoutes } from './routes/rulePresets.js';
 import { registerSearchRoutes } from './routes/search.js';
@@ -318,13 +319,15 @@ const stopDiscovery = startModelDiscoveryScheduler(db, discoverableAgents, () =>
 let wss: WebSocketServer | undefined;
 
 function fanOpenClients(payload: object): void {
-  if (!wss) return;
-  const data = JSON.stringify(payload);
-  for (const client of wss.clients) {
-    if (client.readyState === WebSocket.OPEN) {
-      try { client.send(data); } catch { /* ignore */ }
+  if (wss) {
+    const data = JSON.stringify(payload);
+    for (const client of wss.clients) {
+      if (client.readyState === WebSocket.OPEN) {
+        try { client.send(data); } catch { /* ignore */ }
+      }
     }
   }
+  if (shouldPokeSuper(payload)) superUpdates?.poke();
 }
 
 setTimersChangedListener((conversationIds) => fanOpenClients({ type: 'timers_changed', conversationIds }));
@@ -352,6 +355,7 @@ function consumePendingHandoff(convId: string): void {
 // mid-run status events can emit schedule_updated without a DB lookup.
 let jobScheduler: JobScheduler;
 let nodeHub: NodeHub;
+let superUpdates: ReturnType<typeof createSuperUpdateScheduler> | undefined;
 // Per-conversation status frame counter: lets a held terminal frame notice a newer status.
 const statusGen = new Map<string, number>();
 
@@ -867,6 +871,12 @@ const superLifecycle = {
   broadcastAll: (frame: ServerFrame) => fanOpenClients(frame),
 };
 
+superUpdates = createSuperUpdateScheduler({
+  getDb: () => db,
+  broadcastAll: (frame) => fanOpenClients(frame),
+  isLiveSession: (id) => sessionManager.getSession(id) !== undefined,
+});
+
 // Cookie-only remote host catalogue. NodeHub owns /ws/node (wired at attachAuthenticatedWss).
 const { pushHost, applyLoginEvent } = registerRemoteHostRoutes(app, {
   db: () => db,
@@ -875,7 +885,12 @@ const { pushHost, applyLoginEvent } = registerRemoteHostRoutes(app, {
   reapParkedForHost: (id) => sessionManager.reapParkedSessionsByHost(id),
   onSuperExposureChanged: () => onSuperExposureChanged(db, superLifecycle),
 });
-registerSuperRoutes(app, { getDb: () => db, dataDir, ...superLifecycle });
+registerSuperRoutes(app, {
+  getDb: () => db,
+  dataDir,
+  ...superLifecycle,
+  isLiveSession: (id) => sessionManager.getSession(id) !== undefined,
+});
 pushRemoteHost = pushHost;
 applyRemoteLoginEvent = applyLoginEvent;
 

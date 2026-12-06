@@ -473,6 +473,14 @@ export interface MemoryUpdatedFrame {
   counts: MemoryCounts;
 }
 
+/** Operator-global: Super Agent needs-you count (ids/counts only). */
+export interface SuperUpdatedFrame {
+  type: 'super_updated';
+  superId: string;
+  needsYou: number;
+  changed?: { cardIds?: string[]; requestIds?: string[] };
+}
+
 export type ServerFrame =
   | EventFrame | HeartbeatFrame | SessionStartedFrame | SessionEndedFrame | ActiveSessionsFrame
   | ConversationUpdatedFrame | StopResultFrame | SteerResultFrame | SteerQueuedFrame | SteerQueueFrame
@@ -484,6 +492,7 @@ export type ServerFrame =
   | CatalogueUpdatedFrame
   | CommandsUpdatedFrame
   | MemoryUpdatedFrame
+  | SuperUpdatedFrame
   | ConversationsChangedFrame
   | TimersChangedFrame;
 
