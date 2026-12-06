@@ -92,6 +92,7 @@ export const NODE_FEATURES = [
   'agents.login.kimi',
   'agents.login.antigravity',
   'agents.loginStatus',
+  'files_grep',
 ] as const;
 export type NodeFeature = (typeof NODE_FEATURES)[number];
 
@@ -258,6 +259,15 @@ export function packageAuthPayload(hostId: string, hubOrigin: string, ts: number
 
 export interface FilesListParams { root: string; path?: string }
 export interface FilesReadParams { root: string; path: string; offset?: number; length?: number }
+export interface GrepMatch { path: string; line: number; text: string }
+export interface FilesGrepParams {
+  root: string;
+  path?: string;
+  pattern: string;
+  masks: string[];
+  maxMatches?: number;
+}
+export type FilesGrepResult = { matches: GrepMatch[]; truncated: boolean };
 export interface FilesReadResult {
   path: string;      // node realpath of the file
   size: number;
@@ -308,6 +318,7 @@ export const HUB_TO_NODE_METHODS = [
   'files.list',
   'files.read',
   'files.write',
+  'files.grep',
   'git.call',
   'artifact.read',
   'artifact.write',

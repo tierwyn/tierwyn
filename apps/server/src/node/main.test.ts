@@ -380,6 +380,7 @@ describe('buildHello', () => {
       'agents.login.kimi',
       'agents.login.antigravity',
       'agents.loginStatus',
+      'files_grep',
     ]);
     expect(hello.features).toContain('agents.login');
     expect(hello.features).toContain('agents.login.claude');

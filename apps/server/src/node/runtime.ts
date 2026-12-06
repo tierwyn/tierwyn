@@ -12,6 +12,8 @@ import type {
   AgentsLoginEvent,
   AgentsLoginParams,
   AgentsLoginResult,
+  FilesGrepParams,
+  FilesGrepResult,
   FilesListParams,
   FilesReadParams,
   FilesReadResult,
@@ -51,6 +53,7 @@ import type { AdapterFactoryOpts } from '../registry.js';
 import { writeTempAttachments, type TempFile } from '../imageHelper.js';
 import { isGitRepo } from '../worktree.js';
 import { listUnderRoot } from '../files/listing.js';
+import { grepTree } from '../files/grep.js';
 import { isWritePathAllowed, versionToken } from '../files/writePolicy.js';
 import { isMcpKeyHeader } from './brandHeaders.js';
 import { applyNodeSandboxPolicy, pathUnderRoots, type NodeConfig } from './policy.js';
@@ -271,6 +274,7 @@ export class NodeRuntime {
       'files.list': (p) => this.filesList(p),
       'files.read': (p) => this.filesRead(p),
       'files.write': (p) => this.filesWrite(p),
+      'files.grep': (p) => this.filesGrep(p),
       'mcp.native.read': async (p) => this.nativeRead(p),
       'mcp.native.write': (p) => this.nativeWrite(p),
       'git.call': (p) => gitCall(this.deps.policy.roots, p),
@@ -659,6 +663,24 @@ export class NodeRuntime {
       return await (fn as (...a: unknown[]) => unknown).apply(adapter, coerceArgs(callArgs));
     } finally {
       try { await adapter.stop(); } catch { /* throwaway */ }
+    }
+  }
+
+  private async filesGrep(p: unknown): Promise<FilesGrepResult> {
+    const req = (p ?? {}) as FilesGrepParams;
+    const { root } = req;
+    if (typeof root === 'string' && this.deps.policy.roots.includes(root) && !existsSync(root)) {
+      throw new RpcError('not_found', root);
+    }
+    const real = pathUnderRoots(root, this.deps.policy.roots);
+    if (!real) throw new RpcError('path_outside_roots', String(root));
+    const pattern = typeof req.pattern === 'string' ? req.pattern : '';
+    const masks = Array.isArray(req.masks) ? req.masks.filter((m): m is string => typeof m === 'string') : [];
+    try {
+      return grepTree(real, req.path, pattern, masks);
+    } catch (e) {
+      if (e instanceof Error && e.message === 'bad_path') throw new RpcError('bad_path', String(req.path ?? ''));
+      throw e;
     }
   }
 

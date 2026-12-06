@@ -782,6 +782,12 @@ describe('NodeRuntime files.*', () => {
     expect(res.body).toHaveProperty('error');
   });
 
+  it('files.grep with root outside policy roots is path_outside_roots', async () => {
+    const { hub } = harness();
+    await expect(hub.request('files.grep', { root: '/etc', pattern: 'needle', masks: [] }))
+      .rejects.toMatchObject({ code: 'path_outside_roots' });
+  });
+
   it('files.read metadata only', async () => {
     const { hub, root } = harness();
     writeFileSync(join(root, 'a.md'), 'hello');

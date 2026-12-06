@@ -85,6 +85,10 @@ describe('git.call protocol', () => {
   it('HUB_TO_NODE_METHODS contains git.call', () => {
     expect(HUB_TO_NODE_METHODS).toContain('git.call');
   });
+  it('HUB_TO_NODE_METHODS contains files.grep and NODE_FEATURES files_grep', () => {
+    expect(HUB_TO_NODE_METHODS).toContain('files.grep');
+    expect(NODE_FEATURES).toContain('files_grep');
+  });
   it('HUB_TO_NODE_METHODS contains node.selfUpdate', () => {
     expect(HUB_TO_NODE_METHODS).toContain('node.selfUpdate');
   });
