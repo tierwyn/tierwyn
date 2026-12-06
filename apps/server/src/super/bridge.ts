@@ -1,5 +1,6 @@
 import http from 'http';
 import net from 'net';
+import { promises as dns } from 'dns';
 import { chmodSync, mkdirSync, readdirSync, rmSync } from 'fs';
 import { join } from 'path';
 import os from 'os';
@@ -44,13 +45,9 @@ export function sweepStaleBridgeDirs(runRoot: string): void {
   }
 }
 
-function defaultLookup(host: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    net.lookup(host, (err, address) => {
-      if (err) reject(err);
-      else resolve(address);
-    });
-  });
+async function defaultLookup(host: string): Promise<string> {
+  const r = await dns.lookup(host);
+  return r.address;
 }
 
 function listenUnix(server: http.Server, path: string): Promise<void> {
@@ -133,7 +130,8 @@ export async function startSuperBridge(
     res.end();
   });
 
-  proxyServer.on('connect', (req, clientSocket, head) => {
+  proxyServer.on('connect', (req, duplex, head) => {
+    const clientSocket = duplex as net.Socket;
     track(clientSocket);
     const target = req.url ?? '';
     const colon = target.lastIndexOf(':');

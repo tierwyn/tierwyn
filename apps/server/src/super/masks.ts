@@ -17,7 +17,7 @@ export function collectMaskedPaths(
   let visited = 0;
 
   const walk = (absDir: string, relDir: string): void => {
-    let entries: ReturnType<typeof readdirSync>;
+    let entries;
     try {
       entries = readdirSync(absDir, { withFileTypes: true });
     } catch {

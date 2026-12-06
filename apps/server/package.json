@@ -7,7 +7,7 @@
   "main": "./dist/index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc && cp -r src/db/migrations/*.sql dist/db/migrations/ && cp src/piper-voices.json dist/ && node ../../scripts/package-node.mjs",
+    "build": "tsc && cp -r src/db/migrations/*.sql dist/db/migrations/ && cp src/piper-voices.json dist/ && mkdir -p dist/super && cp src/super/forwarder.mjs dist/super/ && node ../../scripts/package-node.mjs",
     "typecheck": "tsc --noEmit",
     "start": "node dist/index.js",
     "node": "node dist/node/main.js",
