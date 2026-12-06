@@ -18,6 +18,13 @@ import { touchSpawnToken } from '../spawn/tokens.js';
 import type { FileRoutesNodeHub } from './files.js';
 import type { SessionManager } from '../sessionManager.js';
 import type { AgentUsageDeps } from './agentUsage.js';
+import {
+  cleanSuperRelPath,
+  superGrep,
+  superGitLog,
+  superList,
+  superRead,
+} from '../super/files.js';
 
 
 export { SUPER_TRUST_NOTE, superGuard, superJson } from '../super/guard.js';
@@ -53,14 +60,30 @@ function clampInt(raw: unknown, fallback: number, min: number, max: number): num
   return Math.min(max, Math.max(min, n));
 }
 
+function statusFor(code: string): number {
+  switch (code) {
+    case 'not_granted':
+    case 'blocked_by_host':
+    case 'insufficient_level':
+    case 'forbidden':
+      return 403;
+    case 'not_found':
+    case 'unknown_project':
+      return 404;
+    case 'binary':
+      return 415;
+    case 'node_update_required':
+      return 501;
+    case 'host_disconnected':
+      return 503;
+    default:
+      return 400;
+  }
+}
+
 function sendDecision(res: Response, e: unknown): boolean {
   if (!(e instanceof SuperError)) return false;
-  const status = e.code === 'not_granted' || e.code === 'blocked_by_host' || e.code === 'insufficient_level'
-    ? 403
-    : e.code === 'not_found' || e.code === 'unknown_project'
-      ? 404
-      : 400;
-  res.status(status).json({ error: e.code, decision: e.code, code: e.code });
+  res.status(statusFor(e.code)).json({ error: e.code, decision: e.code, code: e.code });
   return true;
 }
 
@@ -172,5 +195,83 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
     }
     touchSpawnToken(c.token);
     superJson(res, { ...loaded.body });
+  });
+
+  app.get('/agent/super/files/list', async (req, res) => {
+    const c = superGuard(req, res, deps);
+    if (!c) return;
+    try {
+      const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : '';
+      if (!projectId) {
+        res.status(400).json({ error: 'projectId required' });
+        return;
+      }
+      const listing = await superList(c, deps, projectId, cleanSuperRelPath(req.query.path));
+      touchSpawnToken(c.token);
+      superJson(res, { ...listing });
+    } catch (e) {
+      if (!sendDecision(res, e)) throw e;
+    }
+  });
+
+  app.get('/agent/super/files/read', async (req, res) => {
+    const c = superGuard(req, res, deps);
+    if (!c) return;
+    try {
+      const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : '';
+      if (!projectId) {
+        res.status(400).json({ error: 'projectId required' });
+        return;
+      }
+      const body = await superRead(
+        c, deps, projectId,
+        cleanSuperRelPath(req.query.path),
+        clampInt(req.query.offset, 0, 0, Number.MAX_SAFE_INTEGER),
+      );
+      touchSpawnToken(c.token);
+      superJson(res, { ...body });
+    } catch (e) {
+      if (!sendDecision(res, e)) throw e;
+    }
+  });
+
+  app.get('/agent/super/files/grep', async (req, res) => {
+    const c = superGuard(req, res, deps);
+    if (!c) return;
+    try {
+      const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : '';
+      const q = typeof req.query.q === 'string' ? req.query.q : '';
+      if (!projectId) {
+        res.status(400).json({ error: 'projectId required' });
+        return;
+      }
+      if (!q) {
+        res.status(400).json({ error: 'q required' });
+        return;
+      }
+      const pathRaw = typeof req.query.path === 'string' ? req.query.path : undefined;
+      const body = await superGrep(c, deps, projectId, q, pathRaw !== undefined ? cleanSuperRelPath(pathRaw) : undefined);
+      touchSpawnToken(c.token);
+      superJson(res, { ...body });
+    } catch (e) {
+      if (!sendDecision(res, e)) throw e;
+    }
+  });
+
+  app.get('/agent/super/files/git-log', async (req, res) => {
+    const c = superGuard(req, res, deps);
+    if (!c) return;
+    try {
+      const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : '';
+      if (!projectId) {
+        res.status(400).json({ error: 'projectId required' });
+        return;
+      }
+      const body = await superGitLog(c, deps, projectId, clampInt(req.query.limit, 20, 1, 50));
+      touchSpawnToken(c.token);
+      superJson(res, { ...body });
+    } catch (e) {
+      if (!sendDecision(res, e)) throw e;
+    }
   });
 }
