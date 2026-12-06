@@ -49,5 +49,27 @@ describe('mobile topbar overflow: git + file browser', () => {
     );
     expect(block).toMatch(/\.topbar-git[\s\S]{0,200}display:\s*none/);
     expect(block).toMatch(/\.topbar-filebrowser[\s\S]{0,80}display:\s*none/);
+    expect(block).not.toMatch(/\.topbar-conn/);
+  });
+
+  it('pins connection & server status as the first icon inside topbar-left and keeps it out of overflow', () => {
+    const leftStart = app.indexOf('<div className="topbar-left">');
+    const rightStart = app.indexOf('<div className="topbar-right">');
+    expect(leftStart).toBeGreaterThan(-1);
+    expect(rightStart).toBeGreaterThan(leftStart);
+    const topbarLeft = app.slice(leftStart, rightStart);
+
+    const connIdx = topbarLeft.indexOf('topbar-conn');
+    const burgerIdx = topbarLeft.indexOf('className="sidebar-toggle"');
+    const logoIdx = topbarLeft.indexOf('className="logo"');
+    expect(connIdx).toBeGreaterThan(-1);
+    expect(burgerIdx).toBeGreaterThan(connIdx);
+    expect(logoIdx).toBeGreaterThan(burgerIdx);
+
+    const overflowStart = app.indexOf('className="topbar-overflow-menu"');
+    expect(overflowStart).toBeGreaterThan(-1);
+    const overflowEnd = app.indexOf('</div>', app.indexOf('Sign out', overflowStart));
+    const menu = app.slice(overflowStart, overflowEnd);
+    expect(menu).not.toContain('Connection &amp; server status');
   });
 });

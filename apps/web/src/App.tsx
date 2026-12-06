@@ -3821,6 +3821,17 @@ function Shell({ onDeauthenticate }: ShellProps) {
       <header className="topbar">
         <div className="topbar-left">
           <button
+            type="button"
+            className={`conn-status topbar-conn conn-status-btn${connModalOpen ? ' active' : ''}`}
+            onClick={() => setConnModalOpen(true)}
+            title="Connection & server status"
+            aria-label="Connection and server status"
+            aria-haspopup="dialog"
+            aria-expanded={connModalOpen}
+          >
+            <ConnStateIcon state={connState} />
+          </button>
+          <button
             className="sidebar-toggle"
             onClick={() => setSidebarOpen((s) => !s)}
             aria-label="Toggle navigation"
@@ -3837,17 +3848,6 @@ function Shell({ onDeauthenticate }: ShellProps) {
           </div>
         </div>
         <div className="topbar-right">
-          <button
-            type="button"
-            className={`conn-status topbar-conn conn-status-btn${connModalOpen ? ' active' : ''}`}
-            onClick={() => setConnModalOpen(true)}
-            title="Connection & server status"
-            aria-label="Connection and server status"
-            aria-haspopup="dialog"
-            aria-expanded={connModalOpen}
-          >
-            <ConnStateIcon state={connState} />
-          </button>
           <button
             type="button"
             className={`theme-toggle${commandPaletteOpen ? ' active' : ''}`}
@@ -4147,7 +4147,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
               <line x1="12" y1="2" x2="12" y2="12" />
             </svg>
           </button>
-          {/* Mobile ≤600px: connection + git + file browser + appearance + sign-out demoted into overflow */}
+          {/* Mobile ≤600px: git + file browser + appearance + sign-out demoted into overflow */}
           <div className="topbar-overflow-wrap" ref={topbarOverflowRef}>
             <button
               type="button"
@@ -4165,19 +4165,6 @@ function Shell({ onDeauthenticate }: ShellProps) {
             </button>
             {showTopbarOverflow && (
               <div className="topbar-overflow-menu">
-                <button
-                  type="button"
-                  className="dropdown-item"
-                  onClick={() => {
-                    setShowTopbarOverflow(false);
-                    setConnModalOpen(true);
-                  }}
-                >
-                  <span className="dropdown-icon">
-                    <ConnStateIcon state={connState} />
-                  </span>
-                  <span>Connection &amp; server status</span>
-                </button>
                 <button
                   type="button"
                   className="dropdown-item"

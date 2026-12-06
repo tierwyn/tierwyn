@@ -1396,7 +1396,7 @@ html[data-theme="light"] .agent-item.active {
   }
 }
 
-/* ≤600px topbar: burger · logo · compact tools · settings · overflow */
+/* ≤600px topbar: conn · burger · logo · compact tools · settings · overflow */
 @media (max-width: 600px) {
   .logo {
     gap: 6px;
@@ -1418,7 +1418,6 @@ html[data-theme="light"] .agent-item.active {
   .conversation-title-bar-desc { font-size: 11px; }
   .topbar .topbar-appearance,
   .topbar .topbar-signout,
-  .topbar .topbar-conn,
   .topbar .topbar-git,
   .topbar .topbar-filebrowser {
     display: none;
@@ -1456,9 +1455,31 @@ html[data-theme="light"] .agent-item.active {
   }
 }
 
-@media (max-width: 400px) {
+@media (max-width: 430px) {
   .topbar .logo-text {
     display: none;
+  }
+}
+
+@media (max-width: 360px) {
+  .topbar {
+    padding: 0 6px;
+    gap: 4px;
+  }
+  .topbar-left {
+    gap: 4px;
+  }
+  .topbar-left .conn-status-btn {
+    padding: 3px;
+  }
+  .topbar-left .sidebar-toggle {
+    padding: 4px 5px;
+  }
+  .topbar-right {
+    gap: 2px;
+  }
+  .topbar-right .theme-toggle {
+    padding: 4px;
   }
 }
 
@@ -22054,6 +22075,7 @@ html[data-theme="light"] .git-wt-switcher-wrap .model-selector .ms-trigger {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   background: none;
   border: none;
   padding: 4px;
@@ -24315,6 +24337,12 @@ html[data-theme="light"] .tl-tooltip {
 @media (max-width: 600px) {
   .theme-toggle.super-needs-you-chip {
     padding: 4px 5px;
+  }
+}
+
+@media (max-width: 360px) {
+  .theme-toggle.super-needs-you-chip {
+    padding: 4px;
   }
 }
 
