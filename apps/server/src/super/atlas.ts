@@ -10,7 +10,6 @@ import {
 } from '@tierwyn/shared';
 import type { WorkingTreeReadResult } from '../git/workingTree.js';
 import { grantedProjects, requireGrant } from './access.js';
-import { getDefaultSuper } from '../repositories/super.js';
 import { listConversations, isStopped } from '../repositories/conversations.js';
 import { listGlobalTaskDtos } from '../repositories/globalTasks.js';
 import { getGlobalTasksSettings, listTemplates } from '../repositories/settings.js';
@@ -21,7 +20,6 @@ import { readWorkingTree } from '../git/workingTree.js';
 import { buildAgentUsageForAgent, type AgentUsageDeps } from '../routes/agentUsage.js';
 import type { FileRoutesNodeHub } from '../routes/files.js';
 import type { SessionManager } from '../sessionManager.js';
-import { SuperError } from './errors.js';
 import type { ProfileCatalogue } from '../catalogue.js';
 import { usableSuperProfiles } from './resolveProfile.js';
 
@@ -233,10 +231,4 @@ export async function buildAtlas(
   }
 
   return { generatedAt: now, projects, quotas, profiles, roles };
-}
-
-export function defaultSuperId(db: Database): string {
-  const row = getDefaultSuper(db);
-  if (!row) throw new SuperError('not_found');
-  return row.id;
 }

@@ -479,6 +479,7 @@ export interface SuperUpdatedFrame {
   superId: string;
   needsYou: number;
   changed?: { cardIds?: string[]; requestIds?: string[] };
+  deleted?: true;
 }
 
 export type ServerFrame =

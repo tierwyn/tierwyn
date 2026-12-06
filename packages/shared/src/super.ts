@@ -50,9 +50,45 @@ export interface SuperAgentDto {
   name: string;
   enabled: boolean;
   projectId: string;
+  conversationId: string | null;
   profileId: string | null;
   settings: SuperSettings;
   createdAt: number;
+}
+
+export interface SuperGlobalSettings {
+  killSwitch: boolean;
+  /** Reserved for Phase 5 (non-Claude Supers, D3). Always false until then; the server ignores writes. */
+  allowOtherAgents: false;
+  /** Server-internal: once true, boot ensureDefaultSuper will not recreate a deleted Super. */
+  defaultCreated: boolean;
+}
+
+export const SUPER_GLOBAL_DEFAULTS: SuperGlobalSettings = {
+  killSwitch: false,
+  allowOtherAgents: false,
+  defaultCreated: false,
+};
+
+export function sanitiseSuperGlobal(raw: unknown): SuperGlobalSettings {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    killSwitch: typeof r.killSwitch === 'boolean' ? r.killSwitch : false,
+    allowOtherAgents: false,
+    defaultCreated: typeof r.defaultCreated === 'boolean' ? r.defaultCreated : false,
+  };
+}
+
+export interface SuperAgentListItem extends SuperAgentDto {
+  grantCount: number;
+  needsYou: number;
+  live: boolean;
+}
+
+export interface SuperAgentsListResponse {
+  agents: SuperAgentListItem[];
+  global: SuperGlobalSettings;
+  sandboxReady: { ok: boolean; reason?: string };
 }
 
 export interface SuperGrantDto {

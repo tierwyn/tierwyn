@@ -29,7 +29,7 @@ import { runDir } from './config/brand.js';
 import { probeKiroRateLimits, probeKiroContext } from './adapters/kiro/probeUsage.js';
 import { probeCopilotRateLimits } from './adapters/copilot/probeUsage.js';
 import { startModelDiscoveryScheduler, type DiscoverableAgent } from './scheduler.js';
-import { registerConversationMutationRoutes, superCreatePolicyLocked } from './routes/conversations.js';
+import { registerConversationMutationRoutes } from './routes/conversations.js';
 import type { ConversationRouteDeps } from './routes/conversations.js';
 import { registerConversationBulkRoutes } from './routes/conversationsBulk.js';
 import { registerScheduleBulkRoutes } from './routes/schedulesBulk.js';
@@ -89,7 +89,7 @@ import { openDb, setDb } from './db/index.js';
 import { runMigrations } from './db/migrate.js';
 import { migrations } from './db/migrations/index.js';
 import { seedCatalogue, seedCommands, seedDefaultSettings, seedSchedulePacks, ensureRemoteAgentsProject, REMOTE_AGENTS_PROJECT_ID } from './db/seed.js';
-import { ensureDefaultSuper } from './repositories/super.js';
+import { ensureDefaultSuper, ensureSuperInboxes, getSuperByProjectId } from './repositories/super.js';
 import { SessionManager } from './sessionManager.js';
 import { liveAgentStatusForSession, hasOtherInFlightSession, resolveSteerTargetSessionId } from './liveStatus.js';
 import { buildActiveSessionsResponse } from './activeAgents.js';
@@ -245,6 +245,7 @@ seedDefaultSettings(db);
 seedSchedulePacks(db);
 ensureRemoteAgentsProject(db);
 ensureDefaultSuper(db, dataDir);
+ensureSuperInboxes(db);
 setDb(db);
 setCatalogueContextWindowLookup((agentId, modelName) => {
   const row = db
@@ -1075,8 +1076,8 @@ app.post('/conversations', (req, res) => {
     res.status(403).json({ error: 'conversations in Remote Agents container cannot be manually created' });
     return;
   }
-  if (superCreatePolicyLocked(db, projectId, { templateName, capabilityProfile })) {
-    res.status(409).json({ error: 'super_policy_locked' });
+  if (getSuperByProjectId(db, projectId)) {
+    res.status(409).json({ error: 'super_single_thread' });
     return;
   }
   if (spawnWorkdir !== undefined && spawnWorkdir !== 'shared' && spawnWorkdir !== 'worktree') {

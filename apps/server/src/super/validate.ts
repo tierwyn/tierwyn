@@ -13,6 +13,7 @@ import { requireGrant } from './access.js';
 import { cleanSuperRelPath } from './files.js';
 import { getCompactionSettings, getTemplate } from '../repositories/settings.js';
 import { getConversation } from '../repositories/conversations.js';
+import { getSuperGlobalSettings } from '../repositories/settings.js';
 import { listEventsForConversation } from '../repositories/events.js';
 import { getMemory } from '../repositories/memories.js';
 import { getProject } from '../repositories/projects.js';
@@ -142,7 +143,9 @@ export function validateProposal(
   deps: ValidateDeps,
   opts?: { atApproval?: boolean; excludeCardId?: string },
 ): ValidationFailure | null {
-  if (superAgent.settings.killSwitch) return fail('kill_switch', 'kill switch is on');
+  if (getSuperGlobalSettings(db).killSwitch || superAgent.settings.killSwitch) {
+    return fail('kill_switch', 'kill switch is on');
+  }
   if (!superAgent.enabled) return fail('super_disabled', 'Super Agent is disabled');
 
   const drafts = i.drafts;

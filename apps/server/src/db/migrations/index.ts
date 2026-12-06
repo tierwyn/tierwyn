@@ -13,7 +13,8 @@ const here = dirname(fileURLToPath(import.meta.url));
  * 003 adds super_agents, super_grants, and remote_hosts.super_access.
  * 004 adds super_cards, super_work_requests, and super_decisions.
  * 005 adds needs_you_dismissals (operator dismiss of Needs you rows).
- * The next new migration must be **6**.
+ * 006 adds super_agents.conversation_id (one inbox conversation per Super).
+ * The next new migration must be **7**.
  */
 export const migrations: Migration[] = [
   { version: 1, sql: readFileSync(join(here, '001_baseline.sql'), 'utf-8') },
@@ -21,4 +22,5 @@ export const migrations: Migration[] = [
   { version: 3, sql: readFileSync(join(here, '003_super_foundation.sql'), 'utf-8') },
   { version: 4, sql: readFileSync(join(here, '004_super_requests.sql'), 'utf-8') },
   { version: 5, sql: readFileSync(join(here, '005_needs_you_dismissals.sql'), 'utf-8') },
+  { version: 6, sql: readFileSync(join(here, '006_super_agent_inbox.sql'), 'utf-8') },
 ];

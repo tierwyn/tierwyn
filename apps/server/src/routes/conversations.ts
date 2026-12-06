@@ -35,7 +35,7 @@ import { rmAttachmentShards } from './files.js';
 import { getTemplate, listCustomDesignations } from '../repositories/settings.js';
 import { listEventsForConversation, getEvent, deleteTurnEventsByIds } from '../repositories/events.js';
 import { getProject } from '../repositories/projects.js';
-import { getSuperByProjectId } from '../repositories/super.js';
+import { getSuperByConversationId, getSuperByProjectId } from '../repositories/super.js';
 import { getRemoteHost, remoteHostIdFor } from '../repositories/remoteHosts.js';
 import { getSandboxSettings } from '../repositories/sandboxSettings.js';
 import { sandboxCapability } from '../sandbox/capability.js';
@@ -350,6 +350,9 @@ async function performConversationDeleteUnsafe(
       error: 'cannot delete schedule home conversation; delete the schedule job instead',
     };
   }
+  if (getSuperByConversationId(db, convId)) {
+    return { ok: false, status: 409, error: 'super_inbox' };
+  }
 
   // Guard + reap the whole spawn subtree (root + descendants) so cascade cannot
   // delete sessions out from under a live/parked adapter.
@@ -409,9 +412,13 @@ export function performConversationMove(
   const db = deps.getDb();
   const existing = getConversation(db, convId);
   if (!existing) return { ok: false, status: 404, error: 'no such conversation' };
-  if (existing.projectId !== targetProjectId
-      && (getSuperByProjectId(db, existing.projectId) || getSuperByProjectId(db, targetProjectId))) {
-    return { ok: false, status: 409, error: 'Super conversations cannot be moved' };
+  if (existing.projectId !== targetProjectId) {
+    if (getSuperByProjectId(db, targetProjectId)) {
+      return { ok: false, status: 409, error: 'super_single_thread' };
+    }
+    if (getSuperByProjectId(db, existing.projectId)) {
+      return { ok: false, status: 409, error: 'Super conversations cannot be moved' };
+    }
   }
   // Schedule homes are structural: schedule_jobs.project_id pins the job, so
   // re-homing the home alone would desync the schedule tree. 409 (not DELETE's
@@ -588,6 +595,10 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
       if (!existing) { res.status(404).json({ error: 'no such conversation' }); return; }
       if (existing.parentConversationId) {
         res.status(400).json({ error: 'archive applies to root conversations only' });
+        return;
+      }
+      if (body.archived && getSuperByConversationId(db, req.params.id)) {
+        res.status(409).json({ error: 'super_inbox' });
         return;
       }
       updated = setConversationArchived(db, req.params.id, body.archived);
@@ -908,8 +919,14 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
   app.post('/conversations/:id/fork', (req, res) => {
     const { eventId, title } = req.body as { eventId: string; title?: string };
     if (!eventId) { res.status(400).json({ error: 'eventId required' }); return; }
+    const db = resolved.getDb();
+    const source = getConversation(db, req.params.id);
+    if (source && getSuperByProjectId(db, source.projectId)) {
+      res.status(409).json({ error: 'super_single_thread' });
+      return;
+    }
     try {
-      const newConv = forkConversation(resolved.getDb(), req.params.id, eventId, title);
+      const newConv = forkConversation(db, req.params.id, eventId, title);
       res.json({ conversation: newConv });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
@@ -946,6 +963,10 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
     }
     if (projectId !== undefined && !getProject(db, projectId)) {
       res.status(404).json({ error: 'no such project' }); return;
+    }
+    const targetProjectId = typeof projectId === 'string' ? projectId : source.projectId;
+    if (getSuperByProjectId(db, targetProjectId)) {
+      res.status(409).json({ error: 'super_single_thread' }); return;
     }
 
     // ponytail: pre-checked above, so no try/catch — duplicateConversation's

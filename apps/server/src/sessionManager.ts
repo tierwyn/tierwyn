@@ -22,7 +22,7 @@ import { getEdgeByChild, consumeFollowupSlot, resolveSpawnEdge } from './reposit
 import { cancelPendingNonOperatorTimers } from './repositories/conversationTimers.js';
 import { resolveConversationProfile } from './repositories/capabilityProfiles.js';
 import { createProseAccumulator, frameSubagentProse, failureHint, shortReason } from './spawn/prose.js';
-import { getCompactionSettings, getGeneralSettings, getGlobalTasksSettings, getTemplate, listDesignationCatalogue } from './repositories/settings.js';
+import { getCompactionSettings, getGeneralSettings, getGlobalTasksSettings, getSuperGlobalSettings, getTemplate, listDesignationCatalogue } from './repositories/settings.js';
 import {
   assertValidRemoteAgentProfile,
   assertGrokBotConversationWritable,
@@ -1773,6 +1773,7 @@ export class SessionManager {
               port,
               granted,
               settings: superRow.settings,
+              globalKillSwitch: getSuperGlobalSettings(db).killSwitch,
               context: this.deps.dataDir
                 ? buildSuperContext({
                   db,

@@ -10,7 +10,7 @@ import { createProject } from '../repositories/projects.js';
 import { createConversation } from '../repositories/conversations.js';
 import { createSession } from '../repositories/sessions.js';
 import { appendEvent } from '../repositories/events.js';
-import { ensureDefaultSuper, upsertGrant } from '../repositories/super.js';
+import { createSuper, ensureDefaultSuper, upsertGrant } from '../repositories/super.js';
 import { createSpawnEdge, resolveSpawnEdge } from '../repositories/spawnEdges.js';
 import { createGlobalTask } from '../repositories/globalTasks.js';
 import {
@@ -194,6 +194,27 @@ describe('createSuperUpdateScheduler', () => {
     sched.poke();
     vi.advanceTimersByTime(2000);
     expect(broadcasts).toHaveLength(1);
+    sched.stop();
+    vi.useRealTimers();
+  });
+
+  it('broadcasts one super_updated frame per Super with independent dedupe', () => {
+    vi.useFakeTimers();
+    const superB = createSuper(db, dataDir, { name: 'Beta', profileId: null });
+    const broadcasts: Array<{ type: string; superId: string; needsYou: number }> = [];
+    const sched = createSuperUpdateScheduler({
+      getDb: () => db,
+      broadcastAll: (f) => { broadcasts.push(f as never); },
+      debounceMs: 100,
+      isLiveSession: () => false,
+    });
+    sched.poke();
+    vi.advanceTimersByTime(100);
+    expect(broadcasts.map((b) => b.superId)).toEqual([superId, superB.id]);
+    // Second poke with no changes -> deduped for both
+    sched.poke();
+    vi.advanceTimersByTime(100);
+    expect(broadcasts).toHaveLength(2);
     sched.stop();
     vi.useRealTimers();
   });

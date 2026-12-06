@@ -8,7 +8,7 @@ import type {
 } from '@tierwyn/shared';
 import { isCloneUrlAllowed, hostHasFeature, parseSandboxPathList, type SandboxPath } from '@tierwyn/shared';
 import { createProject, getProject, listProjects, updateProject, moveProjectRoot } from '../repositories/projects.js';
-import { getDefaultSuper } from '../repositories/super.js';
+import { listSupers } from '../repositories/super.js';
 import { getConversation } from '../repositories/conversations.js';
 import { getRemoteHost, type RemoteHostRow } from '../repositories/remoteHosts.js';
 import { RpcError } from '../node/rpc.js';
@@ -91,9 +91,15 @@ export function registerProjectMutationRoutes(
   app.get('/projects', (_req, res) => {
     const db = getDb();
     let projects = listProjects(db);
-    const superAgent = getDefaultSuper(db);
-    if (superAgent && !superAgent.enabled) {
-      projects = projects.filter((p) => p.id !== superAgent.projectId);
+    // ponytail: delete HIDE_SUPER_PROJECTS in Phase 4 when the Super Agents sidebar group ships.
+    const HIDE_SUPER_PROJECTS = false;
+    const hiddenSuperProjects = new Set(
+      listSupers(db)
+        .filter((s) => HIDE_SUPER_PROJECTS || !s.enabled)
+        .map((s) => s.projectId),
+    );
+    if (hiddenSuperProjects.size > 0) {
+      projects = projects.filter((p) => !hiddenSuperProjects.has(p.id));
     }
     const body: ProjectsResponse = { projects };
     res.json(body);

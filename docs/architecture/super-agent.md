@@ -17,7 +17,15 @@ Operator guide for enablement, grants, isolation, cards, limits, and settlement.
 | Home | Undeletable system project rooted at `<dataDir>/super/<superId>/` |
 | Session token | `{super, plugin}` with capability profile `super` (no plugins, usage only) |
 
-Boot creates one default Super row (`ensureDefaultSuper`); grants live in `super_grants`. Work dispatched after approval becomes ordinary root conversations in the target project; the prompt carries `payload.superRequest` on the prompt event (same pattern as `payload.schedule`).
+Fresh installs create one initial Super row (`ensureDefaultSuper`, suppressed once `super_global.defaultCreated` is set so deleting the last Super does not recreate it on restart); operators may create, edit, and delete multiple Supers via `/super/agents`. Grants live in `super_grants` per Super. Work dispatched after approval becomes ordinary root conversations in the target project; the prompt carries `payload.superRequest` on the prompt event (same pattern as `payload.schedule`).
+
+---
+
+## Multiple Super Agents
+
+- **One inbox conversation per Super (`super_agents.conversation_id`):** every Super owns a single inbox conversation in its system project. Creating a second conversation, forking, duplicating, `/btw` forking, or moving another conversation into a Super project returns **409** `super_single_thread`. Deleting or archiving a Super's inbox returns **409** `super_inbox` ("delete the Super Agent instead"). Boot-time repair (`ensureSuperInboxes`) creates any missing inbox and soft-archives pre-migration side threads.
+- **Delete archives to `data/archive/`:** `DELETE /super/agents/:id` refuses with **409** `super_has_open_work` (`{ count }`) while open or stuck work requests exist unless `?force=1` is passed. It disables the Super, reaps live/parked sessions, archives every conversation in the Super project to `data/archive/<id>.jsonl` (aborting with **500** `archive_failed` while keeping the row disabled and intact if any archive fails), removes DB rows and workspace/dummy `.claude` directories, unlinks native sessions, and broadcasts `conversations_changed` + `super_updated { deleted: true }`. Archived transcripts appear in Settings → Retention (restoring prompts for a target project because the Super's system project no longer exists).
+- **Per-agent and global kill switches:** `settings.killSwitch` stops one Super; `super_global.killSwitch` (`POST /settings/super/global`) stops **all** Supers (reaping all live/parked sessions and expiring all pending cards). Turning either switch off does not auto-resume sessions or deliver stored notifies.
 
 ### Why Claude Code only (v1)
 
@@ -304,7 +312,12 @@ Cookies are stripped on forwarded hub requests.
 
 | Route | Purpose |
 |---|---|
-| `GET|POST /settings/super` | Settings, enable, masks, limits, kill switch, profile |
+| `GET /super/agents` | List all Supers (`grantCount`, `needsYou`, `live`), `global`, `sandboxReady` |
+| `POST /super/agents` | Create a disabled Super (`{ name, profileId }`) + inbox conversation |
+| `PATCH /super/agents/:id` | Update name, profile, enabled, settings, masks, limits, per-agent kill switch |
+| `DELETE /super/agents/:id` | Archive inbox to `data/archive/` and delete Super (`?force=1` bypasses open-work guard) |
+| `GET|POST /settings/super/global` | Global kill switch (`{ killSwitch }`; `allowOtherAgents: true` returns 400 `not_available`) |
+| `GET|POST /settings/super` | Single-Super alias (`?superId=`, defaults to oldest Super) |
 | `GET /super/exposure` | Exposure table (all non-system projects) |
 | `GET /super/grants` | List grants |
 | `PUT /super/grants` | Upsert grant `{ projectId, level }` |
@@ -323,7 +336,7 @@ Cookies are stripped on forwarded hub requests.
 
 ## Database
 
-Migrations **003** (`super_agents`, `super_grants`, `remote_hosts.super_access`), **004** (`super_cards`, `super_work_requests`, `super_decisions`), and **005** (`needs_you_dismissals`). Next new migration is **6**.
+Migrations **003** (`super_agents`, `super_grants`, `remote_hosts.super_access`), **004** (`super_cards`, `super_work_requests`, `super_decisions`), **005** (`needs_you_dismissals`), and **006** (`super_agents.conversation_id`). Next new migration is **7**.
 
 ---
 
@@ -346,4 +359,4 @@ Migrations **003** (`super_agents`, `super_grants`, `remote_hosts.super_access`)
 
 ## Out of scope (v1)
 
-Multiple Super Agents in the UI, non–Claude Code models, MCP on Super sessions, agent-writable grants, scheduled Super digests, React Flow grant canvas.
+Non–Claude Code models, MCP on Super sessions, agent-writable grants, scheduled Super digests, React Flow grant canvas.

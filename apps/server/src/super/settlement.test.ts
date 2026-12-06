@@ -13,7 +13,7 @@ import { createProject } from '../repositories/projects.js';
 import { createConversation, getConversation } from '../repositories/conversations.js';
 import { createSession } from '../repositories/sessions.js';
 import { appendEvent } from '../repositories/events.js';
-import { ensureDefaultSuper, updateSuper, upsertGrant } from '../repositories/super.js';
+import { createSuper, ensureDefaultSuper, updateSuper, upsertGrant } from '../repositories/super.js';
 import { createCard, getRequest, transitionRequest } from '../repositories/superRequests.js';
 import { createSpawnEdge } from '../repositories/spawnEdges.js';
 import { createTimer } from '../repositories/conversationTimers.js';
@@ -419,5 +419,42 @@ describe('settlement tracker', () => {
     expect(stalled[0]!.marker.text).toMatch(/^⚠ work request stuck:/);
     await tracker.reconcile();
     expect(markers.filter((m) => m.marker.kind === 'stalled')).toHaveLength(1);
+  });
+
+  it('reconciles two enabled Supers independently', async () => {
+    const { id: idA } = openDispatched();
+    const superB = createSuper(db, dataDir, { name: 'Beta', profileId: PROFILE_ID });
+    updateSuper(db, superB.id, { enabled: true });
+    upsertGrant(db, superB.id, projectA, 'request');
+    const sessB = createSession(db, {
+      id: 'sess-sb',
+      conversationId: superB.conversationId!,
+      agentId: 'claude-code',
+      agentModelId: PROFILE_ID,
+    });
+    appendEvent(db, { sessionId: sessB.id, type: 'prompt', sender: 'user', payload: { type: 'prompt', text: 'do b' }, ts: NOW });
+    const targetB = createConversation(db, { projectId: projectA, title: 'target-b' });
+    const cardB = createCard(db, {
+      superId: superB.id,
+      conversationId: superB.conversationId!,
+      origin: 'operator_asked',
+      ttlMs: 60_000,
+      now: NOW,
+      drafts: [draft({ projectId: projectA, goal: 'task B' })],
+    });
+    const idB = cardB.requests[0]!.id;
+    transitionRequest(db, idB, ['proposed'], 'open', {
+      decidedAt: NOW,
+      dispatchedAt: NOW,
+      targetConversationId: targetB.id,
+    });
+
+    await tracker.reconcile();
+    expect(getRequest(db, idA)?.status).toBe('settled');
+    expect(getRequest(db, idA)?.notifiedAt).not.toBeNull();
+    expect(getRequest(db, idB)?.status).toBe('settled');
+    expect(getRequest(db, idB)?.notifiedAt).not.toBeNull();
+    expect(prompts.some((p) => p.conversationId === requestingId)).toBe(true);
+    expect(prompts.some((p) => p.conversationId === superB.conversationId)).toBe(true);
   });
 });

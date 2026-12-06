@@ -16,12 +16,15 @@ import { createSession } from '../repositories/sessions.js';
 import { appendEvent } from '../repositories/events.js';
 import { createPendingHost } from '../repositories/remoteHosts.js';
 import {
+  createSuper,
   ensureDefaultSuper,
-  getDefaultSuper,
+  getSuper,
   listGrants,
   updateSuper,
   upsertGrant,
 } from '../repositories/super.js';
+import { updateSuperGlobalSettings } from '../repositories/settings.js';
+import { validateProposal } from './validate.js';
 import { createCard, getCard, getRequest, listCards, transitionRequest } from '../repositories/superRequests.js';
 import { issueSpawnToken, peekSpawnToken, SUPER_CAPABILITIES } from '../spawn/tokens.js';
 import { registerSuperRoutes } from '../routes/super.js';
@@ -53,18 +56,29 @@ function draft(over: Partial<WorkRequestDraft> & { projectId: string }): WorkReq
 }
 
 describe('superWakeAllowed', () => {
+  let db: Database.Database;
+  beforeEach(() => {
+    db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    runMigrations(db, migrations);
+  });
+  afterEach(() => db.close());
+
   const base = {
     id: 's',
     name: 'Super',
     projectId: 'p',
+    conversationId: null,
     profileId: PROFILE_ID,
     createdAt: 1,
     settings: { ...SUPER_SETTINGS_DEFAULTS },
   };
-  it('is true only when enabled and the kill switch is off', () => {
-    expect(superWakeAllowed({ ...base, enabled: true, settings: { ...SUPER_SETTINGS_DEFAULTS, killSwitch: false } })).toBe(true);
-    expect(superWakeAllowed({ ...base, enabled: true, settings: { ...SUPER_SETTINGS_DEFAULTS, killSwitch: true } })).toBe(false);
-    expect(superWakeAllowed({ ...base, enabled: false, settings: { ...SUPER_SETTINGS_DEFAULTS, killSwitch: false } })).toBe(false);
+  it('is true only when enabled and both per-agent and global kill switches are off', () => {
+    expect(superWakeAllowed(db, { ...base, enabled: true, settings: { ...SUPER_SETTINGS_DEFAULTS, killSwitch: false } })).toBe(true);
+    expect(superWakeAllowed(db, { ...base, enabled: true, settings: { ...SUPER_SETTINGS_DEFAULTS, killSwitch: true } })).toBe(false);
+    expect(superWakeAllowed(db, { ...base, enabled: false, settings: { ...SUPER_SETTINGS_DEFAULTS, killSwitch: false } })).toBe(false);
+    updateSuperGlobalSettings(db, { killSwitch: true });
+    expect(superWakeAllowed(db, { ...base, enabled: true, settings: { ...SUPER_SETTINGS_DEFAULTS, killSwitch: false } })).toBe(false);
   });
 });
 
@@ -296,7 +310,7 @@ describe('kill switch and disable end-to-end', () => {
 
     const projects = await fetch(`${base}/projects`);
     const ids = ((await projects.json()) as { projects: { id: string }[] }).projects.map((p) => p.id);
-    expect(ids).not.toContain(getDefaultSuper(db)!.projectId);
+    expect(ids).not.toContain(getSuper(db, superId)!.projectId);
 
     await tracker.reconcile();
     expect(getRequest(db, openId)?.status).toBe('settled');
@@ -322,5 +336,82 @@ describe('kill switch and disable end-to-end', () => {
     expect(en.status).toBe(200);
     const body = await en.json() as { droppedGrants: { id: string }[] };
     expect(body.droppedGrants.map((g) => g.id)).toEqual([remoteGrant.id]);
+  });
+
+  it('global kill switch blocks both Supers while per-agent kill switch only affects that Super', async () => {
+    const superB = createSuper(db, dataDir, { name: 'Beta', profileId: PROFILE_ID });
+    updateSuper(db, superB.id, { enabled: true });
+    upsertGrant(db, superB.id, projectA, 'request');
+    const sessB = createSession(db, {
+      id: 'sess-b',
+      conversationId: superB.conversationId!,
+      agentId: 'claude-code',
+      agentModelId: PROFILE_ID,
+    });
+    appendEvent(db, { sessionId: sessB.id, type: 'prompt', sender: 'user', payload: { type: 'prompt', text: 'fix the flaky login test' }, ts: NOW });
+    const reqB = createCard(db, {
+      superId: superB.id,
+      conversationId: superB.conversationId!,
+      origin: 'operator_asked',
+      ttlMs: 60_000,
+      now: NOW,
+      drafts: [draft({ projectId: projectA })],
+    });
+    const reqBId = reqB.requests[0]!.id;
+    transitionRequest(db, reqBId, ['proposed'], 'open', { decidedAt: NOW, dispatchedAt: NOW });
+
+    const reqA = createCard(db, {
+      superId,
+      conversationId: requestingId,
+      origin: 'operator_asked',
+      ttlMs: 60_000,
+      now: NOW,
+      drafts: [draft({ projectId: projectA })],
+    });
+    const reqAId = reqA.requests[0]!.id;
+    transitionRequest(db, reqAId, ['proposed'], 'open', { decidedAt: NOW, dispatchedAt: NOW });
+
+    // Per-agent kill switch on A leaves B unaffected
+    updateSuper(db, superId, { settings: { ...getSuper(db, superId)!.settings, killSwitch: true } });
+    expect(validateProposal(db, getSuper(db, superId)!, {
+      conversationId: requestingId,
+      origin: 'operator_asked',
+      drafts: [draft({ projectId: projectA })],
+    }, { quotaPct: () => undefined, now: () => NOW, catalogue })?.code).toBe('kill_switch');
+    expect(validateProposal(db, getSuper(db, superB.id)!, {
+      conversationId: superB.conversationId!,
+      origin: 'operator_asked',
+      drafts: [draft({ projectId: projectA })],
+    }, { quotaPct: () => undefined, now: () => NOW, catalogue })).toBeNull();
+
+    // Clear per-agent switch, turn ON global switch via REST
+    updateSuper(db, superId, { settings: { ...getSuper(db, superId)!.settings, killSwitch: false } });
+    const pendingB = createCard(db, {
+      superId: superB.id,
+      conversationId: superB.conversationId!,
+      origin: 'operator_asked',
+      ttlMs: 60_000,
+      now: NOW,
+      drafts: [draft({ projectId: projectA })],
+    });
+    const res = await fetch(`${base}/settings/super/global`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ killSwitch: true }),
+    });
+    expect(res.status).toBe(200);
+    // Pending card on B expired by global switch
+    expect(getCard(db, pendingB.id)?.status).toBe('expired');
+
+    // Both Supers fail validateProposal with kill_switch and deliverSuperNotify returns 'stored'
+    for (const [sid, cid, rid] of [[superId, requestingId, reqAId], [superB.id, superB.conversationId!, reqBId]] as const) {
+      expect(validateProposal(db, getSuper(db, sid)!, {
+        conversationId: cid,
+        origin: 'operator_asked',
+        drafts: [draft({ projectId: projectA })],
+      }, { quotaPct: () => undefined, now: () => NOW, catalogue })?.code).toBe('kill_switch');
+      const outcome = await deliverSuperNotify(db, deliverDeps, getRequest(db, rid)!, 'settled');
+      expect(outcome).toBe('stored');
+    }
   });
 });

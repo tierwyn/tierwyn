@@ -10,7 +10,7 @@ import {
   type SuperUpdatedFrame,
 } from '@tierwyn/shared';
 import { grantedProjects } from './access.js';
-import { getDefaultSuper, getSuper } from '../repositories/super.js';
+import { getSuper, listSupers } from '../repositories/super.js';
 import { getGlobalTasksSettings } from '../repositories/settings.js';
 import { listGlobalTaskDtos } from '../repositories/globalTasks.js';
 
@@ -291,26 +291,32 @@ export function createSuperUpdateScheduler(i: {
   const isLiveSession = i.isLiveSession ?? (() => false);
   let timer: ReturnType<typeof setTimeout> | null = null;
   let pendingChanged: SuperUpdatedFrame['changed'] | undefined;
-  let lastKey: string | undefined;
+  const lastKeys = new Map<string, string>();
 
   function flush(): void {
     timer = null;
     const changed = pendingChanged;
     pendingChanged = undefined;
     const db = i.getDb();
-    const row = getDefaultSuper(db);
-    if (!row) return;
-    const dto = computeNeedsYou(db, row.id, Date.now(), isLiveSession);
-    const key = `${dto.items.length}:${JSON.stringify(changed ?? null)}`;
-    if (key === lastKey) return;
-    lastKey = key;
-    const frame: SuperUpdatedFrame = {
-      type: 'super_updated',
-      superId: row.id,
-      needsYou: dto.items.length,
-    };
-    if (changed) frame.changed = changed;
-    i.broadcastAll(frame);
+    const supers = listSupers(db);
+    const activeIds = new Set(supers.map((s) => s.id));
+    for (const k of lastKeys.keys()) {
+      if (!activeIds.has(k)) lastKeys.delete(k);
+    }
+    const now = Date.now();
+    for (const row of supers) {
+      const dto = computeNeedsYou(db, row.id, now, isLiveSession);
+      const key = `${dto.items.length}:${JSON.stringify(changed ?? null)}`;
+      if (key === lastKeys.get(row.id)) continue;
+      lastKeys.set(row.id, key);
+      const frame: SuperUpdatedFrame = {
+        type: 'super_updated',
+        superId: row.id,
+        needsYou: dto.items.length,
+      };
+      if (changed) frame.changed = changed;
+      i.broadcastAll(frame);
+    }
   }
 
   return {

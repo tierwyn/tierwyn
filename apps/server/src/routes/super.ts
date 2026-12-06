@@ -1,12 +1,21 @@
-import type { Express, Response } from 'express';
+import type { Express, Request, Response } from 'express';
 import type { Database } from 'better-sqlite3';
-import type { AgentProfile, SuperLevel, SuperUpdatedFrame, WorkRequestDraft, WorkRequestDto } from '@tierwyn/shared';
+import type {
+  AgentProfile,
+  SuperAgentListItem,
+  SuperLevel,
+  SuperUpdatedFrame,
+  WorkRequestDraft,
+  WorkRequestDto,
+} from '@tierwyn/shared';
 import { getRemoteHost } from '../repositories/remoteHosts.js';
+import { getSuperGlobalSettings } from '../repositories/settings.js';
 import {
+  createSuper,
   deleteGrant,
-  getDefaultSuper,
   getSuper,
   listGrants,
+  listSupers,
   revokeAllGrants,
   updateSuper,
   upsertGrant,
@@ -20,10 +29,12 @@ import {
   isNeedsYouKind,
 } from '../super/needsYou.js';
 import {
+  deleteSuper,
   onSuperExposureChanged,
   reapSuperSessions,
   requireClaudeProfile,
   setSuperEnabled,
+  setSuperGlobalKillSwitch,
   superSandboxReady,
   type SuperLifecycleDeps,
 } from '../super/lifecycle.js';
@@ -35,6 +46,7 @@ import {
   type SuperCardDeps,
 } from '../super/cards.js';
 import {
+  getCard,
   getRequest,
   listCards,
   listRequests,
@@ -63,12 +75,15 @@ function statusFor(code: string): number {
     case 'super_disabled':
     case 'blocked_by_host':
     case 'super_sandbox_unavailable':
-      return 409;
-    case 'insufficient_level':
-      return 403;
+    case 'duplicate_name':
+    case 'super_has_open_work':
     case 'card_not_pending':
     case 'not_pending':
       return 409;
+    case 'insufficient_level':
+      return 403;
+    case 'archive_failed':
+      return 500;
     default:
       return 400;
   }
@@ -77,7 +92,7 @@ function statusFor(code: string): number {
 function sendDecision(res: Response, e: unknown): boolean {
   if (!(e instanceof SuperError)) return false;
   const status = e.code === 'not_found' ? 404 : 409;
-  res.status(status).json({ error: e.message, code: e.code, decision: e.code });
+  res.status(status).json({ error: e.message, code: e.code, decision: e.code, ...(e.extra ?? {}) });
   return true;
 }
 
@@ -88,30 +103,193 @@ const EDIT_FIELDS = [
 
 function sendErr(res: Response, e: unknown): boolean {
   if (!(e instanceof SuperError)) return false;
-  res.status(statusFor(e.code)).json({ error: e.message, code: e.code });
+  res.status(statusFor(e.code)).json({ error: e.message, code: e.code, ...(e.extra ?? {}) });
   return true;
 }
 
-function requireDefault(db: Database) {
-  const row = getDefaultSuper(db);
+function requireSuper(db: Database, req: Request) {
+  const qId = typeof req.query.superId === 'string' && req.query.superId.trim()
+    ? req.query.superId.trim()
+    : undefined;
+  const bId = !qId
+    && req.body
+    && typeof req.body === 'object'
+    && typeof (req.body as { superId?: unknown }).superId === 'string'
+    && (req.body as { superId: string }).superId.trim()
+    ? (req.body as { superId: string }).superId.trim()
+    : undefined;
+  const requestedId = qId ?? bId;
+  const row = requestedId ? getSuper(db, requestedId) : listSupers(db)[0];
   if (!row) throw new SuperError('not_found');
   return row;
 }
 
+async function patchSuper(
+  db: Database,
+  deps: SuperRouteDeps,
+  superId: string,
+  rawBody: unknown,
+) {
+  const row = getSuper(db, superId);
+  if (!row) throw new SuperError('not_found');
+  const body = (rawBody ?? {}) as {
+    name?: unknown;
+    enabled?: unknown;
+    profileId?: unknown;
+    settings?: unknown;
+  };
+  const prevMasks = JSON.stringify(row.settings.masks);
+  const patch: { name?: string; profileId?: string | null; settings?: unknown } = {};
+  if (typeof body.name === 'string') patch.name = body.name;
+  if (body.profileId === null || typeof body.profileId === 'string') patch.profileId = body.profileId;
+  if (body.settings !== undefined) {
+    const incoming = body.settings && typeof body.settings === 'object' && !Array.isArray(body.settings)
+      ? body.settings as Record<string, unknown>
+      : {};
+    const incomingLimits = incoming.limits && typeof incoming.limits === 'object' && !Array.isArray(incoming.limits)
+      ? incoming.limits as Record<string, unknown>
+      : {};
+    patch.settings = {
+      ...row.settings,
+      ...incoming,
+      limits: { ...row.settings.limits, ...incomingLimits },
+    };
+  }
+  const willBeEnabled = typeof body.enabled === 'boolean' ? body.enabled : row.enabled;
+  const nextProfileId = patch.profileId !== undefined ? patch.profileId : row.profileId;
+  if (willBeEnabled) requireClaudeProfile(nextProfileId);
+  let current = Object.keys(patch).length ? updateSuper(db, row.id, patch) : getSuper(db, row.id)!;
+  let droppedGrants = [] as ReturnType<typeof listGrants>;
+  if (typeof body.enabled === 'boolean') {
+    if (body.enabled) {
+      const ready = superSandboxReady();
+      if (!ready.ok) throw new SuperError('super_sandbox_unavailable', ready.reason);
+    }
+    const result = await setSuperEnabled(db, deps, row.id, body.enabled);
+    current = result.super;
+    droppedGrants = result.droppedGrants;
+  }
+  if (!row.settings.killSwitch && current.settings.killSwitch) {
+    await reapSuperSessions(db, deps, row.id);
+  }
+  if (JSON.stringify(current.settings.masks) !== prevMasks) {
+    await onSuperExposureChanged(db, deps, row.id);
+  }
+  return { super: current, droppedGrants, sandboxReady: superSandboxReady() };
+}
+
 export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
-  app.get('/settings/super', (_req, res) => {
+  app.get('/super/agents', (_req, res) => {
     try {
-      const superAgent = requireDefault(deps.getDb());
+      const db = deps.getDb();
+      const now = Date.now();
+      const isLive = deps.isLiveSession ?? (() => false);
+      const agents: SuperAgentListItem[] = listSupers(db).map((s) => ({
+        ...s,
+        grantCount: listGrants(db, s.id).length,
+        needsYou: computeNeedsYou(db, s.id, now, isLive).items.length,
+        live: s.conversationId
+          ? Boolean(deps.sessionManager.inFlightSessionForConversation(s.conversationId))
+          : false,
+      }));
+      res.json({
+        agents,
+        global: getSuperGlobalSettings(db),
+        sandboxReady: superSandboxReady(),
+      });
+    } catch (e) {
+      if (!sendErr(res, e)) throw e;
+    }
+  });
+
+  app.post('/super/agents', (req, res) => {
+    try {
+      const db = deps.getDb();
+      const body = (req.body ?? {}) as { name?: unknown; profileId?: unknown };
+      if (typeof body.name !== 'string') {
+        res.status(400).json({ error: 'name is required', code: 'invalid_name' });
+        return;
+      }
+      const profileId = typeof body.profileId === 'string' ? body.profileId : null;
+      requireClaudeProfile(profileId);
+      const created = createSuper(db, deps.dataDir, { name: body.name, profileId });
+      deps.broadcastAll({
+        type: 'conversations_changed',
+        projectIds: [created.projectId],
+        ...(created.conversationId ? { createdIds: [created.conversationId] } : {}),
+      });
+      deps.broadcastAll({
+        type: 'super_updated',
+        superId: created.id,
+        needsYou: 0,
+      });
+      res.status(201).json({ super: created });
+    } catch (e) {
+      if (!sendErr(res, e)) throw e;
+    }
+  });
+
+  app.patch('/super/agents/:id', async (req, res) => {
+    try {
+      const result = await patchSuper(deps.getDb(), deps, req.params.id, req.body);
+      deps.poke?.();
+      res.json(result);
+    } catch (e) {
+      if (!sendErr(res, e)) throw e;
+    }
+  });
+
+  app.delete('/super/agents/:id', async (req, res) => {
+    try {
+      const force = req.query.force === '1' || req.query.force === 'true';
+      const result = await deleteSuper(deps.getDb(), deps, deps.dataDir, req.params.id, { force });
+      res.json({ ok: true, deletedIds: result.deletedIds });
+    } catch (e) {
+      if (!sendErr(res, e)) throw e;
+    }
+  });
+
+  app.get('/settings/super/global', (_req, res) => {
+    try {
+      res.json({ global: getSuperGlobalSettings(deps.getDb()) });
+    } catch (e) {
+      if (!sendErr(res, e)) throw e;
+    }
+  });
+
+  app.post('/settings/super/global', async (req, res) => {
+    try {
+      const db = deps.getDb();
+      const body = (req.body ?? {}) as { killSwitch?: unknown; allowOtherAgents?: unknown };
+      if (body.allowOtherAgents === true) {
+        res.status(400).json({ error: 'non-Claude Super Agents are not available yet', code: 'not_available' });
+        return;
+      }
+      if (typeof body.killSwitch === 'boolean') {
+        const next = await setSuperGlobalKillSwitch(db, deps, body.killSwitch);
+        deps.poke?.();
+        res.json({ global: next });
+        return;
+      }
+      res.json({ global: getSuperGlobalSettings(db) });
+    } catch (e) {
+      if (!sendErr(res, e)) throw e;
+    }
+  });
+
+  app.get('/settings/super', (req, res) => {
+    try {
+      const superAgent = requireSuper(deps.getDb(), req);
       res.json({ super: superAgent, sandboxReady: superSandboxReady() });
     } catch (e) {
       if (!sendErr(res, e)) throw e;
     }
   });
 
-  app.get('/super/needs-you', (_req, res) => {
+  app.get('/super/needs-you', (req, res) => {
     try {
       const db = deps.getDb();
-      const row = requireDefault(db);
+      const row = requireSuper(db, req);
       res.json(computeNeedsYou(db, row.id, Date.now(), deps.isLiveSession ?? (() => false)));
     } catch (e) {
       if (!sendErr(res, e)) throw e;
@@ -121,7 +299,7 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
   app.post('/super/needs-you/dismiss', (req, res) => {
     try {
       const db = deps.getDb();
-      requireDefault(db);
+      requireSuper(db, req);
       const body = (req.body ?? {}) as { kind?: unknown; refId?: unknown };
       const kind = typeof body.kind === 'string' ? body.kind.trim() : '';
       const refId = typeof body.refId === 'string' ? body.refId.trim() : '';
@@ -145,69 +323,28 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
   app.post('/settings/super', async (req, res) => {
     try {
       const db = deps.getDb();
-      const row = requireDefault(db);
-      const body = (req.body ?? {}) as {
-        name?: unknown;
-        enabled?: unknown;
-        profileId?: unknown;
-        settings?: unknown;
-      };
-      const prevMasks = JSON.stringify(row.settings.masks);
-      const patch: { name?: string; profileId?: string | null; settings?: unknown } = {};
-      if (typeof body.name === 'string') patch.name = body.name;
-      if (body.profileId === null || typeof body.profileId === 'string') patch.profileId = body.profileId;
-      if (body.settings !== undefined) {
-        const incoming = body.settings && typeof body.settings === 'object' && !Array.isArray(body.settings)
-          ? body.settings as Record<string, unknown>
-          : {};
-        const incomingLimits = incoming.limits && typeof incoming.limits === 'object' && !Array.isArray(incoming.limits)
-          ? incoming.limits as Record<string, unknown>
-          : {};
-        patch.settings = {
-          ...row.settings,
-          ...incoming,
-          limits: { ...row.settings.limits, ...incomingLimits },
-        };
-      }
-      const willBeEnabled = typeof body.enabled === 'boolean' ? body.enabled : row.enabled;
-      const nextProfileId = patch.profileId !== undefined ? patch.profileId : row.profileId;
-      if (willBeEnabled) requireClaudeProfile(nextProfileId);
-      let current = Object.keys(patch).length ? updateSuper(db, row.id, patch) : getSuper(db, row.id)!;
-      let droppedGrants = [] as ReturnType<typeof listGrants>;
-      if (typeof body.enabled === 'boolean') {
-        if (body.enabled) {
-          const ready = superSandboxReady();
-          if (!ready.ok) throw new SuperError('super_sandbox_unavailable', ready.reason);
-        }
-        const result = await setSuperEnabled(db, deps, row.id, body.enabled);
-        current = result.super;
-        droppedGrants = result.droppedGrants;
-      }
-      if (!row.settings.killSwitch && current.settings.killSwitch) {
-        await reapSuperSessions(db, deps, row.id);
-      }
-      if (JSON.stringify(current.settings.masks) !== prevMasks) {
-        await onSuperExposureChanged(db, deps);
-      }
-      res.json({ super: current, droppedGrants, sandboxReady: superSandboxReady() });
+      const row = requireSuper(db, req);
+      const result = await patchSuper(db, deps, row.id, req.body);
+      res.json(result);
     } catch (e) {
       if (!sendErr(res, e)) throw e;
     }
   });
 
-  app.get('/super/exposure', (_req, res) => {
+  app.get('/super/exposure', (req, res) => {
     try {
       const db = deps.getDb();
-      const row = requireDefault(db);
+      const row = requireSuper(db, req);
       res.json({ rows: exposureRows(db, row.id, (id) => getRemoteHost(db, id)?.name ?? null) });
     } catch (e) {
       if (!sendErr(res, e)) throw e;
     }
   });
 
-  app.get('/super/grants', (_req, res) => {
+  app.get('/super/grants', (req, res) => {
     try {
-      res.json(listGrants(deps.getDb(), requireDefault(deps.getDb()).id));
+      const db = deps.getDb();
+      res.json(listGrants(db, requireSuper(db, req).id));
     } catch (e) {
       if (!sendErr(res, e)) throw e;
     }
@@ -216,7 +353,7 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
   app.put('/super/grants', async (req, res) => {
     try {
       const db = deps.getDb();
-      const row = requireDefault(db);
+      const row = requireSuper(db, req);
       const body = (req.body ?? {}) as { projectId?: unknown; targetId?: unknown; level?: unknown };
       const projectId = typeof body.projectId === 'string' ? body.projectId
         : typeof body.targetId === 'string' ? body.targetId
@@ -226,7 +363,7 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
         return;
       }
       const grant = upsertGrant(db, row.id, projectId, body.level as SuperLevel);
-      await onSuperExposureChanged(db, deps);
+      await onSuperExposureChanged(db, deps, row.id);
       res.json(grant);
     } catch (e) {
       if (!sendErr(res, e)) throw e;
@@ -236,12 +373,12 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
   app.delete('/super/grants/:id', async (req, res) => {
     try {
       const db = deps.getDb();
-      const row = requireDefault(db);
+      const row = requireSuper(db, req);
       if (!deleteGrant(db, row.id, req.params.id)) {
         res.status(404).json({ error: 'no such grant', code: 'not_granted' });
         return;
       }
-      await onSuperExposureChanged(db, deps);
+      await onSuperExposureChanged(db, deps, row.id);
       res.status(204).end();
     } catch (e) {
       if (!sendErr(res, e)) throw e;
@@ -251,9 +388,9 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
   app.post('/super/grants/revoke-all', async (req, res) => {
     try {
       const db = deps.getDb();
-      const row = requireDefault(db);
+      const row = requireSuper(db, req);
       const revoked = revokeAllGrants(db, row.id);
-      await onSuperExposureChanged(db, deps);
+      await onSuperExposureChanged(db, deps, row.id);
       res.json({ revoked });
     } catch (e) {
       if (!sendErr(res, e)) throw e;
@@ -263,7 +400,7 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
   app.get('/super/cards', (req, res) => {
     try {
       const db = deps.getDb();
-      const row = requireDefault(db);
+      const row = requireSuper(db, req);
       sweepExpiredCards(db, Date.now());
       const status = typeof req.query.status === 'string' ? req.query.status : undefined;
       const conversationId = typeof req.query.conversationId === 'string' ? req.query.conversationId : undefined;
@@ -278,7 +415,7 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
   app.get('/super/work-requests', (req, res) => {
     try {
       const db = deps.getDb();
-      const row = requireDefault(db);
+      const row = requireSuper(db, req);
       const raw = typeof req.query.status === 'string' ? req.query.status.split(',').filter(Boolean) : undefined;
       res.json(listRequests(db, row.id, raw ? { status: raw as never } : undefined));
     } catch (e) {
@@ -289,8 +426,9 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
   app.patch('/super/work-requests/:id', (req, res) => {
     try {
       const db = deps.getDb();
+      const row = requireSuper(db, req);
       const existing = getRequest(db, req.params.id);
-      if (!existing) throw new SuperError('not_found');
+      if (!existing || existing.superId !== row.id) throw new SuperError('not_found');
       const body = (req.body ?? {}) as Record<string, unknown>;
       const patch: Partial<WorkRequestDraft> = {};
       const fields: string[] = [];
@@ -312,7 +450,9 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
   app.post('/super/cards/:id/approve', async (req, res) => {
     try {
       const db = deps.getDb();
-      requireDefault(db);
+      const row = requireSuper(db, req);
+      const card = getCard(db, req.params.id);
+      if (!card || card.superId !== row.id) throw new SuperError('not_found');
       const now = Date.now();
       const result = await approveCard(db, {
         catalogue: deps.catalogue,
@@ -330,7 +470,9 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
   app.post('/super/cards/:id/reject', (req, res) => {
     try {
       const db = deps.getDb();
-      requireDefault(db);
+      const row = requireSuper(db, req);
+      const existing = getCard(db, req.params.id);
+      if (!existing || existing.superId !== row.id) throw new SuperError('not_found');
       const card = rejectCard(db, req.params.id, Date.now());
       deps.poke?.({ cardIds: [card.id] });
       res.json(card);
@@ -342,9 +484,9 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
   app.post('/super/work-requests/:id/ack', async (req, res) => {
     try {
       const db = deps.getDb();
-      requireDefault(db);
+      const row = requireSuper(db, req);
       const reqRow = getRequest(db, req.params.id);
-      if (!reqRow) throw new SuperError('not_found');
+      if (!reqRow || reqRow.superId !== row.id) throw new SuperError('not_found');
       if (reqRow.status !== 'settled') throw new SuperError('card_not_pending');
       if (reqRow.notifiedAt != null) throw new SuperError('card_not_pending');
       const deliver = Boolean((req.body as { deliver?: unknown } | undefined)?.deliver);

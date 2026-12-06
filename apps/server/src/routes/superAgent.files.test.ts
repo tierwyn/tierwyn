@@ -13,7 +13,7 @@ import { seedDefaultSettings } from '../db/seed.js';
 import { createProject } from '../repositories/projects.js';
 import { createConversation } from '../repositories/conversations.js';
 import { createSession } from '../repositories/sessions.js';
-import { ensureDefaultSuper, getDefaultSuper, superWorkspaceDir, upsertGrant, updateSuper } from '../repositories/super.js';
+import { ensureDefaultSuper, listSupers, superWorkspaceDir, upsertGrant, updateSuper } from '../repositories/super.js';
 import { createPendingHost, updateRemoteHost } from '../repositories/remoteHosts.js';
 import { issueSpawnToken, SUPER_CAPABILITIES, SUPER_CAP_PROFILE } from '../spawn/tokens.js';
 import { registerSuperAgentRoutes, type SuperAgentRouteDeps } from './superAgent.js';
@@ -233,13 +233,13 @@ describe('GET /agent/super/files/* remote', () => {
 
 describe('hub-sensitive hard-deny with masks removed', () => {
   function clearMasks(): void {
-    const superAgent = getDefaultSuper(db)!;
+    const superAgent = listSupers(db)[0]!;
     updateSuper(db, superAgent.id, { settings: { ...superAgent.settings, masks: [] } });
   }
 
   it('refuses the DB, another Super dir, credentials copy, and a symlink escape', async () => {
     clearMasks();
-    const superAgent = getDefaultSuper(db)!;
+    const superAgent = listSupers(db)[0]!;
     const otherId = 'super-other';
     mkdirSync(join(dataDir, 'super', otherId), { recursive: true });
     writeFileSync(join(dataDir, 'super', otherId, 'STATE.md'), 'other-secret\n');

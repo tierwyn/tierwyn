@@ -3,7 +3,7 @@ import type { AgentProfile, RemoteHostView, SuperCardDto, SuperUpdatedFrame, Wor
 import { SuperError } from './errors.js';
 import { loadQuotaPct, validateProposal } from './validate.js';
 import type { AgentUsageDeps } from '../routes/agentUsage.js';
-import { getDefaultSuper } from '../repositories/super.js';
+import { getSuper } from '../repositories/super.js';
 import {
   getCard,
   getRequest,
@@ -64,7 +64,7 @@ export async function approveCard(
   sweepExpiredCards(db, now);
   const card = getCard(db, cardId);
   if (!card || card.status !== 'proposed') throw new SuperError('card_not_pending');
-  const superAgent = getDefaultSuper(db);
+  const superAgent = getSuper(db, card.superId);
   if (!superAgent) throw new SuperError('not_found');
   const catalogue = deps.catalogue ?? { getProfile: () => undefined };
   const fail = validateProposal(

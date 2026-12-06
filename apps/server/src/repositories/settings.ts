@@ -4,6 +4,7 @@ import type {
   DecisionSettings, GeneralSettings, NotificationSettings, TagCatalogueParseResult, TagCatalogueSettings,
   PublicDecisionSettings, PublicNotificationSettings, PromptCollectionEntry, RoleWhenPreset, SpawnTemplate,
   GlobalTasksSettings,
+  SuperGlobalSettings,
   VoiceCleanupProvider, VoiceCleanupProviderValues, VoiceCleanupSettings, VoiceSettings,
   VoiceTtsSettings, SidecarBackend, SidecarLlmSettings, SidecarPrompt, SidecarSite, SidecarSiteRoute,
 } from '@tierwyn/shared';
@@ -25,6 +26,7 @@ import {
   parseTagCatalogue,
   TAG_CATALOGUE_DEFAULTS,
   sanitiseGlobalTasksSettings,
+  sanitiseSuperGlobal,
   TIMER_MAX_DELAY_MS, AGENT_DEFER_MAX_MS,
 } from '@tierwyn/shared';
 import { COMPACTION_DEFAULTS, GENERAL_DEFAULTS, VOICE_DEFAULTS, DEFAULT_VOICE_CLEANUP_PROMPT } from '../db/seed.js';
@@ -294,6 +296,26 @@ export function updateGlobalTasksSettings(db: Database, patch: unknown): GlobalT
     : current;
   const next = sanitiseGlobalTasksSettings(merged);
   db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('global_tasks', ?)").run(JSON.stringify(next));
+  return next;
+}
+
+export function getSuperGlobalSettings(db: Database): SuperGlobalSettings {
+  const row = db.prepare("SELECT value FROM settings WHERE key = 'super_global'").get() as { value: string } | undefined;
+  if (!row) return sanitiseSuperGlobal(null);
+  try {
+    return sanitiseSuperGlobal(JSON.parse(row.value));
+  } catch {
+    return sanitiseSuperGlobal(null);
+  }
+}
+
+export function updateSuperGlobalSettings(
+  db: Database,
+  patch: Partial<Pick<SuperGlobalSettings, 'killSwitch' | 'defaultCreated'>>,
+): SuperGlobalSettings {
+  const current = getSuperGlobalSettings(db);
+  const next = sanitiseSuperGlobal({ ...current, ...patch });
+  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('super_global', ?)").run(JSON.stringify(next));
   return next;
 }
 

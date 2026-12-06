@@ -39,7 +39,6 @@ import { buildAtlas } from '../super/atlas.js';
 import { LIMIT_CODES, loadQuotaPct, validateProposal } from '../super/validate.js';
 import { createCard, recordDecision } from '../repositories/superRequests.js';
 import { notifyOperator } from '../notifications/notifier.js';
-import { getDefaultSuper } from '../repositories/super.js';
 
 
 export { SUPER_TRUST_NOTE, superGuard, superJson } from '../super/guard.js';
@@ -404,7 +403,7 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
       res.status(400).json({ error: 'invalid requests', decision: 'bad_request' });
       return;
     }
-    const superAgent = getDefaultSuper(c.db) ?? c.superAgent;
+    const superAgent = c.superAgent;
     const catalogue = deps.catalogue ?? { getProfile: () => undefined, listAllProfiles: () => [] };
     const all = catalogue.listAllProfiles();
     const templates = listTemplates(c.db);

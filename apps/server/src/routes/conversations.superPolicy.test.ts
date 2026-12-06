@@ -10,16 +10,22 @@ import { migrations } from '../db/migrations/index.js';
 import { seedDefaultSettings } from '../db/seed.js';
 import { createProject } from '../repositories/projects.js';
 import { createConversation, getConversation } from '../repositories/conversations.js';
-import { ensureDefaultSuper } from '../repositories/super.js';
+import { createSession } from '../repositories/sessions.js';
+import { appendEvent } from '../repositories/events.js';
+import { insertBtw, completeBtw } from '../repositories/btw.js';
+import { ensureDefaultSuper, getSuperByProjectId } from '../repositories/super.js';
 import { saveTemplate } from '../repositories/settings.js';
 import { saveCapabilityProfile } from '../repositories/capabilityProfiles.js';
-import { registerConversationMutationRoutes, superCreatePolicyLocked } from './conversations.js';
+import { registerConversationMutationRoutes } from './conversations.js';
+import { registerBtwRoutes } from './btw.js';
 
 let server: Server;
 let base: string;
 let dataDir: string;
 let superConvId: string;
+let superProjectId: string;
 let regularConvId: string;
+let regularProjectId: string;
 
 beforeEach(async () => {
   dataDir = mkdtempSync(join(tmpdir(), 'tierwyn-super-policy-'));
@@ -29,9 +35,11 @@ beforeEach(async () => {
   setDb(db);
   saveTemplate(db, { name: 'team', roles: [] });
   saveCapabilityProfile(db, { id: 'minimal', label: 'Minimal', plugins: [], usage: false });
-  const superAgent = ensureDefaultSuper(db, dataDir);
-  superConvId = createConversation(db, { projectId: superAgent.projectId, title: 'Overseer' }).id;
+  const superAgent = ensureDefaultSuper(db, dataDir)!;
+  superProjectId = superAgent.projectId;
+  superConvId = superAgent.conversationId!;
   const regular = createProject(db, { name: 'App', rootPath: '/tmp/app' });
+  regularProjectId = regular.id;
   regularConvId = createConversation(db, { projectId: regular.id, title: 'plain' }).id;
   const app = express();
   app.use(express.json());
@@ -40,13 +48,18 @@ beforeEach(async () => {
       projectId?: string; title?: string; templateName?: string; capabilityProfile?: string;
     };
     if (!projectId || !title) { res.status(400).json({ error: 'projectId and title required' }); return; }
-    if (superCreatePolicyLocked(db, projectId, { templateName, capabilityProfile })) {
-      res.status(409).json({ error: 'super_policy_locked' });
+    if (getSuperByProjectId(db, projectId)) {
+      res.status(409).json({ error: 'super_single_thread' });
       return;
     }
     res.json({ conversation: createConversation(db, { projectId, title, templateName, capabilityProfile }) });
   });
   registerConversationMutationRoutes(app, getDb);
+  registerBtwRoutes(app, {
+    getDb,
+    sessionManager: {} as never,
+    isAuthed: () => true,
+  });
   await new Promise<void>((r) => { server = app.listen(0, () => r()); });
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 });
@@ -65,13 +78,18 @@ async function patch(id: string, body: unknown) {
   return { status: res.status, body: await res.json().catch(() => null) as { error?: string } | null };
 }
 
-async function post(body: unknown) {
-  const res = await fetch(`${base}/conversations`, {
+async function post(path: string, body: unknown) {
+  const res = await fetch(`${base}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
   return { status: res.status, body: await res.json().catch(() => null) as { error?: string; conversation?: { id: string; title?: string; templateName?: string; capabilityProfile?: string } } | null };
+}
+
+async function del(path: string) {
+  const res = await fetch(`${base}${path}`, { method: 'DELETE' });
+  return { status: res.status, body: await res.json().catch(() => null) as { error?: string; ok?: boolean } | null };
 }
 
 describe('PATCH Super conversation policy fields', () => {
@@ -94,13 +112,10 @@ describe('PATCH Super conversation policy fields', () => {
     expect((await patch(regularConvId, { sandbox: 'on' })).status).toBe(200);
   });
 
-  it('409s a move into or out of the Super project', async () => {
-    const superProjectId = getConversation(getDb(), superConvId)!.projectId;
-    const regularProjectId = getConversation(getDb(), regularConvId)!.projectId;
-
+  it('409s a move into (super_single_thread) or out of the Super project', async () => {
     const into = await patch(regularConvId, { projectId: superProjectId });
     expect(into.status).toBe(409);
-    expect(into.body?.error).toBe('Super conversations cannot be moved');
+    expect(into.body?.error).toBe('super_single_thread');
     expect(getConversation(getDb(), regularConvId)?.projectId).toBe(regularProjectId);
 
     const out = await patch(superConvId, { projectId: regularProjectId });
@@ -109,26 +124,55 @@ describe('PATCH Super conversation policy fields', () => {
     expect(getConversation(getDb(), superConvId)?.projectId).toBe(superProjectId);
   });
 
-  it('409s templateName and capabilityProfile on Super create, but title-only still works', async () => {
-    const superProjectId = getConversation(getDb(), superConvId)!.projectId;
-    const regularProjectId = getConversation(getDb(), regularConvId)!.projectId;
+  it('409s a second POST /conversations in a Super project (super_single_thread)', async () => {
+    const second = await post('/conversations', { projectId: superProjectId, title: 'Overseer 2' });
+    expect(second.status).toBe(409);
+    expect(second.body?.error).toBe('super_single_thread');
 
-    const templated = await post({ projectId: superProjectId, title: 'Overseer 2', templateName: 'team' });
-    expect(templated.status).toBe(409);
-    expect(templated.body?.error).toBe('super_policy_locked');
-
-    const cap = await post({ projectId: superProjectId, title: 'Overseer 3', capabilityProfile: 'minimal' });
-    expect(cap.status).toBe(409);
-    expect(cap.body?.error).toBe('super_policy_locked');
-
-    const bare = await post({ projectId: superProjectId, title: 'Overseer 4' });
-    expect(bare.status).toBe(200);
-    expect(bare.body?.conversation?.title).toBe('Overseer 4');
-    expect(getConversation(getDb(), bare.body!.conversation!.id)?.templateName).toBeUndefined();
-    expect(getConversation(getDb(), bare.body!.conversation!.id)?.capabilityProfile).toBeUndefined();
-
-    const regular = await post({ projectId: regularProjectId, title: 'plain 2', templateName: 'team' });
+    const regular = await post('/conversations', { projectId: regularProjectId, title: 'plain 2', templateName: 'team' });
     expect(regular.status).toBe(200);
     expect(regular.body?.conversation?.templateName).toBe('team');
+  });
+
+  it('409s fork, duplicate into, and /btw fork in a Super project (super_single_thread)', async () => {
+    const db = getDb();
+    const sess = createSession(db, { id: 'sess-1', conversationId: superConvId });
+    const ev = appendEvent(db, {
+      sessionId: sess.id,
+      type: 'prompt',
+      sender: 'user',
+      payload: { type: 'prompt', text: 'hi' },
+      ts: Date.now(),
+    });
+
+    const forked = await post(`/conversations/${superConvId}/fork`, { eventId: ev.id });
+    expect(forked.status).toBe(409);
+    expect(forked.body?.error).toBe('super_single_thread');
+
+    const dupSelf = await post(`/conversations/${superConvId}/duplicate`, {});
+    expect(dupSelf.status).toBe(409);
+    expect(dupSelf.body?.error).toBe('super_single_thread');
+
+    const dupInto = await post(`/conversations/${regularConvId}/duplicate`, { projectId: superProjectId });
+    expect(dupInto.status).toBe(409);
+    expect(dupInto.body?.error).toBe('super_single_thread');
+
+    const btw = insertBtw(db, { parentConvId: superConvId, question: 'q?', agentId: 'claude-code' });
+    completeBtw(db, btw.id, { answer: 'answer' });
+    const btwFork = await post(`/conversations/${superConvId}/btw/${btw.id}/fork`, {});
+    expect(btwFork.status).toBe(409);
+    expect(btwFork.body?.error).toBe('super_single_thread');
+  });
+
+  it('409s DELETE and PATCH archived:true on a Super inbox (super_inbox)', async () => {
+    const deleted = await del(`/conversations/${superConvId}`);
+    expect(deleted.status).toBe(409);
+    expect(deleted.body?.error).toBe('super_inbox');
+    expect(getConversation(getDb(), superConvId)).toBeTruthy();
+
+    const archived = await patch(superConvId, { archived: true });
+    expect(archived.status).toBe(409);
+    expect(archived.body?.error).toBe('super_inbox');
+    expect(getConversation(getDb(), superConvId)?.archived).toBeFalsy();
   });
 });

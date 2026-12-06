@@ -16,6 +16,7 @@ import type { SessionManager } from '../sessionManager.js';
 import { catalogue } from '../catalogue.js';
 import { registry } from '../registry.js';
 import { duplicateConversation, getConversation } from '../repositories/conversations.js';
+import { getSuperByProjectId } from '../repositories/super.js';
 import { getProject } from '../repositories/projects.js';
 import { createSession } from '../repositories/sessions.js';
 import { appendEvent } from '../repositories/events.js';
@@ -252,8 +253,12 @@ export function registerBtwRoutes(app: Express, deps: Deps): void {
     if (btw.status !== 'done' || !btw.answer) {
       res.status(409).json({ error: 'btw query is not done' }); return;
     }
-    if (!getConversation(db, parentId)) {
+    const parent = getConversation(db, parentId);
+    if (!parent) {
       res.status(404).json({ error: 'conversation not found' }); return;
+    }
+    if (getSuperByProjectId(db, parent.projectId)) {
+      res.status(409).json({ error: 'super_single_thread' }); return;
     }
     if (btw.forkedConvId) {
       const existing = getConversation(db, btw.forkedConvId);

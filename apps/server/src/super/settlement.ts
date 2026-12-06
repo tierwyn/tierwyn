@@ -8,7 +8,7 @@ import { lastSessionForConversation } from '../repositories/sessions.js';
 import { listEventsForSession } from '../repositories/events.js';
 import { getEdgeByChild } from '../repositories/spawnEdges.js';
 import { listPendingForConversation } from '../repositories/spawnRequests.js';
-import { getDefaultSuper, getSuper } from '../repositories/super.js';
+import { getSuper, listSupers } from '../repositories/super.js';
 import { getProject } from '../repositories/projects.js';
 import {
   getRequest,
@@ -116,8 +116,8 @@ export async function deliverSuperNotify(
   req: WorkRequestDto,
   kind: 'settled' | 'stuck',
 ): Promise<'delivered' | 'stored'> {
-  const superAgent = getSuper(db, req.superId) ?? getDefaultSuper(db);
-  if (!superAgent || !superWakeAllowed(superAgent)) return 'stored';
+  const superAgent = getSuper(db, req.superId);
+  if (!superAgent || !superWakeAllowed(db, superAgent)) return 'stored';
   const col = kind === 'stuck' ? 'stuck_notified_at' : 'notified_at';
   const now = Date.now();
   const fresh = getRequest(db, req.id) ?? req;
@@ -229,72 +229,72 @@ export class SuperSettlementTracker {
   private async run(): Promise<void> {
     const db = this.deps.getDb();
     const now = this.now();
-    const superAgent = getDefaultSuper(db);
-    if (!superAgent) return;
     sweepExpiredCards(db, now);
 
-    for (const req of listRequests(db, superAgent.id, { status: ['open'] })) {
-      if (req.dispatchedAt == null) {
-        await dispatchWorkRequest(db, this.deps.dispatch, req.id, now);
-      }
-    }
-
-    for (const req of listRequests(db, superAgent.id, { status: ['open', 'stuck'] })) {
-      const fresh = getRequest(db, req.id);
-      if (!fresh || (fresh.status !== 'open' && fresh.status !== 'stuck')) continue;
-      if (!isSettled(db, fresh, this.deps.probe, now)) continue;
-      const summary = fresh.targetConversationId
-        ? resultSummaryFor(db, fresh.targetConversationId)
-        : '';
-      if (!transitionRequest(db, fresh.id, [fresh.status], 'settled', {
-        settledAt: now,
-        resultSummary: summary,
-      })) continue;
-      recordDecision(db, superAgent.id, 'settled', fresh.id, {});
-      const settled = getRequest(db, fresh.id)!;
-      const childTitle = settled.targetConversationId
-        ? getConversation(db, settled.targetConversationId)?.title
-        : undefined;
-      this.deps.deliver.sessionManager.recordSpawnMarker(settled.requestingConversationId, {
-        kind: 'result',
-        childConversationId: settled.targetConversationId ?? '',
-        childTitle,
-        role: 'work request',
-        text: `◀ work request settled: ${settled.goal.slice(0, 80)}`
-          + (summary ? `\n${summary.slice(-600)}` : ' (no output)'),
-      });
-      try {
-        await deliverSuperNotify(db, this.deps.deliver, settled, 'settled');
-      } catch { /* per-request: never abort the reconcile loop */ }
-      this.deps.deliver.poke({ requestIds: [fresh.id] });
-    }
-
-    const hours = superAgent.settings.stuckTimeoutHours;
-    if (hours > 0) {
-      const cutoff = hours * 3_600_000;
+    for (const superAgent of listSupers(db)) {
       for (const req of listRequests(db, superAgent.id, { status: ['open'] })) {
-        if (req.decidedAt == null || now - req.decidedAt <= cutoff) continue;
-        if (!transitionRequest(db, req.id, ['open'], 'stuck', {})) continue;
-        recordDecision(db, superAgent.id, 'stuck', req.id, {});
-        this.deps.deliver.sessionManager.recordSpawnMarker(req.requestingConversationId, {
-          kind: 'stalled',
-          childConversationId: req.targetConversationId ?? '',
-          childTitle: req.targetConversationId
-            ? getConversation(db, req.targetConversationId)?.title
-            : undefined,
-          role: 'work request',
-          text: `⚠ work request stuck: ${req.goal.slice(0, 80)}`,
-        });
-        this.deps.deliver.poke({ requestIds: [req.id] });
+        if (req.dispatchedAt == null) {
+          await dispatchWorkRequest(db, this.deps.dispatch, req.id, now);
+        }
       }
-      for (const req of listRequests(db, superAgent.id, { status: ['stuck'] })) {
-        const row = db.prepare(
-          'SELECT stuck_notified_at AS t FROM super_work_requests WHERE id = ?',
-        ).get(req.id) as { t: number | null } | undefined;
-        if (row?.t != null) continue;
+
+      for (const req of listRequests(db, superAgent.id, { status: ['open', 'stuck'] })) {
+        const fresh = getRequest(db, req.id);
+        if (!fresh || (fresh.status !== 'open' && fresh.status !== 'stuck')) continue;
+        if (!isSettled(db, fresh, this.deps.probe, now)) continue;
+        const summary = fresh.targetConversationId
+          ? resultSummaryFor(db, fresh.targetConversationId)
+          : '';
+        if (!transitionRequest(db, fresh.id, [fresh.status], 'settled', {
+          settledAt: now,
+          resultSummary: summary,
+        })) continue;
+        recordDecision(db, superAgent.id, 'settled', fresh.id, {});
+        const settled = getRequest(db, fresh.id)!;
+        const childTitle = settled.targetConversationId
+          ? getConversation(db, settled.targetConversationId)?.title
+          : undefined;
+        this.deps.deliver.sessionManager.recordSpawnMarker(settled.requestingConversationId, {
+          kind: 'result',
+          childConversationId: settled.targetConversationId ?? '',
+          childTitle,
+          role: 'work request',
+          text: `◀ work request settled: ${settled.goal.slice(0, 80)}`
+            + (summary ? `\n${summary.slice(-600)}` : ' (no output)'),
+        });
         try {
-          await deliverSuperNotify(db, this.deps.deliver, req, 'stuck');
+          await deliverSuperNotify(db, this.deps.deliver, settled, 'settled');
         } catch { /* per-request: never abort the reconcile loop */ }
+        this.deps.deliver.poke({ requestIds: [fresh.id] });
+      }
+
+      const hours = superAgent.settings.stuckTimeoutHours;
+      if (hours > 0) {
+        const cutoff = hours * 3_600_000;
+        for (const req of listRequests(db, superAgent.id, { status: ['open'] })) {
+          if (req.decidedAt == null || now - req.decidedAt <= cutoff) continue;
+          if (!transitionRequest(db, req.id, ['open'], 'stuck', {})) continue;
+          recordDecision(db, superAgent.id, 'stuck', req.id, {});
+          this.deps.deliver.sessionManager.recordSpawnMarker(req.requestingConversationId, {
+            kind: 'stalled',
+            childConversationId: req.targetConversationId ?? '',
+            childTitle: req.targetConversationId
+              ? getConversation(db, req.targetConversationId)?.title
+              : undefined,
+            role: 'work request',
+            text: `⚠ work request stuck: ${req.goal.slice(0, 80)}`,
+          });
+          this.deps.deliver.poke({ requestIds: [req.id] });
+        }
+        for (const req of listRequests(db, superAgent.id, { status: ['stuck'] })) {
+          const row = db.prepare(
+            'SELECT stuck_notified_at AS t FROM super_work_requests WHERE id = ?',
+          ).get(req.id) as { t: number | null } | undefined;
+          if (row?.t != null) continue;
+          try {
+            await deliverSuperNotify(db, this.deps.deliver, req, 'stuck');
+          } catch { /* per-request: never abort the reconcile loop */ }
+        }
       }
     }
   }

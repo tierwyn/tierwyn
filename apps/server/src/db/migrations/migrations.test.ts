@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import Database from 'better-sqlite3';
 import { runMigrations } from '../migrate.js';
 import { migrations } from './index.js';
+import { ensureSuperInboxes } from '../../repositories/super.js';
 
 const EXPECTED_TABLES = [
   'agent_commands', 'agent_model_overrides', 'agent_models', 'agents',
@@ -587,6 +588,50 @@ describe('baseline schema', () => {
         db.prepare("SELECT dismissed_at FROM needs_you_dismissals WHERE kind='errored_child' AND ref_id='c1'")
           .get(),
       ).toEqual({ dismissed_at: 3 });
+    });
+  });
+
+  describe('006 super_agents.conversation_id + ensureSuperInboxes', () => {
+    it('adds conversation_id column + unique index and backfills newest conversation', () => {
+      const db = new Database(':memory:');
+      db.pragma('foreign_keys = ON');
+      runMigrations(db, migrations.slice(0, 5));
+      db.prepare("INSERT INTO projects (id, name, root_path, created_at, system) VALUES ('sp1','Super','/tmp/sp1',1,1)").run();
+      db.prepare(
+        "INSERT INTO super_agents (id, name, enabled, project_id, profile_id, settings, created_at) VALUES ('sa1','Super',0,'sp1',NULL,'{}',1)",
+      ).run();
+      db.prepare("INSERT INTO conversations (id, project_id, title, created_at, updated_at) VALUES ('c_old','sp1','Old',1,100)").run();
+      db.prepare("INSERT INTO conversations (id, project_id, title, created_at, updated_at) VALUES ('c_new','sp1','New',2,200)").run();
+
+      runMigrations(db, migrations);
+
+      expect(cols(db, 'super_agents')).toContain('conversation_id');
+      const indexes = (db.prepare("PRAGMA index_list('super_agents')").all() as { name: string; unique: number }[]);
+      expect(indexes.some((i) => i.name === 'idx_super_agents_conversation' && i.unique === 1)).toBe(true);
+      const row = db.prepare("SELECT conversation_id FROM super_agents WHERE id = 'sa1'").get() as { conversation_id: string };
+      expect(row.conversation_id).toBe('c_new');
+
+      // Boot repair archives the old side thread and keeps the inbox unarchived
+      const repaired = ensureSuperInboxes(db);
+      expect(repaired).toEqual({ created: 0, archived: 1 });
+      const oldConv = db.prepare("SELECT archived FROM conversations WHERE id = 'c_old'").get() as { archived: number };
+      const newConv = db.prepare("SELECT archived FROM conversations WHERE id = 'c_new'").get() as { archived: number };
+      expect(oldConv.archived).toBe(1);
+      expect(newConv.archived).toBe(0);
+    });
+
+    it('ensureSuperInboxes creates a missing inbox when conversation_id is NULL', () => {
+      const db = fresh();
+      db.prepare("INSERT INTO projects (id, name, root_path, created_at, system) VALUES ('sp2','Empty','/tmp/sp2',1,1)").run();
+      db.prepare(
+        "INSERT INTO super_agents (id, name, enabled, project_id, profile_id, settings, created_at) VALUES ('sa2','Empty',0,'sp2',NULL,'{}',1)",
+      ).run();
+      const repaired = ensureSuperInboxes(db);
+      expect(repaired).toEqual({ created: 1, archived: 0 });
+      const row = db.prepare("SELECT conversation_id FROM super_agents WHERE id = 'sa2'").get() as { conversation_id: string | null };
+      expect(row.conversation_id).toBeTruthy();
+      // Idempotent
+      expect(ensureSuperInboxes(db)).toEqual({ created: 0, archived: 0 });
     });
   });
 });

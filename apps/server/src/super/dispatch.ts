@@ -63,7 +63,7 @@ async function dispatchClaimed(
   now: number,
 ): Promise<'dispatched' | 'queued' | 'skipped'> {
   const superAgent = getSuper(db, req.superId);
-  if (!superAgent || !superWakeAllowed(superAgent)) return 'skipped';
+  if (!superAgent || !superWakeAllowed(db, superAgent)) return 'skipped';
 
   const name = superNameOf(db, req.superId);
   const text = buildWorkPrompt(req, name);
