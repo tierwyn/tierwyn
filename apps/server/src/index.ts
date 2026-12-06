@@ -57,6 +57,7 @@ import { registerConversationTimerRoutes, registerAgentSelfTimerRoutes } from '.
 import { registerAgentGlobalTaskRoutes, registerGlobalTaskRoutes } from './routes/globalTasks.js';
 import { registerAgentMemoryRoutes, registerOperatorMemoryRoutes } from './routes/memories.js';
 import { registerAgentSearchRoutes } from './routes/agentSearch.js';
+import { registerSuperAgentRoutes } from './routes/superAgent.js';
 import { checkMemoryIfEnabled } from './memory/check.js';
 import { countMemories } from './repositories/memories.js';
 import { registerSpawnRoutes } from './routes/spawn.js';
@@ -824,6 +825,13 @@ const memoryRouteDeps = {
 };
 registerAgentMemoryRoutes(app, memoryRouteDeps);
 registerAgentSearchRoutes(app, { getDb: () => db });
+registerSuperAgentRoutes(app, {
+  getDb: () => db,
+  nodeHub: { link: (id) => nodeHub.link(id) },
+  remoteHostView: viewRemoteHost,
+  sessionManager,
+  usage: agentUsageDeps,
+});
 
 app.use(requireAuth(authConfig));
 app.use(jsonAuthed);

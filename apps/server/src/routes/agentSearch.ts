@@ -126,7 +126,7 @@ interface SearchRow {
   payload: string;
 }
 
-function searchAgentConversations(
+export function searchAgentConversations(
   db: Database,
   match: string,
   opts: {
@@ -216,7 +216,7 @@ function buildMatch(row: SearchRow, db: Database, tokens: string[]): AgentSearch
   };
 }
 
-function groupHits(rows: SearchRow[], db: Database, tokens: string[]): AgentSearchHit[] {
+export function groupHits(rows: SearchRow[], db: Database, tokens: string[]): AgentSearchHit[] {
   const order: string[] = [];
   const map = new Map<string, AgentSearchHit>();
   for (const row of rows) {
@@ -427,6 +427,52 @@ function eventBelongs(db: Database, eventId: string, conversationId: string): bo
   return !!row;
 }
 
+export function loadAgentConversationContext(
+  db: Database,
+  target: Conversation,
+  query: { eventId?: unknown; before?: unknown; after?: unknown; maxChars?: unknown; includeTools?: unknown },
+): { ok: true; body: AgentConversationContextResponse } | { ok: false; status: number; error: string } {
+  const eventId = typeof query.eventId === 'string' ? query.eventId.trim() : '';
+  if (!eventId) return { ok: false, status: 400, error: 'eventId required' };
+  if (!eventBelongs(db, eventId, target.id)) {
+    return { ok: false, status: 404, error: 'event not found in conversation' };
+  }
+  const before = clampInt(query.before, 2, 0, 10);
+  const after = clampInt(query.after, 2, 0, 10);
+  const maxChars = clampInt(query.maxChars, 12_000, 500, 32_000);
+  const includeTools = truthy(query.includeTools);
+
+  const coalesced = coalesceEvents(listEventsForConversation(db, target.id), includeTools);
+  const anchorIdx = coalesced.findIndex((i) => i.eventId === eventId || i.mergedIds.includes(eventId));
+  if (anchorIdx < 0) {
+    return { ok: false, status: 404, error: 'event not found in conversation' };
+  }
+  const start = Math.max(0, anchorIdx - before);
+  const end = Math.min(coalesced.length, anchorIdx + after + 1);
+  const sliced: AgentContextItem[] = coalesced.slice(start, end).map((i, idx) => ({
+    eventId: i.eventId,
+    type: i.type,
+    sender: i.sender,
+    ts: i.ts,
+    text: i.text,
+    isAnchor: start + idx === anchorIdx,
+  }));
+  const items = applyMaxChars(sliced, maxChars);
+  return {
+    ok: true,
+    body: {
+      conversationId: target.id,
+      projectId: target.projectId,
+      title: target.title,
+      anchorEventId: eventId,
+      items,
+      hasMoreBefore: start > 0,
+      hasMoreAfter: end < coalesced.length,
+      note: CONTEXT_NOTE,
+    },
+  };
+}
+
 export function registerAgentSearchRoutes(app: Express, deps: AgentSearchRouteDeps): void {
   app.get('/agent/search', (req, res) => {
     const g = guard(req, res, deps);
@@ -507,48 +553,12 @@ export function registerAgentSearchRoutes(app: Express, deps: AgentSearchRouteDe
       res.status(403).json({ error: 'cross_project_search_disabled' });
       return;
     }
-    const eventId = typeof req.query.eventId === 'string' ? req.query.eventId.trim() : '';
-    if (!eventId) {
-      res.status(400).json({ error: 'eventId required' });
+    const loaded = loadAgentConversationContext(g.db, target, req.query);
+    if (!loaded.ok) {
+      res.status(loaded.status).json({ error: loaded.error });
       return;
     }
-    if (!eventBelongs(g.db, eventId, target.id)) {
-      res.status(404).json({ error: 'event not found in conversation' });
-      return;
-    }
-    const before = clampInt(req.query.before, 2, 0, 10);
-    const after = clampInt(req.query.after, 2, 0, 10);
-    const maxChars = clampInt(req.query.maxChars, 12_000, 500, 32_000);
-    const includeTools = truthy(req.query.includeTools);
-
-    const coalesced = coalesceEvents(listEventsForConversation(g.db, target.id), includeTools);
-    const anchorIdx = coalesced.findIndex((i) => i.eventId === eventId || i.mergedIds.includes(eventId));
-    if (anchorIdx < 0) {
-      res.status(404).json({ error: 'event not found in conversation' });
-      return;
-    }
-    const start = Math.max(0, anchorIdx - before);
-    const end = Math.min(coalesced.length, anchorIdx + after + 1);
-    const sliced: AgentContextItem[] = coalesced.slice(start, end).map((i, idx) => ({
-      eventId: i.eventId,
-      type: i.type,
-      sender: i.sender,
-      ts: i.ts,
-      text: i.text,
-      isAnchor: start + idx === anchorIdx,
-    }));
-    const items = applyMaxChars(sliced, maxChars);
     touchSpawnToken(g.token);
-    const body: AgentConversationContextResponse = {
-      conversationId: target.id,
-      projectId: target.projectId,
-      title: target.title,
-      anchorEventId: eventId,
-      items,
-      hasMoreBefore: start > 0,
-      hasMoreAfter: end < coalesced.length,
-      note: CONTEXT_NOTE,
-    };
-    res.json(body);
+    res.json(loaded.body);
   });
 }
