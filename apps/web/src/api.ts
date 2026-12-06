@@ -28,6 +28,7 @@ import type {
   CapabilityProfile,
   MemoryDto, MemoryCounts, ListMemoriesResponse,
   ConversationMcpView, McpControlAction, McpLiveStatus, McpNativeInstallInput, McpNativeInstallResult,
+  SuperSettingsResponse, SuperExposureRow, SuperLevel, SuperSettings, SuperGrantDto,
   McpNativeRemoveResult, McpNativeView, McpNativeWriteScope, McpSecretKind, McpServerDef, McpServerInput,
   BtwAskResponse, BtwListResponse, BtwSettings, BtwAvailability, BtwForkResponse,
   ConversationTimer, ConversationTimerResponse, ConversationTimersResponse,
@@ -2071,5 +2072,34 @@ export function getSubtreeTime(conversationId: string, signal?: AbortSignal): Pr
 
 export function getSubtreeTimeline(conversationId: string, signal?: AbortSignal): Promise<SubtreeTimeline> {
   return getJson<SubtreeTimeline>(`/conversations/${encodeURIComponent(conversationId)}/subtree-timeline`, signal);
+}
+
+export function getSuperSettings(signal?: AbortSignal): Promise<SuperSettingsResponse> {
+  return getJson<SuperSettingsResponse>('/settings/super', signal);
+}
+
+export function saveSuperSettings(patch: {
+  name?: string;
+  enabled?: boolean;
+  profileId?: string | null;
+  settings?: Partial<SuperSettings>;
+}): Promise<SuperSettingsResponse> {
+  return postJson<SuperSettingsResponse>('/settings/super', patch);
+}
+
+export function getSuperExposure(signal?: AbortSignal): Promise<{ rows: SuperExposureRow[] }> {
+  return getJson<{ rows: SuperExposureRow[] }>('/super/exposure', signal);
+}
+
+export function putSuperGrant(projectId: string, level: SuperLevel): Promise<{ grant: SuperGrantDto }> {
+  return putJson<{ grant: SuperGrantDto }>('/super/grants', { targetKind: 'project', targetId: projectId, level });
+}
+
+export function deleteSuperGrant(projectId: string): Promise<void> {
+  return del(`/super/grants/${encodeURIComponent(projectId)}`);
+}
+
+export function revokeAllSuperGrants(): Promise<{ ok: boolean }> {
+  return postJson<{ ok: boolean }>('/super/grants/revoke-all', {});
 }
 

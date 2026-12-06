@@ -63,6 +63,7 @@ import { AgentRecurringConsentModal } from './AgentRecurringConsentModal.js';
 import { RoleMatchKeywordsEditor } from './RoleMatchKeywordsEditor.js';
 import { MeshSettings } from './MeshSettings.js';
 import { GlobalTasksSettings } from './GlobalTasksSettings.js';
+import { SuperAgentSettings } from './SuperAgentSettings.js';
 import { RulePresetsSettings } from './RulePresetsSettings.js';
 import { SandboxSettings } from './SandboxSettings.js';
 import {
@@ -75,7 +76,7 @@ import {
   type WaveStyle, type VoiceDetectionVisual, type VoiceProcessingVisual,
 } from '../voiceSettings.js';
 
-export type SettingsTab = 'general' | 'notifications' | 'schedules' | 'voice' | 'directLlm' | 'compaction' | 'sandbox' | 'agents' | 'grokBot' | 'agentUsage' | 'plugins' | 'mcp' | 'remoteHosts' | 'mesh' | 'globalTasks' | 'rulePresets' | 'templates' | 'capabilityProfiles';
+export type SettingsTab = 'general' | 'notifications' | 'schedules' | 'voice' | 'directLlm' | 'compaction' | 'sandbox' | 'agents' | 'grokBot' | 'super' | 'agentUsage' | 'plugins' | 'mcp' | 'remoteHosts' | 'mesh' | 'globalTasks' | 'rulePresets' | 'templates' | 'capabilityProfiles';
 type Tab = SettingsTab;
 
 const TAB_ICONS: Record<Tab, React.ReactNode> = {
@@ -141,6 +142,12 @@ const TAB_ICONS: Record<Tab, React.ReactNode> = {
       <path d="M8 15h8"/>
       <path d="M12 7V4"/>
       <circle cx="12" cy="3" r="1"/>
+    </svg>
+  ),
+  super: (
+    <svg className="tab-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+      <circle cx="12" cy="12" r="3"/>
     </svg>
   ),
   agentUsage: (
@@ -323,6 +330,7 @@ const TABS: { id: Tab; label: string; group: string }[] = [
   { id: 'agents', label: 'Agents', group: 'Agents' },
   { id: 'remoteHosts', label: 'Remote Hosts', group: 'Agents' },
   { id: 'grokBot', label: 'Grok Bot', group: 'Agents' },
+  { id: 'super', label: 'Super Agent', group: 'Agents' },
   { id: 'agentUsage', label: 'Usage', group: 'Agents' },
   { id: 'templates', label: 'Templates', group: 'Orchestration' },
   { id: 'schedules', label: 'Schedules', group: 'Orchestration' },
@@ -3395,6 +3403,10 @@ export function SettingsModal({
 
             {tab === 'globalTasks' && (
               <GlobalTasksSettings onChanged={onGlobalTasksChanged} />
+            )}
+
+            {tab === 'super' && (
+              <SuperAgentSettings />
             )}
 
             {tab === 'rulePresets' && (
