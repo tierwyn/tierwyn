@@ -36,6 +36,11 @@ export function superWorkspaceDir(dataDir: string, superId: string): string {
   return join(dataDir, 'super', superId);
 }
 
+/** Hub-owned dummy `$HOME/.claude`; sibling of `super/`, not bound RW as the workspace. */
+export function superClaudeDir(dataDir: string, superId: string): string {
+  return join(dataDir, 'super-claude', superId);
+}
+
 function toAgent(r: SuperRow): SuperAgentDto {
   return {
     id: r.id,

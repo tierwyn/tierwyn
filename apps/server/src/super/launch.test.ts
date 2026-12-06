@@ -7,7 +7,7 @@ import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
 import { createProject } from '../repositories/projects.js';
 import { createPendingHost, updateRemoteHost } from '../repositories/remoteHosts.js';
-import { ensureDefaultSuper, superWorkspaceDir, upsertGrant } from '../repositories/super.js';
+import { ensureDefaultSuper, superClaudeDir, superWorkspaceDir, upsertGrant } from '../repositories/super.js';
 import { SuperError } from './errors.js';
 import { prepareSuperLaunch } from './launch.js';
 import type { SuperBridge } from './bridge.js';
@@ -97,7 +97,9 @@ describe('prepareSuperLaunch', () => {
     });
 
     expect(launch.spec.workspace).toBe(superWorkspaceDir(dataDir, superAgent.id));
-    expect(existsSync(join(launch.spec.workspace, '.claude'))).toBe(true);
+    expect(launch.spec.dummyClaude).toBe(superClaudeDir(dataDir, superAgent.id));
+    expect(existsSync(launch.spec.dummyClaude)).toBe(true);
+    expect(existsSync(join(launch.spec.workspace, '.claude'))).toBe(false);
     expect(launch.spec.roProjects).toHaveLength(1);
     expect(launch.spec.roProjects[0]!.root).toBe(hubRoot);
     expect(launch.spec.roProjects[0]!.maskedFiles).toContain(join(hubRoot, '.env'));
@@ -132,5 +134,36 @@ describe('prepareSuperLaunch', () => {
     expect(launch.spec.roProjects[0]!.root).toBe(resolved);
     expect(launch.spec.roProjects[0]!.maskedFiles).toContain(join(resolved, '.env'));
     expect(launch.spec.roProjects[0]!.maskedFiles).not.toContain(join(link, '.env'));
+  });
+
+  it('does not throw when workspace .claude is a regular file (M-new-1)', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir);
+    const workspace = superWorkspaceDir(dataDir, superAgent.id);
+    writeFileSync(join(workspace, '.claude'), 'not-a-dir');
+    const { launch } = await prepareSuperLaunch(db, {
+      superId: superAgent.id, sessionId: 's1', hubPort: 8788, dataDir,
+    }, {
+      bwrapAvailable: () => true,
+      bwrapNetAvailable: () => true,
+      startBridge: async () => fakeBridge(join(dataDir, 'br')),
+    });
+    expect(launch.spec.dummyClaude).toBe(superClaudeDir(dataDir, superAgent.id));
+    expect(existsSync(launch.spec.dummyClaude)).toBe(true);
+    expect(existsSync(join(workspace, '.claude'))).toBe(true);
+  });
+
+  it('does not throw when workspace .claude is a dangling symlink (M-new-1)', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir);
+    const workspace = superWorkspaceDir(dataDir, superAgent.id);
+    symlinkSync(join(workspace, 'missing-target'), join(workspace, '.claude'));
+    const { launch } = await prepareSuperLaunch(db, {
+      superId: superAgent.id, sessionId: 's1', hubPort: 8788, dataDir,
+    }, {
+      bwrapAvailable: () => true,
+      bwrapNetAvailable: () => true,
+      startBridge: async () => fakeBridge(join(dataDir, 'br')),
+    });
+    expect(launch.spec.dummyClaude).toBe(superClaudeDir(dataDir, superAgent.id));
+    expect(existsSync(launch.spec.dummyClaude)).toBe(true);
   });
 });

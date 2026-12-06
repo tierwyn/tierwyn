@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { spawn } from 'child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs';
-import { tmpdir } from 'os';
+import { homedir, tmpdir } from 'os';
 import { join } from 'path';
 import {
   binaryExtraRo,
@@ -18,6 +18,7 @@ import {
   SYSTEM_DENY,
   SUPER_SANDBOX_PROXY_SOCK,
   SUPER_SANDBOX_HUB_SOCK,
+  type SuperBwrapSpec,
 } from './bwrap.js';
 import { collectMaskedPaths } from '../super/masks.js';
 import { SANDBOX_PROFILES } from './profiles.js';
@@ -724,17 +725,21 @@ describe('sandboxSpawnFor', () => {
     mockSpawnSync.mockReturnValue({ status: 0, error: undefined });
     mockSpawn.mockReturnValue({ pid: 1, kill: vi.fn() });
     mockExecFileSync.mockImplementation(() => '/home/rdeangelis/Projects/Tierwyn/.git\n');
-    const ws = mkdtempSync(join(tmpdir(), 'sb-super-'));
+    const parent = mkdtempSync(join(tmpdir(), 'sb-super-'));
+    const ws = join(parent, 'ws');
+    const dummyClaude = join(parent, 'dummy-claude');
     const sockDir = mkdtempSync(join(tmpdir(), 'sb-super-sock-'));
+    mkdirSync(ws);
+    mkdirSync(dummyClaude);
     const fwd = join(ws, 'forwarder.mjs');
     try {
-      mkdirSync(join(ws, '.claude'), { recursive: true });
       writeFileSync(fwd, '');
       sandboxSpawnFor('claude-code', {
         customPaths: [{ path: '/srv/models', mode: 'rw' }],
         superSandbox: {
           spec: {
             workspace: ws,
+            dummyClaude,
             roProjects: [],
             proxySock: join(sockDir, 'proxy.sock'),
             hubSock: join(sockDir, 'hub.sock'),
@@ -750,26 +755,27 @@ describe('sandboxSpawnFor', () => {
         existsSync(join(r, 'packages/shared')) || existsSync(join(r, 'apps/server')),
       )).toBe(false);
       expect(argv).not.toContain('/home/rdeangelis/Projects/Tierwyn/.git');
-      expect(env.env?.CLAUDE_CONFIG_DIR).toBe(join(ws, '.claude'));
-      const dummySrc = join(ws, '.claude');
-      const dummy = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === dummySrc && argv[i + 2]?.endsWith('/.claude'));
+      expect(env.env?.CLAUDE_CONFIG_DIR).toBe(join(homedir(), '.claude'));
+      const dummy = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === dummyClaude && argv[i + 2]?.endsWith('/.claude'));
       expect(dummy).toBeGreaterThan(-1);
-      expect(env.env?.CLAUDE_CONFIG_DIR).toBe(dummySrc);
-      expect(argv.some((v, i) => v === '--bind' && argv[i + 1]?.endsWith('/.claude') && argv[i + 1] !== dummySrc)).toBe(false);
+      expect(argv.some((v, i) => v === '--bind' && argv[i + 1] === join(ws, '.claude'))).toBe(false);
+      expect(argv.some((v, i) => v === '--bind' && argv[i + 1]?.startsWith(ws + '/') && argv[i + 2]?.endsWith('/.claude'))).toBe(false);
     } finally {
-      rmSync(ws, { recursive: true, force: true });
+      rmSync(parent, { recursive: true, force: true });
       rmSync(sockDir, { recursive: true, force: true });
     }
   });
 
-  it('does not --bind a planted <ws>/.claude symlink target (C1)', () => {
+  it('does not --bind a planted <ws>/.claude symlink (H-new-1)', () => {
     mockSpawnSync.mockReturnValue({ status: 0, error: undefined });
     mockSpawn.mockReturnValue({ pid: 1, kill: vi.fn() });
     const parent = mkdtempSync(join(tmpdir(), 'sb-c1-'));
     const ws = join(parent, 'ws');
+    const dummyClaude = join(parent, 'dummy-claude');
     const evil = join(parent, 'evil');
     const sockDir = mkdtempSync(join(tmpdir(), 'sb-c1-sock-'));
     mkdirSync(ws);
+    mkdirSync(dummyClaude);
     mkdirSync(evil);
     writeFileSync(join(evil, 'HOSTSECRET'), 'pwn');
     symlinkSync(evil, join(ws, '.claude'));
@@ -780,6 +786,7 @@ describe('sandboxSpawnFor', () => {
         superSandbox: {
           spec: {
             workspace: ws,
+            dummyClaude,
             roProjects: [],
             proxySock: join(sockDir, 'proxy.sock'),
             hubSock: join(sockDir, 'hub.sock'),
@@ -789,24 +796,25 @@ describe('sandboxSpawnFor', () => {
         },
       })('claude', [], { cwd: ws });
       const argv = mockSpawn.mock.calls[0][1] as string[];
-      const dummySrc = join(ws, '.claude');
+      const env = mockSpawn.mock.calls[0][2] as { env?: NodeJS.ProcessEnv };
       const evilReal = realpathSync(evil);
+      const wsClaude = join(ws, '.claude');
       expect(argv).not.toContain(evilReal);
+      expect(argv.some((v, i) => v === '--bind' && argv[i + 1] === wsClaude)).toBe(false);
       for (let i = 0; i < argv.length; i++) {
         if (argv[i] !== '--bind' && argv[i] !== '--ro-bind') continue;
         const src = argv[i + 1];
         if (!src || src.startsWith('--')) continue;
         expect(src).not.toBe(evilReal);
+        expect(src).not.toBe(wsClaude);
         try {
           expect(realpathSync(src)).not.toBe(evilReal);
         } catch { /* bind source missing */ }
       }
-      const st = lstatSync(dummySrc);
-      expect(st.isSymbolicLink()).toBe(false);
-      expect(st.isDirectory()).toBe(true);
-      expect(realpathSync(dummySrc)).not.toBe(evilReal);
-      const dummy = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === dummySrc && argv[i + 2]?.endsWith('/.claude'));
+      const dummy = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === dummyClaude && argv[i + 2]?.endsWith('/.claude'));
       expect(dummy).toBeGreaterThan(-1);
+      expect(env.env?.CLAUDE_CONFIG_DIR).toBe(join(homedir(), '.claude'));
+      expect(lstatSync(wsClaude).isSymbolicLink()).toBe(true);
       expect(readFileSync(join(evil, 'HOSTSECRET'), 'utf8')).toBe('pwn');
     } finally {
       rmSync(parent, { recursive: true, force: true });
@@ -899,8 +907,19 @@ describe('super shape', () => {
     '--chdir', CWD, '--', 'agent',
   ];
 
-  const DUMMY_CLAUDE = `${WS}/.claude`;
+  const DUMMY_CLAUDE = `${DATA}/super-claude/s1`;
   const HOST_CREDS = `${HOME}/.claude/.credentials.json`;
+
+  function dummySpec(over: Partial<SuperBwrapSpec> = {}): SuperBwrapSpec {
+    return {
+      workspace: WS,
+      dummyClaude: DUMMY_CLAUDE,
+      roProjects: [{ root: PROJ, maskedFiles: [MASKED_FILE], maskedDirs: [MASKED_DIR] }],
+      proxySock: PROXY,
+      hubSock: HUB,
+      ...over,
+    };
+  }
 
   function superExists(p: string): boolean {
     return fixturePaths().has(p)
@@ -914,12 +933,7 @@ describe('super shape', () => {
 
   function expectGrantDenied(root: string, extra?: Partial<Parameters<typeof buildBwrapArgv>[0]>): void {
     const input = superInput({
-      superSandbox: {
-        workspace: WS,
-        roProjects: [{ root, maskedFiles: [], maskedDirs: [] }],
-        proxySock: PROXY,
-        hubSock: HUB,
-      },
+      superSandbox: dummySpec({ roProjects: [{ root, maskedFiles: [], maskedDirs: [] }] }),
       ...extra,
     });
     expect(() => buildBwrapArgv(input)).toThrow(SandboxError);
@@ -935,12 +949,7 @@ describe('super shape', () => {
     return baseInput({
       cwd: WS,
       exists: superExists,
-      superSandbox: {
-        workspace: WS,
-        roProjects: [{ root: PROJ, maskedFiles: [MASKED_FILE], maskedDirs: [MASKED_DIR] }],
-        proxySock: PROXY,
-        hubSock: HUB,
-      },
+      superSandbox: dummySpec(),
       ...overrides,
     });
   }
@@ -990,21 +999,11 @@ describe('super shape', () => {
 
   it('throws sandbox_path_denied for ~/.ssh as a project root', () => {
     expect(() => buildBwrapArgv(superInput({
-      superSandbox: {
-        workspace: WS,
-        roProjects: [{ root: `${HOME}/.ssh`, maskedFiles: [], maskedDirs: [] }],
-        proxySock: PROXY,
-        hubSock: HUB,
-      },
+      superSandbox: dummySpec({ roProjects: [{ root: `${HOME}/.ssh`, maskedFiles: [], maskedDirs: [] }] }),
     }))).toThrow(SandboxError);
     try {
       buildBwrapArgv(superInput({
-        superSandbox: {
-          workspace: WS,
-          roProjects: [{ root: `${HOME}/.ssh`, maskedFiles: [], maskedDirs: [] }],
-          proxySock: PROXY,
-          hubSock: HUB,
-        },
+        superSandbox: dummySpec({ roProjects: [{ root: `${HOME}/.ssh`, maskedFiles: [], maskedDirs: [] }] }),
       }));
     } catch (e) {
       expect(e).toBeInstanceOf(SandboxError);
@@ -1022,18 +1021,28 @@ describe('super shape', () => {
     expect(bindIdx(argv, '--bind', HOST_CREDS)).toBe(-1);
   });
 
+  it('binds hub-owned dummyClaude, not workspace/.claude (H-new-1)', () => {
+    const argv = buildBwrapArgv(superInput());
+    expect(DUMMY_CLAUDE.startsWith(`${WS}/`)).toBe(false);
+    expect(DUMMY_CLAUDE).not.toBe(WS);
+    expect(bindIdx(argv, '--bind', DUMMY_CLAUDE, `${HOME}/.claude`)).toBeGreaterThan(-1);
+    expect(bindIdx(argv, '--bind', `${WS}/.claude`, `${HOME}/.claude`)).toBe(-1);
+    expect(argv.some((v, i) => v === '--bind' && argv[i + 1] === `${WS}/.claude`)).toBe(false);
+    const wsBind = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === WS && argv[i + 2] === WS);
+    expect(wsBind).toBeGreaterThan(-1);
+    const dummyBind = bindIdx(argv, '--bind', DUMMY_CLAUDE, `${HOME}/.claude`);
+    expect(dummyBind).toBeGreaterThan(wsBind);
+  });
+
   it('rebases Super masks onto the realpath grant bind (N1)', () => {
     const link = '/work/link';
     const real = '/work/real';
     const argv = buildBwrapArgv(superInput({
       exists: (p) => superExists(p) || p === link || p === real || p === `${link}/.env` || p === `${real}/.env`,
       realpath: (p) => (p === link || p.startsWith(`${link}/`) ? real + p.slice(link.length) : p),
-      superSandbox: {
-        workspace: WS,
+      superSandbox: dummySpec({
         roProjects: [{ root: link, maskedFiles: [`${link}/.env`], maskedDirs: [] }],
-        proxySock: PROXY,
-        hubSock: HUB,
-      },
+      }),
     }));
     expect(bindIdx(argv, '--ro-bind', real)).toBeGreaterThan(-1);
     expect(bindIdx(argv, '--ro-bind', link)).toBe(-1);
@@ -1056,12 +1065,9 @@ describe('super shape', () => {
         realpath: (p) => {
           try { return realpathSync(p); } catch { return p; }
         },
-        superSandbox: {
-          workspace: WS,
+        superSandbox: dummySpec({
           roProjects: [{ root: link, maskedFiles: collected.maskedFiles, maskedDirs: collected.maskedDirs }],
-          proxySock: PROXY,
-          hubSock: HUB,
-        },
+        }),
       }));
       expect(collected.maskedFiles).toContain(join(root, '.env'));
       expect(bindIdx(argv, '--ro-bind', root)).toBeGreaterThan(-1);
@@ -1111,12 +1117,9 @@ describe('super shape', () => {
 
   it('granting tierwynRoot does not shadow the hub data tmpfs (F2)', () => {
     const argv = buildBwrapArgv(superInput({
-      superSandbox: {
-        workspace: WS,
+      superSandbox: dummySpec({
         roProjects: [{ root: K_ROOT, maskedFiles: [`${K_ROOT}/.env`], maskedDirs: [] }],
-        proxySock: PROXY,
-        hubSock: HUB,
-      },
+      }),
     }));
     let lastRootRo = -1;
     for (let i = 0; i < argv.length; i++) {
@@ -1138,15 +1141,12 @@ describe('super shape', () => {
     const argv = buildBwrapArgv(superInput({
       exists: (p) => superExists(p) || p === parent || p === child || p === childMask,
       isFile: (p) => p === childMask || p === MASKED_FILE || p === `${K_ROOT}/.env`,
-      superSandbox: {
-        workspace: WS,
+      superSandbox: dummySpec({
         roProjects: [
           { root: child, maskedFiles: [childMask], maskedDirs: [] },
           { root: parent, maskedFiles: [], maskedDirs: [] },
         ],
-        proxySock: PROXY,
-        hubSock: HUB,
-      },
+      }),
     }));
     const parentRo = bindIdx(argv, '--ro-bind', parent);
     const childRo = bindIdx(argv, '--ro-bind', child);
@@ -1194,19 +1194,23 @@ describe('super shape', () => {
 });
 
 describe('stageSuperClaudeCreds', () => {
-  it('copies host credentials into the Super workspace, never the host tree (N2)', () => {
+  it('copies host credentials into the hub-owned dummy, never the host tree (N2)', () => {
     const parent = mkdtempSync(join(tmpdir(), 'sb-n2-'));
     try {
       const home = join(parent, 'home');
       const ws = join(parent, 'ws');
+      const dummy = join(parent, 'dummy-claude');
       mkdirSync(join(home, '.claude'), { recursive: true });
       writeFileSync(join(home, '.claude', '.credentials.json'), '{"ok":1}');
       writeFileSync(join(home, '.claude', 'sentinel'), 'host');
       mkdirSync(ws);
-      stageSuperClaudeCreds(ws, home);
-      const dest = join(ws, '.claude', '.credentials.json');
+      stageSuperClaudeCreds(dummy, home);
+      const dest = join(dummy, '.credentials.json');
       expect(readFileSync(dest, 'utf8')).toBe('{"ok":1}');
-      expect(existsSync(join(ws, '.claude', 'sentinel'))).toBe(false);
+      expect(lstatSync(dest).isSymbolicLink()).toBe(false);
+      expect(statSync(dest).mode & 0o777).toBe(0o600);
+      expect(existsSync(join(dummy, 'sentinel'))).toBe(false);
+      expect(existsSync(join(ws, '.claude'))).toBe(false);
       expect(readFileSync(join(home, '.claude', '.credentials.json'), 'utf8')).toBe('{"ok":1}');
     } finally {
       rmSync(parent, { recursive: true, force: true });
@@ -1217,16 +1221,16 @@ describe('stageSuperClaudeCreds', () => {
     const parent = mkdtempSync(join(tmpdir(), 'sb-h1n-'));
     try {
       const home = join(parent, 'home');
-      const ws = join(parent, 'ws');
+      const dummy = join(parent, 'dummy-claude');
       const victim = join(parent, 'prod.db');
       mkdirSync(join(home, '.claude'), { recursive: true });
       writeFileSync(join(home, '.claude', '.credentials.json'), '{"secret":1}');
-      mkdirSync(join(ws, '.claude'), { recursive: true });
+      mkdirSync(dummy, { recursive: true });
       writeFileSync(victim, 'SQLITE DB');
-      symlinkSync(victim, join(ws, '.claude', '.credentials.json'));
-      stageSuperClaudeCreds(ws, home);
+      symlinkSync(victim, join(dummy, '.credentials.json'));
+      stageSuperClaudeCreds(dummy, home);
       expect(readFileSync(victim, 'utf8')).toBe('SQLITE DB');
-      const dest = join(ws, '.claude', '.credentials.json');
+      const dest = join(dummy, '.credentials.json');
       const st = lstatSync(dest);
       expect(st.isSymbolicLink()).toBe(false);
       expect(st.isFile()).toBe(true);

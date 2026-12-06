@@ -1,5 +1,4 @@
 import { existsSync, mkdirSync, realpathSync } from 'fs';
-import { join } from 'path';
 import { fileURLToPath } from 'url';
 import type { Database } from 'better-sqlite3';
 import { SUPER_ALWAYS_MASKS } from '@tierwyn/shared';
@@ -10,7 +9,7 @@ import {
   type SuperBwrapSpec,
   type SuperSandboxLaunch,
 } from '../sandbox/bwrap.js';
-import { getSuper, superWorkspaceDir } from '../repositories/super.js';
+import { getSuper, superClaudeDir, superWorkspaceDir } from '../repositories/super.js';
 import { grantedProjects } from './access.js';
 import { SuperError } from './errors.js';
 import { collectMaskedPaths } from './masks.js';
@@ -59,7 +58,8 @@ export async function prepareSuperLaunch(
   const superRow = getSuper(db, i.superId);
   if (!superRow) throw new SuperError('not_found');
   const workspace = superWorkspaceDir(i.dataDir, i.superId);
-  mkdirSync(join(workspace, '.claude'), { recursive: true, mode: 0o700 });
+  const dummyClaude = superClaudeDir(i.dataDir, i.superId);
+  mkdirSync(dummyClaude, { recursive: true, mode: 0o700 });
   const masks = [...superRow.settings.masks, ...SUPER_ALWAYS_MASKS];
   const roProjects: SuperBwrapSpec['roProjects'] = [];
   for (const g of grantedProjects(db, i.superId)) {
@@ -95,6 +95,7 @@ export async function prepareSuperLaunch(
     launch: {
       spec: {
         workspace,
+        dummyClaude,
         roProjects,
         proxySock: bridge.proxySock,
         hubSock: bridge.hubSock,

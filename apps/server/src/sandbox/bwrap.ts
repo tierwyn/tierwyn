@@ -19,6 +19,8 @@ export const SUPER_SANDBOX_HUB_SOCK = `${SUPER_SANDBOX_SOCK_DIR}/hub.sock`;
 
 export interface SuperBwrapSpec {
   workspace: string;
+  /** Hub-owned dummy `$HOME/.claude`; not under the Super workspace bind. */
+  dummyClaude: string;
   roProjects: { root: string; maskedFiles: string[]; maskedDirs: string[] }[];
   proxySock: string;
   hubSock: string;
@@ -255,9 +257,8 @@ function ensurePlainDir(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
 }
 
-/** Copy host Claude creds into the Super workspace. Never writes the host tree. */
-export function stageSuperClaudeCreds(workspace: string, home: string): void {
-  const destDir = join(workspace, '.claude');
+/** Copy host Claude creds into the hub-owned dummy. Never writes the host tree. */
+export function stageSuperClaudeCreds(destDir: string, home: string): void {
   ensurePlainDir(destDir);
   const src = join(home, '.claude', '.credentials.json');
   if (!existsSync(src)) return;
@@ -608,7 +609,7 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
 
   if (superSpec) {
     pushRw(argv, boundSources, superSpec.workspace);
-    const dummyClaude = join(superSpec.workspace, '.claude');
+    const dummyClaude = superSpec.dummyClaude;
     if (exists(dummyClaude)) {
       let bindDummy = true;
       try {
@@ -930,7 +931,7 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
         : []),
     ];
     if (extras?.superSandbox) {
-      stageSuperClaudeCreds(extras.superSandbox.spec.workspace, home);
+      stageSuperClaudeCreds(extras.superSandbox.spec.dummyClaude, home);
       try {
         extraRo.push(realpathSync(process.execPath));
       } catch { /* ignore */ }
@@ -976,7 +977,7 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
       ? {
           ...(opts.env ?? process.env),
           ...SUPER_CHILD_ENV,
-          CLAUDE_CONFIG_DIR: join(extras.superSandbox.spec.workspace, '.claude'),
+          CLAUDE_CONFIG_DIR: join(home, '.claude'),
         }
       : opts.env;
     return wrapSandboxChild(spawn('bwrap', bwrapArgv, env ? { ...opts, env } : opts));
