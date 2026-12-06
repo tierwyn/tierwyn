@@ -13,7 +13,7 @@ Operator guide for enablement, grants, isolation, cards, limits, and settlement.
 | Code id | `super` (tables, routes, settings keys) |
 | UI name | **Super Agent** (editable in Settings) |
 | Preamble role | **Overseer** |
-| Adapter | **`claude-code` only** (v1) |
+| Adapter | **`claude-code`** by default; **`codex`** opt-in via `super_global.allowOtherAgents` (driven by `SUPER_ADAPTERS`) |
 | Home | Undeletable system project rooted at `<dataDir>/super/<superId>/` |
 | Session token | `{super, plugin}` with capability profile `super` (no plugins, usage only) |
 
@@ -24,18 +24,17 @@ Fresh installs create one initial Super row (`ensureDefaultSuper`, suppressed on
 ## Multiple Super Agents
 
 - **One inbox conversation per Super (`super_agents.conversation_id`):** every Super owns a single inbox conversation in its system project. Creating a second conversation, forking, duplicating, `/btw` forking, or moving another conversation into a Super project returns **409** `super_single_thread`. Deleting or archiving a Super's inbox returns **409** `super_inbox` ("delete the Super Agent instead"). Boot-time repair (`ensureSuperInboxes`) creates any missing inbox and soft-archives pre-migration side threads.
-- **Delete archives to `data/archive/`:** `DELETE /super/agents/:id` refuses with **409** `super_has_open_work` (`{ count }`) while open or stuck work requests exist unless `?force=1` is passed. It disables the Super, reaps live/parked sessions, archives every conversation in the Super project to `data/archive/<id>.jsonl` (aborting with **500** `archive_failed` while keeping the row disabled and intact if any archive fails), removes DB rows and workspace/dummy `.claude` directories, unlinks native sessions, and broadcasts `conversations_changed` + `super_updated { deleted: true }`. Archived transcripts appear in Settings → Retention (restoring prompts for a target project because the Super's system project no longer exists).
+- **Delete archives to `data/archive/`:** `DELETE /super/agents/:id` refuses with **409** `super_has_open_work` (`{ count }`) while open or stuck work requests exist unless `?force=1` is passed. It disables the Super, reaps live/parked sessions, archives every conversation in the Super project to `data/archive/<id>.jsonl` (aborting with **500** `archive_failed` while keeping the row disabled and intact if any archive fails), removes DB rows and workspace/dummy home (and legacy `super-claude`) directories, unlinks native sessions, and broadcasts `conversations_changed` + `super_updated { deleted: true }`. Archived transcripts appear in Settings → Retention (restoring prompts for a target project because the Super's system project no longer exists).
 - **Per-agent and global kill switches:** `settings.killSwitch` stops one Super; `super_global.killSwitch` (`POST /settings/super/global`) stops **all** Supers (reaping all live/parked sessions and expiring all pending cards). Turning either switch off does not auto-resume sessions or deliver stored notifies.
 
-### Why Claude Code only (v1)
+### Non-Claude Super Agents (`allowOtherAgents` toggle)
 
-v1 pins Super to **`claude-code`** because that is the only adapter where Tierwyn can **enforce** the Overseer shape end-to-end today:
+By default, Super Agents are pinned to **`claude-code`**. Operators can opt in to additional qualifying adapters listed in `SUPER_ADAPTERS` (`packages/shared/src/super.ts` — currently **`codex`**) via **Settings → Super Agent → Global Controls**:
 
-- **Native MCP can be disabled.** Spec X5 requires no MCP on Super sessions. Claude Code is the only adapter where native MCP overrides are enforced (`disableNativeMcp` plus registry none). Other adapters still load operator-native MCP configs in ways the hub cannot reliably strip.
-- **Network allowlist matches one API family.** The Super CONNECT proxy allowlists Anthropic hosts (plus `ANTHROPIC_BASE_URL` when set). A multi-adapter Super would need a per-agent egress matrix.
-- **Sandbox creds are Claude-shaped.** The session uses a hub-owned dummy `$HOME/.claude` (outside the RW workspace) with a copied credentials file — not a RW bind of host `~/.claude`.
-
-The design is agent-neutral for later: other Super models become viable once their native MCP can be disabled and their API hosts are allowlisted. Until then, Settings enable and every Super turn reject non–`claude-code` profiles (`super_agent_type` / `super_profile_required` / `super_profile_mismatch`).
+- **Cookie-only, double-confirmed enable:** `POST /settings/super/global` with `{ allowOtherAgents: true, confirm: "allow other super agents" }`. The server checks the trimmed phrase exactly (lowercase, no case-folding) and rejects missing or mismatched confirmations with **400** `confirm_required` before applying any change. Successful enable records `ackAt` (ms epoch).
+- **Turn-off reaper:** `POST /settings/super/global` with `{ allowOtherAgents: false }` needs no confirmation phrase. It clears `ackAt`, disables and reaps every non-Claude Super (`enabled = 0`, live/parked sessions stopped, pending cards expired), broadcasts `super_updated`, and **keeps all grants** so re-enabling later does not lose exposure config.
+- **Eligibility enforcement:** Every create (`POST /super/agents`), profile/enable edit (`PATCH /super/agents/:id`, even when disabled), `setSuperEnabled`, and turn (`assertSuperProjectTurn`) checks `superAgentAllowed(agentType, global)`.
+- **MCP & provider-tool lockdown (`superLockdown`):** Super sessions have no registry MCP; native MCP is contained by the sandbox (tmpfs home, credentials-only dummy home, netns, launch-time workspace wipe of `SUPER_WORKSPACE_WIPE`, `/etc/codex` bwrap mask) and, for `codex`, refused at session start (`native_mcp_present` / `native_mcp_unverifiable`) via `mcpServerStatus/list` if any native server loads or cannot be verified. Provider-side tools are disabled via `superLockdown` (Claude Code denies `WebSearch`/`WebFetch`; Codex passes `-c web_search="disabled"`, disables `apps`, `plugins`, `remote_plugin`, `browser_use`, `in_app_browser`, `computer_use`, `image_generation`, `hooks`, and `analytics.enabled`).
 
 ---
 
@@ -69,7 +68,7 @@ The shape includes:
 - `--unshare-net` plus a CONNECT proxy allowlist (port **443** only)
 - Read-only binds of **hub** granted project roots (at `realpath`) with secret **masks** applied as deny overlays on that same path
 - A private workspace under `<dataDir>/super/<superId>/`
-- Dummy `<dataDir>/super-claude/<id>/` (hub-owned, outside the workspace bind) as `$HOME/.claude` plus `CLAUDE_CONFIG_DIR`; host credentials copied into that dummy (never RW-bind host `~/.claude`), and all other entries in the dummy dir are wiped on each launch (without following symlinks)
+- Dummy `<dataDir>/super-home/<id>/` (hub-owned, outside the workspace bind) staged per `SUPER_ADAPTERS` row (e.g. `.claude/.credentials.json` + `CLAUDE_CONFIG_DIR` for Claude Code; `.codex/auth.json` + `CODEX_HOME` for Codex); host credentials are copied into that dummy (never RW-bind host config dirs), all other entries in the dummy dir are wiped on each launch without following symlinks, and planted workspace config (`SUPER_WORKSPACE_WIPE`) is wiped on launch. `/etc/codex` is tmpfs-masked inside Super bwrap.
 - Two Unix sockets per session, bridged by `forwarder.mjs`: outbound HTTPS proxy and a hub-API proxy
 
 Live auth smoke (manual, before treating Super as GO): session must start authenticated; a token refresh must not mutate host `~/.claude/.credentials.json`.
@@ -119,7 +118,7 @@ Paths matching masks are denied on hub bwrap binds and on `/agent/super/files/*`
 
 **Defaults** (editable in Settings): `.env*`, `*.pem`, `*.key`, `id_*`, `data/`, `*.db`.
 
-**Always masked** (not editable): `.git/config`, plus hub-sensitive roots (the hub DB directory, `dataDir`, the loaded `.env` file, and `/etc/tierwyn`) which are hard-denied on `/agent/super/files/*` and tmpfs-masked on hub bwrap binds regardless of editable masks (with an exception for each super agent's own workspace and dummy `.claude` directory).
+**Always masked** (not editable): `.git/config`, plus hub-sensitive roots (the hub DB directory, `dataDir`, the loaded `.env` file, and `/etc/tierwyn`) which are hard-denied on `/agent/super/files/*` and tmpfs-masked on hub bwrap binds regardless of editable masks (with an exception for each super agent's own workspace and dummy home directory).
 
 Settings → Super Agent → **Secret masks** requires confirmation before removing a mask and provides **Restore defaults…** (merge missing defaults, reset to defaults, or cancel).
 
@@ -176,8 +175,8 @@ A conversation in the Super system project has a **fixed shape**: Settings → S
 
 | Guard | Effect |
 |---|---|
-| `assertSuperProjectTurn` | Super project requires enabled Super, `agentType === 'claude-code'`, and `profileId === super_agents.profile_id`; blocks `/model` and `/advisor` |
-| Session start | Forces `super` sandbox, `disableNativeMcp: true`, empty registry MCP; mints `{super, plugin}` only |
+| `assertSuperProjectTurn` | Super project requires enabled Super, `superAgentAllowed(agentType, global)`, and `profileId === super_agents.profile_id`; blocks `/model` and `/advisor` |
+| Session start | Forces `super` sandbox, `disableNativeMcp: true`, `superLockdown: true`, empty registry MCP; mints `{super, plugin}` only |
 | WebSocket `projectId` | Prompt/command frames whose `projectId` ≠ the conversation's project are rejected (`conversation_project_mismatch`) before Super sandbox / token mint — closes crafted-frame bypass |
 | `PATCH /conversations/:id` | `templateName`, `capabilityProfile`, `mcpServers`, `disableNativeMcp` / `disabledNativeMcp`, and `sandbox` → **409** `super_policy_locked` |
 | Live MCP control | `POST /conversations/:id/mcp/:name/{enable\|disable\|reconnect}` → **409** `super_no_mcp` |
@@ -282,17 +281,14 @@ Operator step-in on the work conversation marks `stepped_in` and affects stuck/s
 
 ## Network allowlists
 
-### CONNECT proxy (claude-code outbound HTTPS)
+### CONNECT proxy (per-adapter outbound HTTPS)
 
-Allowed hostnames (port **443** only):
+Allowed hostnames (port **443** only) come from `SUPER_ADAPTERS[agentType].egressHosts`:
 
-- `api.anthropic.com`
-- `console.anthropic.com`
-- `platform.claude.com`
+- **Claude Code:** `api.anthropic.com`, `console.anthropic.com`, `platform.claude.com` (plus `ANTHROPIC_BASE_URL` host when set)
+- **Codex:** `api.openai.com`, `chatgpt.com`, `auth.openai.com` (plus `OPENAI_BASE_URL` host when set)
 
-If the Super child environment includes **`ANTHROPIC_BASE_URL`**, its hostname is added for that session (custom API endpoint).
-
-Telemetry hosts are denied at the proxy and suppressed in child env (`DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_AUTOUPDATER=1`). Denied CONNECT targets log once per host per session: `[super-proxy] denied <host>`.
+Telemetry hosts are denied at the proxy and suppressed in child env (`DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`, `DISABLE_AUTOUPDATER=1`, plus per-adapter env such as `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`). Denied CONNECT targets log once per host per session: `[super-proxy] denied <host>`.
 
 Resolved IPs must pass the same public-address checks as hub outbound SSRF policy.
 
@@ -316,7 +312,7 @@ Cookies are stripped on forwarded hub requests.
 | `POST /super/agents` | Create a disabled Super (`{ name, profileId }`) + inbox conversation |
 | `PATCH /super/agents/:id` | Update name, profile, enabled, settings, masks, limits, per-agent kill switch |
 | `DELETE /super/agents/:id` | Archive inbox to `data/archive/` and delete Super (`?force=1` bypasses open-work guard) |
-| `GET|POST /settings/super/global` | Global kill switch (`{ killSwitch }`; `allowOtherAgents: true` returns 400 `not_available`) |
+| `GET|POST /settings/super/global` | Global kill switch (`{ killSwitch }`) and non-Claude unlock (`{ allowOtherAgents: true, confirm: "allow other super agents" }` → 400 `confirm_required` on mismatch; `{ allowOtherAgents: false }` runs the turn-off reaper) |
 | `GET|POST /settings/super` | Single-Super alias (`?superId=`, defaults to oldest Super) |
 | `GET /super/exposure` | Exposure table (all non-system projects) |
 | `GET /super/grants` | List grants |
@@ -357,6 +353,6 @@ Migrations **003** (`super_agents`, `super_grants`, `remote_hosts.super_access`)
 
 ---
 
-## Out of scope (v1)
+## Out of scope
 
-Non–Claude Code models, MCP on Super sessions, agent-writable grants, scheduled Super digests, React Flow grant canvas.
+Other non-qualified adapters outside `SUPER_ADAPTERS`, registry MCP on Super sessions, agent-writable grants, scheduled Super digests, React Flow grant canvas.

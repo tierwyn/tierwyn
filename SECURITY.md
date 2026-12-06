@@ -505,7 +505,7 @@ A **Remote Host** is another machine running `tierwyn node` (unit `tierwyn-node.
 
 ## Super Agent
 
-Optional **Overseer** (`claude-code` in a dedicated system project). It observes **granted** projects read-only and may **request** work only through operator-approved cards. Operator guide: [docs/architecture/super-agent.md](docs/architecture/super-agent.md).
+Optional **Overseer** (`claude-code` by default, or `codex` when explicitly unlocked via `super_global.allowOtherAgents`, in a dedicated system project). It observes **granted** projects read-only and may **request** work only through operator-approved cards. Operator guide: [docs/architecture/super-agent.md](docs/architecture/super-agent.md).
 
 ### Token and capabilities
 
@@ -519,14 +519,14 @@ Super always runs in its own bwrap shape (`--unshare-net`), **not** gated on glo
 
 | Layer | Behaviour |
 |---|---|
-| **CONNECT proxy** | Port 443 only; hostnames `api.anthropic.com`, `console.anthropic.com`, `platform.claude.com`, plus the hostname of `ANTHROPIC_BASE_URL` when set on the child env. Resolved IPs must be public (same class of checks as hub SSRF). Telemetry hosts denied; child env sets `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_AUTOUPDATER=1`. |
+| **CONNECT proxy** | Port 443 only; per-adapter allowlist from `SUPER_ADAPTERS` (Claude Code: `api.anthropic.com`, `console.anthropic.com`, `platform.claude.com` + `ANTHROPIC_BASE_URL`; Codex: `api.openai.com`, `chatgpt.com`, `auth.openai.com` + `OPENAI_BASE_URL`). Resolved IPs must be public (same class of checks as hub SSRF). Telemetry hosts denied; child env sets `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`, `DISABLE_AUTOUPDATER=1` plus per-adapter env. |
 | **Hub socket proxy** | Forwards only `GET`/`POST` paths starting with `/agent/super/`, `/agent/usage`, `/agent/help/`. Strips `Cookie` and `X-Forwarded-*`. Approval and settings routes are unreachable from the sandbox even when `AUTH_DISABLED=true` on a dev hub. |
-| **Hub file binds** | Granted hub project roots read-only; default masks (`.env*`, `*.pem`, …) plus non-editable `.git/config`; realpath re-check on reads. |
+| **Hub file binds** | Granted hub project roots read-only; default masks (`.env*`, `*.pem`, …) plus non-editable `.git/config`; realpath re-check on reads. `/etc/codex` is tmpfs-masked inside Super bwrap, and planted workspace agent config (`SUPER_WORKSPACE_WIPE`) is wiped on every launch. |
 | **Remote reads** | Grant + host `super_access` + masks; relative paths only; node `files.grep` / `files.read` realpath verified under project root. |
 
-No MCP on Super sessions (`disableNativeMcp`, registry none). No plugin capability invocation. Live MCP enable/reconnect on a Super conversation is **409** `super_no_mcp`; cookie PATCH of `mcpServers` / `sandbox` / `templateName` / `capabilityProfile` on Super conversations is **409** `super_policy_locked`.
+Super sessions have **no registry MCP; native MCP is contained by the sandbox (tmpfs home, credentials-only dummy home, netns, launch wipe) and, for codex, refused at session start if any native server loads; provider-side tools are the residual channel, disabled where the adapter allows** (`superLockdown`: Claude Code denies `WebSearch`/`WebFetch`; Codex disables web search, apps, plugins, browser/computer use, image generation, hooks, and analytics, and fails closed on `mcpServerStatus/list`). No plugin capability invocation. Live MCP enable/reconnect on a Super conversation is **409** `super_no_mcp`; cookie PATCH of `mcpServers` / `sandbox` / `templateName` / `capabilityProfile` on Super conversations is **409** `super_policy_locked`.
 
-v1 Super is **`claude-code` only**: that is the only adapter where native MCP overrides are enforced and the CONNECT allowlist + dummy `~/.claude` sandbox shape apply. Session start rejects other agent types and any profile other than `super_agents.profile_id`. WebSocket prompt/command frames whose `projectId` does not match the conversation's project are rejected (`conversation_project_mismatch`) before Super sandbox launch or Super token mint, so a crafted frame cannot run the Super conversation unsandboxed. Operator guide (composer lock table): [docs/architecture/super-agent.md § Composer lock](docs/architecture/super-agent.md#composer-lock-super-chat-ui--server).
+Super defaults to **`claude-code` only**. Unlocking non-Claude adapters (`codex`) requires the cookie-only global toggle `POST /settings/super/global` with `{ allowOtherAgents: true, confirm: "allow other super agents" }` (exact lowercase phrase; missing/mismatched returns **400** `confirm_required`). Turning `allowOtherAgents` off immediately disables and reaps all non-Claude Supers while preserving their grants. Session start rejects ineligible agent types (`super_agent_type`) and any profile other than `super_agents.profile_id`. WebSocket prompt/command frames whose `projectId` does not match the conversation's project are rejected (`conversation_project_mismatch`) before Super sandbox launch or Super token mint, so a crafted frame cannot run the Super conversation unsandboxed. Operator guide (composer lock table): [docs/architecture/super-agent.md § Composer lock](docs/architecture/super-agent.md#composer-lock-super-chat-ui--server).
 
 ### Operator-only controls
 
