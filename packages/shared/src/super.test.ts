@@ -2,6 +2,11 @@ import { describe, it, expect } from 'vitest';
 import {
   SUPER_SETTINGS_DEFAULTS,
   sanitiseSuperSettings,
+  sanitiseSuperGlobal,
+  superAgentAllowed,
+  SUPER_ADAPTERS,
+  SUPER_OTHER_AGENTS_CONFIRM,
+  SUPER_WORKSPACE_WIPE,
   matchesSuperMask,
   DEFAULT_SUPER_MASKS,
   SUPER_ALWAYS_MASKS,
@@ -64,5 +69,50 @@ describe('matchesSuperMask', () => {
     for (const p of ['src/env.ts', 'database.ts', 'docs/keys.md', 'metadata/x', '.gitignore']) {
       expect(matchesSuperMask(p, DEFAULT_SUPER_MASKS), p).toBe(false);
     }
+  });
+});
+
+describe('Phase 5: super global & SUPER_ADAPTERS', () => {
+  it('sanitiseSuperGlobal keeps allowOtherAgents and ackAt', () => {
+    expect(sanitiseSuperGlobal({ allowOtherAgents: true, ackAt: 5 })).toMatchObject({
+      allowOtherAgents: true,
+      ackAt: 5,
+    });
+    expect(sanitiseSuperGlobal({ allowOtherAgents: 'yes', ackAt: 'x' })).toMatchObject({
+      allowOtherAgents: false,
+      ackAt: null,
+    });
+    expect(sanitiseSuperGlobal({ ackAt: NaN })).toMatchObject({ ackAt: null });
+    expect(sanitiseSuperGlobal({ ackAt: Infinity })).toMatchObject({ ackAt: null });
+    expect(sanitiseSuperGlobal(null)).toEqual({
+      killSwitch: false,
+      allowOtherAgents: false,
+      ackAt: null,
+      defaultCreated: false,
+    });
+  });
+
+  it('superAgentAllowed: claude always, codex only when toggled, unknown never', () => {
+    expect(superAgentAllowed('claude-code', { allowOtherAgents: false })).toBe(true);
+    expect(superAgentAllowed('codex', { allowOtherAgents: false })).toBe(false);
+    expect(superAgentAllowed('codex', { allowOtherAgents: true })).toBe(true);
+    expect(superAgentAllowed('pi', { allowOtherAgents: true })).toBe(false);
+    expect(superAgentAllowed('toString', { allowOtherAgents: true })).toBe(false);
+    expect(superAgentAllowed(undefined, { allowOtherAgents: true })).toBe(false);
+  });
+
+  it('every credFile lives inside one of its row homeDirs', () => {
+    for (const spec of Object.values(SUPER_ADAPTERS)) {
+      for (const f of spec.credFiles) {
+        expect(spec.homeDirs.some((d) => f.startsWith(d + '/'))).toBe(true);
+      }
+    }
+  });
+
+  it('exports confirm phrase and workspace wipe list', () => {
+    expect(SUPER_OTHER_AGENTS_CONFIRM).toBe('allow other super agents');
+    expect(SUPER_WORKSPACE_WIPE).toContain('.codex');
+    expect(SUPER_WORKSPACE_WIPE).toContain('.mcp.json');
+    expect(SUPER_WORKSPACE_WIPE).toContain('AGENTS.md');
   });
 });

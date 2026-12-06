@@ -27,6 +27,8 @@ export interface SessionConfig {
   mcpServers?: ResolvedMcpServer[];
   /** When true, ignore native CLI MCP configs (e.g. --strict-mcp-config for claude-code). */
   disableNativeMcp?: boolean;
+  /** Super Agent session: adapter must switch off provider-side tools; codex also fail-closes on native MCP. */
+  superLockdown?: boolean;
   /** Specific native CLI MCP server names to disable. */
   disabledNativeMcp?: string[];
   /** Whether the workspace configuration (e.g. repo .claude, .cursor, opencode plugins) is trusted. */

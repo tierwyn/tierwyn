@@ -58,8 +58,9 @@ export interface SuperAgentDto {
 
 export interface SuperGlobalSettings {
   killSwitch: boolean;
-  /** Reserved for Phase 5 (non-Claude Supers, D3). Always false until then; the server ignores writes. */
-  allowOtherAgents: false;
+  allowOtherAgents: boolean;
+  /** ms epoch of the last confirmed turn-on; null when off / never. */
+  ackAt: number | null;
   /** Server-internal: once true, boot ensureDefaultSuper will not recreate a deleted Super. */
   defaultCreated: boolean;
 }
@@ -67,14 +68,75 @@ export interface SuperGlobalSettings {
 export const SUPER_GLOBAL_DEFAULTS: SuperGlobalSettings = {
   killSwitch: false,
   allowOtherAgents: false,
+  ackAt: null,
   defaultCreated: false,
 };
+
+export const SUPER_OTHER_AGENTS_CONFIRM = 'allow other super agents';
+
+export interface SuperAdapterSpec {
+  egressHosts: readonly string[];
+  homeDirs: readonly string[];
+  credFiles: readonly string[];
+  env: Readonly<Record<string, string>>;
+  baseUrlEnv?: string;
+  providerToolsOff: boolean;
+  label: string;
+}
+
+export const SUPER_ADAPTERS: Readonly<Record<string, SuperAdapterSpec>> = {
+  'claude-code': {
+    egressHosts: ['api.anthropic.com', 'console.anthropic.com', 'platform.claude.com'],
+    homeDirs: ['.claude'],
+    credFiles: ['.claude/.credentials.json'],
+    env: {
+      CLAUDE_CONFIG_DIR: '$HOME/.claude',
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+    },
+    baseUrlEnv: 'ANTHROPIC_BASE_URL',
+    providerToolsOff: true,
+    label: 'Claude Code',
+  },
+  codex: {
+    egressHosts: ['api.openai.com', 'chatgpt.com', 'auth.openai.com'],
+    homeDirs: ['.codex'],
+    credFiles: ['.codex/auth.json'],
+    env: {
+      CODEX_HOME: '$HOME/.codex',
+    },
+    baseUrlEnv: 'OPENAI_BASE_URL',
+    providerToolsOff: true,
+    label: 'Codex',
+  },
+};
+
+export const SUPER_WORKSPACE_WIPE: readonly string[] = [
+  '.mcp.json',
+  '.claude',
+  '.codex',
+  '.kiro',
+  '.qwen',
+  '.opencode',
+  '.kilocode',
+  '.gemini',
+  'AGENTS.md',
+  'CLAUDE.md',
+];
+
+export function superAgentAllowed(
+  agentType: string | undefined,
+  global: Pick<SuperGlobalSettings, 'allowOtherAgents'>,
+): boolean {
+  if (!agentType || !Object.hasOwn(SUPER_ADAPTERS, agentType)) return false;
+  return agentType === 'claude-code' || global.allowOtherAgents;
+}
 
 export function sanitiseSuperGlobal(raw: unknown): SuperGlobalSettings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   return {
     killSwitch: typeof r.killSwitch === 'boolean' ? r.killSwitch : false,
-    allowOtherAgents: false,
+    allowOtherAgents: typeof r.allowOtherAgents === 'boolean' ? r.allowOtherAgents : false,
+    ackAt: typeof r.ackAt === 'number' && Number.isFinite(r.ackAt) ? r.ackAt : null,
     defaultCreated: typeof r.defaultCreated === 'boolean' ? r.defaultCreated : false,
   };
 }
