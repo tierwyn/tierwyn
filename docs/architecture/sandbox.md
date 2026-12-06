@@ -132,7 +132,7 @@ Projects bound to a `tierwyn node` resolve the same chain, with capability from 
 
 ## Super Agent shape
 
-The **Super Agent** (`claude-code` only) does **not** follow the conversation → project → global sandbox chain above. Each Super turn uses a dedicated **`super` bwrap profile** whenever the operator enables it, independent of Settings → Sandbox **global** default. Tierwyn refuses Super starts only when `bwrap`, `bwrap --unshare-net`, or the compiled `forwarder.mjs` bridge is missing—not when global sandbox is off.
+The **Super Agent** (`claude-code` only in v1 — only adapter where native MCP can be fully disabled and Anthropic egress allowlisted; see [super-agent.md § Why Claude Code only](super-agent.md#why-claude-code-only-v1)) does **not** follow the conversation → project → global sandbox chain above. Each Super turn uses a dedicated **`super` bwrap profile** whenever the operator enables it, independent of Settings → Sandbox **global** default. Tierwyn refuses Super starts only when `bwrap`, `bwrap --unshare-net`, or the compiled `forwarder.mjs` bridge is missing—not when global sandbox is off.
 
 That shape always adds `--unshare-net`, binds hub granted project roots read-only with configurable secret masks, keeps the Super workspace under `<dataDir>/super/<id>/`, and injects proxy environment variables pointing at two per-session Unix sockets (HTTPS CONNECT allowlist + hub API path allowlist). Grant roots are mounted at `realpath`; masks are collected (and rebased) on that same path so a symlinked project cannot bypass `.env` overlays. `$HOME` and deny trees are realpath'd in the grant checks (fail closed). Remote Host project trees are not bind-mounted; the Overseer reads them via `/agent/super/files/*` and node `files.grep`.
 

@@ -524,7 +524,9 @@ Super always runs in its own bwrap shape (`--unshare-net`), **not** gated on glo
 | **Hub file binds** | Granted hub project roots read-only; default masks (`.env*`, `*.pem`, …) plus non-editable `.git/config`; realpath re-check on reads. |
 | **Remote reads** | Grant + host `super_access` + masks; relative paths only; node `files.grep` / `files.read` realpath verified under project root. |
 
-No MCP on Super sessions (`disableNativeMcp`, registry none). No plugin capability invocation.
+No MCP on Super sessions (`disableNativeMcp`, registry none). No plugin capability invocation. Live MCP enable/reconnect on a Super conversation is **409** `super_no_mcp`; cookie PATCH of `mcpServers` / `sandbox` / `templateName` / `capabilityProfile` on Super conversations is **409** `super_policy_locked`.
+
+v1 Super is **`claude-code` only**: that is the only adapter where native MCP overrides are enforced and the CONNECT allowlist + dummy `~/.claude` sandbox shape apply. Session start rejects other agent types and any profile other than `super_agents.profile_id`. WebSocket prompt/command frames whose `projectId` does not match the conversation's project are rejected (`conversation_project_mismatch`) before Super sandbox launch or Super token mint, so a crafted frame cannot run the Super conversation unsandboxed. Operator guide (composer lock table): [docs/architecture/super-agent.md § Composer lock](docs/architecture/super-agent.md#composer-lock-super-chat-ui--server).
 
 ### Operator-only controls
 

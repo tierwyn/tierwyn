@@ -19,6 +19,16 @@ Operator guide for enablement, grants, isolation, cards, limits, and settlement.
 
 Boot creates one default Super row (`ensureDefaultSuper`); grants live in `super_grants`. Work dispatched after approval becomes ordinary root conversations in the target project; the prompt carries `payload.superRequest` on the prompt event (same pattern as `payload.schedule`).
 
+### Why Claude Code only (v1)
+
+v1 pins Super to **`claude-code`** because that is the only adapter where Tierwyn can **enforce** the Overseer shape end-to-end today:
+
+- **Native MCP can be disabled.** Spec X5 requires no MCP on Super sessions. Claude Code is the only adapter where native MCP overrides are enforced (`disableNativeMcp` plus registry none). Other adapters still load operator-native MCP configs in ways the hub cannot reliably strip.
+- **Network allowlist matches one API family.** The Super CONNECT proxy allowlists Anthropic hosts (plus `ANTHROPIC_BASE_URL` when set). A multi-adapter Super would need a per-agent egress matrix.
+- **Sandbox creds are Claude-shaped.** The session uses a hub-owned dummy `$HOME/.claude` (outside the RW workspace) with a copied credentials file — not a RW bind of host `~/.claude`.
+
+The design is agent-neutral for later: other Super models become viable once their native MCP can be disabled and their API hosts are allowlisted. Until then, Settings enable and every Super turn reject non–`claude-code` profiles (`super_agent_type` / `super_profile_required` / `super_profile_mismatch`).
+
 ---
 
 ## Enable and prerequisites
@@ -131,7 +141,39 @@ Text fields pass through `redactAll()`. The Super token **never** inherits to wo
 
 Hub socket proxy from inside the sandbox allows only path prefixes in `SUPER_HUB_PATH_ALLOW`: `/agent/super/`, `/agent/usage`, `/agent/help/`. Cookie routes such as `POST /super/cards/:id/approve` are **not** reachable from the child.
 
-Atlas `profiles` is the compact roster (id, label, agentType, permissionCapable; cap 200). `roles` maps template role names to those ids. With zero grants, `profiles` is still the hub-enabled set. A remote-bound project whose usable set differs from the hub set (host-only rows) carries `profileIds`. Card-POST details: `GET /agent/help/super`.
+### Atlas roster
+
+Atlas `profiles` is the compact catalogue Super uses when naming agents on cards (id, label, agentType, permissionCapable). Caps: **40 profiles per `agentType`**, then **800** overall (medium-effort labels preferred within each type). `roles` maps spawn-template role names to those ids. With zero grants, `profiles` is still the hub-enabled set. A remote-bound project whose usable set differs from the hub set (host-only rows) carries `profileIds` so Super can still resolve host-only models. Card-POST details: `GET /agent/help/super`.
+
+---
+
+## Composer lock (Super chat UI + server)
+
+A conversation in the Super system project has a **fixed shape**: Settings → Super Agent model (`claude-code` at `super_agents.profile_id`), always-on `super` bwrap, no MCP, `{super, plugin}` token. The composer and cookie PATCH paths must not widen that shape.
+
+### UI (locked / hidden)
+
+| Control | Behaviour |
+|---|---|
+| Model / profile | Badge **Super · \<label\>**; no model dropdown (value from Settings → Super Agent) |
+| Sandbox | Read-only **Sandbox** chip (always Super sandbox) |
+| MCP | Chip and picker **hidden** |
+| Spawn roles / delegation | Empty roster; no delegation toggles |
+| Template / capability profile / rules | Hidden for Super (system project) |
+| Effort, permission mode, attachments, slash commands, staged fresh/summary, `/btw` | **Allowed** (turn content, not policy) |
+
+### Server enforcement
+
+| Guard | Effect |
+|---|---|
+| `assertSuperProjectTurn` | Super project requires enabled Super, `agentType === 'claude-code'`, and `profileId === super_agents.profile_id`; blocks `/model` and `/advisor` |
+| Session start | Forces `super` sandbox, `disableNativeMcp: true`, empty registry MCP; mints `{super, plugin}` only |
+| WebSocket `projectId` | Prompt/command frames whose `projectId` ≠ the conversation's project are rejected (`conversation_project_mismatch`) before Super sandbox / token mint — closes crafted-frame bypass |
+| `PATCH /conversations/:id` | `templateName`, `capabilityProfile`, `mcpServers`, `disableNativeMcp` / `disabledNativeMcp`, and `sandbox` → **409** `super_policy_locked` |
+| Live MCP control | `POST /conversations/:id/mcp/:name/{enable\|disable\|reconnect}` → **409** `super_no_mcp` |
+| Live MCP apply | `applyConversationMcpServers` returns `none` for a live Super-project session (no `setMcpServersLive`) |
+
+Threat model: [SECURITY.md § Super Agent](../../SECURITY.md#super-agent).
 
 ---
 
