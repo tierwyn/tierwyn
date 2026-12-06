@@ -100,6 +100,7 @@ import type {
   SuperCardDto,
   WorkRequestDraft,
   WorkRequestDto,
+  ProfilesResponse,
 } from '@tierwyn/shared';
 import type { ScheduleCalendarResponse } from './scheduleCalendar.js';
 import { modelResourcePath } from './cataloguePaths.js';
@@ -929,6 +930,7 @@ export const api = {
 
   // ── Catalogue (Phase 5) ────────────────────────────────────────────────
   listAgents: () => getJson<AgentsResponse>('/agents').then((r) => r.agents),
+  listProfiles: () => getJson<ProfilesResponse>('/profiles').then((r) => r.profiles),
   getSandboxSupport: () => getJson<AgentsResponse>('/agents').then((r) => ({
     supportedAgents: r.supportedSandboxAgents ?? [],
     hubAvailable: r.sandboxAvailable,

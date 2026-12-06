@@ -17,6 +17,7 @@ import {
   saveSuperSettings,
 } from '../api.js';
 import { exposureBadge, nextLevel, sortExposureRows } from '../superExposure.js';
+import { profilesForSuperProject } from '../superProfiles.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 
 interface Props {
@@ -49,7 +50,7 @@ export function SuperAgentSettings({ onChanged }: Props) {
       const [settingsRes, exposureRes, profilesRes] = await Promise.all([
         getSuperSettings(),
         getSuperExposure(),
-        api.listAgents().catch(() => [] as AgentProfile[]),
+        api.listProfiles().catch(() => [] as AgentProfile[]),
       ]);
       setSuperDto(settingsRes.super);
       setSandboxReady(settingsRes.sandboxReady ?? { ok: false, reason: 'not_checked' });
@@ -57,9 +58,7 @@ export function SuperAgentSettings({ onChanged }: Props) {
       const rawRows = Array.isArray(exposureRes?.rows) ? exposureRes.rows : [];
       setExposure(sortExposureRows(rawRows));
       const rawProfiles = Array.isArray(profilesRes) ? profilesRes : [];
-      setProfiles(
-        rawProfiles.filter((p): p is AgentProfile => 'agentType' in p && p.enabled && p.agentType === 'claude-code'),
-      );
+      setProfiles(profilesForSuperProject(rawProfiles));
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load Super Agent settings');
@@ -231,6 +230,11 @@ export function SuperAgentSettings({ onChanged }: Props) {
                   </option>
                 ))}
               </select>
+              {profiles.length === 0 && (
+                <p className="modal-hint">
+                  No Claude Code models in the catalogue. Enable one under Settings → Agents, then pick it here. Super Agent is claude-code only.
+                </p>
+              )}
             </div>
           </div>
 
