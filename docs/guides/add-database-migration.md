@@ -11,8 +11,8 @@ Tierwyn manages SQLite schema migrations sequentially via `better-sqlite3`. Migr
 ### Versioning Rules
 
 - **Baseline:** `001_baseline.sql` (version 1) is the whole schema. Every pre-release migration was squashed into it at release; their SQL lives in git history.
-- **Post-squash migrations:** `002_remote_host_agent_selection.sql` (version 2) is the first migration registered after the squash.
-- **Next available version:** `3`.
+- **Post-squash migrations:** `002_remote_host_agent_selection.sql`, `003_super_foundation.sql`, `004_super_requests.sql`, `005_needs_you_dismissals.sql`, and `006_super_agent_inbox.sql` (versions 2–6) are registered after the squash.
+- **Next available version:** `7`.
 
 ---
 
@@ -21,7 +21,7 @@ Tierwyn manages SQLite schema migrations sequentially via `better-sqlite3`. Migr
 Create a new `.sql` file in `apps/server/src/db/migrations/` using the format `<version>_<description>.sql`:
 
 ```sql
--- apps/server/src/db/migrations/003_example_feature.sql
+-- apps/server/src/db/migrations/007_example_feature.sql
 ALTER TABLE conversations ADD COLUMN example_field TEXT;
 ```
 
@@ -36,7 +36,11 @@ Migrations are not dynamically auto-discovered at runtime. You must register eve
 export const migrations: Migration[] = [
   { version: 1, sql: readFileSync(join(here, '001_baseline.sql'), 'utf-8') },
   { version: 2, sql: readFileSync(join(here, '002_remote_host_agent_selection.sql'), 'utf-8') },
-  { version: 3, sql: readFileSync(join(here, '003_example_feature.sql'), 'utf-8') },
+  { version: 3, sql: readFileSync(join(here, '003_super_foundation.sql'), 'utf-8') },
+  { version: 4, sql: readFileSync(join(here, '004_super_requests.sql'), 'utf-8') },
+  { version: 5, sql: readFileSync(join(here, '005_needs_you_dismissals.sql'), 'utf-8') },
+  { version: 6, sql: readFileSync(join(here, '006_super_agent_inbox.sql'), 'utf-8') },
+  { version: 7, sql: readFileSync(join(here, '007_example_feature.sql'), 'utf-8') },
 ];
 ```
 

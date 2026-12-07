@@ -530,7 +530,7 @@ Super defaults to **`claude-code` only**. Unlocking non-Claude adapters (`codex`
 
 ### Operator-only controls
 
-Card **approve**, **reject**, grant edits, enable/disable, kill switch, and masks are **cookie-only**. Bearer callers cannot approve their own cards.
+Card **approve**, **reject**, grant edits, enable/disable, kill switch, masks, and the `autoApproveWorkRequests` toggle are **cookie-only**. Bearer callers cannot call the approve route. Exception: when the operator has turned on the per-Super `autoApproveWorkRequests` setting (default off), `POST /agent/super/cards` immediately approves and dispatches cards where `origin === 'operator_asked' && !hasProfileGuess` (no draft's profile was a best guess). Limits, kill switch, grants, and the `intentQuote` check below still apply, but the operator no longer reviews those cards before dispatch; a prompt-injected Super that quotes the operator's latest prompt can start work in any `request`-granted project. `super_proposed` and guessed cards always wait for cookie approval.
 
 `operator_asked` cards require `intentQuote` to match a substring of a genuine operator user prompt in the Super conversation (excludes schedule- and superRequest-sourced prompts); otherwise `intent_not_operator`.
 

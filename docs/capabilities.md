@@ -59,7 +59,7 @@ Tierwyn is a **single-operator command centre**, not a multi-tenant hosted sandb
 | **Profile catalogue** | Enable/disable profiles, wire agent type → binary/settings | Settings → Agents | `routes/catalogue.ts`, seed profiles |
 | **Model discovery** | Periodic `listModels` into catalogue + how to add models per agent (auto vs manual) | Settings / picker | [model-discovery.md](architecture/model-discovery.md) |
 | **Command discovery** | Slash / agent commands where supported | Command picker | [command-discovery.md](architecture/command-discovery.md), [agent-commands-discovery.md](architecture/agent-commands-discovery.md) |
-| **Interaction mode** | `bypass` · `questions` · `prompt` | Settings → General (and per conversation where applied) | Full `prompt` mode needs permission-capable adapters (`claude-code`, `codex`, `hermes`, `grok-build`, `kiro`, `qwen`, `kimi`, `grok-bot`) |
+| **Interaction mode** | `bypass` · `questions` · `prompt` | Settings → General (and per conversation where applied) | Full `prompt` mode needs permission-capable adapters (`claude-code`, `codex`, `hermes`, `grok-build`, `kiro`, `qwen`, `kimi`, `opencode`, `kilocode`, `antigravity`, `copilot` (ACP transport only), `grok-bot`) |
 | **Effort / thinking level** | Per-adapter effort where CLI supports it, saved per conversation | Effort control near model | Levels vary by adapter (`packages/shared` `effortLevelsFor`) |
 | **Vision / images** | Attach images when profile + adapter support vision | Attach on input | Annotate via image annotator |
 | **File attachments** | Non-image files on prompts | Attach any file | Served via files routes when previewing |
@@ -118,6 +118,7 @@ Agents write long tasks under `.tierwyn/delegates/` and post with `/spawn/raw` s
 | **Plugins** | Per-instance ESM plugins agents can call | Settings → Plugins | [plugins.md](architecture/plugins.md) |
 | **Sandbox** | Optional bwrap isolation per agent process | Settings → Sandbox; per conversation | [sandbox.md](architecture/sandbox.md) |
 | **Remote Hosts** | Run a project's agents on another machine via `tierwyn node` | Settings → Remote Hosts | [remote-hosts.md](architecture/remote-hosts.md) |
+| **Super Agent (Overseer)** | Optional read-only agent(s) in an always-on network-isolated sandbox; watches granted projects and proposes work-request cards you approve (opt-in auto-approve for operator-asked cards) | Sidebar → Super Agents; Settings → Super Agent; header **Needs you** | [super-agent.md](architecture/super-agent.md) |
 
 ---
 

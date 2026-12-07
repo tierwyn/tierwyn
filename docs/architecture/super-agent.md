@@ -1,6 +1,6 @@
 # Super Agent (Overseer)
 
-Optional, operator-enabled **Super Agent** that watches explicitly granted projects (hub and Remote Hosts) in read-only mode and may **request** work only through cookie-approved cards. It never writes project files, never plans across projects autonomously, and never holds spawn, schedule, memory, or plugin invocation power beyond usage telemetry.
+Optional, operator-enabled **Super Agent** that watches explicitly granted projects (hub and Remote Hosts) in read-only mode and may **request** work only through cards that the operator approves over the cookie (or, when the per-Super `autoApproveWorkRequests` opt-in is on, that the server approves immediately for operator-asked cards; see [Auto-approve](#auto-approve-work-requests-autoapproveworkrequests)). It never writes project files, never plans across projects autonomously, and never holds spawn, schedule, memory, or plugin invocation power beyond usage telemetry.
 
 Operator guide for enablement, grants, isolation, cards, limits, and settlement. Threat model: [SECURITY.md § Super Agent](../../SECURITY.md#super-agent).
 
@@ -69,7 +69,7 @@ The shape includes:
 - `--unshare-net` plus a CONNECT proxy allowlist (port **443** only)
 - Read-only binds of **hub** granted project roots (at `realpath`) with secret **masks** applied as deny overlays on that same path
 - A private workspace under `<dataDir>/super/<superId>/`
-- Dummy `<dataDir>/super-home/<id>/` (hub-owned, outside the workspace bind) staged per `SUPER_ADAPTERS` row (e.g. `.claude/.credentials.json` + `CLAUDE_CONFIG_DIR` for Claude Code; `.codex/auth.json` + `CODEX_HOME` for Codex); host credentials are copied into that dummy (never RW-bind host config dirs), all other entries in the dummy dir are wiped on each launch without following symlinks, and planted workspace config (`SUPER_WORKSPACE_WIPE`) is wiped on launch. `/etc/codex` is tmpfs-masked inside Super bwrap.
+- Dummy `<dataDir>/super-home/<id>/` (hub-owned, outside the workspace bind) staged per `SUPER_ADAPTERS` row (e.g. `.claude/.credentials.json` + `CLAUDE_CONFIG_DIR` for Claude Code; `.codex/auth.json` + `CODEX_HOME` for Codex); host credentials are copied into that dummy (never RW-bind host config dirs), all other entries in the dummy dir are wiped on each launch without following symlinks (except native session dirs on flowing turns; see [Preserved native session](#preserved-native-session-on-flowing-turns)), and planted workspace config (`SUPER_WORKSPACE_WIPE`) is wiped on launch. `/etc/codex` is tmpfs-masked inside Super bwrap.
 - Two Unix sockets per session, bridged by `forwarder.mjs`: outbound HTTPS proxy and a hub-API proxy
 
 Live auth smoke (manual, before treating Super as GO): session must start authenticated; a token refresh must not mutate host `~/.claude/.credentials.json`.
@@ -77,6 +77,10 @@ Live auth smoke (manual, before treating Super as GO): session must start authen
 Remote Host projects are **not** bind-mounted; reads go through `/agent/super/files/*` over the existing node RPCs (see [Remote reads](#remote-reads)).
 
 Full comparison with operator agent sandbox: [sandbox.md § Super Agent shape](sandbox.md#super-agent-shape).
+
+### Preserved native session on flowing turns
+
+When `decideSuperResume` returns `flowing` (no handoff override) and the last session used the same agent with a native session id, the session manager passes `preserveSession: true` to `prepareSuperLaunch` (`apps/server/src/super/launch.ts`). `wipeSuperHome` (`apps/server/src/sandbox/bwrap.ts`) then keeps the adapter's native session directory (`.claude/projects` for Claude Code, `.codex/sessions` for Codex) if it is a real directory, so native resume works across turns. Everything else in the dummy home is still wiped, and the workspace `SUPER_WORKSPACE_WIPE` list is still removed. Idle resets, budget compaction, and handoffs launch without `preserveSession`, so the session dirs are wiped.
 
 ---
 
@@ -180,7 +184,7 @@ A conversation in the Super system project has a **fixed shape**: Settings → S
 
 | Control | Behaviour |
 |---|---|
-| Model / profile | Badge **Super · \<label\>**; no model dropdown (value from Settings → Super Agent) |
+| Model / profile | Badge **Super · \<label\>**; no model dropdown in the chat composer (value from Settings → Super Agent) |
 | Sandbox | Read-only **Sandbox** chip (always Super sandbox) |
 | MCP | Chip and picker **hidden** |
 | Spawn roles / delegation | Empty roster; no delegation toggles |
@@ -198,14 +202,26 @@ A conversation in the Super system project has a **fixed shape**: Settings → S
 | Live MCP control | `POST /conversations/:id/mcp/:name/{enable\|disable\|reconnect}` → **409** `super_no_mcp` |
 | Live MCP apply | `applyConversationMcpServers` returns `none` for a live Super-project session (no `setMcpServersLive`) |
 
+The model *is* chosen with the InputBar-style `ModelSelector` dropdown in the **New Super Agent** modal (`SuperAgentsGroup.tsx`) and in Settings → Super Agent (`SuperAgentSettings.tsx`); both list only profiles eligible under `superAgentAllowed`. The chat composer itself stays locked.
+
 Threat model: [SECURITY.md § Super Agent](../../SECURITY.md#super-agent).
+
+---
+
+## Sidebar and multi-Super UI
+
+- **Super Agents group:** a collapsible **Super Agents** group at the top of the sidebar (`apps/web/src/components/SuperAgentsGroup.tsx`, pure helpers in `apps/web/src/superAgentsGroup.ts`) lists one row per Super, opening its inbox conversation. Rows show a status dot (live / waiting / error / idle), a **Needs you** pill with the item count, and **Killed** / **Disabled** badges.
+- **Row overflow menu:** Settings…, Rename…, Enable / Disable, Kill switch on / off, Delete….
+- **`+` New Super Agent:** modal with a name and a `ModelSelector`; creates the Super **disabled** (`POST /super/agents`). Grant projects and enable it in Settings.
+- **Settings switcher:** Settings → Super Agent has a **Super Agent** select to edit each Super's settings, grants, masks, and limits.
+- **Project list:** `GET /projects` omits every Super system project (`apps/server/src/routes/projects.ts`), so Super inboxes appear only in the Super Agents group, never in the normal project tree.
 
 ---
 
 ## Cards, work requests, and operator actions
 
 1. Super proposes cards → `super_cards` + `super_work_requests` (`proposed`).
-2. Operator **approves** or **rejects** (cookie only): `POST /super/cards/:id/approve` | `reject`.
+2. Operator **approves** or **rejects** (cookie only): `POST /super/cards/:id/approve` | `reject`. Exception: with `autoApproveWorkRequests` on, qualifying cards are approved by the server inside `POST /agent/super/cards` (see below).
 3. On approve, the hub may dispatch a root conversation in the target project with `payload.superRequest`. Super's chat gets a system card (`⇪ approved → started/prompted …`); this does **not** wake the Super LLM or mint a token.
 4. Operator may edit an open request draft: `PATCH /super/work-requests/:id`.
 5. Operator acknowledges settled/stuck items in **Needs you**: `POST /super/work-requests/:id/ack`.
@@ -218,11 +234,12 @@ Threat model: [SECURITY.md § Super Agent](../../SECURITY.md#super-agent).
 
 Each request accepts **`profile`** (free-text: a template role name, a label, or a token subset such as `"Antigravity Gemini 4 Neon"`) or a raw **`profileId`**. The server resolves against project-enabled catalogue rows (including host-only rows on remote projects) and template roles. Super should pass the operator's words verbatim and never invent an id.
 
-Resolution 400s (not recorded as `super_decisions`):
+When several rows match, the server picks a **best guess** (`via: 'guess'`, medium-effort labels first) instead of failing. The 201 then carries `profileResolutions: [{ draftIndex, query, profileId, via: 'guess', alternatives }]` (alternatives cap 10), and the guess is recorded on the `proposed` decision. Guessed cards never auto-approve.
+
+The only resolution 400 (not recorded as `super_decisions`):
 
 | `decision` | Meaning |
 |---|---|
-| `ambiguous_profile` | Several matches. `candidates: [{id,label,agentType}]` (medium-effort labels first, cap 10). Re-post with `candidates[0].id`; name the alternatives in `rationale`. |
 | `unknown_profile` | No match. `candidates` are the closest labels (token overlap, cap 10). Show 2–3 and ask once. |
 
 A 201 includes `requests[].profileId` and `profileLabel` so Super can echo what it filed. The operator can still change the model on the card before approving.
@@ -230,6 +247,19 @@ A 201 includes `requests[].profileId` and `profileLabel` so Super can echo what 
 ### Origins and `operator_asked`
 
 Cards may be `super_proposed` or `operator_asked`. For `operator_asked`, `intentQuote` must be a substring of the operator's **latest** user prompt in the Super conversation (not schedule/superRequest-sourced). Otherwise **400** `intent_not_operator`.
+
+### Auto-approve work requests (`autoApproveWorkRequests`)
+
+Per-Super boolean (default **off**), stored in `super_agents.settings_json` and toggled in **Settings → Super Agent → General → Auto-approve work requests**. When on, `POST /agent/super/cards` approves and dispatches the card immediately (same `approveCard` path as the cookie route) when:
+
+```
+origin === 'operator_asked' && !hasProfileGuess
+```
+
+`hasProfileGuess` is true if any draft's profile resolved via best guess. `super_proposed` cards and guessed cards still wait for cookie approval. The 201 response then also carries `dispatched`, `queued`, and per-request `status` / `targetConversationId`. All limits, the kill switch, grant checks, and the `intent_not_operator` substring check still apply before approval. The preamble tells the Super whether auto-approve is on.
+
+> [!WARNING]
+> Auto-approve removes the operator's cookie click from the loop for operator-asked cards: a prompt-injected Super that can quote a substring of the operator's latest prompt can dispatch work into any `request`-granted project without review. Keep it off unless every `request` grant is a project you would let the Super start work in unattended.
 
 ### Kill switch
 
@@ -338,7 +368,7 @@ Cookies are stripped on forwarded hub requests.
 | `GET /super/cards` | Card list |
 | `GET /super/work-requests` | Request list |
 | `PATCH /super/work-requests/:id` | Edit open draft |
-| `POST /super/cards/:id/approve` | Approve and dispatch |
+| `POST /super/cards/:id/approve` | Approve and dispatch (the only approval path unless `autoApproveWorkRequests` is on) |
 | `POST /super/cards/:id/reject` | Reject |
 | `POST /super/work-requests/:id/ack` | Acknowledge Needs you item |
 | `GET /super/needs-you` | Needs you payload |
@@ -366,6 +396,8 @@ Migrations **003** (`super_agents`, `super_grants`, `remote_hosts.super_access`)
 | Needs you | `apps/server/src/super/needsYou.ts` |
 | Shared types | `packages/shared/src/super.ts` |
 | Settings UI | `apps/web/src/components/SuperAgentSettings.tsx` |
+| Sidebar group | `apps/web/src/components/SuperAgentsGroup.tsx`, `apps/web/src/superAgentsGroup.ts` |
+| Needs you modal | `apps/web/src/components/SuperNeedsYouModal.tsx` |
 
 ---
 
