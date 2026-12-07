@@ -389,8 +389,12 @@ P3 finishes the remote filesystem and MCP story. Every new node capability is ad
 | `git.worktree` | `POST /files/working-tree/create-worktree` → 501. Spawn `workdir:'worktree'` falls back to `shared` with a workdir note. |
 | `git.shadow` | Checkpoints stay codeRef-less; code-diff / restore keep the P2 409. |
 | `node.selfUpdate` | `POST /remote-hosts/:id/update` → 501 `node_update_required`. |
+| `agents.version` | Node reports no installed agent `version`, so the host shows no installed-vs-latest version or "behind" badge for its agents. |
 | `fs.mkdir` | `POST /projects` with `createIfMissing` → 501 `node_update_required`; auto-creation of missing leaf folders on remote host disabled. |
 | `fs.move` | `POST /projects/:id/move` → 501 `node_update_required`; folder moves on the remote host require `tierwyn node update`. |
+| `trust_repo_config` | Session start on an untrusted project (`trust_repo_config` off) is refused: "Update tierwyn node on the remote host to run untrusted projects". Trusted projects still run. |
+| `sandbox` | A sandboxed session start on that host fails with `node_update_required`. |
+| `sandbox_paths` | Inherited custom sandbox paths are dropped with an update notice; explicit (conversation-level) paths fail session start with `node_update_required`. |
 | `schedule.packFiles` | Schedule-pack create that needs files on the remote root → 501 `node_update_required` (no job is created; any files already written are rolled back). |
 | `agent_env` | Key isn't delivered; the toggle is disabled until the node is updated (`tierwyn node update`), and the delivered-login badge stays off. |
 | `agents.login` | No Codex login button; the chip says to run `codex login` on the box; route 409. |
@@ -402,6 +406,7 @@ P3 finishes the remote filesystem and MCP story. Every new node capability is ad
 | `agents.login.kimi` | No Kimi button; the chip says to run `kimi login` on the box; route 409. |
 | `agents.login.antigravity` | No Antigravity button; the chip says to run `agy acp --login` on the box; route 409. |
 | `agents.loginStatus` | Login chips stay at connect-time hello until the node reconnects or Refresh rebuilds hello. |
+| `files_grep` | Super Agent `GET /agent/super/files/grep` on that host's projects → 501 `node_update_required`. |
 
 `NODE_FEATURES` in `packages/shared/src/node.ts` is the canonical list.
 

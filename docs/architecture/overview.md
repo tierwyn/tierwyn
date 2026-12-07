@@ -6,23 +6,23 @@ code it was derived from; this page is re-derived from source, not paraphrased
 from older docs.
 
 Tierwyn is a single-user web UI + API server that drives multiple AI coding
-agents (Claude Code, Pi, OpenCode, Antigravity, Cursor, Hermes,
+agents (15 CLIs: Claude Code, Pi, OpenCode, KiloCode, Antigravity, Cursor, Hermes,
 Codex, Grok Build, Kiro, Qwen Code, Kimi Code, OpenClaw, GitHub Copilot, and
-the KiloCode variant of OpenCode) from a browser. It spawns each agent's local CLI as a subprocess; there is no vendor
+DeepSeek, plus the Grok Bot desktop app driven over CDP) from a browser. It spawns each agent's local CLI as a subprocess; there is no vendor
 model API and no Anthropic API key anywhere in the server
-(`apps/server/package.json:16-29`; the only agent SDK dependency is
-`@anthropic-ai/claude-agent-sdk` at `apps/server/package.json:17`, which wraps
+(`apps/server/package.json:17-30`; the only agent SDK dependency is
+`@anthropic-ai/claude-agent-sdk` at `apps/server/package.json:18`, which wraps
 the local `claude` CLI).
 
 ## The three workspaces
 
-The repo is an npm-workspaces monorepo (`package.json:12`):
+The repo is an npm-workspaces monorepo (`package.json:19`):
 
 | Workspace | Package | Role |
 |---|---|---|
-| `apps/server` | `@tierwyn/server` | Express REST + WebSocket server, agent adapters, SQLite persistence, schedulers (`apps/server/src/index.ts:340`, `:958-965`) |
-| `apps/web` | `@tierwyn/web` | React SPA (Vite); dev server on 5173, prod preview on 4173 (`apps/web/vite.config.ts:27`, `:30`) |
-| `packages/shared` | `@tierwyn/shared` | The contract boundary: event, protocol, adapter, and domain types both sides compile against (`packages/shared/src/index.ts:1-19`, 19 re-exported modules) |
+| `apps/server` | `@tierwyn/server` | Express REST + WebSocket server, agent adapters, SQLite persistence, schedulers (`apps/server/src/index.ts:671`, `:1885-1893`) |
+| `apps/web` | `@tierwyn/web` | React SPA (Vite); dev server on 5173, prod preview on 4173 (`apps/web/vite.config.ts:70`, `:79`) |
+| `packages/shared` | `@tierwyn/shared` | The contract boundary: event, protocol, adapter, and domain types both sides compile against (`packages/shared/src/index.ts:1-42`, 42 re-exported modules) |
 
 `@tierwyn/shared` is the only package the other two both depend on; it is built
 first.
@@ -33,16 +33,16 @@ first.
 flowchart LR
   subgraph web["apps/web (React SPA)"]
     ui[UI components]
-    wsclient[ws.ts WebSocket client<br/>apps/web/src/ws.ts:309]
+    wsclient[ws.ts WebSocket client<br/>apps/web/src/ws.ts:189]
   end
 
   subgraph server["apps/server (Express + WS, single process)"]
-    http[HTTP routes<br/>apps/server/src/index.ts:340]
-    wsguard[WS upgrade auth<br/>apps/server/src/index.ts:963-965]
+    http[HTTP routes<br/>apps/server/src/index.ts:671]
+    wsguard[WS upgrade auth<br/>apps/server/src/index.ts:1891-1893]
     hub[SessionHub<br/>apps/server/src/sessionHub.ts:7]
-    sm[SessionManager<br/>apps/server/src/sessionManager.ts:346]
-    reg[AdapterRegistry<br/>apps/server/src/registry.ts:11]
-    sched[JobScheduler + dispatch<br/>apps/server/src/index.ts:282-300]
+    sm[SessionManager<br/>apps/server/src/sessionManager.ts:817]
+    reg[AdapterRegistry<br/>apps/server/src/registry.ts:25]
+    sched[JobScheduler + dispatch<br/>apps/server/src/index.ts:548-583]
     repos[repositories/*<br/>apps/server/src/repositories/]
     db[(SQLite WAL<br/>apps/server/src/db/index.ts:7-9)]
   end
@@ -72,21 +72,21 @@ Key server-side pieces, all constructed in one boot sequence
 1. `loadEnv` runs before anything else (`apps/server/src/index.ts:1`).
 2. Auth config loads and fails fast: with no secrets the server boots
    **fail-closed**: every protected route and the WS upgrade are rejected
-   (`apps/server/src/index.ts:106-125`, `apps/server/src/auth/config.ts:27-35`).
+   (`apps/server/src/index.ts:180-202`, `apps/server/src/auth/config.ts:47-56`).
 3. SQLite opens (`TIERWYN_DB`, prod default `./data/prod.db`), migrations run, seeds apply
-   (`apps/server/src/index.ts:135-142`).
+   (`apps/server/src/index.ts:237-245`).
 4. The catalogue loads and all 16 adapter types (15 CLIs + the Grok Bot desktop app) register into one
-   `AdapterRegistry` (`apps/server/src/index.ts:155-195`,
-   `apps/server/src/registry.ts:11-47`).
+   `AdapterRegistry` (`apps/server/src/index.ts:288-310`,
+   `apps/server/src/registry.ts:25-73`).
 5. Model discovery, `SessionManager`, `JobScheduler`, and the nightly retention
-   scheduler start (`apps/server/src/index.ts:194`, `:215-277`, `:282-311`,
-   `:318-337`).
+   scheduler start (`apps/server/src/index.ts:316`, `:375-464`, `:548-583`,
+   `:631-668`).
 6. Express mounts routes; public health/auth first, then dual-auth
    spawn/schedule-agent routes, then the cookie-gated bulk
-   (`apps/server/src/index.ts:356-385`).
+   (`apps/server/src/index.ts:702-861`).
 7. HTTP + WS listen; after bind, `PORT`/`HOST` are deleted from `process.env`
    so agent subprocesses cannot re-bind the server's port
-   (`apps/server/src/index.ts:1155-1171`).
+   (`apps/server/src/index.ts:2141-2160`).
 
 ## Life of a prompt
 
@@ -96,7 +96,7 @@ normalised events → back out to every subscribed client, and into SQLite:
 ```mermaid
 sequenceDiagram
   participant B as Browser (ws.ts)
-  participant W as WS handler (index.ts:998)
+  participant W as WS handler (index.ts:1930)
   participant H as SessionHub
   participant S as SessionManager
   participant A as AgentAdapter (CLI subprocess)
@@ -104,11 +104,11 @@ sequenceDiagram
 
   B->>W: ClientFrame {type:"prompt", ...}
   W->>H: subscribe(conversationId)
-  W->>S: handlePrompt(input) (sessionManager.ts:427)
+  W->>S: handlePrompt(input) (sessionManager.ts:1088)
   S->>D: persist prompt event
   S->>A: registry.create(agent) → start(config) + sendPrompt(text)
   loop every agent output
-    A-->>S: streamEvents() emits NormalisedEvent (adapter.ts:60)
+    A-->>S: streamEvents() emits NormalisedEvent (adapter.ts:115)
     S->>D: persist event
     S->>H: broadcast(conversationId, EventFrame)
     H-->>B: ServerFrame {type:"event", event}
@@ -127,18 +127,18 @@ Everything an agent produces is a `NormalisedEvent`; an 11-variant union
 `interaction_request`, `interaction_resolved`, `helper`) defined in
 `packages/shared/src/events.ts`.
 
-Delivery is two-tier (`apps/server/src/sessionHub.ts:7-57`):
+Delivery is two-tier (`apps/server/src/sessionHub.ts:7-55`):
 `sessionHub.broadcast(conversationId, frame)` reaches sockets subscribed to that
 conversation (`:44-48`), while `broadcastAll` / `fanOpenClients` reach every
 connected operator socket for global signals like `conversation_updated`,
 `schedule_updated`, and `session_started`/`session_ended`
-(`apps/server/src/index.ts:200-276`).
+(`apps/server/src/index.ts:325-464`).
 
 Mid-run operator input rides the same socket: `steer` frames either inject into
 the live turn or queue as a follow-up (`SessionManager.steerSession`,
-`apps/server/src/sessionManager.ts:1273`); `interaction_response` answers a
+`apps/server/src/sessionManager.ts:2877`); `interaction_response` answers a
 permission/question request the adapter raised
-(`apps/server/src/sessionManager.ts:1661`).
+(`apps/server/src/sessionManager.ts:3348`).
 
 ## Life of a scheduled tick
 
@@ -147,7 +147,7 @@ conversation through the same `SessionManager` path, then finalises the run:
 
 ```mermaid
 sequenceDiagram
-  participant J as JobScheduler (index.ts:282)
+  participant J as JobScheduler (index.ts:548)
   participant Dt as dispatch (schedules/dispatch.ts)
   participant S as SessionManager
   participant H as SessionHub
@@ -197,7 +197,7 @@ The transcript is append-only `events` rows keyed by `session_id`
 (`001_baseline.sql`); conversations are the unit of UI, retention,
 archiving, and spawn parentage. Every mutation flows through the repositories
 layer (`apps/server/src/repositories/`), which is the only code that touches
-the database handle installed at boot (`apps/server/src/db/index.ts:15-22`).
+the database handle installed at boot (`apps/server/src/db/index.ts:16-25`).
 
 ## Where to go deeper
 

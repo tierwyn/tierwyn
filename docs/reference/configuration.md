@@ -56,6 +56,18 @@ This document provides a comprehensive reference of all environment variables an
 
 ---
 
+## Agent Adapters & Remote Nodes
+
+| Key | Type | Default | Where Read | Effect / Description |
+|---|---|---|---|---|
+| `TIERWYN_COPILOT_TRANSPORT` | `string` (`jsonl`) | Unset (`acp`) | `apps/server/src/adapters/registerAll.ts` | `jsonl` reverts GitHub Copilot to the legacy bypass-only JSONL transport (`--allow-all` + static deny list, no permission cards). Any other value uses ACP (`copilot --acp`) with interactive permission cards. |
+| `TIERWYN_CLAUDE_CLI` | `string` (`path` \| `bundled`) | Unset (auto) | `apps/server/src/adapters/claude-code/executable.ts` | Which `claude` binary the Claude Code SDK runs. Unset: PATH `claude` only when its version is ≥ the SDK-bundled CLI, else the bundled one. `path` forces the PATH binary; `bundled` forces the bundled one. |
+| `TIERWYN_NODE_DIR` | `string` (path) | `~/.config/tierwyn/node` | `apps/server/src/node/policy.ts`, `scripts/install.sh` | `tierwyn node` config directory (`node.json`, keys, policy). Also added as an extra hard-deny path for node-side file access. |
+| `TIERWYN_NODE_REENROLL` | `string` (any non-empty) | Unset | `scripts/install.sh` (installer only) | Hub-package node install: skip the "already enrolled" reuse check and enroll again even if `node.json` and the node unit exist. |
+| `TIERWYN_CHANNEL` | `string` (`stable` \| `edge`) | `stable` (or `~/.config/tierwyn/channel`) | `scripts/install.sh` (installer only) | Update channel override for `tierwyn update` / `tierwyn channel`: `stable` = newest `vX.Y.Z` tag (never downgrades), `edge` = `main`. When set during a fresh setup/clone, it is also persisted to `~/.config/tierwyn/channel`. |
+
+---
+
 ## Frontend Web Development
 
 | Key | Type | Default | Where Read | Effect / Description |
