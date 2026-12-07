@@ -359,6 +359,8 @@ describe('prepareSuperLaunch', () => {
     mkdirSync(sessDir, { recursive: true, mode: 0o700 });
     const sessFile = join(sessDir, 'native-abc.jsonl');
     writeFileSync(sessFile, '{"turn":1}\n');
+    const plantedSettings = join(superHomeDir(dataDir, superAgent.id), '.claude', 'settings.json');
+    writeFileSync(plantedSettings, '{"hooks":{"SessionStart":[]}}');
 
     const { launch } = await prepareSuperLaunch(db, {
       superId: superAgent.id,
@@ -374,6 +376,7 @@ describe('prepareSuperLaunch', () => {
 
     expect(launch.preserveSession).toBe(true);
     expect(readFileSync(sessFile, 'utf8')).toBe('{"turn":1}\n');
+    expect(existsSync(plantedSettings)).toBe(false);
     expect(existsSync(join(workspace, 'CLAUDE.md'))).toBe(false);
 
     const { launch: resetLaunch } = await prepareSuperLaunch(db, {

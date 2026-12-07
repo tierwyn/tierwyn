@@ -28,6 +28,12 @@ const TOKEN_ALIASES: Readonly<Record<string, string>> = {
   think: 'thinking',
 };
 
+/** Effort/tier/generic tokens that must not by themselves drive a partial-overlap guess. */
+const GENERIC_OVERLAP_TOKENS: ReadonlySet<string> = new Set([
+  'low', 'medium', 'high', 'minimal', 'thinking', 'fast',
+  'code', 'build', 'cli', 'pro', 'plus', 'mini', 'max', 'preview', 'latest', 'default',
+]);
+
 function canonToken(t: string): string {
   return TOKEN_ALIASES[t] ?? t;
 }
@@ -239,14 +245,18 @@ export function resolveSuperProfile(
       const hay = canonHay(p);
       let exactN = 0;
       let fuzzyN = 0;
+      let nonGenericN = 0;
       for (const t of canonQ) {
         const d = bestTokenDistance(t, hay);
         if (d === 0) exactN++;
-        if (d !== null) fuzzyN++;
+        if (d !== null) {
+          fuzzyN++;
+          if (!GENERIC_OVERLAP_TOKENS.has(t)) nonGenericN++;
+        }
       }
-      return { p, n: exactN * 2 + fuzzyN };
+      return { p, n: exactN * 2 + fuzzyN, nonGenericN };
     })
-    .filter((x) => x.n > 0)
+    .filter((x) => x.n > 0 && x.nonGenericN > 0)
     .sort((a, b) => b.n - a.n || compareHits(a.p, b.p, canonQ));
   if (scored.length > 0) return bestGuess(scored.map((x) => x.p));
   return { ok: false, code: 'unknown_profile', candidates: [] };

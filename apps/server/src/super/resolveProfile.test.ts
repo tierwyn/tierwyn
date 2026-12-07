@@ -211,4 +211,17 @@ describe('resolveSuperProfile', () => {
     const guess = resolveSuperProfile('Grok 4.5', [grok46], []);
     expect(guess).toEqual({ ok: true, profile: grok46, via: 'guess', alternatives: [] });
   });
+
+  it('rejects partial-overlap guesses that only share generic effort/modifier words (M-2)', () => {
+    expect(resolveSuperProfile('Nonexistent High', usable, [])).toEqual({
+      ok: false,
+      code: 'unknown_profile',
+      candidates: [],
+    });
+    expect(resolveSuperProfile('TotallyFake Code', usable, [])).toEqual({
+      ok: false,
+      code: 'unknown_profile',
+      candidates: [],
+    });
+  });
 });

@@ -17,7 +17,7 @@ import { listEventsForConversation } from '../repositories/events.js';
 import { getProject } from '../repositories/projects.js';
 import { listTemplates } from '../repositories/settings.js';
 import type { ProfileCatalogue } from '../catalogue.js';
-import { resolveSuperProfile, usableSuperProfiles } from '../super/resolveProfile.js';
+import { resolveSuperProfile, usableSuperProfiles, type ProfileRef } from '../super/resolveProfile.js';
 import { extractRecallKeywords, searchVisibleMemories } from '../repositories/memories.js';
 import { toMatchQuery } from './search.js';
 import {
@@ -482,12 +482,20 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
     const catalogue = deps.catalogue ?? { getProfile: () => undefined, listAllProfiles: () => [] };
     const all = catalogue.listAllProfiles();
     const templates = listTemplates(c.db);
+    const profileResolutions: Array<{
+      draftIndex: number;
+      query: string;
+      profileId: string;
+      via: 'guess';
+      alternatives: ProfileRef[];
+    }> = [];
     for (let i = 0; i < drafts.length; i++) {
       const d = drafts[i]!;
       const project = getProject(c.db, d.projectId);
       if (!project) continue;
+      const query = d.profileId;
       const resolved = resolveSuperProfile(
-        d.profileId,
+        query,
         usableSuperProfiles(all, project, deps.remoteHostView),
         templates,
         d.templateName,
@@ -503,6 +511,15 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
         return;
       }
       d.profileId = resolved.profile.id;
+      if (resolved.via === 'guess') {
+        profileResolutions.push({
+          draftIndex: i,
+          query,
+          profileId: resolved.profile.id,
+          via: 'guess',
+          alternatives: resolved.alternatives ?? [],
+        });
+      }
     }
     const fail = validateProposal(
       c.db,
@@ -534,8 +551,18 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
       ttlMs,
       drafts,
     });
-    recordDecision(c.db, superAgent.id, 'proposed', card.id, {});
-    if (superAgent.settings.autoApproveWorkRequests) {
+    const hasProfileGuess = profileResolutions.length > 0;
+    recordDecision(
+      c.db,
+      superAgent.id,
+      'proposed',
+      card.id,
+      hasProfileGuess ? { profileResolutions } : {},
+    );
+    const canAutoApprove = superAgent.settings.autoApproveWorkRequests
+      && body.origin === 'operator_asked'
+      && !hasProfileGuess;
+    if (canAutoApprove) {
       try {
         const approved = await approveCard(c.db, {
           catalogue,
@@ -595,6 +622,7 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
         profileId: r.profileId,
         profileLabel: catalogue.getProfile(r.profileId)?.label ?? r.profileId,
       })),
+      ...(hasProfileGuess ? { profileResolutions } : {}),
     });
   });
 }

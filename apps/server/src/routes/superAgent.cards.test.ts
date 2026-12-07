@@ -489,4 +489,70 @@ describe('POST /agent/super/cards', () => {
     expect(resKill.body.decision).toBe('kill_switch');
     expect(dispatchWorkRequest).not.toHaveBeenCalled();
   });
+
+  it('autoApproveWorkRequests: true does NOT auto-approve super_proposed cards (M-3)', async () => {
+    const row = ensureDefaultSuper(db, dataDir);
+    updateSuper(db, row.id, { settings: { ...row.settings, autoApproveWorkRequests: true } });
+
+    const res = await post('/agent/super/cards', {
+      origin: 'super_proposed',
+      requests: [draft({ intentQuote: '' })],
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe('proposed');
+    expect(dispatchWorkRequest).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({
+      category: 'superApproval',
+      conversationId: superConvId,
+    }));
+    const cards = listCards(db, row.id);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]?.status).toBe('proposed');
+  });
+
+  it('autoApproveWorkRequests: true falls back to operator approval and records profileResolutions when via === guess (M-2)', async () => {
+    const row = ensureDefaultSuper(db, dataDir);
+    updateSuper(db, row.id, { settings: { ...row.settings, autoApproveWorkRequests: true } });
+
+    const res = await post('/agent/super/cards', {
+      origin: 'operator_asked',
+      requests: [{
+        projectId: projectA,
+        mode: 'new',
+        goal: 'fix the flaky login test',
+        intentQuote: 'fix the flaky login test',
+        pointers: [],
+        profile: 'Antigravity Neon',
+        delegation: false,
+        rationale: 'operator asked',
+      }],
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe('proposed');
+    expect(res.body.requests[0].profileId).toBe(neonMed.id);
+    expect(res.body.profileResolutions).toEqual([{
+      draftIndex: 0,
+      query: 'Antigravity Neon',
+      profileId: neonMed.id,
+      via: 'guess',
+      alternatives: [{ id: neonHigh.id, label: neonHigh.label, agentType: neonHigh.agentType }],
+    }]);
+    expect(dispatchWorkRequest).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({
+      category: 'superApproval',
+      conversationId: superConvId,
+    }));
+
+    const decisions = db.prepare("SELECT kind, detail FROM super_decisions WHERE kind = 'proposed'").all() as { kind: string; detail: string }[];
+    expect(decisions).toHaveLength(1);
+    expect(JSON.parse(decisions[0]!.detail)).toEqual({
+      profileResolutions: [{
+        draftIndex: 0,
+        query: 'Antigravity Neon',
+        profileId: neonMed.id,
+        via: 'guess',
+        alternatives: [{ id: neonHigh.id, label: neonHigh.label, agentType: neonHigh.agentType }],
+      }],
+    });
+  });
 });

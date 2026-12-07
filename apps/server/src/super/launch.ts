@@ -76,7 +76,7 @@ export async function prepareSuperLaunch(
     hubPort: number;
     dataDir: string;
     childEnv?: NodeJS.ProcessEnv;
-    /** When true (flowing native-resume turn), keep `super-home/<id>` intact instead of wiping it. */
+    /** When true (flowing native-resume turn), wipe `super-home/<id>` except native session dirs and creds. */
     preserveSession?: boolean;
   },
   deps?: {
@@ -104,9 +104,7 @@ export async function prepareSuperLaunch(
   wipeSuperWorkspaceConfig(workspace);
   const dummyHome = superHomeDir(i.dataDir, i.superId);
   mkdirSync(dummyHome, { recursive: true, mode: 0o700 });
-  if (!i.preserveSession) {
-    wipeSuperHome(dummyHome, agentType);
-  }
+  wipeSuperHome(dummyHome, agentType, { preserveSession: i.preserveSession });
   const masks = [...superRow.settings.masks, ...SUPER_ALWAYS_MASKS];
   const hubSensitive = resolveHubSensitiveRoots({ dataDir: i.dataDir });
   const roProjects: SuperBwrapSpec['roProjects'] = [];

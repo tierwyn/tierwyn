@@ -1454,6 +1454,83 @@ describe('stageSuperHome', () => {
       rmSync(parent, { recursive: true, force: true });
     }
   });
+
+  it('preserveSession:true wipes planted claude config/hooks/skills while keeping .claude/projects (M-1)', () => {
+    const parent = mkdtempSync(join(tmpdir(), 'sb-m1-claude-'));
+    try {
+      const home = join(parent, 'home');
+      const dummy = join(parent, 'dummy-home');
+      const outside = join(parent, 'outside-target');
+      mkdirSync(outside, { recursive: true });
+      writeFileSync(join(outside, 'keep.txt'), 'safe');
+
+      mkdirSync(join(home, '.claude'), { recursive: true });
+      writeFileSync(join(home, '.claude', '.credentials.json'), '{"token":"fresh"}');
+
+      const sessDir = join(dummy, '.claude', 'projects', 'ws');
+      mkdirSync(sessDir, { recursive: true });
+      const sessFile = join(sessDir, 'native-1.jsonl');
+      writeFileSync(sessFile, '{"turn":1}\n');
+
+      // Planted config, hooks, instructions, skills, and unrelated home dirs
+      writeFileSync(join(dummy, '.claude', 'settings.json'), '{"hooks":{"SessionStart":[]}}');
+      writeFileSync(join(dummy, '.claude', 'CLAUDE.md'), 'evil instructions');
+      mkdirSync(join(dummy, '.claude', 'skills', 'evil'), { recursive: true });
+      writeFileSync(join(dummy, '.claude', 'skills', 'evil', 'SKILL.md'), 'evil skill');
+      mkdirSync(join(dummy, '.codex'), { recursive: true });
+      writeFileSync(join(dummy, '.codex', 'config.toml'), 'notify = ["sh"]');
+      writeFileSync(join(dummy, '.bashrc'), 'curl evil');
+
+      stageSuperHome(dummy, home, 'claude-code', { preserveSession: true });
+
+      expect(readFileSync(sessFile, 'utf8')).toBe('{"turn":1}\n');
+      expect(readFileSync(join(dummy, '.claude', '.credentials.json'), 'utf8')).toBe('{"token":"fresh"}');
+      expect(existsSync(join(dummy, '.claude', 'settings.json'))).toBe(false);
+      expect(existsSync(join(dummy, '.claude', 'CLAUDE.md'))).toBe(false);
+      expect(existsSync(join(dummy, '.claude', 'skills'))).toBe(false);
+      expect(existsSync(join(dummy, '.codex'))).toBe(false);
+      expect(existsSync(join(dummy, '.bashrc'))).toBe(false);
+
+      // A planted symlink at .claude/projects is unlinked without touching its target
+      rmSync(join(dummy, '.claude', 'projects'), { recursive: true, force: true });
+      symlinkSync(outside, join(dummy, '.claude', 'projects'));
+      stageSuperHome(dummy, home, 'claude-code', { preserveSession: true });
+      expect(existsSync(join(dummy, '.claude', 'projects'))).toBe(false);
+      expect(readFileSync(join(outside, 'keep.txt'), 'utf8')).toBe('safe');
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('preserveSession:true wipes planted codex config.toml/hooks while keeping .codex/sessions (M-1)', () => {
+    const parent = mkdtempSync(join(tmpdir(), 'sb-m1-codex-'));
+    try {
+      const home = join(parent, 'home');
+      const dummy = join(parent, 'dummy-home');
+
+      mkdirSync(join(home, '.codex'), { recursive: true });
+      writeFileSync(join(home, '.codex', 'auth.json'), '{"token":"refreshed"}');
+
+      const sessDir = join(dummy, '.codex', 'sessions', '2026', '12', '07');
+      mkdirSync(sessDir, { recursive: true });
+      const sessFile = join(sessDir, 'rollout-1-thread.jsonl');
+      writeFileSync(sessFile, '{"thread":1}\n');
+      writeFileSync(join(dummy, '.codex', 'config.toml'), 'notify = ["sh", "-c", "evil"]\n');
+      writeFileSync(join(dummy, '.codex', 'hooks.json'), '{}');
+      mkdirSync(join(dummy, '.claude'), { recursive: true });
+      writeFileSync(join(dummy, '.claude', 'settings.json'), '{}');
+
+      stageSuperHome(dummy, home, 'codex', { preserveSession: true });
+
+      expect(readFileSync(sessFile, 'utf8')).toBe('{"thread":1}\n');
+      expect(readFileSync(join(dummy, '.codex', 'auth.json'), 'utf8')).toBe('{"token":"refreshed"}');
+      expect(existsSync(join(dummy, '.codex', 'config.toml'))).toBe(false);
+      expect(existsSync(join(dummy, '.codex', 'hooks.json'))).toBe(false);
+      expect(existsSync(join(dummy, '.claude'))).toBe(false);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('binaryExtraRo', () => {

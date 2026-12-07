@@ -292,12 +292,23 @@ function wipeDirExcept(dir: string, keepNames: ReadonlySet<string>): void {
   }
 }
 
+const SUPER_SESSION_DIRS: Readonly<Record<string, readonly string[]>> = {
+  'claude-code': ['.claude/projects'],
+  codex: ['.codex/sessions'],
+};
+
 /**
- * Drop everything in the hub-owned dummy `$HOME` except `agentType`'s `credFiles`.
- * Removes every other entry including other agents' homeDirs.
+ * Drop everything in the hub-owned dummy `$HOME` except `agentType`'s `credFiles`
+ * (and, when `preserveSession` is true, `agentType`'s native session dirs if they are
+ * real directories). Removes every other entry including other agents' homeDirs and
+ * planted config/hook files (`settings.json`, `CLAUDE.md`, `skills`, `config.toml`, etc.).
  * Uses lstat/unlink so planted symlinks are removed without touching their target.
  */
-export function wipeSuperHome(dummyHome: string, agentType: string): void {
+export function wipeSuperHome(
+  dummyHome: string,
+  agentType: string,
+  opts?: { preserveSession?: boolean },
+): void {
   const spec = Object.hasOwn(SUPER_ADAPTERS, agentType) ? SUPER_ADAPTERS[agentType] : undefined;
   if (!spec) {
     wipeDirExcept(dummyHome, new Set());
@@ -306,6 +317,9 @@ export function wipeSuperHome(dummyHome: string, agentType: string): void {
   const allowedDirs = new Set(spec.homeDirs);
   wipeDirExcept(dummyHome, allowedDirs);
   const root = resolve(dummyHome);
+  const sessionDirs = opts?.preserveSession && Object.hasOwn(SUPER_SESSION_DIRS, agentType)
+    ? SUPER_SESSION_DIRS[agentType]!
+    : [];
   for (const relDir of spec.homeDirs) {
     const sub = join(root, relDir);
     const keepFiles = new Set(
@@ -313,6 +327,17 @@ export function wipeSuperHome(dummyHome: string, agentType: string): void {
         .filter((f) => f.startsWith(relDir + '/'))
         .map((f) => f.slice(relDir.length + 1)),
     );
+    for (const sDir of sessionDirs) {
+      if (!sDir.startsWith(relDir + '/')) continue;
+      const entry = sDir.slice(relDir.length + 1);
+      try {
+        if (lstatSync(join(sub, entry)).isDirectory()) {
+          keepFiles.add(entry);
+        }
+      } catch {
+        /* absent or unreadable — nothing to keep */
+      }
+    }
     wipeDirExcept(sub, keepFiles);
   }
 }
@@ -324,11 +349,7 @@ export function stageSuperHome(
   agentType: string,
   opts?: { preserveSession?: boolean },
 ): void {
-  if (!opts?.preserveSession) {
-    wipeSuperHome(dummyHome, agentType);
-  } else {
-    ensurePlainDir(dummyHome);
-  }
+  wipeSuperHome(dummyHome, agentType, opts);
   const spec = Object.hasOwn(SUPER_ADAPTERS, agentType) ? SUPER_ADAPTERS[agentType] : undefined;
   if (!spec) return;
   for (const relDir of spec.homeDirs) {
