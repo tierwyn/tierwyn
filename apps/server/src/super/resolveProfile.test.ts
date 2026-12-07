@@ -121,49 +121,57 @@ describe('resolveSuperProfile', () => {
     expect(r).toEqual({ ok: true, profile: neonHigh, via: 'role' });
   });
 
-  it('is ambiguous for a token subset that hits several effort rows, medium first', () => {
+  it('best-guesses medium first for a token subset that hits several effort rows', () => {
     const r = resolveSuperProfile('Antigravity Neon', [neonLow, neonMed, neonHigh], []);
-    expect(r.ok).toBe(false);
-    if (r.ok) return;
-    expect(r.code).toBe('ambiguous_profile');
-    expect(r.candidates.map((c) => c.id)).toEqual([
-      neonMed.id,
-      neonHigh.id,
-      neonLow.id,
-    ]);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.via).toBe('guess');
+    expect(r.profile).toEqual(neonMed);
+    expect(r.alternatives?.map((c) => c.id)).toEqual([neonHigh.id, neonLow.id]);
   });
 
-  it('is ambiguous when the same tokens match two agents', () => {
+  it('best-guesses the top-ranked agent when the same tokens match two agents', () => {
     const r = resolveSuperProfile('Gemini 4 Neon Medium', [neonMed, cursorNeon], []);
-    expect(r.ok).toBe(false);
-    if (r.ok) return;
-    expect(r.code).toBe('ambiguous_profile');
-    expect(r.candidates.map((c) => c.id).sort()).toEqual([cursorNeon.id, neonMed.id].sort());
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.via).toBe('guess');
+    expect(r.profile).toEqual(neonMed);
+    expect(r.alternatives?.map((c) => c.id)).toEqual([cursorNeon.id]);
   });
 
-  it('"Opus" prefers Claude Code over Antigravity Medium', () => {
+  it('"Opus" best-guesses Claude Code over Antigravity Medium', () => {
     const r = resolveSuperProfile('Opus', [opus, antigOpusMed], []);
-    expect(r.ok).toBe(false);
-    if (r.ok) return;
-    expect(r.code).toBe('ambiguous_profile');
-    expect(r.candidates[0]?.id).toBe(opus.id);
-    expect(r.candidates.map((c) => c.id)).toEqual([opus.id, antigOpusMed.id]);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.via).toBe('guess');
+    expect(r.profile).toEqual(opus);
+    expect(r.alternatives?.map((c) => c.id)).toEqual([antigOpusMed.id]);
   });
 
   it('never returns a row that is not in usable', () => {
     const r = resolveSuperProfile(disabled.id, usable, [
       { name: 'x', roles: [{ role: 'Disabled Neon', profileId: disabled.id, when: 'no' }] },
     ]);
-    expect(r.ok).toBe(false);
-    if (r.ok) return;
-    expect(r.candidates.some((c) => c.id === disabled.id)).toBe(false);
+    if (r.ok) {
+      expect(r.profile.id).not.toBe(disabled.id);
+      expect(usable.some((u) => u.id === r.profile.id)).toBe(true);
+      expect(r.alternatives?.some((c) => c.id === disabled.id)).toBe(false);
+    } else {
+      expect(r.candidates.some((c) => c.id === disabled.id)).toBe(false);
+    }
   });
 
-  it('returns unknown_profile with at most 10 overlap candidates', () => {
+  it('returns unknown_profile only when there is zero token/fuzzy overlap', () => {
     const r = resolveSuperProfile('zzzz-no-such-agent', usable, []);
-    expect(r).toMatchObject({ ok: false, code: 'unknown_profile' });
-    if (r.ok) return;
-    expect(r.candidates.length).toBeLessThanOrEqual(10);
+    expect(r).toEqual({ ok: false, code: 'unknown_profile', candidates: [] });
+  });
+
+  it('returns unknown_profile for an empty or whitespace query', () => {
+    expect(resolveSuperProfile('   ', usable, [])).toEqual({
+      ok: false,
+      code: 'unknown_profile',
+      candidates: [],
+    });
   });
 
   it('resolves Med as a medium effort alias', () => {
@@ -175,20 +183,17 @@ describe('resolveSuperProfile', () => {
     expect(r).toEqual({ ok: true, profile: hydrogenMed, via: 'tokens' });
   });
 
-  it('is ambiguous for a one-character typo, medium first', () => {
+  it('best-guesses medium first for a one-character typo across effort rows', () => {
     const r = resolveSuperProfile(
       'Antigravity Hydrogent',
       [hydrogenLow, hydrogenMed, hydrogenHigh],
       [],
     );
-    expect(r.ok).toBe(false);
-    if (r.ok) return;
-    expect(r.code).toBe('ambiguous_profile');
-    expect(r.candidates.map((c) => c.id)).toEqual([
-      hydrogenMed.id,
-      hydrogenHigh.id,
-      hydrogenLow.id,
-    ]);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.via).toBe('guess');
+    expect(r.profile).toEqual(hydrogenMed);
+    expect(r.alternatives?.map((c) => c.id)).toEqual([hydrogenHigh.id, hydrogenLow.id]);
   });
 
   it('resolves a typo plus Med shorthand to the medium row', () => {
@@ -200,13 +205,10 @@ describe('resolveSuperProfile', () => {
     expect(r).toEqual({ ok: true, profile: hydrogenMed, via: 'tokens' });
   });
 
-  it('does not fuzzy-match version numbers across Grok 4.5 and 4.6', () => {
+  it('matches exact version first and falls back to token-overlap best guess when that version is absent', () => {
     const r = resolveSuperProfile('Grok 4.5', [grok45, grok46], []);
     expect(r).toEqual({ ok: true, profile: grok45, via: 'tokens' });
-    const miss = resolveSuperProfile('Grok 4.5', [grok46], []);
-    expect(miss.ok).toBe(false);
-    if (miss.ok) return;
-    expect(miss.code).toBe('unknown_profile');
-    expect(miss.candidates.some((c) => c.id === grok46.id)).toBe(true);
+    const guess = resolveSuperProfile('Grok 4.5', [grok46], []);
+    expect(guess).toEqual({ ok: true, profile: grok46, via: 'guess', alternatives: [] });
   });
 });

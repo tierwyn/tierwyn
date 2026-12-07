@@ -3,8 +3,8 @@ import { profileEnabledForProject } from '../profileEnabled.js';
 
 export type ProfileRef = { id: string; label: string; agentType: string };
 export type ResolveResult =
-  | { ok: true; profile: AgentProfile; via: 'id' | 'role' | 'label' | 'tokens' }
-  | { ok: false; code: 'unknown_profile' | 'ambiguous_profile'; candidates: ProfileRef[] };
+  | { ok: true; profile: AgentProfile; via: 'id' | 'role' | 'label' | 'tokens' | 'guess'; alternatives?: ProfileRef[] }
+  | { ok: false; code: 'unknown_profile'; candidates: ProfileRef[] };
 
 function norm(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9.]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -173,9 +173,17 @@ export function resolveSuperProfile(
   if (exact) return { ok: true, profile: exact, via: 'id' };
 
   const nq = norm(query);
+  if (!nq) return { ok: false, code: 'unknown_profile', candidates: [] };
   const qTokens = tokens(query);
 
   const nqCanon = roleCanon(query);
+
+  const bestGuess = (ranked: AgentProfile[]): ResolveResult => ({
+    ok: true,
+    profile: ranked[0]!,
+    via: 'guess',
+    alternatives: capRefs(ranked.slice(1)),
+  });
 
   if (templateName) {
     const tmpl = templates.find((t) => t.name === templateName);
@@ -201,28 +209,20 @@ export function resolveSuperProfile(
   collectRoles((roleName) => norm(roleName) === nq);
   if (roleHits.length === 0) collectRoles((roleName) => roleCanon(roleName) === nqCanon);
   if (roleHits.length === 1) return { ok: true, profile: roleHits[0]!, via: 'role' };
-  if (roleHits.length > 1) {
-    return { ok: false, code: 'ambiguous_profile', candidates: capRefs(rankHits(query, roleHits)) };
-  }
+  if (roleHits.length > 1) return bestGuess(rankHits(query, roleHits));
 
   const labelHits = usable.filter((p) => norm(p.label) === nq);
   if (labelHits.length === 1) return { ok: true, profile: labelHits[0]!, via: 'label' };
-  if (labelHits.length > 1) {
-    return { ok: false, code: 'ambiguous_profile', candidates: capRefs(rankHits(query, labelHits)) };
-  }
+  if (labelHits.length > 1) return bestGuess(rankHits(query, labelHits));
 
   const tokenHits = usable.filter((p) => tokenSubset(qTokens, p));
   if (tokenHits.length === 1) return { ok: true, profile: tokenHits[0]!, via: 'tokens' };
-  if (tokenHits.length > 1) {
-    return { ok: false, code: 'ambiguous_profile', candidates: capRefs(rankHits(query, tokenHits)) };
-  }
+  if (tokenHits.length > 1) return bestGuess(rankHits(query, tokenHits));
 
   const canonQ = canonTokens(qTokens);
   const aliasHits = usable.filter((p) => aliasTokenSubset(canonQ, p));
   if (aliasHits.length === 1) return { ok: true, profile: aliasHits[0]!, via: 'tokens' };
-  if (aliasHits.length > 1) {
-    return { ok: false, code: 'ambiguous_profile', candidates: capRefs(rankHits(query, aliasHits)) };
-  }
+  if (aliasHits.length > 1) return bestGuess(rankHits(query, aliasHits));
 
   const fuzzyScored = usable
     .map((p) => ({ p, d: fuzzySubsetDistance(canonQ, p) }))
@@ -231,7 +231,7 @@ export function resolveSuperProfile(
     const min = Math.min(...fuzzyScored.map((x) => x.d));
     const fuzzyHits = fuzzyScored.filter((x) => x.d === min).map((x) => x.p);
     if (fuzzyHits.length === 1) return { ok: true, profile: fuzzyHits[0]!, via: 'tokens' };
-    return { ok: false, code: 'ambiguous_profile', candidates: capRefs(rankHits(query, fuzzyHits)) };
+    return bestGuess(rankHits(query, fuzzyHits));
   }
 
   const scored = usable
@@ -248,5 +248,6 @@ export function resolveSuperProfile(
     })
     .filter((x) => x.n > 0)
     .sort((a, b) => b.n - a.n || compareHits(a.p, b.p, canonQ));
-  return { ok: false, code: 'unknown_profile', candidates: capRefs(scored.map((x) => x.p)) };
+  if (scored.length > 0) return bestGuess(scored.map((x) => x.p));
+  return { ok: false, code: 'unknown_profile', candidates: [] };
 }

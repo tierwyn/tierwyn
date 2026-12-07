@@ -37,9 +37,13 @@ describe('buildSuperPreamble', () => {
     expect(text).not.toContain('/agent/memory');
   });
 
-  it('explains atlas.profiles, profile names, LATEST intent, and help/super', () => {
+  it('explains atlas.profiles, permissionCapable, profile names, LATEST intent, and help/super', () => {
     expect(text).toContain('atlas.profiles');
+    expect(text).toContain('permissionCapable: false');
+    expect(text).toContain('does NOT block filing a work-request card');
     expect(text).toContain('"profile"');
+    expect(text).toContain('best-guess');
+    expect(text).not.toContain('ambiguous_profile');
     expect(text).toContain('/agent/help/super');
     expect(text).toContain('LATEST');
     expect(text).toContain('"1"');

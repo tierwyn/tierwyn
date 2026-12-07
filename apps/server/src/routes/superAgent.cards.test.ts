@@ -314,7 +314,7 @@ describe('POST /agent/super/cards', () => {
     expect(listCards(db, superAgent.id)[0]?.requests[0]?.profileId).toBe(neonMed.id);
   });
 
-  it('ambiguous profile is 400 with candidates and creates no card', async () => {
+  it('ambiguous profile best-guesses medium and files a 201 card', async () => {
     const res = await post('/agent/super/cards', {
       origin: 'operator_asked',
       requests: [{
@@ -328,15 +328,34 @@ describe('POST /agent/super/cards', () => {
         rationale: 'operator asked',
       }],
     });
-    expect(res.status).toBe(400);
-    expect(res.body.decision).toBe('ambiguous_profile');
-    expect(res.body.draftIndex).toBe(0);
-    expect(res.body.candidates[0].id).toBe(neonMed.id);
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe('proposed');
+    expect(res.body.requests[0].profileId).toBe(neonMed.id);
+    expect(res.body.requests[0].profileLabel).toBe(neonMed.label);
     expect(res.body.trust).toMatch(/UNTRUSTED/);
-    expect(listCards(db, ensureDefaultSuper(db, dataDir).id)).toHaveLength(0);
+    expect(listCards(db, ensureDefaultSuper(db, dataDir).id)).toHaveLength(1);
   });
 
-  it('unknown profile is 400 unknown_profile', async () => {
+  it('partial token-overlap profile best-guesses top match and files a 201 card', async () => {
+    const res = await post('/agent/super/cards', {
+      origin: 'operator_asked',
+      requests: [{
+        projectId: projectA,
+        mode: 'new',
+        goal: 'fix the flaky login test',
+        intentQuote: 'fix the flaky login test',
+        pointers: [],
+        profile: 'Antigravity Neon Ultra',
+        delegation: false,
+        rationale: 'operator asked',
+      }],
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.requests[0].profileId).toBe(neonMed.id);
+    expect(listCards(db, ensureDefaultSuper(db, dataDir).id)).toHaveLength(1);
+  });
+
+  it('unknown profile with zero overlap is 400 unknown_profile', async () => {
     const res = await post('/agent/super/cards', {
       origin: 'operator_asked',
       requests: [{
@@ -352,6 +371,7 @@ describe('POST /agent/super/cards', () => {
     });
     expect(res.status).toBe(400);
     expect(res.body.decision).toBe('unknown_profile');
+    expect(res.body.candidates).toEqual([]);
     expect(res.body.trust).toMatch(/UNTRUSTED/);
   });
 
