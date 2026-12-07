@@ -14,7 +14,7 @@ import { createConversation } from '../repositories/conversations.js';
 import { createSession } from '../repositories/sessions.js';
 import { appendEvent } from '../repositories/events.js';
 import { ensureDefaultSuper, upsertGrant, updateSuper } from '../repositories/super.js';
-import { createCard, listRequests, listCards, transitionRequest } from '../repositories/superRequests.js';
+import { createCard, listRequests, listCards, transitionRequest, stampDispatched } from '../repositories/superRequests.js';
 import { saveTemplate } from '../repositories/settings.js';
 import {
   issueSpawnToken,
@@ -71,6 +71,7 @@ let superConvId: string;
 let projectA: string;
 let notify: ReturnType<typeof vi.fn<(input: NotificationInput) => void>>;
 let poke: ReturnType<typeof vi.fn>;
+let dispatchWorkRequest: ReturnType<typeof vi.fn<NonNullable<SuperAgentRouteDeps['dispatchWorkRequest']>>>;
 
 function draft(over: Partial<WorkRequestDraft> = {}): WorkRequestDraft {
   return {
@@ -110,6 +111,7 @@ function stubDeps(usage: SuperAgentRouteDeps['usage'] = {} as SuperAgentRouteDep
     },
     notify: (input) => notify(input),
     poke: (changed) => poke(changed),
+    dispatchWorkRequest: (d, id, now) => dispatchWorkRequest(d, id, now),
   };
 }
 
@@ -121,6 +123,11 @@ beforeEach(async () => {
   dataDir = mkdtempSync(join(tmpdir(), 'tierwyn-super-cards-'));
   notify = vi.fn();
   poke = vi.fn();
+  dispatchWorkRequest = vi.fn(async (d, requestId, now) => {
+    const conv = createConversation(d, { projectId: projectA, title: 'Super: auto-dispatched' });
+    stampDispatched(d, requestId, now, conv.id);
+    return 'dispatched' as const;
+  });
 
   db.prepare(`INSERT INTO agents (id, type, label, created_at) VALUES ('claude-code', 'claude-code', 'Claude Code', ?)`).run(NOW);
   db.prepare(
@@ -208,6 +215,7 @@ describe('POST /agent/super/cards', () => {
       conversationId: superConvId,
     }));
     expect(poke).toHaveBeenCalledWith(expect.objectContaining({ cardIds: [res.body.cardId] }));
+    expect(dispatchWorkRequest).not.toHaveBeenCalled();
   });
 
   it('the 6th open request is 409 limit_open_total plus a limit_hit decision', async () => {
@@ -416,5 +424,69 @@ describe('POST /agent/super/cards', () => {
       requests: [draft()],
     });
     expect(res.status).toBe(201);
+  });
+
+  it('autoApproveWorkRequests: true approves and dispatches immediately without superApproval notify', async () => {
+    const row = ensureDefaultSuper(db, dataDir);
+    updateSuper(db, row.id, { settings: { ...row.settings, autoApproveWorkRequests: true } });
+
+    const res = await post('/agent/super/cards', {
+      origin: 'operator_asked',
+      requests: [draft()],
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe('approved');
+    expect(res.body.dispatched).toEqual([res.body.requests[0].id]);
+    expect(res.body.queued).toEqual([]);
+    expect(res.body.requests).toEqual([{
+      id: expect.any(String),
+      projectId: projectA,
+      profileId: PROFILE_ID,
+      profileLabel: 'Test',
+      status: 'open',
+      targetConversationId: expect.any(String),
+    }]);
+    expect(res.body.trust).toMatch(/UNTRUSTED/);
+
+    expect(dispatchWorkRequest).toHaveBeenCalledTimes(1);
+    expect(notify).not.toHaveBeenCalled();
+    expect(poke).toHaveBeenCalledWith(expect.objectContaining({
+      cardIds: [res.body.cardId],
+      requestIds: [res.body.requests[0].id],
+    }));
+
+    const cards = listCards(db, row.id);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]?.status).toBe('approved');
+    const decisions = db.prepare('SELECT kind FROM super_decisions').all() as { kind: string }[];
+    expect(decisions.map((d) => d.kind)).toEqual(expect.arrayContaining(['proposed', 'approved']));
+  });
+
+  it('autoApproveWorkRequests: true still enforces grants, kill switch, and limits', async () => {
+    const row = ensureDefaultSuper(db, dataDir);
+    updateSuper(db, row.id, { settings: { ...row.settings, autoApproveWorkRequests: true } });
+
+    // Downgrade grant from 'request' to 'observe' → 403 insufficient_level
+    upsertGrant(db, row.id, projectA, 'observe');
+    const resObserve = await post('/agent/super/cards', {
+      origin: 'operator_asked',
+      requests: [draft()],
+    });
+    expect(resObserve.status).toBe(403);
+    expect(resObserve.body.decision).toBe('insufficient_level');
+    expect(dispatchWorkRequest).not.toHaveBeenCalled();
+
+    // Restore grant, trip kill switch → 409 kill_switch
+    upsertGrant(db, row.id, projectA, 'request');
+    updateSuper(db, row.id, {
+      settings: { ...row.settings, autoApproveWorkRequests: true, killSwitch: true },
+    });
+    const resKill = await post('/agent/super/cards', {
+      origin: 'operator_asked',
+      requests: [draft()],
+    });
+    expect(resKill.status).toBe(409);
+    expect(resKill.body.decision).toBe('kill_switch');
+    expect(dispatchWorkRequest).not.toHaveBeenCalled();
   });
 });

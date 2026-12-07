@@ -39,6 +39,8 @@ export interface SuperSettings {
   tailMessages: number;
   masks: string[];
   killSwitch: boolean;
+  /** Automatically approve and dispatch work-request cards without waiting for an approval card. */
+  autoApproveWorkRequests: boolean;
 }
 
 export const SUPER_SETTINGS_DEFAULTS: SuperSettings = {
@@ -56,6 +58,7 @@ export const SUPER_SETTINGS_DEFAULTS: SuperSettings = {
   tailMessages: SUPER_TAIL_MESSAGES,
   masks: [...DEFAULT_SUPER_MASKS],
   killSwitch: false,
+  autoApproveWorkRequests: false,
 };
 
 export interface SuperAgentDto {
@@ -286,6 +289,9 @@ export function sanitiseSuperSettings(raw: unknown): SuperSettings {
     tailMessages: clampIntInRange(r.tailMessages, 0, 20, d.tailMessages),
     masks: sanitiseMasks(r.masks),
     killSwitch: typeof r.killSwitch === 'boolean' ? r.killSwitch : d.killSwitch,
+    autoApproveWorkRequests: typeof r.autoApproveWorkRequests === 'boolean'
+      ? r.autoApproveWorkRequests
+      : d.autoApproveWorkRequests,
   };
 }
 

@@ -41,6 +41,7 @@ import {
 } from '../super/files.js';
 import { buildAtlas } from '../super/atlas.js';
 import { LIMIT_CODES, loadQuotaPct, validateProposal } from '../super/validate.js';
+import { approveCard, type DispatchResult } from '../super/cards.js';
 import { createCard, recordDecision } from '../repositories/superRequests.js';
 import { notifyOperator } from '../notifications/notifier.js';
 
@@ -57,6 +58,7 @@ export interface SuperAgentRouteDeps {
   catalogue?: Pick<ProfileCatalogue, 'getProfile' | 'listAllProfiles'>;
   notify?: (input: NotificationInput) => void;
   poke?: (changed?: SuperUpdatedFrame['changed']) => void;
+  dispatchWorkRequest?: (db: Database, requestId: string, now: number) => Promise<DispatchResult>;
   dataDir?: string;
   dbPath?: string;
 }
@@ -533,6 +535,45 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
       drafts,
     });
     recordDecision(c.db, superAgent.id, 'proposed', card.id, {});
+    if (superAgent.settings.autoApproveWorkRequests) {
+      try {
+        const approved = await approveCard(c.db, {
+          catalogue,
+          remoteHostView: deps.remoteHostView,
+          dispatchWorkRequest: deps.dispatchWorkRequest ?? (async () => 'skipped'),
+          poke: deps.poke,
+          usage: deps.usage,
+        }, card.id, Date.now());
+        touchSpawnToken(c.token);
+        res.status(201);
+        superJson(res, {
+          cardId: approved.card.id,
+          status: approved.card.status,
+          expiresAt: approved.card.expiresAt,
+          dispatched: approved.dispatched,
+          queued: approved.queued,
+          requests: approved.card.requests.map((r) => ({
+            id: r.id,
+            projectId: r.projectId,
+            profileId: r.profileId,
+            profileLabel: catalogue.getProfile(r.profileId)?.label ?? r.profileId,
+            status: r.status,
+            targetConversationId: r.targetConversationId ?? null,
+          })),
+        });
+      } catch (e) {
+        if (e instanceof SuperError) {
+          res.status(validationStatus(e.code)).json({
+            error: e.message,
+            decision: e.code,
+            code: e.code,
+          });
+          return;
+        }
+        throw e;
+      }
+      return;
+    }
     const notify = deps.notify ?? ((input: NotificationInput) => notifyOperator(c.db, input));
     notify({
       category: 'superApproval',

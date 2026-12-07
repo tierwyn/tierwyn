@@ -25,6 +25,7 @@ describe('SUPER_SETTINGS_DEFAULTS', () => {
     expect(SUPER_SETTINGS_DEFAULTS.cardTtlHours).toBe(24);
     expect(SUPER_SETTINGS_DEFAULTS.idleResetMinutes).toBe(60);
     expect(SUPER_SETTINGS_DEFAULTS.tailMessages).toBe(6);
+    expect(SUPER_SETTINGS_DEFAULTS.autoApproveWorkRequests).toBe(false);
   });
 });
 
@@ -62,6 +63,13 @@ describe('sanitiseSuperSettings', () => {
 
   it('returns defaults for null', () => {
     expect(sanitiseSuperSettings(null)).toEqual(SUPER_SETTINGS_DEFAULTS);
+  });
+
+  it('sanitises autoApproveWorkRequests as a strict boolean defaulting to false', () => {
+    expect(sanitiseSuperSettings({ autoApproveWorkRequests: true }).autoApproveWorkRequests).toBe(true);
+    expect(sanitiseSuperSettings({ autoApproveWorkRequests: false }).autoApproveWorkRequests).toBe(false);
+    expect(sanitiseSuperSettings({ autoApproveWorkRequests: 'yes' }).autoApproveWorkRequests).toBe(false);
+    expect(sanitiseSuperSettings({}).autoApproveWorkRequests).toBe(false);
   });
 });
 

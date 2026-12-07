@@ -64,6 +64,21 @@ describe('buildSuperPreamble', () => {
     expect(text).toContain('/agent/usage');
     expect(text).toContain('UNTRUSTED');
   });
+
+  it('notes whether auto-approve is off (approval card required) or ON', () => {
+    expect(text).toContain('Auto-approve: off (approval card required)');
+    const autoText = buildSuperPreamble({
+      superName: 'Atlas',
+      conversationId: 'c1',
+      token: 'tok-1',
+      port: 8788,
+      granted,
+      settings: { ...SUPER_SETTINGS_DEFAULTS, autoApproveWorkRequests: true },
+      context: '',
+    });
+    expect(autoText).toContain('Auto-approve: ON');
+    expect(autoText).toContain('without waiting for an approval card');
+  });
 });
 
 describe('buildSuperStub', () => {

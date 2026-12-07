@@ -848,6 +848,12 @@ registerSuperAgentRoutes(app, {
   catalogue,
   notify: (input) => notifyOperator(db, input),
   poke: (changed) => superUpdates?.poke(changed),
+  dispatchWorkRequest: (d, requestId, now) => dispatchWorkRequest(d, {
+    sessionManager,
+    catalogue,
+    poke: (changed) => superUpdates?.poke(changed),
+    noteActivity: (id) => superTracker?.noteActivity(id),
+  }, requestId, now),
   dataDir,
   dbPath: DB_PATH,
 });

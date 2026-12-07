@@ -621,6 +621,26 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
 
           <div className="settings-row">
             <div className="settings-row-label">
+              <strong>Auto-approve work requests</strong>
+              <div className="settings-row-desc">
+                Create and continue conversations without waiting for an approval card. Project request grants, limits, and kill switch still apply.
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={s.autoApproveWorkRequests}
+              className={`toggle-switch${s.autoApproveWorkRequests ? ' on' : ''}`}
+              onClick={() => {
+                void patchSuper({ settings: { autoApproveWorkRequests: !s.autoApproveWorkRequests } });
+              }}
+            >
+              <span className="toggle-knob" />
+            </button>
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row-label">
               <strong>Kill switch</strong>
               <div className="settings-row-desc">
                 {globalSettings.killSwitch
