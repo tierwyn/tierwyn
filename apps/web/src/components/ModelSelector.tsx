@@ -47,6 +47,10 @@ interface ModelSelectorProps {
    *  this off so the trigger always reflects a concrete model. TemplateSettings
    *  turns it on so an unselected role row can't be mistaken for a picked one. */
   allowEmpty?: boolean;
+  /** When set, renders a selectable top-level option (e.g. "Default") that
+   *  selects `""` and displays this label in the trigger when no profile is
+   *  selected. */
+  emptyOptionLabel?: string;
   /** When 'prompt', bypass-only profiles are greyed out and unselectable.
    *  'questions' bypasses tool permissions so all agents remain available.
    *  Defaults to 'bypass' (no restriction). */
@@ -98,7 +102,7 @@ function applyHighlight(text: string, re: RegExp | null): React.ReactNode {
   return parts.length ? <>{parts}</> : text;
 }
 
-export function ModelSelector({ profiles, selectedProfileId, onChange, disabled, placement = 'top', allowEmpty = false, permissionMode, rosterProfileIds, profilesLoaded = true, persistQuery = false, unavailable }: ModelSelectorProps) {
+export function ModelSelector({ profiles, selectedProfileId, onChange, disabled, placement = 'top', allowEmpty = false, emptyOptionLabel, permissionMode, rosterProfileIds, profilesLoaded = true, persistQuery = false, unavailable }: ModelSelectorProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState<string>(() => (persistQuery ? readStoredModelQuery() : ''));
   const [highlighted, setHighlighted] = useState(0);
@@ -127,7 +131,7 @@ export function ModelSelector({ profiles, selectedProfileId, onChange, disabled,
   // Model labels already start with the agent name (e.g. "Pi · glm-4.7",
   // "Antigravity · Gemini 3.5 Flash (Low)"), so the trigger just renders the
   // label as-is — prepending agentLabel() here would double-prefix it.
-  const triggerLabel = modelSelectorTriggerLabel(selectedProfile, profiles, allowEmpty, profilesLoaded);
+  const triggerLabel = modelSelectorTriggerLabel(selectedProfile, profiles, allowEmpty, profilesLoaded, emptyOptionLabel);
 
   const parts = selectedProfile ? selectedProfile.label.split('·') : [];
   const agentPart = parts.length >= 2
@@ -176,7 +180,14 @@ export function ModelSelector({ profiles, selectedProfileId, onChange, disabled,
     return result;
   }, [profiles, query, re, regexInvalid, agentLabels]);
 
+  const showEmptyOption = useMemo(() => {
+    if (!emptyOptionLabel) return false;
+    if (!query || regexInvalid) return true;
+    return re ? new RegExp(re.source, 'gi').test(emptyOptionLabel) : true;
+  }, [emptyOptionLabel, query, re, regexInvalid]);
+
   const flatProfiles = useMemo(() => filteredGroups.flatMap((g) => g.profiles), [filteredGroups]);
+  const flatCount = (showEmptyOption ? 1 : 0) + flatProfiles.length;
 
   // Reset highlight when query changes
   useEffect(() => { setHighlighted(0); }, [query]);
@@ -200,7 +211,7 @@ export function ModelSelector({ profiles, selectedProfileId, onChange, disabled,
   useLayoutEffect(() => {
     if (!open) return;
     updateCoords();
-  }, [open, updateCoords, flatProfiles.length]);
+  }, [open, updateCoords, flatCount]);
 
   useEffect(() => {
     if (!open) return;
@@ -246,13 +257,17 @@ export function ModelSelector({ profiles, selectedProfileId, onChange, disabled,
     }
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setHighlighted((h) => Math.min(h + 1, flatProfiles.length - 1));
+      setHighlighted((h) => Math.min(h + 1, Math.max(0, flatCount - 1)));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setHighlighted((h) => Math.max(h - 1, 0));
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      const p = flatProfiles[highlighted];
+      if (showEmptyOption && highlighted === 0) {
+        select('');
+        return;
+      }
+      const p = flatProfiles[showEmptyOption ? highlighted - 1 : highlighted];
       if (!p) return;
       const bypassOnly = permissionMode === 'prompt' && !p.permissionCapable;
       if (bypassOnly || unavailable?.[p.id]) return;
@@ -261,7 +276,7 @@ export function ModelSelector({ profiles, selectedProfileId, onChange, disabled,
       e.preventDefault();
       setOpen(false);
     }
-  }, [open, highlighted, flatProfiles, select, permissionMode, unavailable]);
+  }, [open, highlighted, flatProfiles, flatCount, showEmptyOption, select, permissionMode, unavailable]);
 
   let flatIdx = 0;
 
@@ -310,61 +325,81 @@ export function ModelSelector({ profiles, selectedProfileId, onChange, disabled,
         </div>
 
         <div className="ms-list">
-          {filteredGroups.length === 0 ? (
+          {filteredGroups.length === 0 && !showEmptyOption ? (
             <div className="ms-empty">
               {modelSelectorEmptyCopy(profiles, profilesLoaded)}
             </div>
           ) : (
-            filteredGroups.map((group) => (
-              <div key={group.agentType} className="ms-group">
-                <div className="ms-group-header">
-                  <span>{applyHighlight(group.label, re)}</span>
-                  <span className="ms-group-count">{group.profiles.length}</span>
+            <>
+              {showEmptyOption && (() => {
+                const idx = flatIdx++;
+                const isSelected = !selectedProfileId;
+                return (
+                  <div
+                    key="__empty__"
+                    ref={(el) => { itemRefs.current[idx] = el; }}
+                    className={`ms-item${idx === highlighted ? ' ms-item--hi' : ''}${isSelected ? ' ms-item--sel' : ''}`}
+                    role="option"
+                    aria-selected={isSelected}
+                    onMouseDown={() => select('')}
+                    onMouseEnter={() => setHighlighted(idx)}
+                  >
+                    {isSelected && <span className="ms-check">✓</span>}
+                    <span className="ms-item-label">{applyHighlight(emptyOptionLabel!, re)}</span>
+                  </div>
+                );
+              })()}
+              {filteredGroups.map((group) => (
+                <div key={group.agentType} className="ms-group">
+                  <div className="ms-group-header">
+                    <span>{applyHighlight(group.label, re)}</span>
+                    <span className="ms-group-count">{group.profiles.length}</span>
+                  </div>
+                  {group.profiles.map((profile) => {
+                    const idx = flatIdx++;
+                    const isSelected = profile.id === selectedProfileId;
+                    // Group header already shows the agent name, so strip the
+                    // "Agent · " prefix from each item to avoid duplication
+                    // (e.g. "Pi · glm-4.7" → "glm-4.7" when grouped under "Pi").
+                    const itemLabel = profile.label.replace(/^[^·]+·\s*/, '');
+                    // ponytail: grey out bypass-only profiles only in full 'prompt' mode
+                    const bypassOnly = permissionMode === 'prompt' && !profile.permissionCapable;
+                    const reason = unavailable?.[profile.id];
+                    const blocked = bypassOnly || Boolean(reason);
+                    const inRoster = Boolean(rosterProfileIds?.includes(profile.id));
+                    const title = [reason, bypassOnly ? `${profile.label} runs bypass-equivalent regardless of permission mode` : undefined]
+                      .filter(Boolean)
+                      .join(' — ') || undefined;
+                    return (
+                      <div
+                        key={profile.id}
+                        ref={(el) => { itemRefs.current[idx] = el; }}
+                        className={`ms-item${idx === highlighted ? ' ms-item--hi' : ''}${isSelected ? ' ms-item--sel' : ''}${blocked ? ' ms-item--bypass-only' : ''}`}
+                        role="option"
+                        aria-selected={isSelected}
+                        aria-disabled={blocked || undefined}
+                        title={title}
+                        onMouseDown={() => { if (!blocked) select(profile.id); }}
+                        onMouseEnter={() => setHighlighted(idx)}
+                      >
+                        {isSelected && <span className="ms-check">✓</span>}
+                        <span className="ms-item-label">{applyHighlight(itemLabel, re)}</span>
+                        {inRoster && <span className="ms-roster-badge">in roster</span>}
+                        {reason && <span className="ms-bypass-badge">{reason}</span>}
+                        {bypassOnly && <span className="ms-bypass-badge">bypass only</span>}
+                      </div>
+                    );
+                  })}
                 </div>
-                {group.profiles.map((profile) => {
-                  const idx = flatIdx++;
-                  const isSelected = profile.id === selectedProfileId;
-                  // Group header already shows the agent name, so strip the
-                  // "Agent · " prefix from each item to avoid duplication
-                  // (e.g. "Pi · glm-4.7" → "glm-4.7" when grouped under "Pi").
-                  const itemLabel = profile.label.replace(/^[^·]+·\s*/, '');
-                  // ponytail: grey out bypass-only profiles only in full 'prompt' mode
-                  const bypassOnly = permissionMode === 'prompt' && !profile.permissionCapable;
-                  const reason = unavailable?.[profile.id];
-                  const blocked = bypassOnly || Boolean(reason);
-                  const inRoster = Boolean(rosterProfileIds?.includes(profile.id));
-                  const title = [reason, bypassOnly ? `${profile.label} runs bypass-equivalent regardless of permission mode` : undefined]
-                    .filter(Boolean)
-                    .join(' — ') || undefined;
-                  return (
-                    <div
-                      key={profile.id}
-                      ref={(el) => { itemRefs.current[idx] = el; }}
-                      className={`ms-item${idx === highlighted ? ' ms-item--hi' : ''}${isSelected ? ' ms-item--sel' : ''}${blocked ? ' ms-item--bypass-only' : ''}`}
-                      role="option"
-                      aria-selected={isSelected}
-                      aria-disabled={blocked || undefined}
-                      title={title}
-                      onMouseDown={() => { if (!blocked) select(profile.id); }}
-                      onMouseEnter={() => setHighlighted(idx)}
-                    >
-                      {isSelected && <span className="ms-check">✓</span>}
-                      <span className="ms-item-label">{applyHighlight(itemLabel, re)}</span>
-                      {inRoster && <span className="ms-roster-badge">in roster</span>}
-                      {reason && <span className="ms-bypass-badge">{reason}</span>}
-                      {bypassOnly && <span className="ms-bypass-badge">bypass only</span>}
-                    </div>
-                  );
-                })}
-              </div>
-            ))
+              ))}
+            </>
           )}
         </div>
 
         <div className="ms-footer">
           {regexInvalid
             ? <span className="ms-footer--err">invalid regex — showing all</span>
-            : <span>{flatProfiles.length} result{flatProfiles.length !== 1 ? 's' : ''}</span>
+            : <span>{flatCount} result{flatCount !== 1 ? 's' : ''}</span>
           }
           <span>↑↓ Enter Esc</span>
         </div>

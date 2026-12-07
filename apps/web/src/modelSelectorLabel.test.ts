@@ -22,6 +22,13 @@ describe('modelSelectorTriggerLabel', () => {
   it('uses the selected profile label when present', () => {
     expect(modelSelectorTriggerLabel(SAMPLE[0], [], false, false)).toBe('Claude · Opus');
   });
+
+  it('shows emptyOptionLabel when loaded and nothing is selected', () => {
+    expect(modelSelectorTriggerLabel(undefined, SAMPLE, true, true, 'Default')).toBe('Default');
+    expect(modelSelectorTriggerLabel(undefined, [], true, true, 'Default')).toBe('Default');
+    expect(modelSelectorTriggerLabel(undefined, [], true, false, 'Default')).toBe('Loading');
+    expect(modelSelectorTriggerLabel(SAMPLE[0], SAMPLE, true, true, 'Default')).toBe('Claude · Opus');
+  });
 });
 
 describe('modelSelectorEmptyCopy', () => {

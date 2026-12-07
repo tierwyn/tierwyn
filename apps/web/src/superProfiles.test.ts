@@ -99,4 +99,16 @@ describe('Super composer wiring', () => {
     expect(app).toMatch(/handleSend\(text, composerProfile\.id/);
     expect(app).toMatch(/dispatchPrompt\(\s*pending\.text,\s*composerProfile/);
   });
+
+  it('Super UI model pickers use InputBar-style ModelSelector', () => {
+    const settings = readFileSync(new URL('./components/SuperAgentSettings.tsx', import.meta.url), 'utf8');
+    const group = readFileSync(new URL('./components/SuperAgentsGroup.tsx', import.meta.url), 'utf8');
+    const cardView = readFileSync(new URL('./components/SuperCardView.tsx', import.meta.url), 'utf8');
+    expect(settings).toContain('<ModelSelector');
+    expect(settings).toContain('emptyOptionLabel="Default"');
+    expect(settings).not.toContain('id="super-profile"');
+    expect(group).toContain('<ModelSelector');
+    expect(group).not.toContain('id="new-super-model"');
+    expect(cardView).toContain('<ModelSelector');
+  });
 });

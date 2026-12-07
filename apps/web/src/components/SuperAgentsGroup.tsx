@@ -22,6 +22,7 @@ import {
 import { ConvOverflowMenu, type OverflowPos } from './ConvOverflowMenu.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 import { Modal } from './Modal.js';
+import { ModelSelector } from './ModelSelector.js';
 
 const COLLAPSE_STORAGE_KEY = 'collapsedSuperAgentsGroup';
 
@@ -111,20 +112,15 @@ function NewSuperAgentModal({
           />
         </div>
         <div className="modal-field">
-          <label className="modal-label" htmlFor="new-super-model">Model</label>
-          <select
-            id="new-super-model"
-            className="modal-input"
-            value={profileId}
-            onChange={(e) => setProfileId(e.target.value)}
-          >
-            {eligibleProfiles.length === 0 && <option value="">No eligible models available</option>}
-            {eligibleProfiles.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
-          </select>
+          <span className="modal-label">Model</span>
+          <ModelSelector
+            profiles={eligibleProfiles}
+            selectedProfileId={profileId}
+            onChange={setProfileId}
+            placement="bottom"
+            allowEmpty
+            disabled={eligibleProfiles.length === 0}
+          />
         </div>
         <p className="modal-hint" style={{ margin: 0 }}>
           Created disabled: grant projects and enable it in Settings.

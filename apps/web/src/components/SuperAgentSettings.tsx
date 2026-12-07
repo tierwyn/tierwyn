@@ -26,6 +26,7 @@ import { exposureBadge, nextLevel, sortExposureRows } from '../superExposure.js'
 import { profilesForSuperProject, superConfirmMatches, superUnlockList } from '../superProfiles.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 import { Modal } from './Modal.js';
+import { ModelSelector } from './ModelSelector.js';
 
 interface Props {
   superId?: string | null;
@@ -596,22 +597,18 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
             </div>
 
             <div className="modal-field">
-              <label className="modal-label" htmlFor="super-profile">Model</label>
-              <select
-                id="super-profile"
-                className="modal-input"
-                value={superDto.profileId ?? ''}
-                onChange={(e) => {
-                  void patchSuper({ profileId: e.target.value || null });
+              <span className="modal-label">Model</span>
+              <ModelSelector
+                profiles={profiles}
+                profilesLoaded={loaded}
+                selectedProfileId={superDto.profileId ?? ''}
+                onChange={(val) => {
+                  void patchSuper({ profileId: val || null });
                 }}
-              >
-                <option value="">Default</option>
-                {profiles.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
+                placement="bottom"
+                allowEmpty
+                emptyOptionLabel="Default"
+              />
               {profiles.length === 0 && (
                 <p className="modal-hint">
                   {globalSettings.allowOtherAgents

@@ -25,6 +25,7 @@ import {
   listProjectConversations,
 } from '../api.js';
 import { SelectDropdown, type SelectDropdownOption } from './SelectDropdown.js';
+import { ModelSelector } from './ModelSelector.js';
 
 const DESIGNATIONS = [
   '',
@@ -217,19 +218,24 @@ export function SuperCardView({
             templateOptions.push({ value: req.templateName, label: req.templateName });
           }
 
-          const profileOptions: SelectDropdownOption<string>[] = [
-            { value: '', label: 'Select model…' },
-            ...availableProfiles.map((p) => ({
-              value: p.id,
-              label: p.label || p.id,
-            })),
-          ];
-          if (
-            req.profileId &&
-            !availableProfiles.some((p) => p.id === req.profileId)
-          ) {
-            profileOptions.push({ value: req.profileId, label: req.profileId });
-          }
+          const cardProfiles: AgentProfile[] =
+            req.profileId && !availableProfiles.some((p) => p.id === req.profileId)
+              ? [
+                  ...availableProfiles,
+                  profiles.find((p) => p.id === req.profileId) ?? {
+                    id: req.profileId,
+                    label: req.profileId,
+                    description: '',
+                    agentType: req.profileId.includes(':')
+                      ? req.profileId.split(':')[0]!
+                      : 'other',
+                    model: req.profileId,
+                    enabled: true,
+                    vision: false,
+                    steer: false,
+                  },
+                ]
+              : availableProfiles;
 
           return (
             <div key={req.id} className="super-card-request">
@@ -328,14 +334,14 @@ export function SuperCardView({
 
                 <div className="modal-field">
                   <span className="modal-label">Model</span>
-                  <SelectDropdown<string>
-                    options={profileOptions}
-                    value={req.profileId}
+                  <ModelSelector
+                    profiles={cardProfiles}
+                    selectedProfileId={req.profileId}
                     onChange={(v) =>
                       setDraft((s) => editRequest(s, req.id, { profileId: v }))
                     }
                     placement="bottom"
-                    searchable={availableProfiles.length > 8}
+                    allowEmpty
                   />
                 </div>
 
