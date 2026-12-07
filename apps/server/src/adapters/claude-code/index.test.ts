@@ -1381,7 +1381,7 @@ describe('ClaudeCodeAdapter getContextUsage', () => {
     await expect(adapter.getContextUsage!()).rejects.toThrow('no_live_query');
   });
 
-  it('asks for the summary detail and maps to name+token rows sorted desc, totalTokens and contextWindow only', async () => {
+  it('asks for the summary detail and maps to name+token+kind rows sorted desc, totalTokens and contextWindow only', async () => {
     const adapter = new CCAdapter();
     await adapter.start({ sessionId: 's', conversationId: 'c-ctx-map', cwd: '/tmp', model: 'sonnet' });
     const getContextUsage = vi.fn().mockResolvedValue(fakeContextUsageResponse());
@@ -1393,11 +1393,11 @@ describe('ClaudeCodeAdapter getContextUsage', () => {
     expect(getContextUsage).toHaveBeenCalledWith({ detail: 'summary' });
     expect(out).toEqual({
       categories: [
-        { name: 'Free space', tokens: 138_000 },
-        { name: 'Messages', tokens: 48_000 },
-        { name: 'System prompt', tokens: 12_500 },
-        { name: 'MCP tools', tokens: 1_200 },
-        { name: 'MCP tools (deferred)', tokens: 900 },
+        { name: 'Free space', tokens: 138_000, kind: 'free' },
+        { name: 'Messages', tokens: 48_000, kind: 'used' },
+        { name: 'System prompt', tokens: 12_500, kind: 'used' },
+        { name: 'MCP tools', tokens: 1_200, kind: 'used' },
+        { name: 'MCP tools (deferred)', tokens: 900, kind: 'deferred' },
       ],
       totalTokens: 62_700,
       contextWindow: 200_000,

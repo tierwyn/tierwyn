@@ -102,10 +102,13 @@ export interface OneShotResult {
  *  paths or MCP server config from the underlying report. */
 export interface ContextUsageBreakdown {
   /** One row per category the agent reports, sorted by tokens desc. */
-  categories: { name: string; tokens: number }[];
+  /** `kind`: 'used' occupies the window, 'free' is what is left, 'buffer' is the
+   *  compaction reserve, 'deferred' is out-of-window (claude-code SDK classification). */
+  categories: { name: string; tokens: number; kind?: 'used' | 'free' | 'buffer' | 'deferred' }[];
   totalTokens: number;
-  /** Window `totalTokens` is measured against (the agent's resolved autocompact
-   *  window), when the agent reports one. */
+  /** Window `totalTokens` and the free/buffer rows are measured against (the
+   *  agent's resolved autocompact window), when the agent reports one. Can be
+   *  smaller than the model's full window shown in the usage header. */
   contextWindow?: number;
 }
 

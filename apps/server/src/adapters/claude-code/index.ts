@@ -1706,7 +1706,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     const res = await q.getContextUsage({ detail: 'summary' });
     return {
       categories: res.categories
-        .map((c) => ({ name: c.name, tokens: c.tokens }))
+        .map((c) => ({ name: c.name, tokens: c.tokens, ...(c.kind ? { kind: c.kind } : {}) }))
         .sort((a, b) => b.tokens - a.tokens),
       totalTokens: res.totalTokens,
       contextWindow: res.rawMaxTokens,

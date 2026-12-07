@@ -39,17 +39,63 @@ function KiroContextBreakdown({ breakdown }: {
 
 const conversationUsageCache = new Map<string, ConversationUsage>();
 
-/** One label/value row per live context category (claude-code breakdown). */
-export function ContextUsageRows({ categories }: { categories: ContextUsageBreakdown['categories'] }): JSX.Element {
-  return (
+/** One label/value row per live context category (claude-code breakdown). Free
+ *  space and the compaction reserve are measured against the agent's autocompact
+ *  window, which can be smaller than the model window in the header: say which. */
+export function ContextUsageRows({ categories, window, headerWindow }: {
+  categories: ContextUsageBreakdown['categories'];
+  window?: number;
+  headerWindow?: number;
+}): JSX.Element {
+  const [tab, setTab] = useState<'used' | 'rest'>('used');
+  const ownWindow = window !== undefined && window !== headerWindow;
+  // Rows without a kind (older SDKs) count as used.
+  const used = categories.filter((c) => !c.kind || c.kind === 'used');
+  const room = categories.filter((c) => c.kind === 'free' || c.kind === 'buffer');
+  const deferred = categories.filter((c) => c.kind === 'deferred');
+  const sum = (list: typeof categories) => fmt(list.reduce((n, c) => n + c.tokens, 0));
+  const rows = (list: typeof categories, muted = false) => (
     <div className="usage-rows">
-      {categories.map((c) => (
+      {list.map((c) => (
         <div className="usage-row" key={c.name}>
           <span className="usage-row-label">{c.name}</span>
-          <span className="usage-row-value">{fmt(c.tokens)}</span>
+          <span className={muted ? 'usage-row-label' : 'usage-row-value'}>{fmt(c.tokens)}</span>
         </div>
       ))}
     </div>
+  );
+  const hasRest = room.length > 0 || deferred.length > 0;
+  const show = hasRest ? tab : 'used';
+  return (
+    <>
+      {hasRest && (
+        <div className="gt-tabs usage-ctx-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={show === 'used'} className={`gt-tab${show === 'used' ? ' active' : ''}`} onClick={() => setTab('used')}>
+            In context <span className="gt-tab-count">{sum(used)}</span>
+          </button>
+          <button type="button" role="tab" aria-selected={show === 'rest'} className={`gt-tab${show === 'rest' ? ' active' : ''}`} onClick={() => setTab('rest')}>
+            Remaining / deferred
+          </button>
+        </div>
+      )}
+      {show === 'used' && rows(used)}
+      {show === 'rest' && room.length > 0 && (
+        <>
+          <div className="usage-section-label">
+            remaining{ownWindow && window !== undefined && <span className="usage-estimated-badge">of {fmt(window)} autocompact window</span>}
+          </div>
+          {rows(room)}
+        </>
+      )}
+      {show === 'rest' && deferred.length > 0 && (
+        <>
+          <div className="usage-section-label">
+            deferred<span className="usage-estimated-badge">loaded on demand, not in context</span>
+          </div>
+          {rows(deferred, true)}
+        </>
+      )}
+    </>
   );
 }
 
@@ -225,7 +271,10 @@ export function UsagePanel({ conversationId, onClose, agentType, isRunning = fal
             </div>
             <div className="usage-rows">
               <div className="usage-row">
-                <span className="usage-row-label">input</span>
+                <span
+                  className="usage-row-label"
+                  title="Every model call re-sends the conversation, so this sums all calls in all turns. It is billed volume, not context size."
+                >input billed (all turns)</span>
                 <span className="usage-row-value">
                   {isEstimated ? '~' : ''}{fmt(usage.totalInputTokens)}
                 </span>
@@ -292,7 +341,7 @@ export function UsagePanel({ conversationId, onClose, agentType, isRunning = fal
                 </div>
                 <Bar ratio={ctxPct / 100} color="" allowance />
                 {isClaude && contextUsage && (
-                  <ContextUsageRows categories={contextUsage.categories} />
+                  <ContextUsageRows categories={contextUsage.categories} window={contextUsage.contextWindow} headerWindow={ctxSize} />
                 )}
                 {isKiro && usage.contextBreakdown && (
                   <KiroContextBreakdown breakdown={usage.contextBreakdown} />

@@ -7789,7 +7789,14 @@ body.sidebar-resizing .sidebar {
   border-radius: 6px;
   box-shadow: 0 8px 32px rgba(0,0,0,0.4);
   overflow: hidden;
+  /* Header stays put, body scrolls: the stats list outgrew short screens. */
+  max-height: calc(100dvh - 72px);
+  display: flex;
+  flex-direction: column;
 }
+.usage-panel > :not(.usage-panel-header) { overflow-y: auto; overscroll-behavior: contain; }
+.usage-ctx-tabs { align-self: flex-start; max-width: 100%; }
+.usage-ctx-tabs .gt-tab { padding: 4px 8px; font-size: 11px; }
 .usage-panel-header {
   display: flex;
   align-items: center;
