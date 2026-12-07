@@ -134,7 +134,7 @@ import { RemoteAdapterProxy, createAdapterFor } from './node/proxyAdapter.js';
 import { sweepRemoteInStaging } from './node/artifacts.js';
 import { getRemoteHost, remoteHostIdFor } from './repositories/remoteHosts.js';
 import { usageCapabilitiesFor } from './usageCapabilities.js';
-import { resolveContextWindowWithFallback, setCatalogueContextWindowLookup } from './contextWindow.js';
+import { resolveContextWindowWithFallback, setCatalogueContextWindowLookup, setContextWindowLearner } from './contextWindow.js';
 import type {
   ClientFrame, ServerFrame, ProfilesResponse,
   ConversationsResponse, TranscriptResponse, ActiveAgentResponse, ActiveSessionsResponse,
@@ -257,6 +257,17 @@ setCatalogueContextWindowLookup((agentId, modelName) => {
     )
     .get(agentId, modelName) as { context_window: number | null } | undefined;
   return row?.context_window ?? undefined;
+});
+// Runtime-reported windows replace seed/discovered guesses; an operator-set ('user') window stays.
+setContextWindowLearner((agentId, modelName, window) => {
+  const { changes } = db
+    .prepare(
+      `UPDATE agent_models SET context_window = ?
+       WHERE agent_id = ? AND model_name = ? AND source <> 'user'
+         AND (context_window IS NULL OR context_window <> ?)`,
+    )
+    .run(window, agentId, modelName, window);
+  if (changes > 0) catalogue.load(db);
 });
 refreshMcpRedactSet(db);
 migrateCopilotTokenKey(db);

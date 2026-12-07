@@ -15,7 +15,18 @@ import { createInterface } from 'readline';
 import type { AgentAdapter, SessionConfig, Attachment, NormalisedEvent, HelperEvent, ModelDescriptor, CommandDescriptor, EffortLevel, OneShotOpts, OneShotResult, OneShotMode, PromptOptions, McpLiveStatus, McpControlAction, ResolvedMcpServer, ContextUsageBreakdown } from '@tierwyn/shared';
 import { clampEffort, contextWindowOccupancy, computeContextWindowPct, QUOTA_SHAPE } from '@tierwyn/shared';
 import { readProfiles } from '../../profiles.js';
-import { adapterContextWindow } from '../../contextWindow.js';
+import { adapterContextWindow, learnContextWindow, normaliseContextWindow } from '../../contextWindow.js';
+
+/** The CLI-reported window for `model` from a result's `modelUsage` map. Keyed by
+ *  the raw model id (match it or its `canonicalModel`); a lone entry is the main
+ *  model. Subagent models also appear here, so never pick an arbitrary one. */
+export function sdkContextWindow(modelUsage: unknown, model: string): number | undefined {
+  if (!modelUsage || typeof modelUsage !== 'object') return undefined;
+  const entries = Object.entries(modelUsage as Record<string, { contextWindow?: unknown; canonicalModel?: unknown }>);
+  const hit = entries.find(([k, v]) => k === model || v?.canonicalModel === model)
+    ?? (entries.length === 1 ? entries[0] : undefined);
+  return normaliseContextWindow(hit?.[1]?.contextWindow as number | undefined) ?? undefined;
+}
 import { scanSkillDir, walkPluginSkillCache } from '../skillScan.js';
 import { attachmentToContentBlocks, type AnthropicContentBlock } from '../anthropicAttachment.js';
 import { silentSuccessAckFor } from '../silentSuccessCommands.js';
@@ -938,6 +949,14 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       const cacheReadTokens = (usage?.cacheReadInputTokens ?? usage?.cache_read_input_tokens) as number | undefined;
       const cacheCreationTokens = (usage?.cacheCreationInputTokens ?? usage?.cache_creation_input_tokens) as number | undefined;
       const costUsd = (msg.total_cost_usd ?? msg.totalCostUsd) as number | undefined;
+      // The CLI knows the model's real window (`modelUsage[model].contextWindow`);
+      // Tierwyn's naming guess does not (e.g. Haiku 5.5 is 1M, the guess says 200k).
+      // Prefer it for this turn's % and remember it in the catalogue for later reads.
+      const sdkWindow = sdkContextWindow(msg.modelUsage, this._model);
+      if (sdkWindow) {
+        this._contextWindowSize = sdkWindow;
+        learnContextWindow('claude-code', this._model, sdkWindow);
+      }
       // Context-window % from per-turn occupancy (input + cache_read +
       // cache_creation) divided by the active model's window size. Both inputs
       // come from THIS turn's assistant message; we no longer rely on the

@@ -6,6 +6,21 @@ export function setCatalogueContextWindowLookup(fn: typeof lookup): void {
   lookup = fn;
 }
 
+let learner: ((agentId: string, modelName: string, window: number) => void) | undefined;
+
+/** Hub wiring for learnContextWindow (unset on the node daemon and in tests → no-op). */
+export function setContextWindowLearner(fn: typeof learner): void {
+  learner = fn;
+}
+
+/** An agent reported a model's real window at runtime: persist it so the usage
+ *  route and later turns stop falling back to the naming guess. Best-effort. */
+export function learnContextWindow(agentId: string, modelName: string, window: number): void {
+  const n = normaliseContextWindow(window);
+  if (!n || !modelName) return;
+  try { learner?.(agentId, modelName, n); } catch { /* usage reporting must not break a turn */ }
+}
+
 /**
  * FW-7: coerce a context-window value to something safe to persist or compare.
  *
