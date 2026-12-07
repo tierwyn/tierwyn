@@ -64,7 +64,7 @@ export function GitNameModal({
             <input
               type="text"
               autoFocus={idx === 0}
-              className="text-input"
+              className="modal-input"
               style={{ width: '100%' }}
               placeholder={field.placeholder}
               value={values[field.key] ?? ''}
@@ -92,7 +92,7 @@ export function GitNameModal({
           </button>
           <button
             type="submit"
-            className="modal-btn modal-btn--primary"
+            className="modal-btn primary"
             disabled={busy || !isValid}
           >
             {busy ? 'Working…' : submitLabel}
