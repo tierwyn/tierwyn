@@ -1,0 +1,124 @@
+/* Primitive colour tokens. Override in a future theme; default values match the
+   pre-token CSS literals exactly. Do NOT reuse --accent/--red/--text-* here. */
+:root {
+
+  /* White / black */
+  --c-black: #000000;
+  --c-black-a05: rgba(0, 0, 0, 0.05);
+  --c-black-a10: rgba(0, 0, 0, 0.1);
+  --c-black-a12: rgba(0, 0, 0, 0.12);
+  --c-black-a15: rgba(0, 0, 0, 0.15);
+  --c-black-a20: rgba(0, 0, 0, 0.2);
+  --c-black-a25: rgba(0, 0, 0, 0.25);
+  --c-black-a35: rgba(0, 0, 0, 0.35);
+  --c-black-a40: rgba(0, 0, 0, 0.4);
+  --c-black-a45: rgba(0, 0, 0, 0.45);
+  --c-black-a50: rgba(0, 0, 0, 0.5);
+  --c-black-a55: rgba(0, 0, 0, 0.55);
+  --c-black-a60: rgba(0, 0, 0, 0.6);
+  --c-black-a70: rgba(0, 0, 0, 0.7);
+  --c-black-a80: rgba(0, 0, 0, 0.8);
+  --c-white: #ffffff;
+  --c-white-a02: rgba(255, 255, 255, 0.02);
+  --c-white-a03: rgba(255, 255, 255, 0.03);
+  --c-white-a04: rgba(255, 255, 255, 0.04);
+  --c-white-a05: rgba(255, 255, 255, 0.05);
+  --c-white-a06: rgba(255, 255, 255, 0.06);
+  --c-white-a07: rgba(255, 255, 255, 0.07);
+  --c-white-a08: rgba(255, 255, 255, 0.08);
+  --c-white-a10: rgba(255, 255, 255, 0.1);
+  --c-white-a20: rgba(255, 255, 255, 0.2);
+
+  /* Slate */
+  --c-slate-100: #f1f5f9;
+  --c-slate-300: #cbd5e1;
+  --c-slate-400: #94a3b8;
+  --c-slate-50: #f8fafc;
+  --c-slate-500: #64748b;
+  --c-slate-700: #334155;
+  --c-slate-900: #0f172a;
+
+  /* Gray */
+  --c-gray-400: #9ca3af;
+
+  /* Red */
+  --c-red-400: #f87171;
+  --c-red-500: #ef4444;
+  --c-red-500-a08: rgba(239, 68, 68, 0.08);
+  --c-red-500-a10: rgba(239, 68, 68, 0.1);
+  --c-red-500-a12: rgba(239, 68, 68, 0.12);
+  --c-red-500-a15: rgba(239, 68, 68, 0.15);
+  --c-red-500-a20: rgba(239, 68, 68, 0.2);
+  --c-red-500-a25: rgba(239, 68, 68, 0.25);
+  --c-red-500-a30: rgba(239, 68, 68, 0.3);
+  --c-red-500-a40: rgba(239, 68, 68, 0.4);
+
+  /* Amber / yellow */
+  --c-amber-400: #fbbf24;
+  --c-amber-500: #f59e0b;
+  --c-amber-500-a06: rgba(245, 158, 11, 0.06);
+  --c-amber-500-a08: rgba(245, 158, 11, 0.08);
+  --c-amber-500-a10: rgba(245, 158, 11, 0.1);
+  --c-amber-500-a12: rgba(245, 158, 11, 0.12);
+  --c-amber-500-a15: rgba(245, 158, 11, 0.15);
+  --c-amber-500-a20: rgba(245, 158, 11, 0.2);
+  --c-amber-500-a25: rgba(245, 158, 11, 0.25);
+  --c-amber-500-a30: rgba(245, 158, 11, 0.3);
+  --c-amber-500-a35: rgba(245, 158, 11, 0.35);
+  --c-amber-500-a40: rgba(245, 158, 11, 0.4);
+
+  /* Emerald */
+  --c-emerald-500: #10b981;
+  --c-emerald-500-a00: rgba(16, 185, 129, 0);
+  --c-emerald-500-a06: rgba(16, 185, 129, 0.06);
+  --c-emerald-500-a10: rgba(16, 185, 129, 0.1);
+  --c-emerald-500-a12: rgba(16, 185, 129, 0.12);
+  --c-emerald-500-a15: rgba(16, 185, 129, 0.15);
+  --c-emerald-500-a30: rgba(16, 185, 129, 0.3);
+  --c-emerald-500-a35: rgba(16, 185, 129, 0.35);
+  --c-emerald-500-a70: rgba(16, 185, 129, 0.7);
+
+  /* Cyan */
+  --c-cyan-400: #22d3ee;
+  --c-cyan-500-a08: rgba(6, 182, 212, 0.08);
+  --c-cyan-500-a12: rgba(6, 182, 212, 0.12);
+  --c-cyan-500-a14: rgba(6, 182, 212, 0.14);
+  --c-cyan-500-a25: rgba(6, 182, 212, 0.25);
+
+  /* Sky */
+  --c-sky-400: #38bdf8;
+  --c-sky-400-a08: rgba(56, 189, 248, 0.08);
+  --c-sky-400-a25: rgba(56, 189, 248, 0.25);
+  --c-sky-600: #0284c7;
+
+  /* Blue / indigo */
+  --c-blue-500: #3b82f6;
+  --c-indigo-500: #6366f1;
+  --c-indigo-500-a15: rgba(99, 102, 241, 0.15);
+
+  /* Violet / purple */
+  --c-violet-500: #8b5cf6;
+
+  /* Pink / fuchsia / rose */
+  --c-rose-600: #e11d48;
+
+  /* Other (auto-hex) */
+  --c-040d10: #040d10;
+  --c-0d1115: #0d1115;
+  --c-1e1e24: #1e1e24;
+  --c-6ea8fe: #6ea8fe;
+  --c-e5484d: #e5484d;
+
+  /* Other (auto-rgb) */
+  --c-rgb-12-16-22-a97: rgba(12, 16, 22, 0.97);
+  --c-rgb-12-16-22-a98: rgba(12, 16, 22, 0.98);
+  --c-rgb-13-13-20-a97: rgba(13, 13, 20, 0.97);
+  --c-rgb-80-160-255-a15: rgba(80, 160, 255, 0.15);
+
+  /* TSX wave B */
+  --c-green-500: #22c55e;
+  --c-888888: #888888;
+
+  /* TSX wave A */
+  --c-blue-500-a15: rgba(59, 130, 246, 0.15);
+}
