@@ -680,49 +680,49 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
           {exposure.length === 0 ? (
             <div className="modal-hint">No projects found.</div>
           ) : (
-            <table className="exposure-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
-              <thead>
-                <tr>
-                  <th style={{ textAlign: 'left', padding: '6px 8px' }}>Project</th>
-                  <th style={{ textAlign: 'left', padding: '6px 8px' }}>Host</th>
-                  <th style={{ textAlign: 'left', padding: '6px 8px' }}>Level</th>
-                  <th style={{ textAlign: 'left', padding: '6px 8px' }}>Host Opt-in</th>
-                  <th style={{ textAlign: 'left', padding: '6px 8px' }}>Masks</th>
-                </tr>
-              </thead>
-              <tbody>
-                {exposure.map((row) => {
-                  const badge = exposureBadge(row);
-                  return (
-                    <tr key={row.projectId}>
-                      <td style={{ padding: '6px 8px' }}>{row.projectName}</td>
-                      <td style={{ padding: '6px 8px' }}>{row.hostName ?? 'Hub'}</td>
-                      <td style={{ padding: '6px 8px' }}>
-                        <button
-                          type="button"
-                          className={`modal-btn exposure-level-${badge}`}
-                          disabled={row.blocked === 'host_opt_in'}
-                          onClick={() => {
-                            void handleCycleGrant(row);
-                          }}
-                        >
-                          {LEVEL_LABELS[badge]}
-                        </button>
-                        {row.blocked === 'host_opt_in' && (
-                          <div className="modal-hint">
-                            Blocked by host: enable Super access in Settings → Remote Hosts
-                          </div>
-                        )}
-                      </td>
-                      <td style={{ padding: '6px 8px' }}>
-                        {row.hostId === null ? 'N/A' : row.hostOptIn ? 'Enabled' : 'Disabled'}
-                      </td>
-                      <td style={{ padding: '6px 8px' }}>masks apply</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <div className="exposure-table-scroll">
+              <table className="exposure-table">
+                <thead>
+                  <tr>
+                    <th>Project</th>
+                    <th>Host</th>
+                    <th>Level</th>
+                    <th>Host opt-in</th>
+                    <th>Masks</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {exposure.map((row) => {
+                    const badge = exposureBadge(row);
+                    return (
+                      <tr key={row.projectId}>
+                        <td className="exposure-table-project">{row.projectName}</td>
+                        <td>{row.hostName ?? 'Hub'}</td>
+                        <td className="exposure-table-level">
+                          <button
+                            type="button"
+                            className={`modal-btn exposure-level-${badge}`}
+                            disabled={row.blocked === 'host_opt_in'}
+                            onClick={() => {
+                              void handleCycleGrant(row);
+                            }}
+                          >
+                            {LEVEL_LABELS[badge]}
+                          </button>
+                          {row.blocked === 'host_opt_in' && (
+                            <div className="modal-hint exposure-table-blocked-hint">
+                              Enable Super access in Settings → Remote Hosts
+                            </div>
+                          )}
+                        </td>
+                        <td>{row.hostId === null ? 'N/A' : row.hostOptIn ? 'Enabled' : 'Disabled'}</td>
+                        <td className="exposure-table-masks">masks apply</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       </div>

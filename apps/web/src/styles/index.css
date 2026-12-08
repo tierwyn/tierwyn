@@ -11639,8 +11639,26 @@ html[data-theme="light"] .settings-tab.active {
 @media (max-width: 900px) {
   .settings-modal {
     flex-direction: column !important;
-    width: calc(100vw - 32px) !important;
-    height: calc(100vh - 32px) !important;
+    width: min(calc(100vw - 24px), 100%) !important;
+    max-width: calc(100vw - 24px) !important;
+    height: calc(100dvh - 24px) !important;
+    box-sizing: border-box;
+  }
+  .settings-modal .modal-body {
+    min-width: 0;
+    overflow-x: hidden;
+    padding-left: 12px !important;
+    padding-right: 12px !important;
+  }
+  .settings-section,
+  .settings-card {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .settings-card-header {
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: flex-start;
   }
   .settings-tabs {
     display: none !important;
@@ -13330,7 +13348,61 @@ html[data-theme="light"] .codex-login-waiting {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
   transition: opacity 0.2s ease;
+}
+
+/* Super Agent → Project exposure table */
+.exposure-table-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text-2) 3%, transparent);
+}
+.exposure-table {
+  width: 100%;
+  min-width: 32rem;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.exposure-table th,
+.exposure-table td {
+  text-align: left;
+  padding: 8px 10px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+.exposure-table tr:last-child td {
+  border-bottom: none;
+}
+.exposure-table th {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+  background: color-mix(in srgb, var(--text-2) 6%, transparent);
+  white-space: nowrap;
+}
+.exposure-table-project {
+  font-weight: 500;
+  max-width: 10rem;
+  word-break: break-word;
+}
+.exposure-table-level .modal-btn {
+  white-space: nowrap;
+}
+.exposure-table-blocked-hint {
+  margin-top: 4px;
+  max-width: 11rem;
+}
+.exposure-table-masks {
+  white-space: nowrap;
+  color: var(--text-3);
+  font-size: 12px;
 }
 .sandbox-simple-block {
   display: flex;
