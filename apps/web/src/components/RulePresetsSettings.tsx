@@ -169,6 +169,7 @@ export function RulePresetEditorModal({
   return (
     <Modal
       title={existing ? `Edit preset — ${existing.name}` : 'New preset'}
+      className="modal-content--roomy preset-editor-modal"
       onClose={onClose}
       overlayClassName="modal-overlay--stack-2"
       footer={
@@ -185,107 +186,116 @@ export function RulePresetEditorModal({
         </div>
       }
     >
-      <form id="preset-form" onSubmit={submit}>
-        <div className="modal-field">
-          <label className="modal-label" htmlFor="preset-name">Name</label>
-          <input
-            id="preset-name"
-            className="modal-input"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            maxLength={80}
-            autoFocus
-          />
+      <form id="preset-form" className="preset-editor-form" onSubmit={submit}>
+        <div className="preset-editor-grid-2">
+          <div className="modal-field">
+            <label className="modal-label" htmlFor="preset-name">Name</label>
+            <input
+              id="preset-name"
+              className="modal-input"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={80}
+              autoFocus
+            />
+          </div>
+          <div className="modal-field">
+            <label className="modal-label" htmlFor="preset-desc">Description (not injected)</label>
+            <input
+              id="preset-desc"
+              className="modal-input"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              maxLength={200}
+              placeholder="Optional note for the catalogue"
+            />
+          </div>
         </div>
-        <div className="modal-field">
-          <label className="modal-label" htmlFor="preset-desc">Description (not injected)</label>
-          <input
-            id="preset-desc"
-            className="modal-input"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            maxLength={200}
-          />
-        </div>
-        {locked ? (
-          <div className="modal-field">
-            <span className="modal-label">Scope</span>
-            <div className="modal-static-value">
-              {locked.projectId
-                ? `Project-specific — ${projectsById.get(locked.projectId)?.name ?? 'Unknown project'}`
-                : 'Global (available to all projects)'}
+
+        <div className="preset-editor-scope-panel">
+          {locked ? (
+            <div className="modal-field">
+              <span className="modal-label">Scope</span>
+              <div className="modal-static-value">
+                {locked.projectId
+                  ? `Project-specific — ${projectsById.get(locked.projectId)?.name ?? 'Unknown project'}`
+                  : 'Global (available to all projects)'}
+              </div>
             </div>
-          </div>
-        ) : (
-          <div className="modal-field">
-            <label className="modal-label">Scope</label>
-            <SelectDropdown<'global' | 'project'>
-              options={[
-                { value: 'global', label: 'Global (available to all projects)', description: 'Can be added to any project or conversation' },
-                { value: 'project', label: 'Project-specific', description: 'Available only within the chosen project' },
-              ]}
-              value={scope}
-              onChange={(val) => setScope(val)}
-            />
-          </div>
-        )}
-        {!isProjectScope && (
-          <div className="modal-field">
-            <label className="modal-label">Apply to projects</label>
-            <SelectDropdown
-              multiple
-              options={projectOptions}
-              value={applyToProjectIds}
-              searchable={projects.length > 5}
-              placeholder="None — catalogue only"
-              onChange={setApplyToProjectIds}
-            />
-            <div className="modal-hint">
-              Optional. Selected projects get this preset at the folder level (all conversations). Leave empty to keep it catalogue-only.
-            </div>
-          </div>
-        )}
-        {!locked && isProjectScope && (
-          <div className="modal-field">
-            <label className="modal-label">Target project</label>
-            <SelectDropdown
-              options={projectOptions}
-              value={selectedProjectId}
-              searchable={projects.length > 5}
-              onChange={(val) => setSelectedProjectId(val)}
-            />
-          </div>
-        )}
-        {isProjectScope && (
-          <div className="modal-field">
-            <label className="toggle-setting-label" style={{ marginRight: 0, alignSelf: 'flex-start' }}>
-              <input
-                type="checkbox"
-                checked={applyAtProjectLevel && !folderCapBlocked}
-                disabled={folderCapBlocked && !applyAtProjectLevel}
-                onChange={(e) => setApplyAtProjectLevel(e.target.checked)}
+          ) : (
+            <div className="modal-field">
+              <label className="modal-label">Scope</label>
+              <SelectDropdown<'global' | 'project'>
+                options={[
+                  { value: 'global', label: 'Global (available to all projects)', description: 'Can be added to any project or conversation' },
+                  { value: 'project', label: 'Project-specific', description: 'Available only within the chosen project' },
+                ]}
+                value={scope}
+                onChange={(val) => setScope(val)}
               />
-              Apply to all conversations in this project
-            </label>
-            <div className="modal-hint">
-              {folderCapBlocked
-                ? `This project already has ${RULE_PRESETS_MAX_PER_LAYER} presets at the folder layer — keep this catalogue-only and attach it to specific conversations as needed.`
-                : 'Attaches this preset to the project folder. Uncheck to keep it catalogue-only and assign it to specific conversations as needed.'}
             </div>
-          </div>
-        )}
-        <div className="modal-field">
-          <label className="modal-label" htmlFor="preset-content">Content</label>
-          <textarea
-            id="preset-content"
-            className="modal-input rules-textarea"
-            value={content}
-            onChange={(e) => setContent(e.target.value)}
-            rows={8}
-            spellCheck={false}
-          />
-          <div className={`modal-hint${over ? ' rules-over' : ''}`}>
-            {bytes} / {RULES_MAX_BYTES} bytes
+          )}
+          {!isProjectScope && (
+            <div className="modal-field">
+              <label className="modal-label">Apply to projects</label>
+              <SelectDropdown
+                multiple
+                options={projectOptions}
+                value={applyToProjectIds}
+                searchable={projects.length > 5}
+                placeholder="None — catalogue only"
+                onChange={setApplyToProjectIds}
+              />
+              <p className="modal-hint preset-editor-scope-hint">
+                Optional. Selected projects get this preset at the folder level (all conversations). Leave empty to keep it catalogue-only.
+              </p>
+            </div>
+          )}
+          {!locked && isProjectScope && (
+            <div className="modal-field">
+              <label className="modal-label">Target project</label>
+              <SelectDropdown
+                options={projectOptions}
+                value={selectedProjectId}
+                searchable={projects.length > 5}
+                onChange={(val) => setSelectedProjectId(val)}
+              />
+            </div>
+          )}
+          {isProjectScope && (
+            <div className="modal-field preset-editor-folder-toggle">
+              <label className="toggle-setting-label">
+                <input
+                  type="checkbox"
+                  checked={applyAtProjectLevel && !folderCapBlocked}
+                  disabled={folderCapBlocked && !applyAtProjectLevel}
+                  onChange={(e) => setApplyAtProjectLevel(e.target.checked)}
+                />
+                Apply to all conversations in this project
+              </label>
+              <p className="modal-hint preset-editor-scope-hint">
+                {folderCapBlocked
+                  ? `This project already has ${RULE_PRESETS_MAX_PER_LAYER} presets at the folder layer — keep this catalogue-only and attach it to specific conversations as needed.`
+                  : 'Attaches this preset to the project folder. Uncheck to keep it catalogue-only and assign it to specific conversations as needed.'}
+              </p>
+            </div>
+          )}
+        </div>
+
+        <div className="modal-field preset-editor-content-field">
+          <label className="modal-label" htmlFor="preset-content">Content (injected as operator rules)</label>
+          <div className="preset-editor-content-wrap">
+            <textarea
+              id="preset-content"
+              className="modal-input rules-textarea preset-editor-content-input"
+              value={content}
+              onChange={(e) => setContent(e.target.value)}
+              rows={10}
+              spellCheck={false}
+            />
+            <div className={`preset-editor-content-meta${over ? ' rules-over' : ''}`} aria-live="polite">
+              {bytes} / {RULES_MAX_BYTES} bytes
+            </div>
           </div>
         </div>
         {error && <div className="error">{error}</div>}

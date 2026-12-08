@@ -4975,7 +4975,9 @@ function Shell({ onDeauthenticate }: ShellProps) {
           projects={directoryRef.current.projects}
           existing={null}
           prefill={{
-            name: presetPromote.text.replace(/\s+/g, ' ').slice(0, 40).trim(),
+            name: (presetPromote.ruleReason?.trim()
+              || presetPromote.text.split(/\n/)[0]?.replace(/\s+/g, ' ').trim()
+              || 'Rule from memory').slice(0, 80),
             content: presetPromote.text,
             applyToProjectIds: [presetPromote.projectId],
           }}
