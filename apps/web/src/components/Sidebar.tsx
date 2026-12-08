@@ -63,6 +63,46 @@ import {
 import { forcedExecutionMode, isBarePromptProfile, scheduleProfilesFor } from '../scheduleProfiles.js';
 import { TemplatePreviewModal } from './TemplatePreviewModal.js';
 import { SelectDropdown } from './SelectDropdown.js';
+
+function SuperExposureIcon({ mode }: { mode: 'observe' | 'request' }) {
+  if (mode === 'request') {
+    return (
+      <svg
+        width="21"
+        height="13"
+        viewBox="0 0 24 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        style={{ display: 'inline-block', verticalAlign: 'middle' }}
+      >
+        <path d="M1.25 8C2.8 4.9 5.05 3.5 7.5 3.5C9.95 3.5 12.2 4.9 13.75 8C12.2 11.1 9.95 12.5 7.5 12.5C5.05 12.5 2.8 11.1 1.25 8Z" />
+        <circle cx="7.5" cy="8" r="1.9" fill="currentColor" stroke="none" />
+        <path d="M16 8H22.5M19.75 5.25L22.5 8L19.75 10.75" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      width="14"
+      height="13"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      style={{ display: 'inline-block', verticalAlign: 'middle' }}
+    >
+      <path d="M1.25 8C2.9 4.8 5.3 3.3 8 3.3C10.7 3.3 13.1 4.8 14.75 8C13.1 11.2 10.7 12.7 8 12.7C5.3 12.7 2.9 11.2 1.25 8Z" />
+      <circle cx="8" cy="8" r="2.1" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
 import { ModelSelector } from './ModelSelector.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 import { Modal } from './Modal.js';
@@ -4390,8 +4430,9 @@ export function Sidebar({
                       <span
                         className={`project-super-badge project-super-badge-${sb}`}
                         title={sb === 'request' ? 'Super Agent can observe and request work' : 'Super Agent can observe'}
+                        aria-label={sb === 'request' ? 'Super Agent can observe and request work' : 'Super Agent can observe'}
                       >
-                        {sb === 'request' ? '👁→' : '👁'}
+                        <SuperExposureIcon mode={sb} />
                       </span>
                     );
                   })()}
@@ -5278,8 +5319,9 @@ export function Sidebar({
                         <span
                           className={`project-super-badge project-super-badge-${sb}`}
                           title={sb === 'request' ? 'Super Agent can observe and request work' : 'Super Agent can observe'}
+                          aria-label={sb === 'request' ? 'Super Agent can observe and request work' : 'Super Agent can observe'}
                         >
-                          {sb === 'request' ? '👁→' : '👁'}
+                          <SuperExposureIcon mode={sb} />
                         </span>
                       );
                     })()}

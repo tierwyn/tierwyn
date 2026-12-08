@@ -300,7 +300,7 @@ export function GlobalTasksModal({
         </div>
       </div>
 
-      <div className="list" style={{ flex: 1, minHeight: '120px' }}>
+      <div className="list">
         {groups.length === 0 ? (
           <div className="aa-empty" style={{ padding: '32px 0', textAlign: 'center', color: 'var(--text-3)' }}>
             {view === 'in_progress' && 'No tasks in progress.'}

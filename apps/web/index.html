@@ -33,6 +33,8 @@
       if (effective === 'light') document.documentElement.dataset.theme = 'light';
       var c = localStorage.getItem('theme-color') || 'cyan';
       document.documentElement.dataset.themeColor = c;
+      var s = localStorage.getItem('theme-skin');
+      if (s && s !== 'default') document.documentElement.dataset.skin = s;
     } catch {}
   </script>
   <style>

@@ -1,0 +1,598 @@
+/* ============================================================================
+ * Tierwyn Skin: Glass (html[data-skin="glass"])
+ * ----------------------------------------------------------------------------
+ * Axis ownership:
+ *   - Mode   (html[data-theme="light"])     owns colour semantics (text, status)
+ *   - Accent (html[data-theme-color="..."]) owns --accent / --accent-dim
+ *   - Skin   (html[data-skin="glass"])      owns structure: translucency, blur,
+ *                                           hairline borders, specular edge
+ *                                           highlights, shadows, radii, and
+ *                                           the fixed ambient backdrop layer.
+ *
+ * Rules:
+ *   - Every selector MUST be scoped under html[data-skin="glass"] so the
+ *     default skin (data-skin absent) stays 100% pixel-identical.
+ *   - Never hardcode accent hues; derive all tints from var(--accent-dim) /
+ *     var(--accent) via color-mix().
+ *   - PERF: Never apply backdrop-filter inside the scrolling transcript
+ *     (.output-pane) or on repeated list rows / event cards. Blur is strictly
+ *     limited to fixed/sticky chrome and floating overlays/modals/popovers.
+ * ============================================================================ */
+
+/* ── Dark Glass tokens (specificity 0,2,1 — beats accent blocks loaded earlier) ── */
+html[data-skin="glass"]:root {
+  /* Structural skin tokens */
+  --skin-blur: blur(20px) saturate(1.45);
+  --skin-blur-strong: blur(24px) saturate(1.6);
+  --skin-blur-scrim: blur(10px);
+  --skin-radius-sm: 8px;
+  --skin-radius-md: 12px;
+  --skin-radius-lg: 14px;
+  --skin-radius-xl: 18px;
+
+  /* Hairline borders + top-edge specular highlights */
+  --skin-border: rgba(255, 255, 255, 0.12);
+  --skin-border-hi: color-mix(in srgb, var(--accent-dim) 38%, rgba(255, 255, 255, 0.22));
+  --skin-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --skin-highlight-subtle: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+
+  /* Layered ambient shadows */
+  --skin-shadow-panel: 0 8px 32px rgba(0, 0, 0, 0.36), 0 1px 2px rgba(0, 0, 0, 0.28);
+  --skin-shadow-popover: 0 18px 48px rgba(0, 0, 0, 0.56), 0 2px 10px rgba(0, 0, 0, 0.34);
+  --skin-shadow-modal: 0 28px 72px rgba(0, 0, 0, 0.66), 0 4px 18px rgba(0, 0, 0, 0.38);
+  --skin-shadow-card: 0 6px 20px rgba(0, 0, 0, 0.24);
+
+  /* Frosted surface layers */
+  --bg: #080c15;
+  --bg-gradient:
+    radial-gradient(ellipse 95% 80% at 15% 12%, color-mix(in srgb, var(--accent-dim) 18%, transparent) 0%, transparent 72%),
+    radial-gradient(ellipse 90% 80% at 88% 90%, color-mix(in srgb, var(--accent) 14%, transparent) 0%, transparent 72%),
+    linear-gradient(160deg, #090d17 0%, #0d1322 52%, #070b13 100%);
+
+  --surface-1: color-mix(in srgb, var(--accent-dim) 5%, rgba(14, 20, 32, 0.56));
+  --surface-2: color-mix(in srgb, var(--accent-dim) 6%, rgba(20, 28, 44, 0.64));
+  --surface-3: color-mix(in srgb, var(--accent-dim) 8%, rgba(30, 41, 62, 0.74));
+  --skin-chrome-bg: var(--surface-1);
+  --skin-chrome-sub-bg: var(--surface-2);
+  --skin-modal-bg: color-mix(in srgb, var(--accent-dim) 5%, rgba(14, 20, 32, 0.84));
+  --skin-modal-sticky-bg: color-mix(in srgb, var(--accent-dim) 5%, #0f1624);
+  --skin-popover-bg: color-mix(in srgb, var(--accent-dim) 6%, rgba(13, 19, 31, 0.94));
+  --skin-sheet-bg: color-mix(in srgb, var(--accent-dim) 5%, rgba(12, 17, 28, 0.94));
+  --skin-control-solid: color-mix(in srgb, var(--accent-dim) 7%, #141d2e);
+  --skin-control-solid-hover: color-mix(in srgb, var(--accent-dim) 12%, #1b273d);
+  --skin-input-bg: rgba(8, 12, 22, 0.52);
+  --skin-input-solid: color-mix(in srgb, var(--accent-dim) 4%, #0c121f);
+  --skin-scrim: rgba(4, 7, 14, 0.58);
+  --skin-rail-bg: rgba(8, 12, 22, 0.36);
+
+  --border: var(--skin-border);
+  --border-hi: var(--skin-border-hi);
+
+  /* Translucent transcript blocks (no backdrop-filter; frosted over fixed mesh) */
+  --tool-call-bg: color-mix(in srgb, var(--accent-dim) 7%, rgba(15, 21, 33, 0.54));
+  --tool-call-border: color-mix(in srgb, var(--accent-dim) 30%, rgba(255, 255, 255, 0.12));
+  --tool-call-header-bg: color-mix(in srgb, var(--accent-dim) 11%, rgba(22, 30, 46, 0.64));
+  --tool-result-bg: color-mix(in srgb, var(--green) 6%, rgba(15, 21, 33, 0.54));
+  --tool-result-border: color-mix(in srgb, var(--green) 28%, rgba(255, 255, 255, 0.12));
+  --tool-result-header-bg: color-mix(in srgb, var(--green) 10%, rgba(22, 30, 46, 0.64));
+  --file-change-bg: color-mix(in srgb, var(--amber) 6%, rgba(15, 21, 33, 0.54));
+  --file-change-border: color-mix(in srgb, var(--amber) 28%, rgba(255, 255, 255, 0.12));
+  --file-change-header-bg: color-mix(in srgb, var(--amber) 10%, rgba(22, 30, 46, 0.64));
+}
+
+/* ── Light Glass tokens (specificity 0,3,1 — beats dark glass + light accents) ── */
+html[data-skin="glass"][data-theme="light"]:root {
+  --skin-border: rgba(15, 23, 42, 0.09);
+  --skin-border-hi: color-mix(in srgb, var(--accent-dim) 32%, rgba(15, 23, 42, 0.15));
+  --skin-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  --skin-highlight-subtle: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+
+  --skin-shadow-panel: 0 8px 28px rgba(15, 23, 42, 0.07), 0 1px 3px rgba(15, 23, 42, 0.05);
+  --skin-shadow-popover: 0 16px 42px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.06);
+  --skin-shadow-modal: 0 24px 64px rgba(15, 23, 42, 0.18), 0 4px 16px rgba(15, 23, 42, 0.08);
+  --skin-shadow-card: 0 4px 16px rgba(15, 23, 42, 0.06);
+
+  --bg: #f6f8fc;
+  --bg-gradient:
+    radial-gradient(ellipse 95% 80% at 12% 10%, color-mix(in srgb, var(--accent-dim) 8%, transparent) 0%, transparent 70%),
+    radial-gradient(ellipse 90% 80% at 88% 88%, color-mix(in srgb, var(--accent) 6%, transparent) 0%, transparent 70%),
+    linear-gradient(160deg, #fafcff 0%, #f4f7fc 52%, #f8fafe 100%);
+
+  /* Surrounding chrome is subtly cooler/darker frosted glass framing the bright message stream */
+  --skin-chrome-bg: color-mix(in srgb, var(--accent-dim) 7%, rgba(224, 232, 244, 0.80));
+  --skin-chrome-sub-bg: color-mix(in srgb, var(--accent-dim) 5%, rgba(232, 239, 248, 0.84));
+  --surface-1: color-mix(in srgb, var(--accent-dim) 4%, rgba(236, 242, 250, 0.82));
+  --surface-2: color-mix(in srgb, var(--accent-dim) 3%, rgba(246, 249, 254, 0.88));
+  --surface-3: color-mix(in srgb, var(--accent-dim) 5%, rgba(255, 255, 255, 0.94));
+  --skin-modal-bg: color-mix(in srgb, var(--accent-dim) 2%, rgba(255, 255, 255, 0.92));
+  --skin-modal-sticky-bg: color-mix(in srgb, var(--accent-dim) 2%, #f8fafc);
+  --skin-popover-bg: color-mix(in srgb, var(--accent-dim) 3%, rgba(255, 255, 255, 0.95));
+  --skin-sheet-bg: color-mix(in srgb, var(--accent-dim) 3%, rgba(255, 255, 255, 0.95));
+  --skin-control-solid: color-mix(in srgb, var(--accent-dim) 4%, #ffffff);
+  --skin-control-solid-hover: color-mix(in srgb, var(--accent-dim) 8%, #f8fafc);
+  --skin-input-bg: rgba(255, 255, 255, 0.66);
+  --skin-input-solid: #ffffff;
+  --skin-scrim: rgba(15, 23, 42, 0.30);
+  --skin-rail-bg: rgba(255, 255, 255, 0.38);
+
+  --border: var(--skin-border);
+  --border-hi: var(--skin-border-hi);
+
+  --tool-call-bg: color-mix(in srgb, var(--accent-dim) 5%, rgba(255, 255, 255, 0.64));
+  --tool-call-border: color-mix(in srgb, var(--accent-dim) 22%, rgba(15, 23, 42, 0.09));
+  --tool-call-header-bg: color-mix(in srgb, var(--accent-dim) 9%, rgba(255, 255, 255, 0.76));
+  --tool-result-bg: color-mix(in srgb, var(--green) 5%, rgba(255, 255, 255, 0.64));
+  --tool-result-border: color-mix(in srgb, var(--green) 22%, rgba(15, 23, 42, 0.09));
+  --tool-result-header-bg: color-mix(in srgb, var(--green) 9%, rgba(255, 255, 255, 0.76));
+  --file-change-bg: color-mix(in srgb, var(--amber) 5%, rgba(255, 255, 255, 0.64));
+  --file-change-border: color-mix(in srgb, var(--amber) 22%, rgba(15, 23, 42, 0.09));
+  --file-change-header-bg: color-mix(in srgb, var(--amber) 9%, rgba(255, 255, 255, 0.76));
+}
+
+/* ── Ambient background layer (smooth, diffused, zero grain) ── */
+html[data-skin="glass"] body {
+  background-color: var(--bg);
+  background-image: var(--bg-gradient);
+  background-attachment: fixed;
+  background-size: cover;
+}
+
+/* Remove SVG fractal noise grain and dot grid for a clean, solid glass canvas */
+html[data-skin="glass"] body::before,
+html[data-skin="glass"] .main::before {
+  opacity: 0;
+}
+
+html[data-skin="glass"] .ambient-glow {
+  width: 140vw;
+  height: 110vh;
+  top: -35vh;
+  left: -20vw;
+  background: radial-gradient(
+    ellipse 70% 60% at 50% 45%,
+    color-mix(in srgb, var(--accent-dim) 11%, transparent) 0%,
+    color-mix(in srgb, var(--accent) 4%, transparent) 50%,
+    transparent 78%
+  );
+  filter: blur(90px);
+  opacity: 0.6;
+}
+
+html[data-skin="glass"][data-theme="light"] .ambient-glow {
+  background: radial-gradient(
+    ellipse 70% 60% at 50% 45%,
+    color-mix(in srgb, var(--accent-dim) 10%, transparent) 0%,
+    color-mix(in srgb, var(--accent) 4%, transparent) 52%,
+    transparent 78%
+  );
+  opacity: 0.55;
+}
+
+/* Let the fixed mesh backdrop show behind the transcript pane */
+html[data-skin="glass"] .main {
+  background: transparent;
+  border-left-color: var(--skin-border);
+}
+
+html[data-skin="glass"] .output-pane-wrap::after {
+  background: transparent;
+}
+
+/* ── Fixed & sticky chrome (frosted glass via ::before so fixed modals inside
+ *    sidebar/topbar/input-bar are never trapped in a backdrop-filter containing block) ── */
+html[data-skin="glass"] .topbar {
+  background: transparent;
+  border-bottom: 1px solid var(--skin-border);
+  box-shadow: var(--skin-highlight), 0 4px 20px rgba(0, 0, 0, 0.14);
+}
+html[data-skin="glass"] .topbar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--skin-chrome-bg);
+  backdrop-filter: var(--skin-blur);
+  -webkit-backdrop-filter: var(--skin-blur);
+  pointer-events: none;
+}
+
+html[data-skin="glass"][data-theme="light"] .topbar {
+  box-shadow: var(--skin-highlight), 0 4px 18px rgba(15, 23, 42, 0.05);
+}
+
+html[data-skin="glass"] .sidebar {
+  background: transparent;
+  border-right: 1px solid var(--skin-border);
+  box-shadow: var(--skin-highlight-subtle);
+}
+html[data-skin="glass"] .sidebar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: var(--skin-chrome-bg);
+  backdrop-filter: var(--skin-blur);
+  -webkit-backdrop-filter: var(--skin-blur);
+  pointer-events: none;
+}
+html[data-skin="glass"] .sidebar > :where(:not(.modal-overlay):not(.sidebar-backdrop):not(.sidebar-resize-handle)) {
+  position: relative;
+  z-index: 1;
+}
+html[data-skin="glass"] .sidebar > .sidebar-label {
+  z-index: 10;
+}
+
+html[data-skin="glass"] .conversation-title-bar {
+  background: transparent;
+  border-bottom: 1px solid var(--skin-border);
+  box-shadow: var(--skin-highlight-subtle);
+}
+html[data-skin="glass"] .conversation-title-bar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--skin-chrome-bg);
+  backdrop-filter: var(--skin-blur);
+  -webkit-backdrop-filter: var(--skin-blur);
+  pointer-events: none;
+}
+
+html[data-skin="glass"] .session-header {
+  background: transparent;
+  border-bottom: 1px solid var(--skin-border);
+}
+html[data-skin="glass"] .session-header::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--skin-chrome-sub-bg);
+  backdrop-filter: var(--skin-blur);
+  -webkit-backdrop-filter: var(--skin-blur);
+  pointer-events: none;
+}
+
+html[data-skin="glass"] .input-bar {
+  background: transparent;
+  border-top: 1px solid var(--skin-border);
+  box-shadow: var(--skin-highlight), 0 -8px 28px rgba(0, 0, 0, 0.18);
+}
+html[data-skin="glass"] .input-bar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--skin-chrome-bg);
+  backdrop-filter: var(--skin-blur);
+  -webkit-backdrop-filter: var(--skin-blur);
+  pointer-events: none;
+}
+
+html[data-skin="glass"][data-theme="light"] .input-bar {
+  box-shadow: var(--skin-highlight), 0 -6px 24px rgba(15, 23, 42, 0.06);
+}
+
+/* ── Modals & overlays ── */
+html[data-skin="glass"] .modal-overlay,
+html[data-skin="glass"] .command-palette-overlay,
+html[data-skin="glass"] .usage-panel-overlay,
+html[data-skin="glass"] .file-modal-overlay {
+  background: var(--skin-scrim);
+  backdrop-filter: var(--skin-blur-scrim);
+  -webkit-backdrop-filter: var(--skin-blur-scrim);
+}
+
+html[data-skin="glass"] .modal-content,
+html[data-skin="glass"] .usage-panel,
+html[data-skin="glass"] .file-modal-md,
+html[data-skin="glass"] .image-lightbox,
+html[data-skin="glass"] .login-card {
+  background: var(--skin-modal-bg);
+  backdrop-filter: var(--skin-blur-strong);
+  -webkit-backdrop-filter: var(--skin-blur-strong);
+  border: 1px solid var(--skin-border-hi);
+  border-radius: var(--skin-radius-xl);
+  box-shadow: var(--skin-shadow-modal), var(--skin-highlight);
+}
+
+html[data-skin="glass"] .settings-modal,
+html[data-skin="glass"] .modal-content.claude-insights-modal,
+html[data-skin="glass"] .modal-content.insights-modal-shell {
+  background: var(--skin-modal-bg) !important;
+  backdrop-filter: var(--skin-blur-strong) !important;
+  -webkit-backdrop-filter: var(--skin-blur-strong) !important;
+  border: 1px solid var(--skin-border-hi) !important;
+  border-radius: var(--skin-radius-xl) !important;
+  box-shadow: var(--skin-shadow-modal), var(--skin-highlight) !important;
+}
+
+html[data-skin="glass"] .settings-tabs {
+  background: var(--skin-rail-bg);
+  border-right-color: var(--skin-border);
+}
+
+html[data-skin="glass"] .settings-modal .modal-footer {
+  background: var(--skin-rail-bg);
+  border-top-color: var(--skin-border);
+}
+
+/* Fullscreen file/markdown/image modals: use opaque modal hue + themed ::backdrop
+ * so browser-default #000000 fullscreen backdrop never darkens translucent light glass */
+html[data-skin="glass"] .file-modal-md:fullscreen,
+html[data-skin="glass"] .file-modal-md.file-modal--fullscreen,
+html[data-skin="glass"] .image-lightbox:fullscreen,
+html[data-skin="glass"] .image-lightbox.file-modal--fullscreen,
+html[data-skin="glass"] .file-modal-image:fullscreen,
+html[data-skin="glass"] .file-modal-image.file-modal--fullscreen {
+  background: var(--skin-modal-sticky-bg);
+  border-radius: 0;
+}
+
+html[data-skin="glass"] .file-modal-md:fullscreen::backdrop,
+html[data-skin="glass"] .image-lightbox:fullscreen::backdrop,
+html[data-skin="glass"] .file-modal-image:fullscreen::backdrop {
+  background: var(--bg);
+}
+
+/* Sticky modal tab/search bars: solid modal-matched hue so scrolled rows never bleed through */
+html[data-skin="glass"] .aa-tab-bar,
+html[data-skin="glass"] .prompt-collection-header-sticky {
+  background: var(--skin-modal-sticky-bg);
+  border-bottom-color: var(--skin-border);
+}
+
+html[data-skin="glass"] .command-palette {
+  background: var(--skin-modal-bg);
+  backdrop-filter: var(--skin-blur-strong);
+  -webkit-backdrop-filter: var(--skin-blur-strong);
+  border: 1px solid var(--skin-border-hi);
+  border-radius: var(--skin-radius-lg);
+  box-shadow: var(--skin-shadow-modal), var(--skin-highlight);
+}
+
+html[data-skin="glass"] .command-palette-input-wrap {
+  background: transparent;
+  border-bottom-color: var(--skin-border);
+}
+
+/* ── Popovers, menus & floating panels (high-opacity obfuscated glass) ── */
+html[data-skin="glass"] .appearance-popover,
+html[data-skin="glass"] .topbar-overflow-menu,
+html[data-skin="glass"] .ms-panel,
+html[data-skin="glass"] .effort-pill-panel,
+html[data-skin="glass"] .mcp-status-popover,
+html[data-skin="glass"] .attach-menu,
+html[data-skin="glass"] .session-actions-dropdown,
+html[data-skin="glass"] .enhance-mode-popup,
+html[data-skin="glass"] .diff-file-dropdown-panel,
+html[data-skin="glass"] .sidebar-recent-panel,
+html[data-skin="glass"] .sidebar-view-panel,
+html[data-skin="glass"] .pack-io-dropdown,
+html[data-skin="glass"] .command-picker,
+html[data-skin="glass"] .var-combobox-panel,
+html[data-skin="glass"] .tl-tooltip {
+  background: var(--skin-popover-bg);
+  backdrop-filter: var(--skin-blur-strong);
+  -webkit-backdrop-filter: var(--skin-blur-strong);
+  border: 1px solid var(--skin-border-hi);
+  border-radius: var(--skin-radius-md);
+  box-shadow: var(--skin-shadow-popover), var(--skin-highlight);
+}
+
+/* ── Pickers stay solid (no text bleed-through) ── */
+html[data-skin="glass"] .ms-trigger,
+html[data-skin="glass"] .effort-pill-trigger {
+  background: var(--skin-control-solid);
+  border-color: var(--skin-border);
+  border-radius: var(--skin-radius-sm);
+}
+
+html[data-skin="glass"] .ms-trigger:hover:not(:disabled),
+html[data-skin="glass"] .effort-pill-trigger:hover:not(:disabled) {
+  background: var(--skin-control-solid-hover);
+  border-color: var(--skin-border-hi);
+}
+
+/* ── Mobile input bar & bottom sheet: obfuscated glass + solid controls ── */
+@media (max-width: 600px), (max-height: 500px) and (orientation: landscape) {
+  html[data-skin="glass"] .input-bar::before {
+    background: var(--skin-sheet-bg);
+    backdrop-filter: var(--skin-blur-strong);
+    -webkit-backdrop-filter: var(--skin-blur-strong);
+  }
+
+  html[data-skin="glass"] .mobile-input-overlay {
+    background: var(--skin-scrim);
+    backdrop-filter: var(--skin-blur-scrim);
+    -webkit-backdrop-filter: var(--skin-blur-scrim);
+  }
+
+  html[data-skin="glass"] .mobile-input-sheet {
+    position: relative;
+    background: transparent;
+    border-top: 1px solid var(--skin-border-hi);
+    box-shadow: var(--skin-shadow-modal), var(--skin-highlight);
+  }
+
+  html[data-skin="glass"] .mobile-input-sheet::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: var(--skin-sheet-bg);
+    backdrop-filter: var(--skin-blur-strong);
+    -webkit-backdrop-filter: var(--skin-blur-strong);
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  html[data-skin="glass"] .mobile-input-sheet > * {
+    position: relative;
+    z-index: 1;
+  }
+
+  html[data-skin="glass"] .mobile-input-sheet .optC-textarea-card {
+    background: var(--skin-input-solid);
+    border-color: var(--skin-border-hi);
+    border-radius: var(--skin-radius-md);
+  }
+
+  html[data-skin="glass"] .mobile-input-sheet .optC-action-btn,
+  html[data-skin="glass"] .mobile-input-sheet .optC-pill-btn,
+  html[data-skin="glass"] .mobile-input-sheet .optC-quick-actions .prompt-options-pill-idle,
+  html[data-skin="glass"] .mobile-input-sheet .ms-trigger,
+  html[data-skin="glass"] .mobile-input-sheet .effort-pill-trigger,
+  html[data-skin="glass"] .mobile-input-sheet .super-sandbox-chip {
+    background: var(--skin-control-solid);
+    border-color: var(--skin-border);
+  }
+
+  html[data-skin="glass"] .mobile-input-sheet .optC-action-btn:hover:not(:disabled),
+  html[data-skin="glass"] .mobile-input-sheet .optC-pill-btn:hover:not(:disabled),
+  html[data-skin="glass"] .mobile-input-sheet .optC-quick-actions .prompt-options-pill-idle:hover:not(:disabled) {
+    background: var(--skin-control-solid-hover);
+    border-color: var(--skin-border-hi);
+  }
+}
+
+/* ── Cards (no backdrop-filter — translucent surfaces + crisp hairlines) ── */
+html[data-skin="glass"] .settings-card,
+html[data-skin="glass"] .conn-section-card,
+html[data-skin="glass"] .conn-graph-card,
+html[data-skin="glass"] .git-wt-header-card,
+html[data-skin="glass"] .super-card,
+html[data-skin="glass"] .handoff-choice-card {
+  background: var(--surface-2);
+  border-color: var(--skin-border);
+  border-radius: var(--skin-radius-lg);
+  box-shadow: var(--skin-shadow-card), var(--skin-highlight-subtle);
+}
+
+html[data-skin="glass"] .settings-card.active {
+  background: var(--surface-3);
+  border-color: var(--skin-border-hi);
+}
+
+/* ── Transcript event blocks (NO backdrop-filter — translucent glass geometry only) ── */
+html[data-skin="glass"] .event-tool-call,
+html[data-skin="glass"] .event-tool-result,
+html[data-skin="glass"] .event-file-change,
+html[data-skin="glass"] .event-error,
+html[data-skin="glass"] .event-steer,
+html[data-skin="glass"] .interaction-prompt,
+html[data-skin="glass"] .event-spawn-card {
+  border-radius: var(--skin-radius-md);
+  box-shadow: var(--skin-shadow-card), var(--skin-highlight-subtle);
+}
+
+/* ── Inputs, buttons & chrome pills (larger glass radii + subtle depth) ── */
+html[data-skin="glass"] .prompt-field,
+html[data-skin="glass"] .modal-input,
+html[data-skin="glass"] .sidebar-search-stack {
+  background: var(--skin-input-bg);
+  border-color: var(--skin-border);
+  border-radius: var(--skin-radius-md);
+  box-shadow: var(--skin-highlight-subtle);
+}
+
+html[data-skin="glass"] .prompt-field:focus,
+html[data-skin="glass"] .modal-input:focus {
+  border-color: var(--accent-focus);
+  box-shadow: 0 0 0 2px var(--accent-focus-shadow), var(--skin-highlight-subtle);
+}
+
+html[data-skin="glass"] .theme-toggle,
+html[data-skin="glass"] .modal-btn,
+html[data-skin="glass"] .send-btn,
+html[data-skin="glass"] .attach-btn,
+html[data-skin="glass"] .enhance-btn,
+html[data-skin="glass"] .prompt-side-actions .prompt-timer-btn,
+html[data-skin="glass"] .prompt-side-actions .prompt-clear-btn:not(.is-undo),
+html[data-skin="glass"] .operator-badge,
+html[data-skin="glass"] .sidebar-main-tabs {
+  border-radius: var(--skin-radius-sm);
+}
+
+html[data-skin="glass"] .sidebar-main-tab {
+  border-radius: 6px;
+}
+
+html[data-skin="glass"] .theme-toggle {
+  background: color-mix(in srgb, var(--surface-2) 60%, transparent);
+  border-color: var(--skin-border);
+  box-shadow: var(--skin-highlight-subtle);
+}
+
+html[data-skin="glass"] .modal-btn {
+  border-radius: 10px;
+}
+
+html[data-skin="glass"] .send-btn {
+  border-radius: 10px;
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--accent-dim) 32%, transparent);
+}
+
+html[data-skin="glass"] .project-item,
+html[data-skin="glass"] .conversation-item,
+html[data-skin="glass"] .dropdown-item {
+  border-radius: var(--skin-radius-sm);
+}
+
+/* ── Fallback when backdrop-filter is unsupported ── */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html[data-skin="glass"]:root {
+    --surface-1: color-mix(in srgb, var(--accent-dim) 5%, #0e131e);
+    --surface-2: color-mix(in srgb, var(--accent-dim) 6%, #141b2a);
+    --surface-3: color-mix(in srgb, var(--accent-dim) 8%, #1d263a);
+    --skin-modal-bg: #101622;
+    --skin-popover-bg: #141b2a;
+  }
+
+  html[data-skin="glass"][data-theme="light"]:root {
+    --surface-1: #f7f9fc;
+    --surface-2: #ffffff;
+    --surface-3: #eef2f8;
+    --skin-modal-bg: #ffffff;
+    --skin-popover-bg: #ffffff;
+  }
+}
+
+/* ── Accessibility: reduced transparency → solid, crisp surfaces ── */
+@media (prefers-reduced-transparency: reduce) {
+  html[data-skin="glass"]:root {
+    --skin-blur: none;
+    --skin-blur-strong: none;
+    --skin-blur-scrim: none;
+    --surface-1: color-mix(in srgb, var(--accent-dim) 5%, #0d121c);
+    --surface-2: color-mix(in srgb, var(--accent-dim) 6%, #131a28);
+    --surface-3: color-mix(in srgb, var(--accent-dim) 8%, #1c2538);
+    --skin-modal-bg: #0f1522;
+    --skin-popover-bg: #131a28;
+    --skin-input-bg: #0b0f18;
+    --skin-scrim: rgba(4, 7, 14, 0.80);
+  }
+
+  html[data-skin="glass"][data-theme="light"]:root {
+    --surface-1: #f8fafc;
+    --surface-2: #ffffff;
+    --surface-3: #f1f5f9;
+    --skin-modal-bg: #ffffff;
+    --skin-popover-bg: #ffffff;
+    --skin-input-bg: #ffffff;
+    --skin-scrim: rgba(15, 23, 42, 0.55);
+  }
+
+  html[data-skin="glass"] .ambient-glow {
+    filter: none;
+    opacity: 0.35;
+  }
+}
+
+/* ── Accessibility: reduced motion → disable glass transitions & heavy glow blur ── */
+@media (prefers-reduced-motion: reduce) {
+  html[data-skin="glass"] .ambient-glow {
+    filter: none;
+  }
+}

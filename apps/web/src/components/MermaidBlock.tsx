@@ -129,13 +129,13 @@ export function MermaidBlock({ source }: Props): ReactNode {
     // (data-theme-color). One observer, all three sources.
     const observer = new MutationObserver((mutations) => {
       for (const m of mutations) {
-        if (m.attributeName === 'data-theme' || m.attributeName === 'data-theme-color') {
+        if (m.attributeName === 'data-theme' || m.attributeName === 'data-theme-color' || m.attributeName === 'data-skin') {
           bump();
           break;
         }
       }
     });
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-theme-color'] });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-theme-color', 'data-skin'] });
     window.addEventListener('tierwyn-theme-change', bump);
     return () => {
       observer.disconnect();

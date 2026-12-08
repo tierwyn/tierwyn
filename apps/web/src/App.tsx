@@ -182,6 +182,26 @@ export function setThemeColorDataset(color: string) {
   try { localStorage.setItem('theme-color', color); } catch { /* ignore */ }
 }
 
+export type ThemeSkin = 'default' | 'glass';
+export const THEME_SKINS: ReadonlyArray<{ id: ThemeSkin; label: string; title: string }> = [
+  { id: 'default', label: 'Default', title: 'Default Tierwyn appearance' },
+  { id: 'glass', label: 'Glass', title: 'Translucent frosted glass' },
+];
+export function getThemeSkin(): ThemeSkin {
+  const s = document.documentElement.dataset['skin'];
+  if (s === 'glass') return 'glass';
+  try {
+    if (localStorage.getItem('theme-skin') === 'glass') return 'glass';
+  } catch { /* ignore */ }
+  return 'default';
+}
+export function setThemeSkinDataset(skin: ThemeSkin) {
+  const html = document.documentElement;
+  if (skin === 'default') delete html.dataset['skin'];
+  else html.dataset['skin'] = skin;
+  try { localStorage.setItem('theme-skin', skin); } catch { /* ignore */ }
+}
+
 export const THEME_COLORS = [
   { id: 'cyan', name: 'Cyan', lightHex: '#0e7490', darkHex: '#22d3ee' },
   { id: 'sky', name: 'Sky', lightHex: '#0284c7', darkHex: '#38bdf8' },
@@ -864,6 +884,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
   const [timelineRootId, setTimelineRootId] = useState<string | null>(null);
   const runningIdsSet = useMemo(() => new Set(activeConversationIds), [activeConversationIds]);
   const [themeColor, setThemeColor] = useState(getThemeColor);
+  const [themeSkin, setThemeSkin] = useState<ThemeSkin>(getThemeSkin);
   const [showAppearance, setShowAppearance] = useState(false);
   const appearanceRef = useRef<HTMLDivElement>(null);
   const [showTopbarOverflow, setShowTopbarOverflow] = useState(false);
@@ -947,6 +968,11 @@ function Shell({ onDeauthenticate }: ShellProps) {
   const handleSetThemeColor = useCallback((color: string) => {
     setThemeColor(color);
     setThemeColorDataset(color);
+  }, []);
+
+  const handleSetThemeSkin = useCallback((skin: ThemeSkin) => {
+    setThemeSkin(skin);
+    setThemeSkinDataset(skin);
   }, []);
 
   useEffect(() => {
@@ -4106,6 +4132,23 @@ function Shell({ onDeauthenticate }: ShellProps) {
                         onClick={() => setThemeMode(opt.id)}
                         title={opt.title}
                         aria-pressed={themeMode === opt.id}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="appearance-popover-row">
+                  <span className="appearance-popover-label">Skin</span>
+                  <div className="theme-segmented theme-control-group" role="group" aria-label="Interface skin">
+                    {THEME_SKINS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={`theme-toggle${themeSkin === opt.id ? ' active' : ''}`}
+                        onClick={() => handleSetThemeSkin(opt.id)}
+                        title={opt.title}
+                        aria-pressed={themeSkin === opt.id}
                       >
                         {opt.label}
                       </button>
