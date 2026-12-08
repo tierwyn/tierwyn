@@ -18,6 +18,7 @@ export interface MemoriesModalProps {
   refreshKey: number;
   focusId?: string | null;
   onAddAsRule: (m: MemoryDto) => void;
+  onAddAsPreset: (m: MemoryDto) => void;
   onJumpToConversation: (conversationId: string) => void;
 }
 
@@ -40,6 +41,7 @@ export function MemoriesModal({
   refreshKey,
   focusId,
   onAddAsRule,
+  onAddAsPreset,
   onJumpToConversation,
 }: MemoriesModalProps) {
   const [tab, setTab] = useState<TabType>(focusId ? 'all' : 'suggestions');
@@ -641,9 +643,19 @@ export function MemoriesModal({
                           type="button"
                           className="gt-act gt-act--ok"
                           onClick={() => onAddAsRule(m)}
+                          title="Append to this project's rules (promoted when you Save)"
                           disabled={actionBusy}
                         >
                           Add as rule
+                        </button>
+                        <button
+                          type="button"
+                          className="gt-act gt-act--ok"
+                          onClick={() => onAddAsPreset(m)}
+                          disabled={actionBusy}
+                          title="Create a global rule preset from this memory (attached to its project; pick more projects in the editor)"
+                        >
+                          Add as global preset
                         </button>
                         <button
                           type="button"

@@ -35,24 +35,27 @@ export function RulePresetEditorModal({
   defaultProjectId,
   onClose,
   onSaved,
+  prefill,
 }: {
   projects?: Project[];
   existing: RulePreset | null;
   defaultProjectId?: string | null;
+  /** New-preset seed (e.g. promoting a memory): name, content, global projects to attach. */
+  prefill?: { name: string; content: string; applyToProjectIds: string[] };
   onClose: () => void;
   onSaved: (preset: RulePreset, meta?: PresetSaveMeta) => void;
 }) {
   const seed = usableProjects(initialProjects);
-  const [name, setName] = useState(existing?.name ?? '');
+  const [name, setName] = useState(existing?.name ?? prefill?.name ?? '');
   const [description, setDescription] = useState(existing?.description ?? '');
-  const [content, setContent] = useState(existing?.content ?? '');
+  const [content, setContent] = useState(existing?.content ?? prefill?.content ?? '');
   const [scope, setScope] = useState<'global' | 'project'>(existing?.projectId ? 'project' : 'global');
   const [selectedProjectId, setSelectedProjectId] = useState<string>(
     existing?.projectId ?? defaultProjectId ?? seed[0]?.id ?? '',
   );
   const [projects, setProjects] = useState<Project[]>(seed);
   const [applyToProjectIds, setApplyToProjectIds] = useState<string[]>(
-    existing && !existing.projectId ? assignedProjectIds(seed, existing.id) : [],
+    existing && !existing.projectId ? assignedProjectIds(seed, existing.id) : (prefill?.applyToProjectIds ?? []),
   );
   const [applyAtProjectLevel, setApplyAtProjectLevel] = useState(() => {
     if (!existing?.projectId) return true;

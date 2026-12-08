@@ -96,12 +96,39 @@ When memory capabilities are enabled on an agent profile, the server injects ins
 
 ## 5. Rule suggestions
 
-An agent can flag a memory as a candidate project rule by setting `suggestRule: true` and providing a `ruleReason`.
-- The memory is active immediately for recall; suggesting a rule never interrupts the turn.
-- Capped at **5 pending suggestions per project** at any time.
-- In the **Rule suggestions** tab of the Memories modal:
-  - **Add as rule:** Opens the RulesModal prefilled with the memory text. Nothing is written until the operator confirms and saves. On save, the memory suggestion is marked `promoted` and hidden from recall.
-  - **Discard:** Leaves the memory active, but dismisses the rule suggestion.
+A rule suggestion is a memory with a flag on it. It **never becomes a rule by itself**: the operator has to save it into a rules layer. Until then it stays an ordinary recalled memory marked `pending`.
+
+### Operator workflow
+
+1. **Agent suggests.** `POST /agent/memory` with `"suggestRule": true` and a `"ruleReason"`. The memory is saved and recalled immediately; the response carries `ruleSuggestion: "pending"`. If the project already has **5 pending suggestions**, the memory is still saved but the response says `ruleSuggestion: "rejected"` with a `warning`, and nothing is queued.
+2. **Find it.** Header lightbulb → **Memories** modal → **Rule suggestions** tab. The badge counts pending suggestions plus flagged memories. Suggestions do **not** appear in the Rules modal or on the Rules chip.
+3. **Click _Add as rule_.** This opens the **Project rules** editor (RulesModal) for the memory's own project, with the memory text appended to the project's custom rules. The Memories modal stays open underneath.
+4. **Edit if needed, then click _Save_.** Only the Rules modal's **Save** button promotes the suggestion: after `PATCH /projects/:id` succeeds, the UI calls `POST /memories/:id/promote`. The memory is then marked `promoted`, leaves the suggestions tab, and is no longer recalled (the rule now carries that text). In **All memories** it shows a "promoted to rule" pill.
+5. **Or click _Add as global preset_.** This opens the preset editor with the memory text as content, a name taken from its first words, scope **Global**, and the memory's project ticked under *Apply to projects*. Tick more projects (or untick it to keep the preset catalogue-only), then **Save**. Saving creates the preset, attaches it to the ticked projects, and marks the suggestion `promoted`. Cancel leaves it `pending`.
+6. **Or click _Discard_.** `POST /memories/:id/dismiss` drops the suggestion. The memory stays active and is still recalled as a note.
+
+### What does not promote
+
+- **Cancel / closing the Rules modal.** The suggestion stays `pending`; click **Add as rule** again later.
+- **Opening Rules some other way** (sidebar, title-bar Rules chip) and pasting the text. The rule is saved but the suggestion is not linked to it and stays `pending`; Discard it by hand.
+- **Creating a preset by hand** (Settings → Rule Presets, or *Manage presets → New preset* inside the Rules modal). Use **Add as global preset** instead, or Discard the suggestion afterwards.
+
+### Where the rule lands
+
+| Button | Lands in | Applies to |
+|---|---|---|
+| **Add as rule** | The memory's project custom rules (`projects.rules`) | Every conversation in that project |
+| **Add as global preset** | A new global preset (`rule_presets.project_id = NULL`) | Each project you tick in the editor (folder-level `rule_preset_ids`); attach it to more projects or conversations later |
+
+Neither button writes conversation rules, and there is no global rules text. A global preset is the cross-project path. See [operator-rules.md](operator-rules.md) for layers, presets and injection order.
+
+### Failure modes
+
+- Project rules are capped at 4 KiB. If the appended text pushes it over, **Save** is disabled until you trim it.
+- If the memory's project is not in the loaded project list, **Add as rule** shows an alert instead of opening the editor.
+- Preset content is also capped at 4 KiB, a preset name must be unique in its scope (409 otherwise), and each layer holds at most 8 presets.
+- If the promote call fails after a successful save, an alert says so. The rule or preset is still saved and the suggestion stays `pending`; Discard it.
+- `promote` and `dismiss` answer `409` when the suggestion is no longer pending (for example it was resolved on another device).
 
 ---
 
@@ -121,7 +148,7 @@ Enabled via **Settings → General → Project memories**.
 When enabled, the lightbulb icon appears in the header with a badge counting pending rule suggestions and flagged memories.
 
 The modal provides three tabs:
-1. **Rule suggestions:** Review agent proposals, inspect reason and source conversation, add as project rule, or discard.
+1. **Rule suggestions:** Review agent proposals, inspect reason and source conversation, add as project rule or as a global preset (each promotes only when its editor saves; see §5), or discard.
 2. **Flagged memories:** Inspect items flagged by Jev, approve (restores to active), or permanently delete.
 3. **All memories:** Search by keyword, filter by project, toggle superseded entries, edit, delete, or restore superseded entries. **Edit** (`POST /memories/:id/edit {"text"}`, cookie) saves an operator-authored copy and supersedes the original, so the old text stays under "Show superseded" and Restore undoes the correction. Clicking a transcript chip opens the modal focused on that specific memory.
 

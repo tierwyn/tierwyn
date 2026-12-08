@@ -35,6 +35,7 @@ import { RestoreChoiceModal } from './components/RestoreChoiceModal.js';
 import { AddSubagentModal } from './components/AddSubagentModal.js';
 import { EditConversationModal } from './components/EditConversationModal.js';
 import { RulesModal, type RulesTarget } from './components/RulesModal.js';
+import { RulePresetEditorModal } from './components/RulePresetsSettings.js';
 import { HelpersModal } from './components/HelpersModal.js';
 import { TaskListModal } from './components/TaskListModal.js';
 import { BtwPopup } from './components/BtwPopup.js';
@@ -47,7 +48,7 @@ import { SuperCardsPanel } from './components/SuperCardsPanel.js';
 import { needsYouBadgeCount, needsYouChipLabel } from './superNeedsYou.js';
 import { MemoriesModal } from './components/MemoriesModal.js';
 import { memoryBadgeCount } from './memories.js';
-import type { MemoryCounts } from '@tierwyn/shared';
+import type { MemoryCounts, MemoryDto } from '@tierwyn/shared';
 import { ConnectionModal } from './components/ConnectionModal.js';
 import { GitWorkingTreeModal } from './components/GitWorkingTreeModal.js';
 import { FileBrowserModal } from './components/FileBrowserModal.js';
@@ -627,6 +628,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
   const [memoryRefreshKey, setMemoryRefreshKey] = useState(0);
   const [memoryFocusId, setMemoryFocusId] = useState<string | null>(null);
   const [rulesPromoteRef, setRulesPromoteRef] = useState<{ memoryId: string; text: string } | null>(null);
+  const [presetPromote, setPresetPromote] = useState<MemoryDto | null>(null);
   const [rulesPrefill, setRulesPrefill] = useState<string | undefined>(undefined);
 
   const [superAgents, setSuperAgents] = useState<SuperAgentListItem[]>([]);
@@ -4907,8 +4909,12 @@ function Shell({ onDeauthenticate }: ShellProps) {
               setRulesTarget({ kind: 'project', project: proj });
               setRulesPromoteRef({ memoryId: m.id, text: m.text });
               setRulesPrefill(m.text);
+            } else {
+              // ponytail: no toast system in App; alert beats a silent no-op
+              window.alert('This memory\'s project is not in the project list, so its rules cannot be opened here. Copy the text or Discard the suggestion.');
             }
           }}
+          onAddAsPreset={setPresetPromote}
           onJumpToConversation={(cid) => {
             void selectConversationById(cid);
             setShowMemories(false);
@@ -4964,6 +4970,26 @@ function Shell({ onDeauthenticate }: ShellProps) {
           onRemoteHostsChange={setRemoteHosts}
         />
       )}
+      {presetPromote && (
+        <RulePresetEditorModal
+          projects={directoryRef.current.projects}
+          existing={null}
+          prefill={{
+            name: presetPromote.text.replace(/\s+/g, ' ').slice(0, 40).trim(),
+            content: presetPromote.text,
+            applyToProjectIds: [presetPromote.projectId],
+          }}
+          onClose={() => setPresetPromote(null)}
+          onSaved={() => {
+            const memId = presetPromote.id;
+            setPresetPromote(null);
+            setSidebarRefetchTrigger((n) => n + 1);
+            api.promoteMemory(memId).catch((err) => {
+              window.alert(`Preset saved, but the memory suggestion could not be marked promoted: ${err instanceof Error ? err.message : String(err)}`);
+            });
+          }}
+        />
+      )}
       {rulesTarget && (
         <RulesModal
           target={rulesTarget}
@@ -4976,7 +5002,9 @@ function Shell({ onDeauthenticate }: ShellProps) {
           onRulesSubmitted={() => {
             if (rulesPromoteRef) {
               const memId = rulesPromoteRef.memoryId;
-              api.promoteMemory(memId).catch(() => {});
+              api.promoteMemory(memId).catch((err) => {
+                window.alert(`Rule saved, but the memory suggestion could not be marked promoted: ${err instanceof Error ? err.message : String(err)}`);
+              });
               setRulesPromoteRef(null);
               setRulesPrefill(undefined);
             }
