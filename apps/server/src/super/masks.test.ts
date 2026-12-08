@@ -4,7 +4,16 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import { DEFAULT_SUPER_MASKS, SUPER_ALWAYS_MASKS } from '@tierwyn/shared';
 import { SuperError } from './errors.js';
-import { collectMaskedPaths } from './masks.js';
+import { collectMaskedPaths, pruneMaskWalkDir } from './masks.js';
+
+describe('pruneMaskWalkDir', () => {
+  it('skips common generated trees including .venv-*', () => {
+    expect(pruneMaskWalkDir('node_modules')).toBe(true);
+    expect(pruneMaskWalkDir('target')).toBe(true);
+    expect(pruneMaskWalkDir('.venv-i18n')).toBe(true);
+    expect(pruneMaskWalkDir('src')).toBe(false);
+  });
+});
 
 describe('collectMaskedPaths', () => {
   let root: string;
@@ -50,14 +59,29 @@ describe('collectMaskedPaths', () => {
     expect(maskedFiles).not.toContain(join(root, '.git/HEAD'));
   });
 
+  it('does not descend into target/ (build output is not scanned for masks)', () => {
+    mkdirSync(join(root, 'src-tauri/target/debug'), { recursive: true });
+    writeFileSync(join(root, 'src-tauri/target/debug/.env'), 'nope');
+    mkdirSync(join(root, 'src-tauri/src'));
+    writeFileSync(join(root, 'src-tauri/src/ok.rs'), 'fn main() {}');
+
+    const { maskedFiles } = collectMaskedPaths(root, [...DEFAULT_SUPER_MASKS, ...SUPER_ALWAYS_MASKS]);
+    expect(maskedFiles.some((f) => f.includes('target'))).toBe(false);
+  });
+
   it('throws mask_walk_limit past the visited-entry cap', () => {
     for (let i = 0; i < 10; i++) writeFileSync(join(root, `f${i}.txt`), 'x');
     expect(() => collectMaskedPaths(root, DEFAULT_SUPER_MASKS, { limit: 3 })).toThrow(SuperError);
     try {
-      collectMaskedPaths(root, DEFAULT_SUPER_MASKS, { limit: 3 });
+      collectMaskedPaths(root, DEFAULT_SUPER_MASKS, { limit: 3, context: { projectName: 'Demo' } });
     } catch (e) {
       expect(e).toBeInstanceOf(SuperError);
-      expect((e as SuperError).code).toBe('mask_walk_limit');
+      const err = e as SuperError;
+      expect(err.code).toBe('mask_walk_limit');
+      expect(err.message).toContain('project "Demo"');
+      expect(err.message).toContain(root);
+      expect(err.message).toMatch(/limit 3/);
+      expect(err.extra?.visited).toBeGreaterThan(3);
     }
   });
 });

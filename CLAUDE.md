@@ -429,6 +429,7 @@ so it is a no-op against any DB that already has the schema. New migrations need
 
 - Ephemeral spawn plumbing → `.tierwyn/delegates/` only.
 - Product architecture, deployment guides, user-facing docs → `docs/`. Never put temporary session output here.
+- **Public `docs/` must stay operator-neutral** ([docs/README.md § Writing public documentation](docs/README.md#writing-public-documentation)): no private app/repo names; no operator hostnames or home paths; measured case studies → `internal/docs/` or `.tierwyn/delegates/`, not `docs/architecture/` or `docs/deploy/`.
 - If `CLAUDE.local.md` or `AGENTS.local.md` is present in the workspace root, follow its operator-specific local environment rules.
 
 Product docs index: [`docs/README.md`](docs/README.md).

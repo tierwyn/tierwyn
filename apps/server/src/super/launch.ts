@@ -116,7 +116,7 @@ export async function prepareSuperLaunch(
     } catch {
       continue;
     }
-    const collected = collectMaskedPaths(root, masks);
+    const collected = collectMaskedPaths(root, masks, { context: { projectName: g.project.name } });
     for (const s of hubSensitive) {
       if (pathInside(root, s)) {
         if (!collected.maskedDirs.includes(root)) collected.maskedDirs.push(root);

@@ -1278,7 +1278,7 @@ export class SessionManager {
       this.persistAndBroadcast(input.conversationId, {
         type: 'error', sessionId, seq: 0, ts: Date.now(), sender: 'system',
         agentProfileId: input.profileId,
-        payload: { message: e.code },
+        payload: { message: e.message },
       });
       this.persistAndBroadcast(input.conversationId, {
         type: 'status', sessionId, seq: 0, ts: Date.now(), sender: 'system',
@@ -2237,7 +2237,7 @@ export class SessionManager {
       this.persistAndBroadcast(input.conversationId, {
         type: 'error', sessionId, seq: 0, ts: Date.now(), sender: 'system',
         agentProfileId: input.profileId,
-        payload: { message: e.code },
+        payload: { message: e.message },
       });
       this.persistAndBroadcast(input.conversationId, {
         type: 'status', sessionId, seq: 0, ts: Date.now(), sender: 'system',

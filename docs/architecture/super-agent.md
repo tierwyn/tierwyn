@@ -129,6 +129,78 @@ Settings → Super Agent → **Secret masks** requires confirmation before remov
 
 Hub reads resolve **realpath** and re-check grant root + masks on the resolved path. Remote reads reject absolute paths, `~`, and `..` before RPC, then verify the node-reported path stays under the project root.
 
+Masks are enforced in two places, and they work differently:
+
+| Layer | When | How a match is hidden |
+|---|---|---|
+| `/agent/super/files/*` (list, read, grep, git-log) | Every request | The relative path is matched against masks + always masks at request time (`super/files.ts`), plus the built-in secret basename list `isSecretPath` (`credentials*`, `auth.json`, `secrets*`, `api_key*`, …). Masked entries drop out of listings; reads answer `forbidden`. |
+| Super bwrap (the CLI's own file tools and shell) | Once, at session launch | bwrap can only overlay **explicit absolute paths**, not globs. A pre-launch **mask walk** turns the globs into a path list: matching files get `/dev/null` bound over them, matching directories get an empty tmpfs. `isSecretPath` is **not** applied here; only masks are. |
+
+### Glob syntax
+
+Matched against the path relative to the grant root (`matchesSuperMask`, `packages/shared/src/super.ts`). `*` matches within one segment; there is no `**`.
+
+| Pattern | Matches |
+|---|---|
+| `name/` (trailing slash) | Any path with a segment named `name` at any depth, e.g. `data/` hides `data/` and `apps/server/data/` |
+| `a/b` (contains `/`) | The path's **last** segments, e.g. `.git/config` matches `.git/config` and `sub/.git/config` |
+| `*.pem` (no slash) | The basename at any depth |
+
+### Mask walk (`collectMaskedPaths`)
+
+`apps/server/src/super/masks.ts`, called from `super/launch.ts` once per **hub** granted project on every Super session start (remote-host projects are not bind-mounted, so they are not walked; their masks are enforced by the file API only).
+
+- Walks the realpath of the grant root, with editable masks merged with `SUPER_ALWAYS_MASKS`.
+- A matching directory is hidden whole and not descended. Symlinks are never followed; a symlink whose name matches is overlaid as a file. Unreadable directories are skipped silently.
+- Hub-sensitive roots (hub data dir, `/etc/tierwyn`, …) that sit inside a grant root are added to the overlay list after the walk; a grant root that sits **inside** one is hidden entirely.
+- **Walk cap:** `SUPER_MASK_WALK_LIMIT` = 50,000 entries per grant root (files, directories and symlinks each count one). Past the cap the launch fails closed with `SuperError('mask_walk_limit')` rather than start with an incomplete overlay list. The session shows the readable message as an error event, e.g.:
+
+  > Super Agent cannot start: project "X" at /path has too many files and folders to scan for masked secrets (50,001 visited, limit 50,000). Narrow the project root, mask large folders (e.g. .worktrees/**), or prune generated caches. Build trees (target/, dist/, .venv*/) are skipped automatically but still count as one entry each.
+
+  Fixes: grant a narrower project, or add a trailing-slash mask such as `.worktrees/` (a masked directory is not descended, so its contents stop counting; it is also hidden from Super). The message's `.worktrees/**` example also works, but only because `**` behaves like a single-segment `*` (it hides each child of `.worktrees/`, not the folder itself); `.worktrees/` is the clearer form.
+
+### Walk prune is not masking
+
+`pruneMaskWalkDir` names directories the walk **does not descend** to keep it fast: `node_modules`, `.git`, `target`, `dist`, `build`, `out`, `coverage`, `.next`, `.nuxt`, `.svelte-kit`, `.cache`, `.venv`, `.venv-*`.
+
+- A pruned directory is still **readable** by Super on the read-only mount. Pruning hides nothing.
+- The pruned directory's own name is still checked against masks, so a mask like `dist/` hides it.
+- Files **inside** a pruned directory are never matched by the walk, so they get no bwrap overlay: `dist/prod.pem` or `node_modules/pkg/.env` stays readable through the CLI's own tools even though `*.pem` / `.env*` would match it. The `/agent/super/files/*` API still refuses them (request-time matching). To hide such a file from the sandbox too, mask its directory (`dist/`). One exception: `.git/config` inside a pruned `.git` is still checked, so the always mask covers it.
+
+### Large trees: recommendations
+
+Example (Tauri + Node monorepo, measured 2026): raw `src-tauri/target/` ≈ 24.6k entries, `node_modules/` ≈ 34.6k. Walk count with only `node_modules` / `.git` skipped: ≈ 30k; with the current prune list: ≈ 3.1k. `target/` size swings with debug + release builds, so a tree that passes today can trip the cap after the next build.
+
+| Option | Verdict | Tradeoff |
+|---|---|---|
+| **Prune well-known build dirs** (current) | Keep. Fixes the common case with ~10× headroom, no operator action, deterministic. | Files inside pruned dirs get no sandbox overlay (see above). Build output rarely holds operator secrets, but a bundler that copies `.env` or a key into `dist/` / `target/` would leave it readable to the CLI. The file API still refuses it. |
+| **Mask the build dir** (`target/`, `dist/`) | Use when build output may contain secrets or Super never needs it. | Super can no longer read it at all (CLI or API). Also removes it from the walk count. |
+| **Raise / env-configure `SUPER_MASK_WALK_LIMIT`** | Not needed now. Only worth an env override if a real tree with source (not build output) exceeds 50k. | Longer launch on every Super session start; the cap exists to keep launch fast and the overlay list bounded. |
+| **Per-project skip list in Settings** | Not now. Masks already give per-Super control. | More UI, and a second list operators would confuse with masks. |
+| **Time-bounded walk** | No. | Non-deterministic: the same tree passes or fails depending on disk cache, which is worse than a fixed entry count for a fail-closed check. |
+
+Recommended operator practice:
+
+1. Leave the prune list as is; it handles most repos.
+2. If a launch fails with `mask_walk_limit`, check the counts in the message, then mask the largest **non-source** directory (`.worktrees/`, generated assets, vendored data). Agent scratch dirs such as `.tierwyn/` can be large too.
+3. If build output may contain secrets, add a mask for that build dir rather than relying on prune.
+
+### Super vs project-agent secret handling
+
+Regular project conversations do **not** use masks or the mask walk. Their bwrap sandbox (optional, see [sandbox.md](sandbox.md)) has a fixed, shallow deny list.
+
+| | Project agent | Super Agent |
+|---|---|---|
+| Sandbox | Optional (conversation → project → global chain); off means no path hiding at all | Always on (dedicated `super` profile) |
+| Project mount | Working tree **read-write** (cwd + git common dir) | Grant roots **read-only** |
+| Path denies | Fixed: `~/.ssh`, `~/.gnupg`, `~/.git-credentials`, `~/.config/tierwyn`, hub data dir, `/etc/tierwyn`, `.env*` at the **Tierwyn install root** (not the project root); plus node secret paths on remote hosts | Operator glob masks (Settings → Super Agent → Secret masks) + `.git/config` + hub-sensitive roots |
+| Operator-configurable | No secret-path UI (custom host paths add binds, not denies) | Yes, glob list per Super |
+| Full-tree walk at launch | No | Yes, capped at 50,000 entries per root |
+| A project's own `.env` / `*.pem` | **Readable** (it is the agent's working tree) | Hidden if a mask matches and the walk reached it |
+| Env-var secrets | `buildChildEnv()` scrub + per-agent vault ([sandbox.md § Secrets](sandbox.md#secrets-prodenv-per-agent-vault-and-sandbox)) | Same scrub, plus credentials-only dummy home and `--unshare-net` |
+
+Why the difference: a project agent is trusted to edit its own working tree, so hiding files in it would break the work; the denies only protect hub and operator secrets outside it. Super reads many projects it does not own, so it needs per-pattern hiding across whole trees, and the walk is the price of turning globs into bwrap paths.
+
 ---
 
 ## Bearer API (`/agent/super/*`)

@@ -102,6 +102,8 @@ The changelog is generated from these subjects by the maintainer's release scrip
 | Architecture & deploy docs | `docs/architecture/`, `docs/deploy/` | Yes (main repo) |
 | Agent instructions | `AGENTS.md`, `CLAUDE.md` (repo root) | Yes (main repo) |
 
+**Public docs (`docs/`) — operator-neutral examples:** see [docs/README.md § Writing public documentation](docs/README.md#writing-public-documentation). No private app/repo names; no operator hostnames or home paths; case studies → `internal/docs/` or `.tierwyn/delegates/`.
+
 If `AGENTS.local.md` is present in the workspace root, read it for operator-specific local environment rules.
 
 Full subsystem reference, REST routes, and adapter authoring guide: `CLAUDE.md`.

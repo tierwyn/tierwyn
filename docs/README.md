@@ -5,6 +5,16 @@
 Single documentation hub for Tierwyn product and architecture documentation. Every page below is
 reachable from this index.
 
+## Writing public documentation
+
+Pages under `docs/` ship in the **public** Tierwyn repository. Keep them useful to any operator, not tied to one install:
+
+- Do **not** name the maintainer’s private applications, repos, or products (only **Tierwyn** when illustrating this product).
+- Do **not** use operator-specific hostnames, machine names, or absolute home paths (`/home/alice/...`). Prefer placeholders (`/home/you/projects/app`, `example.com`) or describe the shape generically (“a Tauri monorepo”).
+- Operator-only case studies, measured trees, and debug notes → `internal/docs/` (nested repo) or `.tierwyn/delegates/` (gitignored), **not** `docs/architecture/` or `docs/deploy/`.
+
+Agents: same rule in [AGENTS.md](../AGENTS.md) and [CLAUDE.md](../CLAUDE.md).
+
 ## Getting Started
 
 - **[Local Setup Tutorial](getting-started/README.md)**: step-by-step install, first run, and verification
