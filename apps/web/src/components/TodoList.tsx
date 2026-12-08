@@ -20,13 +20,13 @@ export function TodoList({ todos }: { todos: unknown[] }) {
         if (status === 'in_progress' || status === 'progress') {
           statusIcon = '●';
           statusClass = 'in-progress';
-          statusColor = 'var(--accent, #6366f1)';
+          statusColor = 'var(--accent, var(--c-indigo-500))';
           statusBg = 'var(--accent-bg)';
         } else if (status === 'completed' || status === 'done' || status === 'success') {
           statusIcon = '✓';
           statusClass = 'completed';
-          statusColor = 'var(--green, #10b981)';
-          statusBg = 'rgba(16, 185, 129, 0.1)';
+          statusColor = 'var(--green, var(--c-emerald-500))';
+          statusBg = 'var(--c-emerald-500-a10)';
         } else if (status === 'cancelled' || status === 'canceled') {
           statusIcon = '–';
           statusClass = 'cancelled';

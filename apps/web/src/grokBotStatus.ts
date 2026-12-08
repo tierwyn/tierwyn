@@ -67,13 +67,13 @@ export function filterGrokBotProject(projects: Project[], enabled: boolean): Pro
 
 export function statusDotColor(state: GrokBotLifecycleState): string {
   switch (state) {
-    case 'running': return 'var(--green, #22c55e)';
+    case 'running': return 'var(--green, var(--c-green-500))';
     case 'starting':
-    case 'backoff': return 'var(--amber, #f59e0b)';
+    case 'backoff': return 'var(--amber, var(--c-amber-500))';
     case 'failed':
     case 'running-no-cdp':
-    case 'port-conflict': return 'var(--red, #ef4444)';
-    default: return 'var(--text-muted, #888)';
+    case 'port-conflict': return 'var(--red, var(--c-red-500))';
+    default: return 'var(--text-muted, var(--c-888888))';
   }
 }
 

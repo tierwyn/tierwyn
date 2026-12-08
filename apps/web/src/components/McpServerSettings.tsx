@@ -581,7 +581,7 @@ export function McpServerSettings() {
                           fontSize: 11,
                           padding: '1px 6px',
                           borderRadius: 4,
-                          background: 'rgba(255,255,255,0.08)',
+                          background: 'var(--c-white-a08)',
                           color: 'var(--text-2)',
                           textTransform: 'uppercase',
                         }}
@@ -594,7 +594,7 @@ export function McpServerSettings() {
                             fontSize: 11,
                             padding: '1px 6px',
                             borderRadius: 4,
-                            background: 'rgba(245, 158, 11, 0.15)',
+                            background: 'var(--c-amber-500-a15)',
                             color: 'var(--amber, #f59e0b)',
                           }}
                           title="Allowed in autonomous delegating chats"
@@ -765,7 +765,7 @@ export function McpServerSettings() {
           <pre
             style={{
               padding: 12,
-              background: 'rgba(0,0,0,0.2)',
+              background: 'var(--c-black-a20)',
               borderRadius: 6,
               fontFamily: 'var(--mono)',
               fontSize: 12,
@@ -814,7 +814,7 @@ export function McpServerSettings() {
                   );
 
                   return (
-                    <tr key={i} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                    <tr key={i} style={{ borderBottom: '1px solid var(--c-white-a04)' }}>
                       <td style={{ padding: '8px 6px', fontWeight: 600, color: 'var(--text-1)' }}>
                         {entry.name}
                         {isActiveCollision && (
@@ -824,7 +824,7 @@ export function McpServerSettings() {
                               fontSize: 10,
                               padding: '1px 5px',
                               borderRadius: 4,
-                              background: 'rgba(239, 68, 68, 0.15)',
+                              background: 'var(--c-red-500-a15)',
                               color: 'var(--red, #ef4444)',
                             }}
                             title="Active in Tierwyn registry and will be injected into this agent. Toggle it off above to use the native config exclusively."
@@ -1062,7 +1062,7 @@ export function McpServerSettings() {
                             marginTop: 8,
                             padding: 8,
                             borderRadius: 6,
-                            background: 'rgba(255,255,255,0.03)',
+                            background: 'var(--c-white-a03)',
                             border: '1px solid var(--border)',
                           }}
                         >
@@ -1126,15 +1126,15 @@ export function McpServerSettings() {
                               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                                 <span style={{ fontSize: 11, color: 'var(--text-3)' }}>Status:</span>
                                 {v.source === 'vault' ? (
-                                  <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, background: 'rgba(16,185,129,0.15)', color: 'var(--green, #10b981)' }}>
+                                  <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, background: 'var(--c-emerald-500-a15)', color: 'var(--green, #10b981)' }}>
                                     vault
                                   </span>
                                 ) : v.source === 'env' ? (
-                                  <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, background: 'rgba(59,130,246,0.15)', color: 'var(--blue, #3b82f6)' }}>
+                                  <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, background: 'var(--c-blue-500-a15)', color: 'var(--blue, #3b82f6)' }}>
                                     env ({v.envFallback || 'captured'})
                                   </span>
                                 ) : (
-                                  <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, background: 'rgba(239,68,68,0.15)', color: 'var(--red, #ef4444)' }}>
+                                  <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, background: 'var(--c-red-500-a15)', color: 'var(--red, #ef4444)' }}>
                                     missing
                                   </span>
                                 )}
@@ -1237,7 +1237,7 @@ export function McpServerSettings() {
                             marginTop: 8,
                             padding: 8,
                             borderRadius: 6,
-                            background: 'rgba(255,255,255,0.03)',
+                            background: 'var(--c-white-a03)',
                             border: '1px solid var(--border)',
                           }}
                         >
@@ -1301,15 +1301,15 @@ export function McpServerSettings() {
                               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                                 <span style={{ fontSize: 11, color: 'var(--text-3)' }}>Status:</span>
                                 {h.source === 'vault' ? (
-                                  <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, background: 'rgba(16,185,129,0.15)', color: 'var(--green, #10b981)' }}>
+                                  <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, background: 'var(--c-emerald-500-a15)', color: 'var(--green, #10b981)' }}>
                                     vault
                                   </span>
                                 ) : h.source === 'env' ? (
-                                  <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, background: 'rgba(59,130,246,0.15)', color: 'var(--blue, #3b82f6)' }}>
+                                  <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, background: 'var(--c-blue-500-a15)', color: 'var(--blue, #3b82f6)' }}>
                                     env ({h.envFallback || 'captured'})
                                   </span>
                                 ) : (
-                                  <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, background: 'rgba(239,68,68,0.15)', color: 'var(--red, #ef4444)' }}>
+                                  <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, background: 'var(--c-red-500-a15)', color: 'var(--red, #ef4444)' }}>
                                     missing
                                   </span>
                                 )}
@@ -1392,8 +1392,8 @@ export function McpServerSettings() {
                 style={{
                   padding: 10,
                   borderRadius: 6,
-                  background: 'rgba(245, 158, 11, 0.08)',
-                  border: '1px solid rgba(245, 158, 11, 0.25)',
+                  background: 'var(--c-amber-500-a08)',
+                  border: '1px solid var(--c-amber-500-a25)',
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -1572,8 +1572,8 @@ export function McpServerSettings() {
                       style={{
                         padding: 10,
                         borderRadius: 6,
-                        background: 'rgba(245, 158, 11, 0.08)',
-                        border: '1px solid rgba(245, 158, 11, 0.25)',
+                        background: 'var(--c-amber-500-a08)',
+                        border: '1px solid var(--c-amber-500-a25)',
                       }}
                     >
                       <label

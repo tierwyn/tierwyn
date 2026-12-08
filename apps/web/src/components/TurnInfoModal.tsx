@@ -203,10 +203,10 @@ export function LinkifiedPath({ path, startLine, endLine, onOpen, title, trailin
           >
             {copied ? (
               <>
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--green, #10b981)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--green, var(--c-emerald-500))" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M20 6 9 17l-5-5" />
                 </svg>
-                <span style={{ color: 'var(--green, #10b981)' }}>Copied</span>
+                <span style={{ color: 'var(--green, var(--c-emerald-500))' }}>Copied</span>
               </>
             ) : (
               <>

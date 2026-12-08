@@ -424,7 +424,7 @@ export function EventItem({
               className="action-icon-btn"
               title={copied ? 'Copied' : 'Copy message block'}
               onClick={() => onCopy?.(event.payload.chunk)}
-              style={copied ? { color: 'var(--green, #10b981)' } : undefined}
+              style={copied ? { color: 'var(--green, var(--c-emerald-500))' } : undefined}
             >
               {copied ? (
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -452,7 +452,7 @@ export function EventItem({
               className="action-icon-btn"
               title="Delete message block"
               onClick={onDelete}
-              style={{ color: 'var(--red, #ef4444)' }}
+              style={{ color: 'var(--red, var(--c-red-500))' }}
             >
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M3 6h18" />
@@ -603,7 +603,7 @@ export function EventItem({
                   fontSize: 10,
                   fontWeight: 500,
                   letterSpacing: 0,
-                  color: 'var(--accent, #6366f1)',
+                  color: 'var(--accent, var(--c-indigo-500))',
                   opacity: 0.9,
                 }}
               >

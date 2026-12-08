@@ -952,7 +952,7 @@ return createPortal(
               style={{ display: 'flex', alignItems: 'center', gap: '4px' }}
             >
               {copyState === 'copied' || copyState === 'copied-path' ? (
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--green, #10b981)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--green, var(--c-emerald-500))" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M20 6 9 17l-5-5" />
                 </svg>
               ) : (
@@ -972,7 +972,7 @@ return createPortal(
                 style={{ display: 'flex', alignItems: 'center', gap: '4px' }}
               >
                 {copyLinkState === 'copied' ? (
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--green, #10b981)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--green, var(--c-emerald-500))" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M20 6 9 17l-5-5" />
                   </svg>
                 ) : (
@@ -1480,7 +1480,7 @@ return createPortal(
             <button
               type="button"
               className="modal-btn"
-              style={{ color: 'var(--accent-danger, #ef4444)' }}
+              style={{ color: 'var(--accent-danger, var(--c-red-500))' }}
               onClick={() => {
                 setDiscardIsTracked(edit.isTracked ?? true);
                 setDiscardModalOpen(true);

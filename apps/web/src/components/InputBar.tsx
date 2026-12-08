@@ -1993,7 +1993,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
       onClick={() => setEnhanceError(null)}
       title="Dismiss"
       style={{
-        color: 'var(--amber, #f59e0b)', fontSize: '0.85rem',
+        color: 'var(--amber, var(--c-amber-500))', fontSize: '0.85rem',
         padding: '0.25rem 0.5rem', cursor: 'pointer',
       }}
     >
@@ -2248,7 +2248,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
           disabled={remoteProcessing !== 'idle'}
           title={remoteProcessing !== 'idle' ? 'Composer is busy (transcribing/enhancing) — tap the voice strip to cancel' : undefined}
           onClick={() => { setMenuOpen(false); handleMicClick(); }}
-          style={listening ? { color: 'var(--red, #ef4444)' } : undefined}
+          style={listening ? { color: 'var(--red, var(--c-red-500))' } : undefined}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
             <rect x="9" y="2" width="6" height="11" rx="3"/>
@@ -2258,7 +2258,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
         </button>
       )}
       {micError && (
-        <div className="attach-menu-item" style={{ color: 'var(--amber, #f59e0b)', cursor: 'default' }}>
+        <div className="attach-menu-item" style={{ color: 'var(--amber, var(--c-amber-500))', cursor: 'default' }}>
           {micError}
         </div>
       )}
@@ -2282,7 +2282,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
         }}
       >
         {draftSaveWarning && (
-          <div role="status" style={{ color: 'var(--amber, #f59e0b)', fontSize: '0.85rem', padding: '0.25rem 0.5rem' }}>
+          <div role="status" style={{ color: 'var(--amber, var(--c-amber-500))', fontSize: '0.85rem', padding: '0.25rem 0.5rem' }}>
             {draftSaveWarning}
           </div>
         )}
@@ -2292,9 +2292,9 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
             role="status"
             style={{
               display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
-              color: grokBotBanner.severity === 'error' ? 'var(--red, #ef4444)'
-                : grokBotBanner.severity === 'warn' ? 'var(--amber, #f59e0b)'
-                : grokBotBanner.severity === 'muted' ? 'var(--text-muted, #888)'
+              color: grokBotBanner.severity === 'error' ? 'var(--red, var(--c-red-500))'
+                : grokBotBanner.severity === 'warn' ? 'var(--amber, var(--c-amber-500))'
+                : grokBotBanner.severity === 'muted' ? 'var(--text-muted, var(--c-888888))'
                 : 'inherit',
             }}
           >
@@ -2667,7 +2667,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
               onTouchMove={onAttachTouchMove}
               onTouchEnd={onAttachTouchEnd}
               disabled={disabled}
-              style={listening ? { color: 'var(--red, #ef4444)' } : undefined}
+              style={listening ? { color: 'var(--red, var(--c-red-500))' } : undefined}
             >
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M12 5v14M5 12h14"/>
@@ -3043,7 +3043,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
                     onTouchMove={onAttachTouchMove}
                     onTouchEnd={onAttachTouchEnd}
                     disabled={disabled}
-                    style={listening ? { color: 'var(--red, #ef4444)' } : undefined}
+                    style={listening ? { color: 'var(--red, var(--c-red-500))' } : undefined}
                   >
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                       <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>

@@ -347,7 +347,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
                     </div>
                   )}
                   {!row.providerToolsOff && (
-                    <div style={{ color: 'var(--error, #ef4444)', marginTop: 4 }}>
+                    <div style={{ color: 'var(--error, var(--c-red-500))', marginTop: 4 }}>
                       Can send web-search queries from the provider, outside the sandbox.
                     </div>
                   )}

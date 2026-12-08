@@ -31,11 +31,11 @@ export function SandboxPill({
 
   const isOn = state.on;
   const badgeColor = state.warning
-    ? 'var(--amber, #f59e0b)'
-    : isOn ? 'var(--emerald, #10b981)' : 'var(--text-3, #888888)';
+    ? 'var(--amber, var(--c-amber-500))'
+    : isOn ? 'var(--emerald, var(--c-emerald-500))' : 'var(--text-3, var(--c-888888))';
   const badgeBg = state.warning
-    ? 'rgba(245, 158, 11, 0.15)'
-    : isOn ? 'rgba(16, 185, 129, 0.15)' : 'rgba(255, 255, 255, 0.08)';
+    ? 'var(--c-amber-500-a15)'
+    : isOn ? 'var(--c-emerald-500-a15)' : 'var(--c-white-a08)';
   const warningClass = state.warning ? ' sandbox-pill-warning' : '';
 
   const lockIcon = (

@@ -1632,13 +1632,13 @@ export function ScheduleBrowser({
                   </div>
 
                   {resolvedPipeline && !resolvedPipeline.ok && editorStageIds.length > 0 && (
-                    <div style={{ color: 'var(--red, #ef4444)', fontSize: 12, padding: '6px 10px', borderRadius: 4, background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)' }}>
+                    <div style={{ color: 'var(--red, var(--c-red-500))', fontSize: 12, padding: '6px 10px', borderRadius: 4, background: 'var(--c-red-500-a10)', border: '1px solid var(--c-red-500-a30)' }}>
                       {resolvedPipeline.error}
                     </div>
                   )}
 
                   {stageIdWarning && (
-                    <div style={{ color: 'var(--red, #ef4444)', fontSize: 12, padding: '6px 10px', borderRadius: 4, background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)' }}>
+                    <div style={{ color: 'var(--red, var(--c-red-500))', fontSize: 12, padding: '6px 10px', borderRadius: 4, background: 'var(--c-red-500-a10)', border: '1px solid var(--c-red-500-a30)' }}>
                       {stageIdWarning}
                     </div>
                   )}
@@ -1746,7 +1746,7 @@ export function ScheduleBrowser({
                               <button
                                 type="button"
                                 className="modal-btn"
-                                style={{ fontSize: 11, padding: '2px 8px', height: 'auto', color: 'var(--red, #ef4444)' }}
+                                style={{ fontSize: 11, padding: '2px 8px', height: 'auto', color: 'var(--red, var(--c-red-500))' }}
                                 onClick={() => applyVarsMap(removeStageFromVars(editVarsMap, stage.id))}
                                 title="Remove stage"
                                 aria-label={`Remove stage ${stage.id}`}
@@ -2193,7 +2193,7 @@ export function ScheduleBrowser({
                                 borderRadius: 6,
                                 border: '1px solid var(--border)',
                                 background: 'var(--surface-1)',
-                                boxShadow: '0 4px 16px rgba(0,0,0,0.25)',
+                                boxShadow: '0 4px 16px var(--c-black-a25)',
                                 fontFamily: 'var(--ui)',
                               }}
                             >
@@ -2723,7 +2723,7 @@ export function ScheduleBrowser({
           return (
             <div style={sectionStyle}>
               <div style={{ ...sectionTitleStyle, marginBottom: 6 }}>Pipeline stages</div>
-              <div style={{ color: 'var(--red, #ef4444)', fontSize: 12 }}>
+              <div style={{ color: 'var(--red, var(--c-red-500))', fontSize: 12 }}>
                 Invalid pipeline configuration: {resolved.error}
               </div>
             </div>
@@ -2739,7 +2739,7 @@ export function ScheduleBrowser({
                 </span>
               </div>
               <div style={{ fontSize: 12, color: 'var(--text-2)' }}>
-                Commit on tick: <strong style={{ color: resolved.commit ? 'var(--green, #22c55e)' : 'var(--amber, #f59e0b)' }}>{resolved.commit ? 'yes' : 'no'}</strong>
+                Commit on tick: <strong style={{ color: resolved.commit ? 'var(--green, var(--c-green-500))' : 'var(--amber, var(--c-amber-500))' }}>{resolved.commit ? 'yes' : 'no'}</strong>
               </div>
             </div>
             <table className="schedule-vars-table" style={{ marginBottom: 4 }}>
@@ -2766,7 +2766,7 @@ export function ScheduleBrowser({
                       {stage.skipped ? (
                         <span style={{ color: 'var(--text-3)', fontSize: 11, fontStyle: 'italic' }}>skipped</span>
                       ) : (
-                        <span style={{ color: 'var(--green, #22c55e)', fontSize: 11, fontWeight: 500 }}>active</span>
+                        <span style={{ color: 'var(--green, var(--c-green-500))', fontSize: 11, fontWeight: 500 }}>active</span>
                       )}
                     </td>
                     <td style={{ fontSize: 12, color: 'var(--text-2)', whiteSpace: 'pre-wrap' }}>

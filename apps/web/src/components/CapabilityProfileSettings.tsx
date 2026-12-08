@@ -232,7 +232,7 @@ export function CapabilityProfileSettings() {
                   : 'Lowercase letters, digits, and hyphens (max 40 chars).'}
               </div>
               {!draft.isEditing && draft.id.trim() && profiles.some((p) => p.id === draft.id.trim().toLowerCase() && !p.builtin) && (
-                <div className="modal-hint" style={{ color: '#f59e0b' }}>
+                <div className="modal-hint" style={{ color: 'var(--c-amber-500)' }}>
                   A profile with this ID already exists — saving will overwrite it.
                 </div>
               )}
@@ -303,7 +303,7 @@ export function CapabilityProfileSettings() {
                     maxHeight: '160px',
                     overflowY: 'auto',
                     padding: '8px',
-                    background: 'rgba(255, 255, 255, 0.02)',
+                    background: 'var(--c-white-a02)',
                     border: '1px solid var(--border)',
                     borderRadius: '6px',
                   }}

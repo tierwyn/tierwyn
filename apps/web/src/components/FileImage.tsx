@@ -158,10 +158,10 @@ export function FileImage({ path, conversationId, projectId, alt, className, onE
       <div className={`file-image file-image--error ${className ?? ''}`.trim()} role="alert">
         <span className="file-image-status">Image failed ({state.message})</span>
         {state.status === 403 && (
-          <span style={{ fontSize: 12, color: 'var(--text-dim, #888)' }}>This file isn't in an allowed location.</span>
+          <span style={{ fontSize: 12, color: 'var(--text-dim, var(--c-888888))' }}>This file isn't in an allowed location.</span>
         )}
         {state.status === 404 && (
-          <span style={{ fontSize: 12, color: 'var(--text-dim, #888)' }}>File doesn't exist (may have been deleted).</span>
+          <span style={{ fontSize: 12, color: 'var(--text-dim, var(--c-888888))' }}>File doesn't exist (may have been deleted).</span>
         )}
         <button type="button" className="file-image-retry" onClick={retry}>
           Retry

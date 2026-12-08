@@ -104,7 +104,7 @@ export function CheckpointListModal({
                             <span className="summary-list-mode-pill" style={{ marginLeft: '6px' }}>
                               <span style={{ color: 'var(--accent)' }}>+{diffStat.add}</span>
                               {' / '}
-                              <span style={{ color: 'var(--red, #ef4444)' }}>−{diffStat.del}</span>
+                              <span style={{ color: 'var(--red, var(--c-red-500))' }}>−{diffStat.del}</span>
                             </span>
                           )}
                         </span>

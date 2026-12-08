@@ -1587,7 +1587,7 @@ export function OutputPane({
             <div className="modal-footer" style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%', marginTop: '12px' }}>
               <button
                 className="modal-btn danger"
-                style={{ backgroundColor: 'var(--red, #ef4444)', color: '#fff', border: 'none', width: '100%', padding: '10px 16px', fontSize: '13px' }}
+                style={{ backgroundColor: 'var(--red, #ef4444)', color: 'var(--c-white)', border: 'none', width: '100%', padding: '10px 16px', fontSize: '13px' }}
                 onClick={() => { setDeleteScopeChoice('suffix'); }}
               >
                 Delete Conversation From This Point
@@ -1673,7 +1673,7 @@ export function OutputPane({
               </button>
               <button
                 className="modal-btn danger"
-                style={{ backgroundColor: 'var(--accent, #6366f1)', color: '#fff', border: 'none' }}
+                style={{ backgroundColor: 'var(--accent, #6366f1)', color: 'var(--c-white)', border: 'none' }}
                 onClick={() => {
                   const idx = repeatConfirmTurnIndex;
                   const targetTurn = turns[idx];

@@ -482,8 +482,8 @@ function McpStatusChipInner({
                                 padding: '1px 5px',
                                 borderRadius: 4,
                                 background: eff.injected
-                                  ? 'rgba(16, 185, 129, 0.15)'
-                                  : 'rgba(245, 158, 11, 0.15)',
+                                  ? 'var(--c-emerald-500-a15)'
+                                  : 'var(--c-amber-500-a15)',
                                 color: eff.injected
                                   ? 'var(--green, #10b981)'
                                   : 'var(--amber, #f59e0b)',
@@ -656,11 +656,11 @@ function McpStatusChipInner({
                       : 'var(--text-3)';
                   const statusBg =
                     sev === 'success'
-                      ? 'rgba(16, 185, 129, 0.12)'
+                      ? 'var(--c-emerald-500-a12)'
                       : sev === 'danger'
-                      ? 'rgba(239, 68, 68, 0.12)'
+                      ? 'var(--c-red-500-a12)'
                       : sev === 'warning'
-                      ? 'rgba(245, 158, 11, 0.12)'
+                      ? 'var(--c-amber-500-a12)'
                       : 'var(--surface-3)';
 
                   return (

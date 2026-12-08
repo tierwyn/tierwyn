@@ -417,7 +417,7 @@ export function RulePresetsSettings({ projects: passedProjects }: Props) {
                           fontSize: '11px',
                           padding: '2px 6px',
                           borderRadius: '4px',
-                          background: p.projectId ? 'rgba(59, 130, 246, 0.1)' : 'rgba(16, 185, 129, 0.1)',
+                          background: p.projectId ? 'rgba(59, 130, 246, 0.1)' : 'var(--c-emerald-500-a10)',
                           border: `1px solid ${p.projectId ? 'rgba(59, 130, 246, 0.25)' : 'rgba(16, 185, 129, 0.25)'}`,
                         }}
                       >

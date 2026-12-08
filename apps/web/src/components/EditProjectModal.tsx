@@ -215,7 +215,7 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
                 All contents move with it. Existing conversations may lose native agent resume and continue from the transcript.
               </div>
               {repairWarning && (
-                <div className="warning" style={{ color: 'var(--color-warning, #f59e0b)', marginTop: 12, fontSize: '0.9em' }}>
+                <div className="warning" style={{ color: 'var(--color-warning, var(--c-amber-500))', marginTop: 12, fontSize: '0.9em' }}>
                   {repairWarning}
                 </div>
               )}
@@ -314,7 +314,7 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
                 />
               </div>
               {repointOffer && (
-                <div style={{ marginTop: 8, padding: 10, background: 'var(--bg-subtle, rgba(255,255,255,0.05))', borderRadius: 4 }}>
+                <div style={{ marginTop: 8, padding: 10, background: 'var(--bg-subtle, var(--c-white-a05))', borderRadius: 4 }}>
                   <div style={{ fontSize: '0.9em' }}>
                     A folder already exists at that path. Point the project at it instead (no move)?
                   </div>

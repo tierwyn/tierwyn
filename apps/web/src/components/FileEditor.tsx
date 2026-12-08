@@ -69,7 +69,7 @@ const tierwynTheme = EditorView.theme({
     border: 'none',
     color: 'var(--text-3)',
   },
-  '.cm-activeLine': { backgroundColor: 'rgba(255,255,255,0.04)' },
+  '.cm-activeLine': { backgroundColor: 'var(--c-white-a04)' },
   '.cm-activeLineGutter': { backgroundColor: 'transparent' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--accent)' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {

@@ -112,7 +112,7 @@ export function SummaryListModal({ conversationId, summaries, handoffsBySummaryI
         </div>
         <div className="summary-list-body">
           {error && (
-            <div className="summary-list-empty" style={{ color: 'var(--danger, #ef4444)' }}>
+            <div className="summary-list-empty" style={{ color: 'var(--danger, var(--c-red-500))' }}>
               {error}
             </div>
           )}

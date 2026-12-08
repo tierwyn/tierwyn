@@ -1200,7 +1200,7 @@ export function SettingsModal({
             {tab === 'general' && general && compaction && (
               <>
               {generalError && (
-                <div style={{ color: 'var(--accent-danger, #ef4444)', fontSize: '12px', marginBottom: '12px', padding: '8px 12px', background: 'rgba(239, 68, 68, 0.1)', borderRadius: '6px', border: '1px solid rgba(239, 68, 68, 0.2)' }}>
+                <div style={{ color: 'var(--accent-danger, var(--c-red-500))', fontSize: '12px', marginBottom: '12px', padding: '8px 12px', background: 'var(--c-red-500-a10)', borderRadius: '6px', border: '1px solid var(--c-red-500-a20)' }}>
                   {generalError}
                 </div>
               )}
@@ -1336,7 +1336,7 @@ export function SettingsModal({
                         const defaultProfile = profiles.find((p) => p.id === general.defaultConversationProfileId);
                         if (defaultProfile && !defaultProfile.permissionCapable) {
                           return (
-                            <div className="modal-hint" style={{ color: 'var(--amber, #f59e0b)', marginTop: 4 }}>
+                            <div className="modal-hint" style={{ color: 'var(--amber, var(--c-amber-500))', marginTop: 4 }}>
                               ⚠ The default profile uses {defaultProfile.agentType}, which runs bypass-equivalent
                               regardless of the interaction mode setting. Switch to claude-code, codex,
                               or hermes to enforce permission mode.
@@ -1504,7 +1504,7 @@ export function SettingsModal({
                                   className="modal-btn"
                                   disabled={archiveBusy}
                                   onClick={() => setDeleteAllStep(1)}
-                                  style={{ color: 'var(--red, #e5484d)' }}
+                                  style={{ color: 'var(--red, var(--c-e5484d))' }}
                                 >
                                   Delete all
                                 </button>
@@ -1550,7 +1550,7 @@ export function SettingsModal({
                                         className="modal-btn"
                                         disabled={archiveBusy}
                                         onClick={() => setDeletingEntry(entry)}
-                                        style={{ color: 'var(--red, #e5484d)' }}
+                                        style={{ color: 'var(--red, var(--c-e5484d))' }}
                                       >
                                         Delete
                                       </button>
@@ -1743,7 +1743,7 @@ export function SettingsModal({
                                   className="modal-btn"
                                   disabled={backupDeleting}
                                   onClick={() => setDeletingBackup(entry)}
-                                  style={{ color: 'var(--red, #e5484d)' }}
+                                  style={{ color: 'var(--red, var(--c-e5484d))' }}
                                 >
                                   Delete
                                 </button>
@@ -1792,7 +1792,7 @@ export function SettingsModal({
             {tab === 'schedules' && general && (
               <>
                 {generalError && (
-                  <div style={{ color: 'var(--accent-danger, #ef4444)', fontSize: '12px', marginBottom: '12px', padding: '8px 12px', background: 'rgba(239, 68, 68, 0.1)', borderRadius: '6px', border: '1px solid rgba(239, 68, 68, 0.2)' }}>
+                  <div style={{ color: 'var(--accent-danger, var(--c-red-500))', fontSize: '12px', marginBottom: '12px', padding: '8px 12px', background: 'var(--c-red-500-a10)', borderRadius: '6px', border: '1px solid var(--c-red-500-a20)' }}>
                     {generalError}
                   </div>
                 )}
@@ -3054,7 +3054,7 @@ export function SettingsModal({
                           onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
                         />
                         {deferHoursError && (
-                          <div className="modal-hint" style={{ color: 'var(--red, #ef4444)' }}>{deferHoursError}</div>
+                          <div className="modal-hint" style={{ color: 'var(--red, var(--c-red-500))' }}>{deferHoursError}</div>
                         )}
                       </div>
                       <div className="modal-field">
@@ -3120,7 +3120,7 @@ export function SettingsModal({
                         <span className="toggle-knob" />
                       </button>
                     </div>
-                    {grokEnableError && <div className="modal-hint" style={{ color: 'var(--red, #ef4444)' }}>{grokEnableError}</div>}
+                    {grokEnableError && <div className="modal-hint" style={{ color: 'var(--red, var(--c-red-500))' }}>{grokEnableError}</div>}
 
                     <fieldset disabled={grokStatus?.enabled !== true} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, opacity: grokStatus?.enabled !== true ? 0.5 : 1 }}>
                       <div className="modal-field">

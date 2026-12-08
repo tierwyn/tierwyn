@@ -193,7 +193,7 @@ export function AntigravityInsightsModal({ onClose }: Props) {
 
                   {/* Quota Policy Note */}
                   {insights.policyDescription && (
-                    <div className="usage-note" style={{ fontSize: "12px", lineHeight: "1.5", background: "var(--bg-card, rgba(255, 255, 255, 0.03))", padding: "12px 14px", borderRadius: "6px", border: "1px solid var(--border)" }}>
+                    <div className="usage-note" style={{ fontSize: "12px", lineHeight: "1.5", background: "var(--bg-card, var(--c-white-a03))", padding: "12px 14px", borderRadius: "6px", border: "1px solid var(--border)" }}>
                       {insights.policyDescription}
                     </div>
                   )}
@@ -250,7 +250,7 @@ export function AntigravityInsightsModal({ onClose }: Props) {
                     style={{
                       padding: "8px 12px",
                       fontSize: "12px",
-                      background: "var(--bg-input, rgba(0,0,0,0.2))",
+                      background: "var(--bg-input, var(--c-black-a20))",
                       border: "1px solid var(--border)",
                       borderRadius: "6px",
                       color: "var(--text-1)",
@@ -265,7 +265,7 @@ export function AntigravityInsightsModal({ onClose }: Props) {
                           padding: "10px 12px",
                           borderRadius: "6px",
                           border: "1px solid var(--border)",
-                          background: "var(--bg-card, rgba(255,255,255,0.02))",
+                          background: "var(--bg-card, var(--c-white-a02))",
                         }}
                       >
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
@@ -313,7 +313,7 @@ export function AntigravityInsightsModal({ onClose }: Props) {
                         padding: "12px 14px",
                         borderRadius: "6px",
                         border: "1px solid var(--border)",
-                        background: "var(--bg-card, rgba(255,255,255,0.02))",
+                        background: "var(--bg-card, var(--c-white-a02))",
                       }}
                     >
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
@@ -333,7 +333,7 @@ export function AntigravityInsightsModal({ onClose }: Props) {
                                 fontSize: "11px",
                                 fontFamily: "monospace",
                                 padding: "3px 8px",
-                                background: "rgba(255,255,255,0.06)",
+                                background: "var(--c-white-a06)",
                                 borderRadius: "4px",
                                 color: "var(--text-1)",
                               }}

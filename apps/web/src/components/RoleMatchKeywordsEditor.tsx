@@ -70,7 +70,7 @@ export function RoleMatchKeywordsEditor({ value, onChange }: Props) {
               flexDirection: 'column',
               gap: 8,
               padding: '10px 12px',
-              background: 'var(--surface-2, rgba(255, 255, 255, 0.02))',
+              background: 'var(--surface-2, var(--c-white-a02))',
               border: '1px solid var(--border)',
               borderRadius: 6,
             }}
@@ -94,12 +94,12 @@ export function RoleMatchKeywordsEditor({ value, onChange }: Props) {
                   aria-label={`Remove stage ${stage}`}
                   title={`Remove stage ${stage}`}
                   style={{
-                    color: 'var(--accent-danger, #ef4444)',
+                    color: 'var(--accent-danger, var(--c-red-500))',
                     fontSize: 11,
                     padding: '2px 8px',
                     height: 'auto',
                     lineHeight: '18px',
-                    borderColor: 'rgba(239, 68, 68, 0.3)',
+                    borderColor: 'var(--c-red-500-a30)',
                     background: 'rgba(239, 68, 68, 0.05)',
                   }}
                 >

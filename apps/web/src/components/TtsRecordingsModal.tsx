@@ -215,8 +215,8 @@ export function TtsRecordingsModal({
     padding: '4px 10px',
     borderRadius: 999,
     border: '1px solid var(--border)',
-    background: active ? 'var(--accent, #6366f1)' : 'transparent',
-    color: active ? '#fff' : 'var(--text-2)',
+    background: active ? 'var(--accent, var(--c-indigo-500))' : 'transparent',
+    color: active ? 'var(--c-white)' : 'var(--text-2)',
     cursor: 'pointer',
   });
 
@@ -255,7 +255,7 @@ export function TtsRecordingsModal({
         )}
         <div className="summary-list-body">
           {(error || parkError) && (
-            <div className="summary-list-empty" style={{ color: 'var(--danger, #ef4444)' }}>
+            <div className="summary-list-empty" style={{ color: 'var(--danger, var(--c-red-500))' }}>
               {error || parkError}
             </div>
           )}
@@ -281,7 +281,7 @@ export function TtsRecordingsModal({
                         flexDirection: 'column',
                         alignItems: 'stretch',
                         gap: '8px',
-                        ...(isError ? { borderColor: 'var(--danger, #ef4444)', opacity: 0.95 } : {}),
+                        ...(isError ? { borderColor: 'var(--danger, var(--c-red-500))', opacity: 0.95 } : {}),
                       }}
                     >
                       <div className="summary-list-row-head">
@@ -294,7 +294,7 @@ export function TtsRecordingsModal({
                             <span className="summary-list-mode-pill">Preparing…</span>
                           )}
                           {isError && (
-                            <span className="summary-list-mode-pill" style={{ color: 'var(--danger, #ef4444)' }}>
+                            <span className="summary-list-mode-pill" style={{ color: 'var(--danger, var(--c-red-500))' }}>
                               Error
                             </span>
                           )}
@@ -305,7 +305,7 @@ export function TtsRecordingsModal({
                         {sourceLabel(r)}
                       </div>
                       {isError && r.error && (
-                        <div style={{ color: 'var(--danger, #ef4444)', fontSize: 12 }}>
+                        <div style={{ color: 'var(--danger, var(--c-red-500))', fontSize: 12 }}>
                           {r.error}
                         </div>
                       )}

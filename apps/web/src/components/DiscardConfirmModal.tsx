@@ -44,7 +44,7 @@ export function DiscardConfirmModal({ fileName, isTracked, busy, onConfirm, onCa
               This will revert <strong>{fileName}</strong> to its last committed state in git (HEAD). Any uncommitted modifications on disk will be lost.
             </p>
           ) : (
-            <p style={{ margin: 0, color: 'var(--accent-danger, #ef4444)' }}>
+            <p style={{ margin: 0, color: 'var(--accent-danger, var(--c-red-500))' }}>
               This file has not been committed to git. Discarding will <strong>permanently delete</strong> the file from disk.
             </p>
           )}
@@ -58,7 +58,7 @@ export function DiscardConfirmModal({ fileName, isTracked, busy, onConfirm, onCa
             className="modal-btn"
             disabled={busy}
             onClick={onConfirm}
-            style={{ background: 'var(--accent-danger, #ef4444)', color: '#fff', borderColor: 'transparent' }}
+            style={{ background: 'var(--accent-danger, var(--c-red-500))', color: 'var(--c-white)', borderColor: 'transparent' }}
           >
             {busy
               ? (isTracked ? 'Discarding…' : 'Deleting…')

@@ -113,12 +113,12 @@ export function PermissionModeModal({
                   {opt.description}
                 </div>
                 {opt.caveat && (
-                  <div style={{ fontSize: 11, color: 'var(--amber, #f59e0b)', marginTop: 4 }}>
+                  <div style={{ fontSize: 11, color: 'var(--amber, var(--c-amber-500))', marginTop: 4 }}>
                     ⚠ {opt.caveat}
                   </div>
                 )}
                 {opt.disabledReason && (
-                  <div style={{ fontSize: 11, color: 'var(--amber, #f59e0b)', marginTop: 4 }}>
+                  <div style={{ fontSize: 11, color: 'var(--amber, var(--c-amber-500))', marginTop: 4 }}>
                     {opt.disabledReason}
                   </div>
                 )}

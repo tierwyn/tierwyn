@@ -56,9 +56,9 @@ export function SandboxModal({
             style={{
               padding: '8px 12px',
               borderRadius: 6,
-              background: 'rgba(245, 158, 11, 0.1)',
-              border: '1px solid rgba(245, 158, 11, 0.25)',
-              color: 'var(--amber, #f59e0b)',
+              background: 'var(--c-amber-500-a10)',
+              border: '1px solid var(--c-amber-500-a25)',
+              color: 'var(--amber, var(--c-amber-500))',
               fontSize: 12,
               marginBottom: 4,
             }}
@@ -71,9 +71,9 @@ export function SandboxModal({
             style={{
               padding: '8px 12px',
               borderRadius: 6,
-              background: 'rgba(245, 158, 11, 0.1)',
-              border: '1px solid rgba(245, 158, 11, 0.25)',
-              color: 'var(--amber, #f59e0b)',
+              background: 'var(--c-amber-500-a10)',
+              border: '1px solid var(--c-amber-500-a25)',
+              color: 'var(--amber, var(--c-amber-500))',
               fontSize: 12,
               marginBottom: 4,
             }}
@@ -119,8 +119,8 @@ export function SandboxModal({
                       fontSize: 10,
                       padding: '1px 5px',
                       borderRadius: 4,
-                      background: 'rgba(16, 185, 129, 0.15)',
-                      color: 'var(--emerald, #10b981)',
+                      background: 'var(--c-emerald-500-a15)',
+                      color: 'var(--emerald, var(--c-emerald-500))',
                       fontWeight: 600,
                     }}>
                       ISOLATED
@@ -131,7 +131,7 @@ export function SandboxModal({
                   {opt.description}
                 </div>
                 {opt.disabledReason && (
-                  <div style={{ fontSize: 11, color: 'var(--amber, #f59e0b)', marginTop: 4 }}>
+                  <div style={{ fontSize: 11, color: 'var(--amber, var(--c-amber-500))', marginTop: 4 }}>
                     {opt.disabledReason}
                   </div>
                 )}

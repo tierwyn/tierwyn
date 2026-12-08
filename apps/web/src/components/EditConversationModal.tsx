@@ -480,7 +480,7 @@ export function EditConversationModal({ conversation, isSuper = false, profileLa
                   marginTop: 10,
                   padding: '8px 12px',
                   borderRadius: 6,
-                  background: 'rgba(255, 255, 255, 0.03)',
+                  background: 'var(--c-white-a03)',
                   border: '1px solid var(--border)',
                   fontSize: 12,
                 }}
@@ -499,8 +499,8 @@ export function EditConversationModal({ conversation, isSuper = false, profileLa
                               fontSize: 10,
                               padding: '1px 5px',
                               borderRadius: 4,
-                              background: 'rgba(16, 185, 129, 0.15)',
-                              color: 'var(--green, #10b981)',
+                              background: 'var(--c-emerald-500-a15)',
+                              color: 'var(--green, var(--c-emerald-500))',
                             }}
                           >
                             injected
@@ -511,8 +511,8 @@ export function EditConversationModal({ conversation, isSuper = false, profileLa
                               fontSize: 10,
                               padding: '1px 5px',
                               borderRadius: 4,
-                              background: 'rgba(239, 68, 68, 0.15)',
-                              color: 'var(--red, #ef4444)',
+                              background: 'var(--c-red-500-a15)',
+                              color: 'var(--red, var(--c-red-500))',
                             }}
                           >
                             skipped
@@ -532,7 +532,7 @@ export function EditConversationModal({ conversation, isSuper = false, profileLa
                   </div>
                 )}
                 {mcpView?.delegating && (
-                  <div style={{ marginTop: 6, color: 'var(--amber, #f59e0b)', fontSize: 11 }}>
+                  <div style={{ marginTop: 6, color: 'var(--amber, var(--c-amber-500))', fontSize: 11 }}>
                     Chat can delegate: servers without &ldquo;Allow in delegating chats&rdquo; will be skipped.
                   </div>
                 )}
