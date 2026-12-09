@@ -15,6 +15,7 @@ import {
 import { lockedSuperProfileLabel, profilesForSuperProject } from '../superProfiles.js';
 import {
   shouldShowSuperAgentsGroup,
+  visibleSuperAgents,
   superRowMenu,
   superRowState,
   type SuperRowMenuItem,
@@ -340,7 +341,7 @@ export function SuperAgentsGroup({
               No Super Agents yet. Click + to create one.
             </div>
           ) : (
-            agents.map((agent) => {
+            visibleSuperAgents(agents).map((agent) => {
               const convId = agent.conversationId;
               const selected = Boolean(convId && activeConversationId === convId);
               const liveStatus = convId ? statusFor(convId) : undefined;

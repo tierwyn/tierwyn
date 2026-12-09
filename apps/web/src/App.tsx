@@ -2686,6 +2686,8 @@ function Shell({ onDeauthenticate }: ShellProps) {
     ? profiles.find((p) => p.id === activeSuperAgent.profileId) ?? selectedProfile
     : undefined;
   const composerProfile = superLockedProfile ?? selectedProfile;
+  // A disabled Super can't take prompts (server answers super_disabled); lock the composer up front.
+  const superInputLocked = isSuper && activeSuperAgent != null && !activeSuperAgent.enabled;
 
   const grokBotEnabled = grokBotEnabledFromProfiles(profiles, profilesLoaded);
   const grokChat = isGrokBotChat(conversation, selectedProfile, {
@@ -4829,7 +4831,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
             onCancelSteer={(messageId) => {
               if (conversation) cancelSteer({ conversationId: conversation.id, sessionId: currentSessionId ?? '', messageId });
             }}
-            disabled={!conversation || pendingHandoff !== null || Boolean(conversation?.archived)}
+            disabled={!conversation || pendingHandoff !== null || Boolean(conversation?.archived) || superInputLocked}
             onStop={() => {
               if (!conversation) return;
               setStopRequested(true);

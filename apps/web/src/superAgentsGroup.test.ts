@@ -135,3 +135,12 @@ describe('superRowMenu', () => {
     expect(items.find((i) => i.id === 'delete')?.danger).toBe(true);
   });
 });
+
+describe('disabled Supers are hidden', () => {
+  it('shows only enabled agents and hides the group when none are enabled', async () => {
+    const { visibleSuperAgents } = await import('./superAgentsGroup');
+    const off = makeAgent({ enabled: false });
+    expect(visibleSuperAgents([off, makeAgent()])).toHaveLength(1);
+    expect(shouldShowSuperAgentsGroup([off], { ok: true })).toBe(false);
+  });
+});

@@ -40,7 +40,14 @@ export function shouldShowSuperAgentsGroup(
   agents: readonly SuperAgentListItem[],
   sandboxReady: { ok: boolean; reason?: string },
 ): boolean {
-  return agents.length > 0 || sandboxReady.ok;
+  // Disabled Supers are hidden. With none created yet the group stays so the first one can be made.
+  if (agents.length === 0) return sandboxReady.ok;
+  return agents.some((a) => a.enabled);
+}
+
+/** Rows the sidebar renders: enabled Supers only (disabled ones are managed in Settings → Super Agent). */
+export function visibleSuperAgents(agents: readonly SuperAgentListItem[]): SuperAgentListItem[] {
+  return agents.filter((a) => a.enabled);
 }
 
 export function superRowState(
