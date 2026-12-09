@@ -23529,6 +23529,21 @@ html[data-theme="light"] .mcp-status-popover {
   gap: 6px;
   flex-shrink: 0;
 }
+/* Actions sit below the memory text at every width (same as the narrow layout). */
+.mem-row-main {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.mem-actions {
+  align-self: stretch;
+  width: 100%;
+  justify-content: flex-start;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
 
 /* ── Transcript Recall Chip ──────────────────────────────────────────────── */
 .recall-chip-container {
