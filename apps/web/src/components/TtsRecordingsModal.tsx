@@ -216,7 +216,7 @@ export function TtsRecordingsModal({
     borderRadius: 999,
     border: '1px solid var(--border)',
     background: active ? 'var(--accent, var(--c-indigo-500))' : 'transparent',
-    color: active ? 'var(--c-white)' : 'var(--text-2)',
+    color: active ? 'var(--send-btn-text)' : 'var(--text-2)',
     cursor: 'pointer',
   });
 
