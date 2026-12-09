@@ -475,6 +475,64 @@ html[data-theme="light"][data-theme-color="grey"] {
 }
 
 
+/* ── Black theme (true-black / OLED dark mode; works with all dark accents) ── */
+html[data-theme="black"]:root {
+  color-scheme: dark;
+  --bg:          #000000;
+  --bg-gradient: radial-gradient(ellipse 85% 60% at 50% 0%, color-mix(in srgb, var(--accent-dim) 4%, #000000) 0%, #000000 70%);
+  --surface-1:   color-mix(in srgb, var(--accent-dim) 2%, #050505);
+  --surface-2:   color-mix(in srgb, var(--accent-dim) 2.5%, #0a0a0a);
+  --surface-3:   color-mix(in srgb, var(--accent-dim) 3%, #111111);
+  --border:      color-mix(in srgb, var(--accent-dim) 14%, rgba(255, 255, 255, 0.08));
+  --border-hi:   color-mix(in srgb, var(--accent-dim) 28%, rgba(255, 255, 255, 0.14));
+  --text-1:      #eef2f6;
+  --text-2:      #a1a1aa;
+  --text-3:      #71717a;
+
+  /* Event blocks — pure-black base so vivid accents stand out */
+  --tool-call-bg:           color-mix(in srgb, var(--accent) 3%, #060606);
+  --tool-call-border:       color-mix(in srgb, var(--accent) 24%, rgba(255, 255, 255, 0.08));
+  --tool-call-header-bg:    color-mix(in srgb, var(--accent) 5%, #0b0b0b);
+  --tool-call-text:         color-mix(in srgb, var(--accent) 82%, #ffffff);
+  --tool-result-bg:         color-mix(in srgb, var(--green) 3%, #060606);
+  --tool-result-border:     color-mix(in srgb, var(--green) 24%, rgba(255, 255, 255, 0.08));
+  --tool-result-header-bg:  color-mix(in srgb, var(--green) 5%, #0b0b0b);
+  --file-change-bg:         color-mix(in srgb, var(--amber) 3%, #060606);
+  --file-change-border:     color-mix(in srgb, var(--amber) 24%, rgba(255, 255, 255, 0.08));
+  --file-change-header-bg:  color-mix(in srgb, var(--amber) 5%, #0b0b0b);
+
+  /* Operator shell cards — true neutral black/grey */
+  --shell-card-bg:          #080808;
+  --shell-card-header-bg:   #0e0e0e;
+  --shell-card-inner:       #030303;
+  --shell-card-border:      rgba(255, 255, 255, 0.12);
+}
+
+html[data-theme="black"] .ambient-glow {
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent-dim) 5%, transparent) 0%, transparent 70%);
+}
+html[data-theme="black"] .main::before {
+  opacity: 0.2;
+}
+html[data-theme="black"] .modal-content {
+  background: rgba(7, 7, 7, 0.98);
+}
+html[data-theme="black"] .settings-modal,
+html[data-theme="black"] .modal-content.claude-insights-modal,
+html[data-theme="black"] .modal-content.insights-modal-shell {
+  background: rgba(7, 7, 7, 0.98) !important;
+}
+html[data-theme="black"] .aa-tab-bar,
+html[data-theme="black"] .ms-panel,
+html[data-theme="black"] .effort-pill-panel,
+html[data-theme="black"] .mcp-status-popover,
+html[data-theme="black"] .tl-tooltip {
+  background: rgba(9, 9, 9, 0.98);
+}
+html[data-theme="black"] .settings-tabs {
+  background: #030303;
+}
+
 /* Light theme body override */
 html[data-theme="light"] body {
   background-image: var(--bg-gradient);

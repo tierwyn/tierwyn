@@ -129,6 +129,54 @@ html[data-skin="glass"][data-theme="light"]:root {
   --file-change-header-bg: color-mix(in srgb, var(--amber) 9%, rgba(255, 255, 255, 0.76));
 }
 
+/* ── Black + Glass tokens (specificity 0,3,1 — smoked OLED glass with crisp hairlines) ── */
+html[data-skin="glass"][data-theme="black"]:root {
+  --skin-border: rgba(255, 255, 255, 0.14);
+  --skin-border-hi: color-mix(in srgb, var(--accent-dim) 44%, rgba(255, 255, 255, 0.24));
+  --skin-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --skin-highlight-subtle: inset 0 1px 0 rgba(255, 255, 255, 0.11);
+
+  --skin-shadow-panel: 0 10px 36px rgba(0, 0, 0, 0.72), 0 1px 2px rgba(0, 0, 0, 0.50);
+  --skin-shadow-popover: 0 20px 56px rgba(0, 0, 0, 0.84), 0 2px 12px rgba(0, 0, 0, 0.56);
+  --skin-shadow-modal: 0 32px 84px rgba(0, 0, 0, 0.88), 0 4px 20px rgba(0, 0, 0, 0.60);
+  --skin-shadow-card: 0 6px 22px rgba(0, 0, 0, 0.52);
+
+  --bg: #000000;
+  --bg-gradient:
+    radial-gradient(ellipse 90% 75% at 14% 10%, color-mix(in srgb, var(--accent-dim) 13%, transparent) 0%, transparent 65%),
+    radial-gradient(ellipse 85% 75% at 88% 90%, color-mix(in srgb, var(--accent) 10%, transparent) 0%, transparent 65%),
+    #000000;
+
+  --surface-1: color-mix(in srgb, var(--accent-dim) 3%, rgba(6, 6, 8, 0.64));
+  --surface-2: color-mix(in srgb, var(--accent-dim) 4%, rgba(12, 12, 15, 0.72));
+  --surface-3: color-mix(in srgb, var(--accent-dim) 6%, rgba(18, 18, 22, 0.80));
+  --skin-chrome-bg: var(--surface-1);
+  --skin-chrome-sub-bg: var(--surface-2);
+  --skin-modal-bg: color-mix(in srgb, var(--accent-dim) 3%, rgba(8, 8, 10, 0.86));
+  --skin-modal-sticky-bg: color-mix(in srgb, var(--accent-dim) 3%, #08080a);
+  --skin-popover-bg: color-mix(in srgb, var(--accent-dim) 4%, rgba(9, 9, 12, 0.94));
+  --skin-sheet-bg: color-mix(in srgb, var(--accent-dim) 3%, rgba(7, 7, 9, 0.95));
+  --skin-control-solid: color-mix(in srgb, var(--accent-dim) 4%, #111114);
+  --skin-control-solid-hover: color-mix(in srgb, var(--accent-dim) 9%, #19191f);
+  --skin-input-bg: rgba(4, 4, 6, 0.62);
+  --skin-input-solid: #060608;
+  --skin-scrim: rgba(0, 0, 0, 0.72);
+  --skin-rail-bg: rgba(3, 3, 5, 0.56);
+
+  --border: var(--skin-border);
+  --border-hi: var(--skin-border-hi);
+
+  --tool-call-bg: color-mix(in srgb, var(--accent-dim) 5%, rgba(8, 8, 10, 0.68));
+  --tool-call-border: color-mix(in srgb, var(--accent-dim) 32%, rgba(255, 255, 255, 0.13));
+  --tool-call-header-bg: color-mix(in srgb, var(--accent-dim) 8%, rgba(14, 14, 18, 0.76));
+  --tool-result-bg: color-mix(in srgb, var(--green) 5%, rgba(8, 8, 10, 0.68));
+  --tool-result-border: color-mix(in srgb, var(--green) 30%, rgba(255, 255, 255, 0.13));
+  --tool-result-header-bg: color-mix(in srgb, var(--green) 8%, rgba(14, 14, 18, 0.76));
+  --file-change-bg: color-mix(in srgb, var(--amber) 5%, rgba(8, 8, 10, 0.68));
+  --file-change-border: color-mix(in srgb, var(--amber) 30%, rgba(255, 255, 255, 0.13));
+  --file-change-header-bg: color-mix(in srgb, var(--amber) 8%, rgba(14, 14, 18, 0.76));
+}
+
 /* ── Ambient background layer (smooth, diffused, zero grain) ── */
 html[data-skin="glass"] body {
   background-color: var(--bg);
@@ -336,11 +384,20 @@ html[data-skin="glass"] .file-modal-image:fullscreen::backdrop {
   background: var(--bg);
 }
 
-/* Sticky modal tab/search bars: solid modal-matched hue so scrolled rows never bleed through */
+/* Sticky modal/popover headers & pinned columns: solid modal-matched hue so scrolled rows never bleed through */
 html[data-skin="glass"] .aa-tab-bar,
-html[data-skin="glass"] .prompt-collection-header-sticky {
+html[data-skin="glass"] .prompt-collection-header-sticky,
+html[data-skin="glass"] .ms-group-header,
+html[data-skin="glass"] .catalogue-phone-back,
+html[data-skin="glass"] .git-history-list-head,
+html[data-skin="glass"] .git-file-gutter,
+html[data-skin="glass"] .tl-axis-row,
+html[data-skin="glass"] .tl-col-tree,
+html[data-skin="glass"] .tl-col-meta,
+html[data-skin="glass"] .sandbox-matrix th[scope="row"],
+html[data-skin="glass"] .sandbox-matrix thead th:first-child {
   background: var(--skin-modal-sticky-bg);
-  border-bottom-color: var(--skin-border);
+  border-color: var(--skin-border);
 }
 
 html[data-skin="glass"] .command-palette {
@@ -404,9 +461,13 @@ html[data-skin="glass"] .effort-pill-trigger:hover:not(:disabled) {
   }
 
   html[data-skin="glass"] .mobile-input-overlay {
-    background: var(--skin-scrim);
-    backdrop-filter: var(--skin-blur-scrim);
-    -webkit-backdrop-filter: var(--skin-blur-scrim);
+    background: rgba(0, 0, 0, 0.32);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  html[data-skin="glass"][data-theme="light"] .mobile-input-overlay {
+    background: rgba(15, 23, 42, 0.16);
   }
 
   html[data-skin="glass"] .mobile-input-sheet {
@@ -557,6 +618,13 @@ html[data-skin="glass"] .dropdown-item {
     --skin-modal-bg: #ffffff;
     --skin-popover-bg: #ffffff;
   }
+  html[data-skin="glass"][data-theme="black"]:root {
+    --surface-1: #060608;
+    --surface-2: #0c0c0f;
+    --surface-3: #141418;
+    --skin-modal-bg: #08080a;
+    --skin-popover-bg: #0a0a0d;
+  }
 }
 
 /* ── Accessibility: reduced transparency → solid, crisp surfaces ── */
@@ -584,6 +652,16 @@ html[data-skin="glass"] .dropdown-item {
     --skin-scrim: rgba(15, 23, 42, 0.55);
   }
 
+  html[data-skin="glass"][data-theme="black"]:root {
+    --surface-1: #060608;
+    --surface-2: #0c0c0f;
+    --surface-3: #141418;
+    --skin-modal-bg: #08080a;
+    --skin-popover-bg: #0a0a0d;
+    --skin-input-bg: #050507;
+    --skin-scrim: rgba(0, 0, 0, 0.88);
+  }
+
   html[data-skin="glass"] .ambient-glow {
     filter: none;
     opacity: 0.35;
@@ -592,6 +670,16 @@ html[data-skin="glass"] .dropdown-item {
 
 /* ── Accessibility: reduced motion → disable glass transitions & heavy glow blur ── */
 @media (prefers-reduced-motion: reduce) {
+  html[data-skin="glass"][data-theme="black"]:root {
+    --surface-1: #060608;
+    --surface-2: #0c0c0f;
+    --surface-3: #141418;
+    --skin-modal-bg: #08080a;
+    --skin-popover-bg: #0a0a0d;
+    --skin-input-bg: #050507;
+    --skin-scrim: rgba(0, 0, 0, 0.88);
+  }
+
   html[data-skin="glass"] .ambient-glow {
     filter: none;
   }

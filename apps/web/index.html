@@ -27,10 +27,11 @@
       var t = localStorage.getItem('theme');
       var effective;
       if (t === 'light') effective = 'light';
+      else if (t === 'black') effective = 'black';
       else if (t === 'dark') effective = 'dark';
       else if (t === 'auto') effective = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
       else effective = 'dark';
-      if (effective === 'light') document.documentElement.dataset.theme = 'light';
+      if (effective === 'light' || effective === 'black') document.documentElement.dataset.theme = effective;
       var c = localStorage.getItem('theme-color') || 'cyan';
       document.documentElement.dataset.themeColor = c;
       var s = localStorage.getItem('theme-skin');
@@ -51,6 +52,12 @@
       --accent: #0f766e;
       --text-1: #0f172a;
       --text-3: #64748b;
+    }
+    html[data-theme="black"] {
+      --bg: #000000;
+      --text-1: #f1f5f9;
+      --text-3: #71717a;
+      color-scheme: dark;
     }
     html:not([data-theme="light"])[data-theme-color="blue"] { --accent: #60a5fa; }
     html:not([data-theme="light"])[data-theme-color="purple"] { --accent: #c084fc; }

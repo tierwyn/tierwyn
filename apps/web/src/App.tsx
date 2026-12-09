@@ -142,20 +142,21 @@ type MainSelection =
   // project: null — the pane owns its own scope, so the header must not claim one (D5).
   | { type: 'schedule_calendar'; project: null };
 
-type ThemeMode = 'auto' | 'light' | 'dark';
+type ThemeMode = 'auto' | 'light' | 'dark' | 'black';
 
 function getTheme(): string { return (document.documentElement.dataset['theme'] as string) ?? ''; }
 
 function readThemeMode(): ThemeMode {
   try {
     const v = localStorage.getItem('theme');
-    if (v === 'light' || v === 'dark' || v === 'auto') return v;
+    if (v === 'light' || v === 'dark' || v === 'black' || v === 'auto') return v;
   } catch { /* ignore */ }
   return 'dark';
 }
 
 function resolveEffectiveTheme(mode: ThemeMode): string {
   if (mode === 'light') return 'light';
+  if (mode === 'black') return 'black';
   if (mode === 'dark') return '';
   // auto: follow the OS preference
   try {
@@ -4124,6 +4125,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
                       { id: 'auto', label: 'Auto', title: 'Follow browser / OS' },
                       { id: 'light', label: 'Light', title: 'Light' },
                       { id: 'dark', label: 'Dark', title: 'Dark' },
+                      { id: 'black', label: 'Black', title: 'True black (OLED)' },
                     ] as const).map((opt) => (
                       <button
                         key={opt.id}
