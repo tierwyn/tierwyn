@@ -169,6 +169,8 @@ export function claudeCodePermissionOverride(options?: PromptOptions | null): Cl
  *    silently deny every gated tool because nobody answers the prompt.
  *    `dontAsk` never prompts, so it does not need a handler. `auto` still asks for what the
  *    classifier escalates and for AskUserQuestion.
+ *  - `askWhenAutoModeCannotCheck` is set only when `permissionMode === 'auto'`, `canUseTool` is
+ *    attached, and a person answers (`interactionMode !== 'questions'`, since `questions` auto-allows).
  *  - `restricted` / `safeMode` map to the CLI flags through the SDK's `extraArgs`.
  */
 export function buildClaudeCodeSdkPermissionOptions(
@@ -179,6 +181,7 @@ export function buildClaudeCodeSdkPermissionOptions(
   attachCanUseTool: boolean;
   /** Treat gated-tool prompts as operator permission cards even though the conversation is bypass. */
   promptForPermissions: boolean;
+  askWhenAutoModeCannotCheck?: true;
   extraArgs?: Record<string, string | null>;
 } {
   const override = claudeCodePermissionOverride(options);
@@ -197,6 +200,9 @@ export function buildClaudeCodeSdkPermissionOptions(
     && permissionMode !== 'bypassPermissions'
     && permissionMode !== 'dontAsk';
   const attachCanUseTool = !bypassConversation || promptForPermissions;
+  const askWhenAutoModeCannotCheck = permissionMode === 'auto'
+    && attachCanUseTool
+    && interactionMode !== 'questions';
   const extraArgs: Record<string, string | null> = {};
   if (restricted) extraArgs['restricted'] = null;
   if (safeMode) extraArgs['safe-mode'] = null;
@@ -204,6 +210,7 @@ export function buildClaudeCodeSdkPermissionOptions(
     permissionMode,
     attachCanUseTool,
     promptForPermissions,
+    ...(askWhenAutoModeCannotCheck ? { askWhenAutoModeCannotCheck: true as const } : {}),
     ...(Object.keys(extraArgs).length > 0 ? { extraArgs } : {}),
   };
 }
@@ -603,8 +610,9 @@ export class ClaudeCodeAdapter implements AgentAdapter {
           // attaches canUseTool (prompt behaviour) so gated tools show cards, not silent denials.
           // permissionMode is set after the prompt-option overrides spread below (restricted never runs as bypass).
           ...(perm.attachCanUseTool
-            ? { canUseTool: (n: string, i: Record<string, unknown>, o: { suggestions?: unknown }) => this._canUseTool(n, i, o) }
+            ? { canUseTool: (n: string, i: Record<string, unknown>, o: { suggestions?: unknown; autoModeUnchecked?: true }) => this._canUseTool(n, i, o) }
             : {}),
+          ...(perm.askWhenAutoModeCannotCheck ? { askWhenAutoModeCannotCheck: true } : {}),
           includePartialMessages: true,
           ...(this._textOnly ? {} : { perTaskStopAffordance: true, agentProgressSummaries: true }),
           // Registry MCP: additive (no strictMcpConfig). Deliver mcpServers over initialize
@@ -1258,7 +1266,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   private _canUseTool(
     toolName: string,
     input: Record<string, unknown>,
-    _opts: { suggestions?: unknown },
+    opts: { suggestions?: unknown; autoModeUnchecked?: true },
   ): Promise<{ behavior: 'allow'; updatedInput: Record<string, unknown> } | { behavior: 'deny'; message: string }> {
     // AskUserQuestion: show a question card and block until the operator answers.
     // The answer is delivered back to the CLI via updatedInput.answers so it builds
@@ -1298,6 +1306,14 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       });
       this._emit({ type: 'status', payload: { status: 'waiting' } });
       return new Promise((resolve) => this._pendingAskUserQuestions.set(requestId, resolve));
+    }
+
+    // Never auto-allow an unchecked auto-mode call when this conversation does not prompt.
+    if (opts.autoModeUnchecked && this._interactionMode === 'questions') {
+      return Promise.resolve({
+        behavior: 'deny',
+        message: 'Auto mode could not check this action and this conversation does not ask for permissions.',
+      });
     }
 
     // In 'questions' mode auto-approve all other tool gates; only AskUserQuestion is surfaced above.

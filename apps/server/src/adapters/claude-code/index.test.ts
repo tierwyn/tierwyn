@@ -736,6 +736,79 @@ describe('ClaudeCodeAdapter prompt options', () => {
     expect(capturedArgs).toContain('--max-turns');
     expect(capturedArgs[capturedArgs.indexOf('--max-turns') + 1]).toBe('1');
   });
+
+  it('passes askWhenAutoModeCannotCheck when a prompt conversation runs auto', async () => {
+    const queryFn = vi.fn((_args: unknown) => resultIterable({
+      type: 'result',
+      is_error: false,
+      result: 'ok',
+      usage: { output_tokens: 4 },
+    }));
+    const adapter = new CCAdapter({ queryFn: queryFn as never, interactionMode: 'prompt' });
+    await adapter.start({ sessionId: 's', conversationId: 'c-auto-ask', cwd: '/tmp', model: 'claude-sonnet-4-6' });
+    await adapter.sendPrompt('hi', [], undefined, undefined, { permissionMode: 'auto' });
+    const opts = (queryFn.mock.calls[0]![0] as { options: Record<string, unknown> }).options;
+    expect(opts.askWhenAutoModeCannotCheck).toBe(true);
+    expect(typeof opts.canUseTool).toBe('function');
+  });
+
+  it('omits askWhenAutoModeCannotCheck without auto, and in questions mode', async () => {
+    const queryFn1 = vi.fn((_args: unknown) => resultIterable({
+      type: 'result',
+      is_error: false,
+      result: 'ok',
+      usage: { output_tokens: 4 },
+    }));
+    const promptAdapter = new CCAdapter({ queryFn: queryFn1 as never, interactionMode: 'prompt' });
+    await promptAdapter.start({ sessionId: 's', conversationId: 'c-prompt-no-auto', cwd: '/tmp', model: 'claude-sonnet-4-6' });
+    await promptAdapter.sendPrompt('hi');
+    const opts1 = (queryFn1.mock.calls[0]![0] as { options: Record<string, unknown> }).options;
+    expect(opts1.askWhenAutoModeCannotCheck).toBeUndefined();
+
+    const queryFn2 = vi.fn((_args: unknown) => resultIterable({
+      type: 'result',
+      is_error: false,
+      result: 'ok',
+      usage: { output_tokens: 4 },
+    }));
+    const questionsAdapter = new CCAdapter({ queryFn: queryFn2 as never, interactionMode: 'questions' });
+    await questionsAdapter.start({ sessionId: 's', conversationId: 'c-questions-auto', cwd: '/tmp', model: 'claude-sonnet-4-6' });
+    await questionsAdapter.sendPrompt('hi', [], undefined, undefined, { permissionMode: 'auto' });
+    const opts2 = (queryFn2.mock.calls[0]![0] as { options: Record<string, unknown> }).options;
+    expect(opts2.askWhenAutoModeCannotCheck).toBeUndefined();
+  });
+
+  it('questions mode denies an auto-mode-unchecked call instead of auto-allowing it', async () => {
+    const queryFn = vi.fn((_args: unknown) => resultIterable({
+      type: 'result',
+      is_error: false,
+      result: 'ok',
+      usage: { output_tokens: 4 },
+    }));
+    const adapter = new CCAdapter({ queryFn: queryFn as never, interactionMode: 'questions' });
+    await adapter.start({ sessionId: 's', conversationId: 'c-questions-unchecked', cwd: '/tmp', model: 'claude-sonnet-4-6' });
+    await adapter.sendPrompt('hi', [], undefined, undefined, { permissionMode: 'auto' });
+    const opts = (queryFn.mock.calls[0]![0] as { options: Record<string, unknown> }).options;
+    const r = await (opts.canUseTool as (n: string, i: Record<string, unknown>, o: { autoModeUnchecked?: true }) => Promise<{ behavior: string }>)('Bash', { command: 'ls' }, { autoModeUnchecked: true });
+    expect(r.behavior).toBe('deny');
+  });
+
+  it('prompt mode shows a permission card for an auto-mode-unchecked call', async () => {
+    const queryFn = vi.fn((_args: unknown) => resultIterable({
+      type: 'result',
+      is_error: false,
+      result: 'ok',
+      usage: { output_tokens: 4 },
+    }));
+    const adapter = new CCAdapter({ queryFn: queryFn as never, interactionMode: 'prompt' });
+    await adapter.start({ sessionId: 's', conversationId: 'c-prompt-unchecked', cwd: '/tmp', model: 'claude-sonnet-4-6' });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e: NormalisedEvent) => events.push(e));
+    await adapter.sendPrompt('hi', [], undefined, undefined, { permissionMode: 'auto' });
+    const opts = (queryFn.mock.calls[0]![0] as { options: Record<string, unknown> }).options;
+    void (opts.canUseTool as (n: string, i: Record<string, unknown>, o: { autoModeUnchecked?: true }) => Promise<unknown>)('Bash', { command: 'ls' }, { autoModeUnchecked: true });
+    expect(events.some((e) => e.type === 'interaction_request' && (e.payload as { kind?: string }).kind === 'permission')).toBe(true);
+  });
 });
 
 describe('ClaudeCodeAdapter stop() escalation', () => {
@@ -886,21 +959,36 @@ describe('buildClaudeCodeSdkPermissionOptions', () => {
     });
   });
 
-  it('prompt + auto keeps auto, attaches canUseTool, does not prompt for permissions', () => {
+  it('prompt + auto keeps auto, attaches canUseTool, asks when auto mode cannot check', () => {
     expect(buildClaudeCodeSdkPermissionOptions('prompt', { permissionMode: 'auto' })).toEqual({
-      permissionMode: 'auto', attachCanUseTool: true, promptForPermissions: false,
+      permissionMode: 'auto', attachCanUseTool: true, promptForPermissions: false, askWhenAutoModeCannotCheck: true,
     });
   });
 
-  it('bypass + auto keeps auto and still attaches canUseTool for classifier escalations', () => {
+  it('bypass + auto keeps auto, attaches canUseTool, asks when auto mode cannot check', () => {
     expect(buildClaudeCodeSdkPermissionOptions('bypass', { permissionMode: 'auto' })).toEqual({
-      permissionMode: 'auto', attachCanUseTool: true, promptForPermissions: true,
+      permissionMode: 'auto', attachCanUseTool: true, promptForPermissions: true, askWhenAutoModeCannotCheck: true,
     });
   });
 
-  it('restricted + auto: override wins, extraArgs.restricted present', () => {
+  it('questions + auto never sets askWhenAutoModeCannotCheck (callback auto-allows)', () => {
+    const r = buildClaudeCodeSdkPermissionOptions('questions', { permissionMode: 'auto' });
+    expect(r.permissionMode).toBe('auto');
+    expect(r.attachCanUseTool).toBe(true);
+    expect('askWhenAutoModeCannotCheck' in r).toBe(false);
+  });
+
+  it('non-auto modes never set askWhenAutoModeCannotCheck', () => {
+    for (const pm of ['manual', 'plan', 'acceptEdits', 'dontAsk'] as const) {
+      expect('askWhenAutoModeCannotCheck' in buildClaudeCodeSdkPermissionOptions('prompt', { permissionMode: pm })).toBe(false);
+    }
+    expect('askWhenAutoModeCannotCheck' in buildClaudeCodeSdkPermissionOptions('prompt', undefined)).toBe(false);
+    expect('askWhenAutoModeCannotCheck' in buildClaudeCodeSdkPermissionOptions('bypass', { restricted: true })).toBe(false);
+  });
+
+  it('restricted + auto: override wins, extraArgs.restricted present, asks when auto mode cannot check', () => {
     expect(buildClaudeCodeSdkPermissionOptions('bypass', { restricted: true, permissionMode: 'auto' })).toEqual({
-      permissionMode: 'auto', attachCanUseTool: true, promptForPermissions: true, extraArgs: { restricted: null },
+      permissionMode: 'auto', attachCanUseTool: true, promptForPermissions: true, extraArgs: { restricted: null }, askWhenAutoModeCannotCheck: true,
     });
   });
 });
