@@ -82,51 +82,57 @@ html[data-skin="glass"]:root {
 
 /* ── Light Glass tokens (specificity 0,3,1 — beats dark glass + light accents) ── */
 html[data-skin="glass"][data-theme="light"]:root {
+  --skin-blur: blur(22px) saturate(1.55);
+  --skin-blur-strong: blur(28px) saturate(1.75);
+
   --skin-border: rgba(15, 23, 42, 0.09);
-  --skin-border-hi: color-mix(in srgb, var(--accent-dim) 32%, rgba(15, 23, 42, 0.15));
-  --skin-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.88);
-  --skin-highlight-subtle: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  --skin-border-hi: color-mix(in srgb, var(--accent-dim) 28%, rgba(255, 255, 255, 0.78));
+  --skin-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.96), inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+  --skin-highlight-subtle: inset 0 1px 0 rgba(255, 255, 255, 0.88), inset 0 0 0 1px rgba(255, 255, 255, 0.35);
 
-  --skin-shadow-panel: 0 8px 28px rgba(15, 23, 42, 0.07), 0 1px 3px rgba(15, 23, 42, 0.05);
-  --skin-shadow-popover: 0 16px 42px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.06);
-  --skin-shadow-modal: 0 24px 64px rgba(15, 23, 42, 0.18), 0 4px 16px rgba(15, 23, 42, 0.08);
-  --skin-shadow-card: 0 4px 16px rgba(15, 23, 42, 0.06);
+  --skin-shadow-panel: 0 8px 32px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --skin-shadow-popover: 0 20px 50px rgba(15, 23, 42, 0.16), 0 4px 14px rgba(15, 23, 42, 0.06);
+  --skin-shadow-modal: 0 28px 72px rgba(15, 23, 42, 0.20), 0 6px 20px rgba(15, 23, 42, 0.08);
+  --skin-shadow-card: 0 4px 18px rgba(15, 23, 42, 0.06);
 
-  --bg: #f6f8fc;
+  /* Soft luminous pastel mesh behind the glass so frosted layers have real depth to refract */
+  --bg: #f2f6fb;
   --bg-gradient:
-    radial-gradient(ellipse 95% 80% at 12% 10%, color-mix(in srgb, var(--accent-dim) 8%, transparent) 0%, transparent 70%),
-    radial-gradient(ellipse 90% 80% at 88% 88%, color-mix(in srgb, var(--accent) 6%, transparent) 0%, transparent 70%),
-    linear-gradient(160deg, #fafcff 0%, #f4f7fc 52%, #f8fafe 100%);
+    radial-gradient(ellipse 80% 65% at 10% 8%, color-mix(in srgb, var(--accent-dim) 16%, transparent) 0%, transparent 64%),
+    radial-gradient(ellipse 75% 65% at 92% 18%, color-mix(in srgb, var(--accent) 11%, transparent) 0%, transparent 62%),
+    radial-gradient(ellipse 85% 70% at 82% 92%, color-mix(in srgb, var(--accent-dim) 13%, transparent) 0%, transparent 66%),
+    radial-gradient(ellipse 70% 60% at 18% 86%, rgba(186, 210, 255, 0.28) 0%, transparent 64%),
+    linear-gradient(155deg, #f7faff 0%, #eef3fa 50%, #f4f7fc 100%);
 
-  /* Surrounding chrome is subtly cooler/darker frosted glass framing the bright message stream */
-  --skin-chrome-bg: color-mix(in srgb, var(--accent-dim) 7%, rgba(224, 232, 244, 0.80));
-  --skin-chrome-sub-bg: color-mix(in srgb, var(--accent-dim) 5%, rgba(232, 239, 248, 0.84));
-  --surface-1: color-mix(in srgb, var(--accent-dim) 4%, rgba(236, 242, 250, 0.82));
-  --surface-2: color-mix(in srgb, var(--accent-dim) 3%, rgba(246, 249, 254, 0.88));
-  --surface-3: color-mix(in srgb, var(--accent-dim) 5%, rgba(255, 255, 255, 0.94));
-  --skin-modal-bg: color-mix(in srgb, var(--accent-dim) 2%, rgba(255, 255, 255, 0.92));
-  --skin-modal-sticky-bg: color-mix(in srgb, var(--accent-dim) 2%, #f8fafc);
-  --skin-popover-bg: color-mix(in srgb, var(--accent-dim) 3%, rgba(255, 255, 255, 0.95));
-  --skin-sheet-bg: color-mix(in srgb, var(--accent-dim) 3%, rgba(255, 255, 255, 0.95));
-  --skin-control-solid: color-mix(in srgb, var(--accent-dim) 4%, #ffffff);
-  --skin-control-solid-hover: color-mix(in srgb, var(--accent-dim) 8%, #f8fafc);
-  --skin-input-bg: rgba(255, 255, 255, 0.66);
+  /* True frosted translucency (52%–74% white) so blurred content & pastel mesh visibly glow through */
+  --skin-chrome-bg: rgba(255, 255, 255, 0.60);
+  --skin-chrome-sub-bg: rgba(255, 255, 255, 0.50);
+  --surface-1: rgba(255, 255, 255, 0.58);
+  --surface-2: rgba(255, 255, 255, 0.68);
+  --surface-3: rgba(255, 255, 255, 0.82);
+  --skin-modal-bg: rgba(255, 255, 255, 0.72);
+  --skin-modal-sticky-bg: color-mix(in srgb, var(--accent-dim) 2%, #f7f9fc);
+  --skin-popover-bg: rgba(255, 255, 255, 0.68);
+  --skin-sheet-bg: rgba(255, 255, 255, 0.76);
+  --skin-control-solid: rgba(255, 255, 255, 0.76);
+  --skin-control-solid-hover: rgba(255, 255, 255, 0.90);
+  --skin-input-bg: rgba(255, 255, 255, 0.54);
   --skin-input-solid: #ffffff;
-  --skin-scrim: rgba(15, 23, 42, 0.30);
-  --skin-rail-bg: rgba(255, 255, 255, 0.38);
+  --skin-scrim: rgba(15, 23, 42, 0.20);
+  --skin-rail-bg: rgba(15, 23, 42, 0.035);
 
   --border: var(--skin-border);
   --border-hi: var(--skin-border-hi);
 
-  --tool-call-bg: color-mix(in srgb, var(--accent-dim) 5%, rgba(255, 255, 255, 0.64));
-  --tool-call-border: color-mix(in srgb, var(--accent-dim) 22%, rgba(15, 23, 42, 0.09));
-  --tool-call-header-bg: color-mix(in srgb, var(--accent-dim) 9%, rgba(255, 255, 255, 0.76));
-  --tool-result-bg: color-mix(in srgb, var(--green) 5%, rgba(255, 255, 255, 0.64));
-  --tool-result-border: color-mix(in srgb, var(--green) 22%, rgba(15, 23, 42, 0.09));
-  --tool-result-header-bg: color-mix(in srgb, var(--green) 9%, rgba(255, 255, 255, 0.76));
-  --file-change-bg: color-mix(in srgb, var(--amber) 5%, rgba(255, 255, 255, 0.64));
-  --file-change-border: color-mix(in srgb, var(--amber) 22%, rgba(15, 23, 42, 0.09));
-  --file-change-header-bg: color-mix(in srgb, var(--amber) 9%, rgba(255, 255, 255, 0.76));
+  --tool-call-bg: color-mix(in srgb, var(--accent-dim) 3%, rgba(255, 255, 255, 0.58));
+  --tool-call-border: color-mix(in srgb, var(--accent-dim) 18%, rgba(255, 255, 255, 0.72));
+  --tool-call-header-bg: color-mix(in srgb, var(--accent-dim) 6%, rgba(255, 255, 255, 0.70));
+  --tool-result-bg: color-mix(in srgb, var(--green) 3%, rgba(255, 255, 255, 0.58));
+  --tool-result-border: color-mix(in srgb, var(--green) 18%, rgba(255, 255, 255, 0.72));
+  --tool-result-header-bg: color-mix(in srgb, var(--green) 6%, rgba(255, 255, 255, 0.70));
+  --file-change-bg: color-mix(in srgb, var(--amber) 3%, rgba(255, 255, 255, 0.58));
+  --file-change-border: color-mix(in srgb, var(--amber) 18%, rgba(255, 255, 255, 0.72));
+  --file-change-header-bg: color-mix(in srgb, var(--amber) 6%, rgba(255, 255, 255, 0.70));
 }
 
 /* ── Black + Glass tokens (specificity 0,3,1 — smoked OLED glass with crisp hairlines) ── */
@@ -209,11 +215,11 @@ html[data-skin="glass"] .ambient-glow {
 html[data-skin="glass"][data-theme="light"] .ambient-glow {
   background: radial-gradient(
     ellipse 70% 60% at 50% 45%,
-    color-mix(in srgb, var(--accent-dim) 10%, transparent) 0%,
-    color-mix(in srgb, var(--accent) 4%, transparent) 52%,
+    color-mix(in srgb, var(--accent-dim) 14%, transparent) 0%,
+    color-mix(in srgb, var(--accent) 6%, transparent) 52%,
     transparent 78%
   );
-  opacity: 0.55;
+  opacity: 0.65;
 }
 
 /* Let the fixed mesh backdrop show behind the transcript pane */
@@ -269,6 +275,15 @@ html[data-skin="glass"] .sidebar > :where(:not(.modal-overlay):not(.sidebar-back
 }
 html[data-skin="glass"] .sidebar > .sidebar-label {
   z-index: 10;
+}
+
+/* Light Glass sidebar: bright translucent frosted glass + very light mobile scrim so content blurs through cleanly */
+html[data-skin="glass"][data-theme="light"] .sidebar::before {
+  background: rgba(255, 255, 255, 0.72);
+}
+
+html[data-skin="glass"][data-theme="light"] .sidebar-backdrop {
+  background: rgba(15, 23, 42, 0.08);
 }
 
 html[data-skin="glass"] .conversation-title-bar {
@@ -585,6 +600,49 @@ html[data-skin="glass"] .sidebar-main-tabs {
 
 html[data-skin="glass"] .sidebar-main-tab {
   border-radius: 6px;
+}
+
+/* Light Glass sidebar controls: darker tinted buttons/pills on the lighter frosted sidebar */
+html[data-skin="glass"][data-theme="light"] .sidebar-main-tabs {
+  background: rgba(15, 23, 42, 0.045);
+  border-color: rgba(15, 23, 42, 0.08);
+}
+
+html[data-skin="glass"][data-theme="light"] .sidebar-main-tab.active {
+  background: color-mix(in srgb, var(--accent-dim) 14%, rgba(15, 23, 42, 0.06));
+  color: var(--accent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+html[data-skin="glass"][data-theme="light"] .sidebar-attention-chip {
+  background: rgba(15, 23, 42, 0.055);
+  border-color: rgba(15, 23, 42, 0.10);
+}
+
+html[data-skin="glass"][data-theme="light"] .sidebar-attention-chip:hover {
+  background: rgba(15, 23, 42, 0.09);
+  border-color: rgba(15, 23, 42, 0.16);
+}
+
+html[data-skin="glass"][data-theme="light"] .conversation-list-toggle {
+  background: rgba(15, 23, 42, 0.05);
+  border-color: rgba(15, 23, 42, 0.08);
+}
+
+html[data-skin="glass"][data-theme="light"] .conversation-list-toggle:hover {
+  background: rgba(15, 23, 42, 0.085);
+  border-color: rgba(15, 23, 42, 0.14);
+}
+
+html[data-skin="glass"][data-theme="light"] .sidebar-search-stack {
+  background: rgba(15, 23, 42, 0.04);
+  border-color: rgba(15, 23, 42, 0.085);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+html[data-skin="glass"][data-theme="light"] .sidebar-search-stack:focus-within {
+  background: rgba(255, 255, 255, 0.85);
+  border-color: var(--skin-border-hi);
 }
 
 html[data-skin="glass"] .theme-toggle {

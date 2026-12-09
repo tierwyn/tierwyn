@@ -374,6 +374,23 @@ export function extractImagePaths(text: string): string[] {
   });
 }
 
+/**
+ * Extensionless dotfiles that are plain text and safe to preview (`.gitignore` has
+ * no extension as far as path.extname is concerned). Secret-shaped names such as
+ * `.env` / `.npmrc` stay blocked by isSecretPath.
+ */
+export const OPENABLE_DOTFILES = [
+  '.gitignore', '.gitattributes', '.gitmodules', '.dockerignore', '.npmignore',
+  '.prettierignore', '.eslintignore', '.editorconfig', '.nvmrc', '.prettierrc',
+  '.eslintrc', '.babelrc', '.mailmap',
+] as const;
+
+export function isOpenableDotfile(path: string): boolean {
+  if (!path) return false;
+  const base = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
+  return (OPENABLE_DOTFILES as readonly string[]).includes(base) && !isSecretPath(path);
+}
+
 export function isOpenableExtension(ext: string): boolean {
   return (OPENABLE_EXTENSIONS as readonly string[]).includes(ext.toLowerCase());
 }

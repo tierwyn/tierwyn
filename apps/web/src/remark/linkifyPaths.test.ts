@@ -284,4 +284,11 @@ The issue where clicking markdown links like \`\`[\`apps/server/src/sessionManag
     expect(html).toContain('data-tierwyn-file="true"');
     expect(html).toContain('/home/user/Screenshot 2026-09-11.png');
   });
+
+  it('links extensionless dotfiles like .gitignore in backticks', () => {
+    const tree = processMarkdown('See `.gitignore` and `docs/.editorconfig`, not `.env`.');
+    const urls = (tree.children[0] as { children: Array<{ type: string; url?: string }> }).children
+      .filter((c) => c.type === 'link').map((c) => c.url);
+    expect(urls).toEqual(['.gitignore', 'docs/.editorconfig']);
+  });
 });

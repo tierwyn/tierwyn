@@ -1,10 +1,10 @@
 import { useState, useMemo } from 'react';
-import { isOpenableExtension } from '@tierwyn/shared';
+import { isOpenableExtension, isOpenableDotfile } from '@tierwyn/shared';
 import { TodoList } from './TodoList';
 
 function isOpenableExt(p: string): boolean {
   const m = /\.([a-z0-9]+)$/i.exec(p);
-  return !!m && isOpenableExtension(m[1].toLowerCase());
+  return (!!m && isOpenableExtension(m[1].toLowerCase())) || isOpenableDotfile(p);
 }
 
 /**

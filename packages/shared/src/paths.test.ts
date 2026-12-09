@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { isOpenableDotfile } from './paths.js';
 import {
   extractImagePaths,
   extractOpenablePaths,
@@ -269,3 +270,13 @@ describe('isHtmlExtension', () => {
 });
 
 
+
+describe('isOpenableDotfile', () => {
+  it('allows safe extensionless dotfiles and keeps secrets blocked', () => {
+    expect(isOpenableDotfile('/repo/.gitignore')).toBe(true);
+    expect(isOpenableDotfile('.EditorConfig')).toBe(true);
+    expect(isOpenableDotfile('/repo/.env')).toBe(false);
+    expect(isOpenableDotfile('/home/u/.npmrc')).toBe(false);
+    expect(isOpenableDotfile('/repo/gitignore')).toBe(false);
+  });
+});

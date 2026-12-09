@@ -17,7 +17,7 @@ import { remarkDirectives } from '../remark/directives.js';
 import { rehypeHighlightMatches } from '../highlightMatches.js';
 import type { FindOptions } from '../transcriptFind.js';
 import { localMarkdownImagePath } from '../markdownPaths.js';
-import { isOpenableExtension } from '@tierwyn/shared';
+import { isOpenableExtension, isOpenableDotfile } from '@tierwyn/shared';
 import { useOpenFile, type OpenFileHandler } from '../OpenFileContext.js';
 
 const MdOpenFileContext = createContext<OpenFileHandler | undefined>(undefined);
@@ -115,7 +115,7 @@ function MarkdownLink({ href, children, ...rest }: ComponentPropsWithoutRef<'a'>
     );
 
   const extMatch = /\.([a-z0-9]+)$/i.exec(cleanPath);
-  const isSupportedExt = extMatch ? isOpenableExtension(extMatch[1].toLowerCase()) : false;
+  const isSupportedExt = (extMatch ? isOpenableExtension(extMatch[1].toLowerCase()) : false) || isOpenableDotfile(cleanPath);
 
   const looksLikePath =
     typeof href === 'string' &&

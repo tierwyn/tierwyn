@@ -37,6 +37,7 @@ import {
   FILE_KINDS,
   HUB_TO_NODE_METHODS,
   isOpenableExtension,
+  isOpenableDotfile,
   isSecretPath,
   NODE_FILE_CHUNK_BYTES,
   NODE_FILE_MAX_BYTES,
@@ -765,7 +766,7 @@ export class NodeRuntime {
     });
     try {
       const fst = await fh.stat();
-      if (!inArtifacts && !isOpenableExtension(extname(real).slice(1).toLowerCase())) {
+      if (!inArtifacts && !isOpenableExtension(extname(real).slice(1).toLowerCase()) && !isOpenableDotfile(real)) {
         throw new RpcError('path_not_allowed', path);
       }
       if (fst.size > NODE_FILE_MAX_BYTES) throw new RpcError('too_large', 'file too large');

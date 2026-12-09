@@ -3,7 +3,7 @@ import {
   extname, isAbsolute, join, relative, resolve as resolvePath, sep,
 } from 'path';
 import {
-  isImageExtension, isAudioExtension, isVideoExtension, isOpenableExtension,
+  isImageExtension, isAudioExtension, isVideoExtension, isOpenableExtension, isOpenableDotfile,
   isMarkdownExtension, isSecretPath,
 } from '@tierwyn/shared';
 import type { FileBrowserEntry, FileBrowserListing } from '@tierwyn/shared';
@@ -96,7 +96,7 @@ export async function listUnderRoot(
     const kind: FileBrowserEntry['kind'] = s.isDirectory() ? 'dir' : s.isFile() ? 'file' : 'other';
     const e: FileBrowserEntry = { name: d.name, kind, size: s.size, mtimeMs: s.mtimeMs, ...symlink };
     if (kind === 'file') {
-      e.openable = isOpenableExtension(extname(d.name).slice(1).toLowerCase())
+      e.openable = (isOpenableExtension(extname(d.name).slice(1).toLowerCase()) || isOpenableDotfile(d.name))
         && !isSecretPath(abs)
         && !(dataDir && isRetentionArchivePath(abs, dataDir));
     }

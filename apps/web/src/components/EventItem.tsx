@@ -7,7 +7,7 @@ import { fileDownloadUrl } from '../api.js';
 import { MarkdownBody } from './MarkdownBody.js';
 import { InteractionPrompt } from './InteractionPrompt.js';
 import { DiffViewer, ToolInputDisplay, extractDiffPairFromToolInput } from './ToolInputDisplay.js';
-import { isOpenableExtension, findOpenablePaths } from '@tierwyn/shared';
+import { isOpenableExtension, isOpenableDotfile, findOpenablePaths } from '@tierwyn/shared';
 import { ttsSupported, playWithMode, type SpeakMeta, type SpeakMode } from '../speak.js';
 import type { TtsProvider, TtsRecordingSource } from '@tierwyn/shared';
 import { SpeakChoiceModal } from './SpeakChoiceModal.js';
@@ -18,7 +18,7 @@ import type { FindOptions } from '../transcriptFind.js';
 
 function isOpenableExt(p: string): boolean {
   const m = /\.([a-z0-9]+)$/i.exec(p);
-  return !!m && isOpenableExtension(m[1].toLowerCase());
+  return (!!m && isOpenableExtension(m[1].toLowerCase())) || isOpenableDotfile(p);
 }
 
 /** Collapsed tool_result preview budget. Line-only caps miss single-line base64

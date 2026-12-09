@@ -7,6 +7,7 @@ import {
   OPENABLE_FILE_URI_RE,
   OPENABLE_BARE_RELATIVE_RE,
   OPENABLE_BARE_FILENAME_RE,
+  isOpenableDotfile,
   findOpenablePaths,
   isPlausibleFsAbsolute,
   toProjectRelativePath,
@@ -40,6 +41,8 @@ function normalizeLinkTarget(path: string): string | null {
 function isEntirelyOpenablePath(value: string): boolean {
   if (!value) return false;
   const stripped = stripLineSuffix(value);
+  // Extensionless dotfiles (`.gitignore`, `./docs/.editorconfig`) have no regex-visible extension.
+  if (isOpenableDotfile(stripped) && /^[\w.\-@~/]+$/.test(stripped) && normalizeLinkTarget(stripped)) return true;
   for (const re of [
     OPENABLE_PATH_RE,
     OPENABLE_RELATIVE_RE,

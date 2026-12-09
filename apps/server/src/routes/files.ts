@@ -12,7 +12,7 @@ import { getConversation } from '../repositories/conversations.js';
 import { getProject } from '../repositories/projects.js';
 import { getRemoteHost, remoteHostIdFor } from '../repositories/remoteHosts.js';
 import { listEventsForConversation } from '../repositories/events.js';
-import { hostHasFeature, isImageExtension, isAudioExtension, isVideoExtension, isOpenableExtension, isMarkdownExtension, isSecretPath, NODE_FILE_CHUNK_BYTES, NODE_FILE_MAX_BYTES } from '@tierwyn/shared';
+import { hostHasFeature, isImageExtension, isAudioExtension, isVideoExtension, isOpenableExtension, isOpenableDotfile, isMarkdownExtension, isSecretPath, NODE_FILE_CHUNK_BYTES, NODE_FILE_MAX_BYTES } from '@tierwyn/shared';
 import type { FileBrowserListing, FilesReadResult, FilesWriteResult } from '@tierwyn/shared';
 import { RpcError } from '../node/rpc.js';
 import { resolveConversationCwd, snapshotCode } from '../git/shadowCheckpoint.js';
@@ -208,7 +208,7 @@ export function isPathAllowed(absPath: string, opts: AllowListOptions = {}): boo
   const underAtt = Boolean(opts.dataDir && isAttachmentShardPath(absPath, opts.dataDir));
   const ext = extname(absPath).slice(1).toLowerCase();
   // Attachment shards skip the openable-extension gate (.gz, .deb, .pdf, …).
-  if (!underAtt && (!ext || !isOpenableExtension(ext))) return false;
+  if (!underAtt && (!ext || !isOpenableExtension(ext)) && !isOpenableDotfile(absPath)) return false;
 
   // Non-hidden files located directly in the user's home directory (e.g. ~/notes.md, ~/Screenshot 2026-09-11.png)
   if (dirname(absPath) === homedir() && !basename(absPath).startsWith('.')) {
@@ -798,7 +798,7 @@ async function serveRemoteFile(
     res.status(502).json({ error: 'malformed node metadata' });
     return;
   }
-  res.setHeader('Content-Type', contentTypeFor(extname(meta.path).slice(1).toLowerCase()));
+  res.setHeader('Content-Type', isOpenableDotfile(meta.path) ? 'text/plain; charset=utf-8' : contentTypeFor(extname(meta.path).slice(1).toLowerCase()));
   res.setHeader('Accept-Ranges', 'bytes');
   // Header values are byte strings: a non-ASCII path (日本.md, emoji) makes
   // setHeader throw ERR_INVALID_CHAR. Percent-encode; the web client decodes
@@ -1153,7 +1153,7 @@ export function registerFileRoutes(
     }
     const ext = extname(resolved).slice(1).toLowerCase();
     // Code + text extensions default to plain UTF-8 text; see contentTypeFor.
-    const contentType = contentTypeFor(ext);
+    const contentType = isOpenableDotfile(resolved) ? 'text/plain; charset=utf-8' : contentTypeFor(ext);
 
     if (!info) {
       res.status(404).json({ error: 'file not found' });
