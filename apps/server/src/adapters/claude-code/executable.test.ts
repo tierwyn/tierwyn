@@ -36,7 +36,7 @@ describe('claudeExecutableOpt', () => {
       .toEqual({ pathToClaudeCodeExecutable: '/u/claude' });
   });
   it('bundledClaudeCliVersion tracks the SDK patch', () => {
-    expect(bundledClaudeCliVersion()).toBe('2.1.332');
+    expect(bundledClaudeCliVersion()).toBe('2.1.340');
   });
 
   it('packaged with claude on PATH → absolute path', () => {
