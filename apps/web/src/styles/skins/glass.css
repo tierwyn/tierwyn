@@ -460,13 +460,15 @@ html[data-skin="glass"] .effort-pill-trigger:hover:not(:disabled) {
     -webkit-backdrop-filter: var(--skin-blur-strong);
   }
 
-  html[data-skin="glass"] .mobile-input-overlay {
+  html[data-skin="glass"] .mobile-input-overlay,
+  html[data-skin="glass"] .modal-overlay {
     background: rgba(0, 0, 0, 0.32);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
 
-  html[data-skin="glass"][data-theme="light"] .mobile-input-overlay {
+  html[data-skin="glass"][data-theme="light"] .mobile-input-overlay,
+  html[data-skin="glass"][data-theme="light"] .modal-overlay {
     background: rgba(15, 23, 42, 0.16);
   }
 
@@ -495,7 +497,6 @@ html[data-skin="glass"] .effort-pill-trigger:hover:not(:disabled) {
   }
 
   html[data-skin="glass"] .mobile-input-sheet .optC-textarea-card {
-    background: var(--skin-input-solid);
     border-color: var(--skin-border-hi);
     border-radius: var(--skin-radius-md);
   }
