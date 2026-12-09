@@ -325,11 +325,17 @@ html[data-skin="glass"][data-theme="light"] .input-bar {
 /* ── Modals & overlays ── */
 html[data-skin="glass"] .modal-overlay,
 html[data-skin="glass"] .command-palette-overlay,
-html[data-skin="glass"] .usage-panel-overlay,
 html[data-skin="glass"] .file-modal-overlay {
   background: var(--skin-scrim);
   backdrop-filter: var(--skin-blur-scrim);
   -webkit-backdrop-filter: var(--skin-blur-scrim);
+}
+
+/* Usage panel: keep the transcript crisp and undimmed so stats can be read while a response streams. */
+html[data-skin="glass"] .usage-panel-overlay {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 html[data-skin="glass"] .modal-content,
