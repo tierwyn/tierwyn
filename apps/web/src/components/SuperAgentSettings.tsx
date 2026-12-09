@@ -549,6 +549,70 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
       <div className="settings-card">
         <div className="settings-card-header">
           <div className="settings-card-title-group">
+            <span className="settings-card-title">Project Exposure</span>
+          </div>
+          <button
+            type="button"
+            className="modal-btn danger"
+            onClick={() => setShowRevokeConfirm(true)}
+          >
+            Revoke all grants
+          </button>
+        </div>
+        <div className="settings-card-body">
+          {exposure.length === 0 ? (
+            <div className="modal-hint">No projects found.</div>
+          ) : (
+            <div className="exposure-table-scroll">
+              <table className="exposure-table">
+                <thead>
+                  <tr>
+                    <th>Project</th>
+                    <th>Host</th>
+                    <th>Level</th>
+                    <th>Host opt-in</th>
+                    <th>Masks</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {exposure.map((row) => {
+                    const badge = exposureBadge(row);
+                    return (
+                      <tr key={row.projectId}>
+                        <td className="exposure-table-project">{row.projectName}</td>
+                        <td>{row.hostName ?? 'Hub'}</td>
+                        <td className="exposure-table-level">
+                          <button
+                            type="button"
+                            className={`modal-btn exposure-level-${badge}`}
+                            disabled={row.blocked === 'host_opt_in'}
+                            onClick={() => {
+                              void handleCycleGrant(row);
+                            }}
+                          >
+                            {LEVEL_LABELS[badge]}
+                          </button>
+                          {row.blocked === 'host_opt_in' && (
+                            <div className="modal-hint exposure-table-blocked-hint">
+                              Enable Super access in Settings → Remote Hosts
+                            </div>
+                          )}
+                        </td>
+                        <td>{row.hostId === null ? 'N/A' : row.hostOptIn ? 'Enabled' : 'Disabled'}</td>
+                        <td className="exposure-table-masks">masks apply</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="settings-card">
+        <div className="settings-card-header">
+          <div className="settings-card-title-group">
             <span className="settings-card-title">General</span>
           </div>
         </div>
@@ -660,70 +724,6 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
               <span className="toggle-knob" />
             </button>
           </div>
-        </div>
-      </div>
-
-      <div className="settings-card">
-        <div className="settings-card-header">
-          <div className="settings-card-title-group">
-            <span className="settings-card-title">Project Exposure</span>
-          </div>
-          <button
-            type="button"
-            className="modal-btn danger"
-            onClick={() => setShowRevokeConfirm(true)}
-          >
-            Revoke all grants
-          </button>
-        </div>
-        <div className="settings-card-body">
-          {exposure.length === 0 ? (
-            <div className="modal-hint">No projects found.</div>
-          ) : (
-            <div className="exposure-table-scroll">
-              <table className="exposure-table">
-                <thead>
-                  <tr>
-                    <th>Project</th>
-                    <th>Host</th>
-                    <th>Level</th>
-                    <th>Host opt-in</th>
-                    <th>Masks</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {exposure.map((row) => {
-                    const badge = exposureBadge(row);
-                    return (
-                      <tr key={row.projectId}>
-                        <td className="exposure-table-project">{row.projectName}</td>
-                        <td>{row.hostName ?? 'Hub'}</td>
-                        <td className="exposure-table-level">
-                          <button
-                            type="button"
-                            className={`modal-btn exposure-level-${badge}`}
-                            disabled={row.blocked === 'host_opt_in'}
-                            onClick={() => {
-                              void handleCycleGrant(row);
-                            }}
-                          >
-                            {LEVEL_LABELS[badge]}
-                          </button>
-                          {row.blocked === 'host_opt_in' && (
-                            <div className="modal-hint exposure-table-blocked-hint">
-                              Enable Super access in Settings → Remote Hosts
-                            </div>
-                          )}
-                        </td>
-                        <td>{row.hostId === null ? 'N/A' : row.hostOptIn ? 'Enabled' : 'Disabled'}</td>
-                        <td className="exposure-table-masks">masks apply</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
         </div>
       </div>
 
