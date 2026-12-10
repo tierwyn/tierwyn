@@ -666,6 +666,23 @@ html[data-skin="glass"] .dropdown-item {
   border-radius: var(--skin-radius-sm);
 }
 
+/* ── Accent-filled controls & badges: opaque contrast text (base CSS uses --surface-1 which is translucent in Glass) ── */
+html[data-skin="glass"] .schedule-calendar-row.active,
+html[data-skin="glass"] .schedule-view-toggle button.active,
+html[data-skin="glass"] .prompt-search-badge.active,
+html[data-skin="glass"] .seg-switch button[aria-checked="true"],
+html[data-skin="glass"] .gt-badge {
+  color: #060a12;
+}
+
+html[data-skin="glass"][data-theme="light"] .schedule-calendar-row.active,
+html[data-skin="glass"][data-theme="light"] .schedule-view-toggle button.active,
+html[data-skin="glass"][data-theme="light"] .prompt-search-badge.active,
+html[data-skin="glass"][data-theme="light"] .seg-switch button[aria-checked="true"],
+html[data-skin="glass"][data-theme="light"] .gt-badge {
+  color: #ffffff;
+}
+
 /* ── Fallback when backdrop-filter is unsupported ── */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   html[data-skin="glass"]:root {

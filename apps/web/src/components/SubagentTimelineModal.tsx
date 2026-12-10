@@ -54,10 +54,17 @@ function barClass(status: string, depth: number): string {
   return depth === 0 ? 'tl-bar tl-bar--root' : 'tl-bar tl-bar--sub';
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
 function formatClock(ts: number): string {
   const d = new Date(ts);
   const p = (n: number) => String(n).padStart(2, '0');
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+function formatDateTime(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${formatClock(ts)}`;
 }
 
 function waitingMs(turn: TimelineTurn): number {
@@ -692,8 +699,8 @@ export function SubagentTimelineModal({
           </div>
           <div className="tl-tooltip-sub">Turn #{tip.turn.index} · {tip.node.agentType || 'agent'}{tip.turn.modelLabel ? ` / ${tip.turn.modelLabel}` : ''}</div>
           <div className="tl-tooltip-hr" />
-          <div className="tl-tooltip-row"><span className="tl-tooltip-k">Start</span><span>{formatClock(tip.turn.startTs)}</span></div>
-          <div className="tl-tooltip-row"><span className="tl-tooltip-k">End</span><span>{formatClock(tip.turn.endTs)}</span></div>
+          <div className="tl-tooltip-row"><span className="tl-tooltip-k">Start</span><span>{formatDateTime(tip.turn.startTs)}</span></div>
+          <div className="tl-tooltip-row"><span className="tl-tooltip-k">End</span><span>{formatDateTime(tip.turn.endTs)}</span></div>
           <div className="tl-tooltip-row"><span className="tl-tooltip-k">Worked</span><span>{formatElapsedMs(tip.turn.workedMs)}{tip.turn.status === 'running' ? ' (running)' : ''}</span></div>
           {waitingMs(tip.turn) > 0 && (
             <div className="tl-tooltip-row">
