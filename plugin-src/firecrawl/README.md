@@ -1,6 +1,6 @@
 # firecrawl
 
-Agent-callable Firecrawl v1 proxy. Agents call scrape / search / crawl / map /
+Agent-callable Firecrawl v2 proxy. Agents call scrape / search / crawl / map /
 extract capabilities and receive inline results. They never see
 `FIRECRAWL_API_KEY`. Calls spend the operator's Firecrawl credits.
 

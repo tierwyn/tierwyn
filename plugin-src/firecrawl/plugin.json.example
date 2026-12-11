@@ -1,7 +1,7 @@
 {
   "id": "firecrawl",
   "name": "Firecrawl",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "apiVersion": 1,
   "capabilities": [
     { "name": "web.scrape", "summary": "Fetch one URL as clean markdown, HTML and/or links, including JavaScript-rendered pages", "agentCallable": true, "rateLimitPerMin": 20, "timeoutMs": 150000 },

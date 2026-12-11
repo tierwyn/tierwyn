@@ -2,7 +2,7 @@
 
 ## What it does
 
-Proxies the Firecrawl v1 API so you can scrape, search, crawl, map and extract
+Proxies the Firecrawl v2 API so you can scrape, search, crawl, map and extract
 without seeing `FIRECRAWL_API_KEY`. Six capabilities:
 
 | Capability | Use when |
@@ -50,7 +50,7 @@ URLs or queries.
 | `waitFor` | no | int 0..60000 ms, and ≤ `timeoutMs / 2` |
 | `timeoutMs` | no | int 1000..120000; default 30000; sent upstream as `timeout` |
 | `mobile` | no | boolean |
-| `maxAge` | no | int ≥ 0 (ms of cache accepted) |
+| `maxAge` | no | int 0..604800000 (ms of cache accepted; up to 7 days) |
 | `proxy` | no | `basic`, `enhanced`, or `auto` (`auto` costs more credits) |
 | `location` | no | `{country?: "US", languages?: string[]}` (≤10 languages) |
 | `maxChars` | no | int 1000..500000 per text field; default 50000 |
@@ -63,10 +63,11 @@ curl -s --max-time 160 -X POST "http://127.0.0.1:$TIERWYN_LISTEN_PORT/agent/plug
 ```
 
 Output: `{ url, markdown?, html?, rawHtml?, links?, metadata?, warning?, truncated }`.
-`truncated` is always a boolean; raise `maxChars` if text was cut. Use `waitFor`
-for slow JavaScript pages. Use `proxy:"auto"` when a site blocks the default
-proxy (costs more). A target-site 404 still returns `ok:true` — check
-`metadata.statusCode`.
+`truncated` is always a boolean; raise `maxChars` if text was cut. Results may
+be served from Firecrawl's cache up to 2 days old; pass `maxAge: 0` for a fresh
+fetch. Use `waitFor` for slow JavaScript pages. Use `proxy:"auto"` when a site
+blocks the default proxy (costs more). A target-site 404 still returns
+`ok:true` — check `metadata.statusCode`.
 
 ## `web.search`
 
@@ -74,7 +75,7 @@ proxy (costs more). A target-site 404 still returns `ok:true` — check
 
 | Field | Required | Notes |
 | --- | --- | --- |
-| `query` | yes | trimmed, 1..2000 chars |
+| `query` | yes | trimmed, 1..500 chars |
 | `limit` | no | int 1..50; default 5 |
 | `tbs` | no | `qdr:h\|d\|w\|m\|y` or `cdr:1,cd_min:MM/DD/YYYY,cd_max:MM/DD/YYYY` |
 | `location` | no | string 1..200 chars |
@@ -103,9 +104,9 @@ Starts an async crawl and returns immediately — not with pages.
 | --- | --- | --- |
 | `url` | yes | start URL |
 | `limit` | no | int 1..1000 pages; **default 100** (upstream alone would default to 10000) |
-| `maxDepth` | no | int 0..100 |
-| `includePaths` / `excludePaths` | no | string arrays ≤100, each ≤500 chars (regex; upstream validates) |
-| `ignoreSitemap` | no | boolean |
+| `maxDiscoveryDepth` | no | int 0..100 — counts **link hops from the start URL** when `sitemap: "skip"` is set (sitemap pages also count as depth 0), **not path segments**; for depth-by-path use `includePaths` (e.g. `^(/+[^/]+){0,2}/*$`) |
+| `includePaths` / `excludePaths` | no | string arrays ≤100, each ≤500 chars (RE2 regex; upstream validates) |
+| `sitemap` | no | `skip`, `include` (upstream default), or `only` |
 | `ignoreQueryParameters` | no | boolean |
 | `crawlEntireDomain` | no | boolean |
 | `allowSubdomains` | no | boolean |
@@ -154,7 +155,7 @@ curl -s --max-time 80 -X POST "http://127.0.0.1:$TIERWYN_LISTEN_PORT/agent/plugi
 ```
 
 Output: `{ crawlId, status, done, total, completed, creditsUsed, expiresAt, pages, nextSkip, truncated }`.
-`done` is true when `status !== "scraping"`. Poll progress at most every 15 s
+`done` is true when `status !== "scraping"`. `total` excludes failed pages. Poll progress at most every 15 s
 (polls share the 20/min limit). Then page with `skip = nextSkip` until `done`
 is true and `nextSkip` is `null`. Read results before `expiresAt`.
 `status:"failed"` comes back as `ok:true` — check it.
@@ -168,8 +169,7 @@ is true and `nextSkip` is `null`. Read results before `expiresAt`.
 | `url` | yes | site root |
 | `search` | no | string 1..500 chars; ranks links by relevance |
 | `limit` | no | int 1..5000; default 1000 |
-| `ignoreSitemap` | no | boolean; upstream default true |
-| `sitemapOnly` | no | boolean; cannot combine with `ignoreSitemap: true` |
+| `sitemap` | no | `skip`, `include` (upstream default), or `only` |
 | `includeSubdomains` | no | boolean; upstream default true |
 | `timeoutMs` | no | int 1000..120000; default 60000 |
 
@@ -210,7 +210,8 @@ curl -s --max-time 160 -X POST "http://127.0.0.1:$TIERWYN_LISTEN_PORT/agent/plug
 
 The handler waits up to 120 s, so use `--max-time 160` and set the Bash tool
 timeout to `170000`. Finished output:
-`{ extractId, status, data, sources?, expiresAt?, error? }`.
+`{ extractId, status, data, sources?, expiresAt?, error?, invalidURLs? }`.
+If Firecrawl drops invalid URLs on start, `invalidURLs` lists up to 10 of them.
 On `status:"processing"`, call again with `{"extractId":"<uuid>"}` no sooner
 than every 15 s. Do not start a new job — that spends credits again.
 

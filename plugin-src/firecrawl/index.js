@@ -1,7 +1,7 @@
-// Firecrawl — agent-callable web scrape / search / crawl / map / extract via Firecrawl v1.
+// Firecrawl — agent-callable web scrape / search / crawl / map / extract via Firecrawl v2.
 // Agents never see FIRECRAWL_API_KEY; results are returned inline (no files written).
 
-export const BASE = 'https://api.firecrawl.dev/v1';
+export const BASE = 'https://api.firecrawl.dev/v2';
 export const CONTENT_FORMATS = new Set(['markdown', 'html', 'rawHtml', 'links']);
 export const FETCH_GRACE_MS = 15_000;
 export const JOB_FETCH_MS = 30_000;
@@ -18,6 +18,7 @@ const TBS_RE =
   /^(qdr:[hdwmy]|cdr:1,cd_min:\d{2}\/\d{2}\/\d{4},cd_max:\d{2}\/\d{2}\/\d{4})$/;
 const COUNTRY_RE = /^[A-Z]{2}$/;
 const PROXY_VALUES = new Set(['basic', 'enhanced', 'auto']);
+const SITEMAP_VALUES = new Set(['skip', 'include', 'only']);
 const EXTRACT_TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 
 function fail(code, message, extra) {
@@ -58,7 +59,11 @@ export function buildSafeMessage(body, status, key) {
       n += 1;
     }
   }
-  return scrubSafeMessage(parts.join('; '), key);
+  let text = parts.join('; ');
+  if (typeof body.code === 'string' && body.code) {
+    text = text ? `${text} (${body.code})` : `(${body.code})`;
+  }
+  return scrubSafeMessage(text, key);
 }
 
 function assertObject(raw) {
@@ -202,7 +207,7 @@ export function validateScrape(raw) {
     }
   }
   if (raw.mobile !== undefined) out.mobile = assertBoolean(raw.mobile, 'mobile');
-  if (raw.maxAge !== undefined) out.maxAge = assertInt(raw.maxAge, 'maxAge', 0);
+  if (raw.maxAge !== undefined) out.maxAge = assertInt(raw.maxAge, 'maxAge', 0, 604800000);
   if (raw.proxy !== undefined) {
     if (typeof raw.proxy !== 'string' || !PROXY_VALUES.has(raw.proxy)) {
       throw fail('bad_input', 'proxy must be basic, enhanced, or auto');
@@ -228,7 +233,7 @@ export function validateSearch(raw) {
   ]);
   if (typeof raw.query !== 'string') throw fail('bad_input', 'query must be a string');
   const query = raw.query.trim();
-  if (!query || query.length > 2000) throw fail('bad_input', 'query must be 1..2000 chars');
+  if (!query || query.length > 500) throw fail('bad_input', 'query must be 1..500 chars');
   const limit = raw.limit !== undefined ? assertInt(raw.limit, 'limit', 1, 50) : 5;
   const timeoutMs = raw.timeoutMs !== undefined ? assertInt(raw.timeoutMs, 'timeoutMs', 1000, 120000) : 60000;
   const out = { query, limit, timeoutMs };
@@ -263,10 +268,10 @@ export function validateCrawl(raw) {
   assertAllowList(raw, [
     'url',
     'limit',
-    'maxDepth',
+    'maxDiscoveryDepth',
     'includePaths',
     'excludePaths',
-    'ignoreSitemap',
+    'sitemap',
     'ignoreQueryParameters',
     'crawlEntireDomain',
     'allowSubdomains',
@@ -277,7 +282,9 @@ export function validateCrawl(raw) {
   const limit = raw.limit !== undefined ? assertInt(raw.limit, 'limit', 1, 1000) : 100;
   const formats = raw.formats !== undefined ? validateFormats(raw.formats) : ['markdown'];
   const out = { url, limit, formats };
-  if (raw.maxDepth !== undefined) out.maxDepth = assertInt(raw.maxDepth, 'maxDepth', 0, 100);
+  if (raw.maxDiscoveryDepth !== undefined) {
+    out.maxDiscoveryDepth = assertInt(raw.maxDiscoveryDepth, 'maxDiscoveryDepth', 0, 100);
+  }
   if (raw.includePaths !== undefined) {
     out.includePaths = assertStringArray(raw.includePaths, 'includePaths', {
       maxItems: 100,
@@ -290,7 +297,12 @@ export function validateCrawl(raw) {
       maxItemChars: 500,
     });
   }
-  if (raw.ignoreSitemap !== undefined) out.ignoreSitemap = assertBoolean(raw.ignoreSitemap, 'ignoreSitemap');
+  if (raw.sitemap !== undefined) {
+    if (typeof raw.sitemap !== 'string' || !SITEMAP_VALUES.has(raw.sitemap)) {
+      throw fail('bad_input', 'sitemap must be skip, include, or only');
+    }
+    out.sitemap = raw.sitemap;
+  }
   if (raw.ignoreQueryParameters !== undefined) {
     out.ignoreQueryParameters = assertBoolean(raw.ignoreQueryParameters, 'ignoreQueryParameters');
   }
@@ -328,8 +340,7 @@ export function validateMap(raw) {
     'url',
     'search',
     'limit',
-    'ignoreSitemap',
-    'sitemapOnly',
+    'sitemap',
     'includeSubdomains',
     'timeoutMs',
   ]);
@@ -343,13 +354,14 @@ export function validateMap(raw) {
     }
     out.search = raw.search;
   }
-  if (raw.ignoreSitemap !== undefined) out.ignoreSitemap = assertBoolean(raw.ignoreSitemap, 'ignoreSitemap');
-  if (raw.sitemapOnly !== undefined) out.sitemapOnly = assertBoolean(raw.sitemapOnly, 'sitemapOnly');
+  if (raw.sitemap !== undefined) {
+    if (typeof raw.sitemap !== 'string' || !SITEMAP_VALUES.has(raw.sitemap)) {
+      throw fail('bad_input', 'sitemap must be skip, include, or only');
+    }
+    out.sitemap = raw.sitemap;
+  }
   if (raw.includeSubdomains !== undefined) {
     out.includeSubdomains = assertBoolean(raw.includeSubdomains, 'includeSubdomains');
-  }
-  if (out.sitemapOnly === true && out.ignoreSitemap === true) {
-    throw fail('bad_input', 'sitemapOnly cannot be combined with ignoreSitemap: true');
   }
   return out;
 }
@@ -556,6 +568,12 @@ function mapHttpError(res, body, key, kind, path) {
   if (status === 408) {
     return fail('timeout', 'firecrawl: upstream timed out');
   }
+  if (status === 410) {
+    return fail(
+      'upstream_error',
+      'firecrawl: API version retired upstream — tell the operator the plugin needs an update; do not retry',
+    );
+  }
   if (status === 429) {
     let retryAfter = 60;
     const hdr = res.headers?.get?.('Retry-After') ?? res.headers?.get?.('retry-after');
@@ -615,12 +633,17 @@ async function handleSearch(ctx, input) {
   }
 
   const resp = await callFirecrawl(ctx, 'POST', '/search', body, v.timeoutMs + FETCH_GRACE_MS);
-  if (!Array.isArray(resp.data)) {
+  const items = Array.isArray(resp.data?.web)
+    ? resp.data.web
+    : resp.data && typeof resp.data === 'object' && !Array.isArray(resp.data) && resp.data.web === undefined
+      ? []
+      : null;
+  if (!items) {
     throw fail('upstream_error', 'firecrawl: unexpected response');
   }
   const maxChars = v.maxChars ?? 10000;
   let truncated = false;
-  const results = resp.data.map((item) => {
+  const results = items.map((item) => {
     const shaped = shapePage(item, maxChars);
     if (shaped.truncated) truncated = true;
     const row = {
@@ -645,10 +668,10 @@ async function handleCrawl(ctx, input) {
     limit: v.limit,
     scrapeOptions: { formats: v.formats },
   };
-  if (v.maxDepth !== undefined) body.maxDepth = v.maxDepth;
+  if (v.maxDiscoveryDepth !== undefined) body.maxDiscoveryDepth = v.maxDiscoveryDepth;
   if (v.includePaths !== undefined) body.includePaths = v.includePaths;
   if (v.excludePaths !== undefined) body.excludePaths = v.excludePaths;
-  if (v.ignoreSitemap !== undefined) body.ignoreSitemap = v.ignoreSitemap;
+  if (v.sitemap !== undefined) body.sitemap = v.sitemap;
   if (v.ignoreQueryParameters !== undefined) body.ignoreQueryParameters = v.ignoreQueryParameters;
   if (v.crawlEntireDomain !== undefined) body.crawlEntireDomain = v.crawlEntireDomain;
   if (v.allowSubdomains !== undefined) body.allowSubdomains = v.allowSubdomains;
@@ -733,27 +756,30 @@ async function handleMap(ctx, input) {
   const v = validateMap(input);
   const body = { url: v.url, limit: v.limit, timeout: v.timeoutMs };
   if (v.search !== undefined) body.search = v.search;
-  if (v.ignoreSitemap !== undefined) body.ignoreSitemap = v.ignoreSitemap;
-  if (v.sitemapOnly !== undefined) body.sitemapOnly = v.sitemapOnly;
+  if (v.sitemap !== undefined) body.sitemap = v.sitemap;
   if (v.includeSubdomains !== undefined) body.includeSubdomains = v.includeSubdomains;
 
   const resp = await callFirecrawl(ctx, 'POST', '/map', body, v.timeoutMs + FETCH_GRACE_MS);
   if (!Array.isArray(resp.links)) {
     throw fail('upstream_error', 'firecrawl: unexpected response');
   }
-  const links = resp.links.filter((x) => typeof x === 'string');
+  const links = resp.links
+    .map((l) => (typeof l === 'string' ? l : l?.url))
+    .filter((u) => typeof u === 'string' && u);
   return { url: v.url, links, count: links.length };
 }
 
-function extractStillRunning(extractId) {
-  return {
+function extractStillRunning(extractId, invalidURLs) {
+  const out = {
     extractId,
     status: 'processing',
     note: `Still running. Call web.extract with {"extractId":"${extractId}"} after at least 15 s.`,
   };
+  if (invalidURLs?.length) out.invalidURLs = invalidURLs;
+  return out;
 }
 
-function shapeExtractResult(resp, extractId) {
+function shapeExtractResult(resp, extractId, invalidURLs) {
   const status = typeof resp.status === 'string' ? resp.status : 'processing';
   if (!EXTRACT_TERMINAL.has(status) && status !== 'processing' && status !== 'scraping') {
     // treat unknown non-terminal as still running shape caller decides
@@ -776,9 +802,10 @@ function shapeExtractResult(resp, extractId) {
     if (resp.sources !== undefined) out.sources = resp.sources;
     if (typeof resp.expiresAt === 'string') out.expiresAt = resp.expiresAt;
     if ((status === 'failed' || status === 'cancelled') && resp.error) out.error = resp.error;
+    if (invalidURLs?.length) out.invalidURLs = invalidURLs;
     return out;
   }
-  return extractStillRunning(extractId);
+  return extractStillRunning(extractId, invalidURLs);
 }
 
 async function handleExtract(ctx, input) {
@@ -816,6 +843,9 @@ async function handleExtract(ctx, input) {
     throw fail('upstream_error', 'firecrawl: unexpected response');
   }
   const extractId = created.id;
+  const invalidURLs = Array.isArray(created.invalidURLs)
+    ? created.invalidURLs.filter((u) => typeof u === 'string' && u).slice(0, 10)
+    : [];
 
   while (Date.now() < deadline) {
     await sleep(EXTRACT_POLL_INTERVAL_MS);
@@ -831,17 +861,13 @@ async function handleExtract(ctx, input) {
       );
     } catch {
       // Any poll error → still-running form (job is paid; keep the id)
-      return extractStillRunning(extractId);
+      return extractStillRunning(extractId, invalidURLs);
     }
     // Outside the try: an oversized result must throw, not read as still running.
-    if (EXTRACT_TERMINAL.has(resp.status)) return shapeExtractResult(resp, extractId);
+    if (EXTRACT_TERMINAL.has(resp.status)) return shapeExtractResult(resp, extractId, invalidURLs);
   }
-  return extractStillRunning(extractId);
+  return extractStillRunning(extractId, invalidURLs);
 }
-
-// Fix: pass correct timeout message for extract start — rewrite handleExtract start call cleanly
-// Actually looking at the code again, the replace produces a good message. But let me fix the POST call
-// to use an explicit message. I'll do a search_replace after.
 
 export default {
   activate(ctx) {

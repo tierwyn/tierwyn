@@ -149,8 +149,29 @@ describe('firecrawl validation', () => {
     expect(() => plugin.validateCrawl({ url: 'https://example.com', limit: 1001 })).toThrow(
       expect.objectContaining({ code: 'bad_input' }),
     );
-    expect(() => plugin.validateMap({ url: 'https://example.com', sitemapOnly: true, ignoreSitemap: true })).toThrow(
-      expect.objectContaining({ code: 'bad_input' }),
+    expect(() => plugin.validateCrawl({ url: 'https://example.com', maxDepth: 2 })).toThrow(
+      expect.objectContaining({ code: 'bad_input', message: expect.stringContaining('maxDepth') }),
+    );
+    expect(() => plugin.validateCrawl({ url: 'https://example.com', ignoreSitemap: true })).toThrow(
+      expect.objectContaining({ code: 'bad_input', message: expect.stringContaining('ignoreSitemap') }),
+    );
+    expect(() => plugin.validateCrawl({ url: 'https://example.com', sitemap: 'invalid' })).toThrow(
+      expect.objectContaining({ code: 'bad_input', message: expect.stringContaining('sitemap') }),
+    );
+    expect(() => plugin.validateMap({ url: 'https://example.com', ignoreSitemap: true })).toThrow(
+      expect.objectContaining({ code: 'bad_input', message: expect.stringContaining('ignoreSitemap') }),
+    );
+    expect(() => plugin.validateMap({ url: 'https://example.com', sitemapOnly: true })).toThrow(
+      expect.objectContaining({ code: 'bad_input', message: expect.stringContaining('sitemapOnly') }),
+    );
+    expect(() => plugin.validateMap({ url: 'https://example.com', sitemap: 'bogus' })).toThrow(
+      expect.objectContaining({ code: 'bad_input', message: expect.stringContaining('sitemap') }),
+    );
+    expect(() => plugin.validateSearch({ query: 'a'.repeat(501) })).toThrow(
+      expect.objectContaining({ code: 'bad_input', message: expect.stringContaining('500') }),
+    );
+    expect(() => plugin.validateScrape({ url: 'https://example.com', maxAge: 604800001 })).toThrow(
+      expect.objectContaining({ code: 'bad_input', message: expect.stringContaining('maxAge') }),
     );
     expect(() => plugin.validateSearch({ query: 'a', onlyMainContent: true })).toThrow(
       expect.objectContaining({ code: 'bad_input' }),
@@ -222,13 +243,19 @@ describe('firecrawl request shapes', () => {
     const { fetchMock, handler } = fakeCtx({
       key: KEY,
       fetchImpl: async () =>
-        jsonRes({ success: true, id: EXTRACT_ID, status: 'completed', data: [], links: [] }),
+        jsonRes({
+          success: true,
+          id: EXTRACT_ID,
+          status: 'completed',
+          data: cap === 'web.search' ? { web: [] } : [],
+          links: [],
+        }),
     });
     const p = handler(cap)(input);
     await vi.advanceTimersByTimeAsync(5_000);
     await p;
     const [url, init] = fetchMock.mock.calls[0] as [string, any];
-    expect(url).toBe(`https://api.firecrawl.dev/v1${path}`);
+    expect(url).toBe(`https://api.firecrawl.dev/v2${path}`);
     expect(init.method).toBe(method);
     expect(init.headers.Authorization).toBe(`Bearer ${KEY}`);
     if (method === 'GET') {
@@ -247,7 +274,7 @@ describe('firecrawl request shapes', () => {
     await scrape.handler('web.scrape')({ url: 'https://example.com', maxChars: 1000 });
     expect(JSON.parse((scrape.fetchMock.mock.calls[0] as any)[1].body)).not.toHaveProperty('maxChars');
 
-    const search = fakeCtx({ key: KEY, fetchImpl: async () => jsonRes({ success: true, data: [] }) });
+    const search = fakeCtx({ key: KEY, fetchImpl: async () => jsonRes({ success: true, data: { web: [] } }) });
     await search.handler('web.search')({ query: 'q', formats: ['markdown'], maxChars: 1000 });
     const body = JSON.parse((search.fetchMock.mock.calls[0] as any)[1].body);
     expect(body).not.toHaveProperty('maxChars');
@@ -257,7 +284,7 @@ describe('firecrawl request shapes', () => {
   it('web.search without formats sends no scrapeOptions', async () => {
     const { fetchMock, handler } = fakeCtx({
       key: KEY,
-      fetchImpl: async () => jsonRes({ success: true, data: [] }),
+      fetchImpl: async () => jsonRes({ success: true, data: { web: [] } }),
     });
     await handler('web.search')({ query: 'q' });
     expect(JSON.parse((fetchMock.mock.calls[0] as any)[1].body)).toEqual({
@@ -279,7 +306,7 @@ describe('firecrawl request shapes', () => {
     await handler('web.scrape')({ url: 'https://example.com' });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as [string, any];
-    expect(url).toBe('https://api.firecrawl.dev/v1/scrape');
+    expect(url).toBe('https://api.firecrawl.dev/v2/scrape');
     expect(init.method).toBe('POST');
     expect(init.headers.Authorization).toBe(`Bearer ${KEY}`);
     expect(JSON.parse(init.body)).toEqual({
@@ -292,7 +319,7 @@ describe('firecrawl request shapes', () => {
   it('web.search: limit default 5; formats become scrapeOptions', async () => {
     const { fetchMock, handler } = fakeCtx({
       key: KEY,
-      fetchImpl: async () => jsonRes({ success: true, data: [] }),
+      fetchImpl: async () => jsonRes({ success: true, data: { web: [] } }),
     });
     await handler('web.search')({ query: 'hello', formats: ['markdown'] });
     const [, init] = fetchMock.mock.calls[0] as [string, any];
@@ -301,6 +328,17 @@ describe('firecrawl request shapes', () => {
       limit: 5,
       timeout: 60000,
       scrapeOptions: { formats: ['markdown'] },
+    });
+  });
+
+  it('web.search: rejects v1 array data shape as upstream_error', async () => {
+    const { handler } = fakeCtx({
+      key: KEY,
+      fetchImpl: async () => jsonRes({ success: true, data: [{ url: 'https://a.com' }] }),
+    });
+    await expect(handler('web.search')({ query: 'hello' })).rejects.toMatchObject({
+      code: 'upstream_error',
+      message: 'firecrawl: unexpected response',
     });
   });
 
@@ -317,7 +355,7 @@ describe('firecrawl request shapes', () => {
       status: 'scraping',
     });
     const [url, init] = fetchMock.mock.calls[0] as [string, any];
-    expect(url).toBe('https://api.firecrawl.dev/v1/crawl');
+    expect(url).toBe('https://api.firecrawl.dev/v2/crawl');
     expect(JSON.parse(init.body)).toEqual({
       url: 'https://example.com/docs',
       limit: 100,
@@ -325,18 +363,52 @@ describe('firecrawl request shapes', () => {
     });
   });
 
-  it('web.map: limit and timeout always sent', async () => {
+  it('web.crawl: passes through maxDiscoveryDepth and sitemap', async () => {
     const { fetchMock, handler } = fakeCtx({
       key: KEY,
-      fetchImpl: async () => jsonRes({ success: true, links: ['https://example.com/a'] }),
+      fetchImpl: async () => jsonRes({ success: true, id: CRAWL_ID }),
     });
-    await handler('web.map')({ url: 'https://example.com', search: 'pricing' });
+    await handler('web.crawl')({
+      url: 'https://example.com/docs',
+      maxDiscoveryDepth: 2,
+      sitemap: 'skip',
+    });
+    const [, init] = fetchMock.mock.calls[0] as [string, any];
+    expect(JSON.parse(init.body)).toEqual({
+      url: 'https://example.com/docs',
+      limit: 100,
+      maxDiscoveryDepth: 2,
+      sitemap: 'skip',
+      scrapeOptions: { formats: ['markdown'] },
+    });
+  });
+
+  it('web.map: limit and timeout always sent; parses v2 link objects and passes sitemap', async () => {
+    const { fetchMock, handler } = fakeCtx({
+      key: KEY,
+      fetchImpl: async () =>
+        jsonRes({
+          success: true,
+          links: [{ url: 'https://a', title: 'A' }, { url: 'https://b' }, {}],
+        }),
+    });
+    const out = await handler('web.map')({
+      url: 'https://example.com',
+      search: 'pricing',
+      sitemap: 'only',
+    });
     const [, init] = fetchMock.mock.calls[0] as [string, any];
     expect(JSON.parse(init.body)).toEqual({
       url: 'https://example.com',
       limit: 1000,
       timeout: 60000,
       search: 'pricing',
+      sitemap: 'only',
+    });
+    expect(out).toEqual({
+      url: 'https://example.com',
+      links: ['https://a', 'https://b'],
+      count: 2,
     });
   });
 
@@ -474,6 +546,26 @@ describe('firecrawl error mapping', () => {
     expect(err.message).toBe('firecrawl: upstream timed out');
   });
 
+  it('410 -> upstream_error with retired upstream text', async () => {
+    const err = await scrapeWithStatus(410, { success: false, error: 'v1 is gone' });
+    expect(err.code).toBe('upstream_error');
+    expect(err.message).toBe(
+      'firecrawl: API version retired upstream — tell the operator the plugin needs an update; do not retry',
+    );
+  });
+
+  it('appends v2 error code and scrubs key', async () => {
+    const err = await scrapeWithStatus(500, {
+      success: false,
+      error: `Scrape timed out for ${KEY}`,
+      code: 'SCRAPE_TIMEOUT',
+    });
+    expect(err.code).toBe('upstream_error');
+    expect(err.message).toContain('(SCRAPE_TIMEOUT)');
+    expect(err.message).not.toContain(KEY);
+    expect(err.message).toContain('[REDACTED]');
+  });
+
   it('429 honours Retry-After and falls back to 60', async () => {
     const withHdr = await scrapeWithStatus(429, { error: 'slow down' }, { 'Retry-After': '42' });
     expect(withHdr.code).toBe('rate_limited');
@@ -587,7 +679,7 @@ describe('firecrawl output allow-list', () => {
       fetchImpl: async () =>
         jsonRes({
           success: true,
-          data: [{ url: 'https://a.com', title: 'A', description: 'd' }],
+          data: { web: [{ url: 'https://a.com', title: 'A', description: 'd' }] },
         }),
     });
     expect(JSON.stringify(await search.handler('web.search')({ query: 'q' }))).not.toContain(KEY);
@@ -618,7 +710,7 @@ describe('firecrawl output allow-list', () => {
 
     const map = fakeCtx({
       key: KEY,
-      fetchImpl: async () => jsonRes({ success: true, links: ['https://example.com'] }),
+      fetchImpl: async () => jsonRes({ success: true, links: [{ url: 'https://example.com', title: 'Ex' }] }),
     });
     expect(JSON.stringify(await map.handler('web.map')({ url: 'https://example.com' }))).not.toContain(
       KEY,
@@ -650,7 +742,7 @@ describe('firecrawl crawl status', () => {
           total: 10,
           completed: 2,
           creditsUsed: 2,
-          next: 'https://evil.example/v1/crawl/x?skip=10',
+          next: 'https://evil.example/v2/crawl/x?skip=10',
           data: [
             { markdown: 'a', metadata: { sourceURL: 'https://example.com/a' } },
             { markdown: 'b', metadata: { sourceURL: 'https://example.com/b' } },
@@ -660,7 +752,7 @@ describe('firecrawl crawl status', () => {
     const out = await handler('web.crawl.status')({ crawlId: CRAWL_ID, skip: 0, limit: 10 });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url] = fetchMock.mock.calls[0] as [string, any];
-    expect(url).toBe(`https://api.firecrawl.dev/v1/crawl/${CRAWL_ID}?skip=0&limit=10`);
+    expect(url).toBe(`https://api.firecrawl.dev/v2/crawl/${CRAWL_ID}?skip=0&limit=10`);
     expect(url).not.toContain('evil');
     expect(JSON.stringify(out)).not.toContain('evil');
     expect(out.nextSkip).toBe(2); // upstream next truthy → skip + pagesIncluded
@@ -830,7 +922,7 @@ describe('firecrawl extract', () => {
     const out = await handler('web.extract')({ extractId: EXTRACT_ID });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as [string, any];
-    expect(url).toBe(`https://api.firecrawl.dev/v1/extract/${EXTRACT_ID}`);
+    expect(url).toBe(`https://api.firecrawl.dev/v2/extract/${EXTRACT_ID}`);
     expect(init.method).toBe('GET');
     expect(out).toMatchObject({ extractId: EXTRACT_ID, status: 'completed', data: { a: 1 } });
   });
@@ -906,6 +998,40 @@ describe('firecrawl extract', () => {
     await expect(handler('web.extract')({ extractId: EXTRACT_ID })).rejects.toMatchObject({
       code: 'upstream_error',
       message: 'firecrawl: extract result too large; narrow the prompt or schema',
+    });
+  });
+
+  it('carries invalidURLs from start response into completed and still-running outputs', async () => {
+    vi.useFakeTimers();
+    const completed = fakeCtx({
+      key: KEY,
+      fetchImpl: async (_url: string, init?: any) =>
+        init?.method === 'POST'
+          ? jsonRes({ success: true, id: EXTRACT_ID, invalidURLs: ['x', 123, ''] })
+          : jsonRes({ status: 'completed', data: { ok: true } }),
+    });
+    const p1 = completed.handler('web.extract')({ urls: ['https://example.com'], prompt: 'p' });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await p1).toMatchObject({
+      extractId: EXTRACT_ID,
+      status: 'completed',
+      data: { ok: true },
+      invalidURLs: ['x'],
+    });
+
+    const running = fakeCtx({
+      key: KEY,
+      fetchImpl: async (_url: string, init?: any) =>
+        init?.method === 'POST'
+          ? jsonRes({ success: true, id: EXTRACT_ID, invalidURLs: ['bad-url'] })
+          : jsonRes({ error: 'boom' }, 500),
+    });
+    const p2 = running.handler('web.extract')({ urls: ['https://example.com'], prompt: 'p' });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await p2).toMatchObject({
+      extractId: EXTRACT_ID,
+      status: 'processing',
+      invalidURLs: ['bad-url'],
     });
   });
 });
