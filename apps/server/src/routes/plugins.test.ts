@@ -9,7 +9,7 @@ import {
   readdirSync,
 } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { dirname, join } from 'path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import express from 'express';
 import type { Server } from 'http';
@@ -1010,6 +1010,7 @@ describe('plugin import/delete', () => {
     inSubdir?: boolean;
     manifest?: Record<string, unknown>;
     indexJs?: string;
+    extraFiles?: Record<string, string>;
     symlink?: { target: string; link: string };
     dotDotMember?: boolean;
     invalidGzip?: boolean;
@@ -1032,6 +1033,13 @@ describe('plugin import/delete', () => {
         join(pluginRoot, 'index.js'),
         opts.indexJs ?? 'export default { activate(ctx) { ctx.capability("test.cap", async () => ({ hello: "world" })); } };\n',
       );
+      if (opts.extraFiles) {
+        for (const [relPath, content] of Object.entries(opts.extraFiles)) {
+          const full = join(pluginRoot, relPath);
+          mkdirSync(dirname(full), { recursive: true });
+          writeFileSync(full, content);
+        }
+      }
 
       if (opts.symlink) {
         symlinkSync(opts.symlink.target, join(pluginRoot, opts.symlink.link));
@@ -1244,16 +1252,32 @@ describe('plugin import/delete', () => {
     const res1 = await fetch(`${base}/plugins`, { method: 'POST', body: fd1 });
     expect(res1.status).toBe(200);
 
-    // Second import with same id
-    const archive2 = createArchive({ id: 'conflict-test', inSubdir: true });
+    // Second import with same id (different version)
+    const archive2 = createArchive({
+      id: 'conflict-test',
+      inSubdir: true,
+      manifest: {
+        id: 'conflict-test',
+        name: 'conflict-test',
+        version: '2.0.0',
+        apiVersion: 1,
+        capabilities: [{ name: 'test.cap', summary: 'test', agentCallable: true }],
+      },
+    });
     const fd2 = new FormData();
     fd2.append('archive', new Blob([archive2], { type: 'application/gzip' }), 'conflict.tar.gz');
     const res2 = await fetch(`${base}/plugins`, { method: 'POST', body: fd2 });
     expect(res2.status).toBe(409);
-    expect(await res2.json()).toEqual({ error: 'plugin already installed', id: 'conflict-test' });
+    expect(await res2.json()).toEqual({
+      error: 'plugin already installed',
+      id: 'conflict-test',
+      installedVersion: '1.0.0',
+      incomingVersion: '2.0.0',
+    });
 
-    // Still installed and callable
+    // Still installed and untouched at 1.0.0
     expect(host.has('conflict-test')).toBe(true);
+    expect(host.listForOperator().find((p) => p.id === 'conflict-test')?.version).toBe('1.0.0');
   });
 
   it('POST /plugins where activate throws answers 422, leaves no files, no host record, no stale scrub key', async () => {
@@ -1518,5 +1542,363 @@ describe('plugin import/delete', () => {
     } finally {
       await new Promise<void>((r) => customServer.close(() => r()));
     }
+  });
+
+  it('POST /plugins?replace=<id> upgrades in place while keeping vault keys and invocations', async () => {
+    isAuthed = true;
+    const v1 = createArchive({
+      id: 'up-test',
+      inSubdir: true,
+      manifest: {
+        id: 'up-test',
+        name: 'Up Test',
+        version: '1.0.0',
+        apiVersion: 1,
+        capabilities: [{ name: 'test.cap', summary: 'test', agentCallable: true }],
+        credentials: [{ key: 'UP_TEST_KEY', required: true }],
+      },
+      indexJs: 'export default { activate(ctx) { ctx.capability("test.cap", async () => ({ ver: "v1" })); } };\n',
+    });
+    const fd1 = new FormData();
+    fd1.append('archive', new Blob([v1], { type: 'application/gzip' }), 'up-v1.tar.gz');
+    expect((await fetch(`${base}/plugins`, { method: 'POST', body: fd1 })).status).toBe(200);
+
+    vaultSet(db, 'up-test', 'UP_TEST_KEY', 'super-secret-value');
+    const inv1 = await host.invoke('up-test', 'test.cap', {}, { kind: 'operator' });
+    expect(inv1).toEqual({ ok: true, data: { ver: 'v1' } });
+    expect(listInvocations(db, 'up-test')).toHaveLength(1);
+
+    const v2 = createArchive({
+      id: 'up-test',
+      inSubdir: true,
+      manifest: {
+        id: 'up-test',
+        name: 'Up Test',
+        version: '2.0.0',
+        apiVersion: 1,
+        capabilities: [{ name: 'test.cap', summary: 'test', agentCallable: true }],
+        credentials: [{ key: 'UP_TEST_KEY', required: true }],
+      },
+      indexJs: 'export default { activate(ctx) { ctx.capability("test.cap", async () => ({ ver: "v2" })); } };\n',
+    });
+    const fd2 = new FormData();
+    fd2.append('archive', new Blob([v2], { type: 'application/gzip' }), 'up-v2.tar.gz');
+    const res2 = await fetch(`${base}/plugins?replace=up-test`, { method: 'POST', body: fd2 });
+    expect(res2.status).toBe(200);
+    const body2 = await res2.json() as {
+      plugins: Array<{ id: string; version: string }>;
+      updated?: { id: string; from: string; to: string; restartRecommended: boolean };
+    };
+    expect(body2.updated).toEqual({
+      id: 'up-test',
+      from: '1.0.0',
+      to: '2.0.0',
+      restartRecommended: false,
+    });
+    expect(body2.plugins.find((p) => p.id === 'up-test')?.version).toBe('2.0.0');
+
+    // Capability returns v2 value
+    const inv2 = await host.invoke('up-test', 'test.cap', {}, { kind: 'operator' });
+    expect(inv2).toEqual({ ok: true, data: { ver: 'v2' } });
+
+    // Vault key and previous invocation rows are preserved
+    expect(host.getCredential('UP_TEST_KEY', 'up-test')).toBe('super-secret-value');
+    expect(listInvocations(db, 'up-test')).toHaveLength(2);
+
+    // No .prev-* backup left on disk
+    const entries = readdirSync(pluginsTestDir);
+    expect(entries.some((e) => e.startsWith('.prev-'))).toBe(false);
+  });
+
+  it('POST /plugins?replace=<id> allows downgrading v2.0.0 -> v1.0.0 with vault intact', async () => {
+    isAuthed = true;
+    const v2 = createArchive({
+      id: 'down-test',
+      inSubdir: true,
+      manifest: {
+        id: 'down-test',
+        name: 'Down Test',
+        version: '2.0.0',
+        apiVersion: 1,
+        capabilities: [{ name: 'test.cap', summary: 'test', agentCallable: true }],
+        credentials: [{ key: 'DOWN_TEST_KEY', required: true }],
+      },
+      indexJs: 'export default { activate(ctx) { ctx.capability("test.cap", async () => ({ ver: "v2" })); } };\n',
+    });
+    const fd1 = new FormData();
+    fd1.append('archive', new Blob([v2], { type: 'application/gzip' }), 'down-v2.tar.gz');
+    expect((await fetch(`${base}/plugins`, { method: 'POST', body: fd1 })).status).toBe(200);
+    vaultSet(db, 'down-test', 'DOWN_TEST_KEY', 'keep-this-secret');
+
+    const v1 = createArchive({
+      id: 'down-test',
+      inSubdir: true,
+      manifest: {
+        id: 'down-test',
+        name: 'Down Test',
+        version: '1.0.0',
+        apiVersion: 1,
+        capabilities: [{ name: 'test.cap', summary: 'test', agentCallable: true }],
+        credentials: [{ key: 'DOWN_TEST_KEY', required: true }],
+      },
+      indexJs: 'export default { activate(ctx) { ctx.capability("test.cap", async () => ({ ver: "v1" })); } };\n',
+    });
+    const fd2 = new FormData();
+    fd2.append('archive', new Blob([v1], { type: 'application/gzip' }), 'down-v1.tar.gz');
+    const res2 = await fetch(`${base}/plugins?replace=down-test`, { method: 'POST', body: fd2 });
+    expect(res2.status).toBe(200);
+    const body2 = await res2.json() as {
+      updated?: { id: string; from: string; to: string; restartRecommended: boolean };
+    };
+    expect(body2.updated).toEqual({
+      id: 'down-test',
+      from: '2.0.0',
+      to: '1.0.0',
+      restartRecommended: false,
+    });
+
+    const inv = await host.invoke('down-test', 'test.cap', {}, { kind: 'operator' });
+    expect(inv).toEqual({ ok: true, data: { ver: 'v1' } });
+    expect(host.getCredential('DOWN_TEST_KEY', 'down-test')).toBe('keep-this-secret');
+  });
+
+  it('POST /plugins?replace=<id> keeps a disabled plugin disabled and skips activation', async () => {
+    isAuthed = true;
+    const v1 = createArchive({
+      id: 'dis-test',
+      inSubdir: true,
+      manifest: {
+        id: 'dis-test',
+        name: 'Dis Test',
+        version: '1.0.0',
+        apiVersion: 1,
+        capabilities: [{ name: 'test.cap', summary: 'test', agentCallable: true }],
+      },
+    });
+    const fd1 = new FormData();
+    fd1.append('archive', new Blob([v1], { type: 'application/gzip' }), 'dis-v1.tar.gz');
+    expect((await fetch(`${base}/plugins`, { method: 'POST', body: fd1 })).status).toBe(200);
+
+    // Disable it
+    const patchRes = await fetch(`${base}/plugins/dis-test`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: false }),
+    });
+    expect(patchRes.status).toBe(200);
+    expect(getPluginState(db).disabled).toContain('dis-test');
+
+    // Update with an archive whose activate() would throw if called!
+    const v2 = createArchive({
+      id: 'dis-test',
+      inSubdir: true,
+      manifest: {
+        id: 'dis-test',
+        name: 'Dis Test',
+        version: '2.0.0',
+        apiVersion: 1,
+        capabilities: [{ name: 'test.cap', summary: 'test', agentCallable: true }],
+      },
+      indexJs: 'export default { activate() { throw new Error("must not activate when disabled"); } };\n',
+    });
+    const fd2 = new FormData();
+    fd2.append('archive', new Blob([v2], { type: 'application/gzip' }), 'dis-v2.tar.gz');
+    const res2 = await fetch(`${base}/plugins?replace=dis-test`, { method: 'POST', body: fd2 });
+    expect(res2.status).toBe(200);
+    const body2 = await res2.json() as { plugins: Array<{ id: string; version: string; enabled: boolean }> };
+    const summary = body2.plugins.find((p) => p.id === 'dis-test');
+    expect(summary?.version).toBe('2.0.0');
+    expect(summary?.enabled).toBe(false);
+    expect(getPluginState(db).disabled).toContain('dis-test');
+  });
+
+  it('POST /plugins?replace=<id> rejects manifest id mismatch with 400 and leaves v1 intact', async () => {
+    isAuthed = true;
+    const v1 = createArchive({
+      id: 'mismatch-a',
+      inSubdir: true,
+      indexJs: 'export default { activate(ctx) { ctx.capability("test.cap", async () => ({ id: "a" })); } };\n',
+    });
+    const fd1 = new FormData();
+    fd1.append('archive', new Blob([v1], { type: 'application/gzip' }), 'a.tar.gz');
+    expect((await fetch(`${base}/plugins`, { method: 'POST', body: fd1 })).status).toBe(200);
+
+    const other = createArchive({ id: 'mismatch-b', inSubdir: true });
+    const fd2 = new FormData();
+    fd2.append('archive', new Blob([other], { type: 'application/gzip' }), 'b.tar.gz');
+    const res2 = await fetch(`${base}/plugins?replace=mismatch-a`, { method: 'POST', body: fd2 });
+    expect(res2.status).toBe(400);
+    expect(await res2.json()).toEqual({ error: 'archive is plugin mismatch-b, not mismatch-a' });
+
+    expect(await host.invoke('mismatch-a', 'test.cap', {}, { kind: 'operator' })).toEqual({ ok: true, data: { id: 'a' } });
+    expect(host.has('mismatch-b')).toBe(false);
+  });
+
+  it('POST /plugins?replace=<id> returns 404 for unknown plugin and leaves nothing on disk', async () => {
+    isAuthed = true;
+    const archive = createArchive({ id: 'ghost-plugin', inSubdir: true });
+    const fd = new FormData();
+    fd.append('archive', new Blob([archive], { type: 'application/gzip' }), 'ghost.tar.gz');
+    const res = await fetch(`${base}/plugins?replace=ghost-plugin`, { method: 'POST', body: fd });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: 'unknown plugin' });
+    expect(readdirSync(pluginsTestDir)).toEqual([]);
+  });
+
+  it('POST /plugins?replace=<id> rolls back to v1 when v2 activate throws', async () => {
+    isAuthed = true;
+    const v1 = createArchive({
+      id: 'rb-throw',
+      inSubdir: true,
+      manifest: {
+        id: 'rb-throw',
+        name: 'RB Throw',
+        version: '1.0.0',
+        apiVersion: 1,
+        capabilities: [{ name: 'test.cap', summary: 'test', agentCallable: true }],
+        credentials: [{ key: 'RB_SECRET_KEY', required: true }],
+      },
+      indexJs: 'export default { activate(ctx) { ctx.capability("test.cap", async () => ({ ver: "v1-ok" })); } };\n',
+    });
+    const fd1 = new FormData();
+    fd1.append('archive', new Blob([v1], { type: 'application/gzip' }), 'rb-v1.tar.gz');
+    expect((await fetch(`${base}/plugins`, { method: 'POST', body: fd1 })).status).toBe(200);
+    vaultSet(db, 'rb-throw', 'RB_SECRET_KEY', 'rb-secret-value');
+
+    const v2 = createArchive({
+      id: 'rb-throw',
+      inSubdir: true,
+      manifest: {
+        id: 'rb-throw',
+        name: 'RB Throw',
+        version: '2.0.0',
+        apiVersion: 1,
+        capabilities: [{ name: 'test.cap', summary: 'test', agentCallable: true }],
+        credentials: [{ key: 'RB_SECRET_KEY', required: true }],
+      },
+      indexJs: 'export default { activate() { throw new Error("v2 boom"); } };\n',
+    });
+    const fd2 = new FormData();
+    fd2.append('archive', new Blob([v2], { type: 'application/gzip' }), 'rb-v2.tar.gz');
+    const res2 = await fetch(`${base}/plugins?replace=rb-throw`, { method: 'POST', body: fd2 });
+    expect(res2.status).toBe(422);
+    const body2 = await res2.json() as { error: string; id: string; rolledBackTo?: string };
+    expect(body2.error).toContain('v2 boom');
+    expect(body2.id).toBe('rb-throw');
+    expect(body2.rolledBackTo).toBe('1.0.0');
+
+    // v1 is invocable again, vault intact, no .prev-* left behind
+    expect(await host.invoke('rb-throw', 'test.cap', {}, { kind: 'operator' })).toEqual({ ok: true, data: { ver: 'v1-ok' } });
+    expect(host.listForOperator().find((p) => p.id === 'rb-throw')?.version).toBe('1.0.0');
+    expect(host.getCredential('RB_SECRET_KEY', 'rb-throw')).toBe('rb-secret-value');
+    expect(readdirSync(pluginsTestDir).some((e) => e.startsWith('.prev-'))).toBe(false);
+  });
+
+  it('POST /plugins?replace=<id> rolls back to v1 when v2 activate hangs', async () => {
+    const customApp = express();
+    customApp.use(express.json());
+    registerPluginOperatorRoutes(customApp, {
+      host,
+      getDb: () => db,
+      activateTimeoutMs: 50,
+    });
+    let customServer: Server;
+    await new Promise<void>((r) => { customServer = customApp.listen(0, '127.0.0.1', () => r()); });
+    const customBase = `http://127.0.0.1:${(customServer.address() as { port: number }).port}`;
+
+    try {
+      isAuthed = true;
+      const v1 = createArchive({
+        id: 'rb-hang',
+        inSubdir: true,
+        manifest: {
+          id: 'rb-hang',
+          name: 'RB Hang',
+          version: '1.0.0',
+          apiVersion: 1,
+          capabilities: [{ name: 'test.cap', summary: 'test', agentCallable: true }],
+          credentials: [{ key: 'RB_HANG_KEY', required: true }],
+        },
+        indexJs: 'export default { activate(ctx) { ctx.capability("test.cap", async () => ({ ver: "v1-alive" })); } };\n',
+      });
+      const fd1 = new FormData();
+      fd1.append('archive', new Blob([v1], { type: 'application/gzip' }), 'rbh-v1.tar.gz');
+      expect((await fetch(`${customBase}/plugins`, { method: 'POST', body: fd1 })).status).toBe(200);
+      vaultSet(db, 'rb-hang', 'RB_HANG_KEY', 'hang-secret-value');
+
+      const v2 = createArchive({
+        id: 'rb-hang',
+        inSubdir: true,
+        manifest: {
+          id: 'rb-hang',
+          name: 'RB Hang',
+          version: '2.0.0',
+          apiVersion: 1,
+          capabilities: [{ name: 'test.cap', summary: 'test', agentCallable: true }],
+          credentials: [{ key: 'RB_HANG_KEY', required: true }],
+        },
+        indexJs: 'export default { activate() { return new Promise(() => {}); } };\n',
+      });
+      const fd2 = new FormData();
+      fd2.append('archive', new Blob([v2], { type: 'application/gzip' }), 'rbh-v2.tar.gz');
+      const res2 = await fetch(`${customBase}/plugins?replace=rb-hang`, { method: 'POST', body: fd2 });
+      expect(res2.status).toBe(422);
+      const body2 = await res2.json() as { error: string; id: string; rolledBackTo?: string };
+      expect(body2.error).toMatch(/activate timed out/);
+      expect(body2.id).toBe('rb-hang');
+      expect(body2.rolledBackTo).toBe('1.0.0');
+
+      expect(await host.invoke('rb-hang', 'test.cap', {}, { kind: 'operator' })).toEqual({ ok: true, data: { ver: 'v1-alive' } });
+      expect(host.getCredential('RB_HANG_KEY', 'rb-hang')).toBe('hang-secret-value');
+      expect(readdirSync(pluginsTestDir).some((e) => e.startsWith('.prev-'))).toBe(false);
+    } finally {
+      await new Promise<void>((r) => customServer.close(() => r()));
+    }
+  });
+
+  it('POST /plugins?replace=<id> sets restartRecommended:true when archive has sibling .js files', async () => {
+    isAuthed = true;
+    const v1 = createArchive({
+      id: 'multi-js',
+      inSubdir: true,
+      manifest: {
+        id: 'multi-js',
+        name: 'Multi JS',
+        version: '1.0.0',
+        apiVersion: 1,
+        capabilities: [{ name: 'test.cap', summary: 'test', agentCallable: true }],
+      },
+    });
+    const fd1 = new FormData();
+    fd1.append('archive', new Blob([v1], { type: 'application/gzip' }), 'm-v1.tar.gz');
+    expect((await fetch(`${base}/plugins`, { method: 'POST', body: fd1 })).status).toBe(200);
+
+    const v2 = createArchive({
+      id: 'multi-js',
+      inSubdir: true,
+      manifest: {
+        id: 'multi-js',
+        name: 'Multi JS',
+        version: '2.0.0',
+        apiVersion: 1,
+        capabilities: [{ name: 'test.cap', summary: 'test', agentCallable: true }],
+      },
+      extraFiles: {
+        'helper.js': 'export const helper = true;\n',
+      },
+    });
+    const fd2 = new FormData();
+    fd2.append('archive', new Blob([v2], { type: 'application/gzip' }), 'm-v2.tar.gz');
+    const res2 = await fetch(`${base}/plugins?replace=multi-js`, { method: 'POST', body: fd2 });
+    expect(res2.status).toBe(200);
+    const body2 = await res2.json() as {
+      updated?: { id: string; from: string; to: string; restartRecommended: boolean };
+    };
+    expect(body2.updated).toEqual({
+      id: 'multi-js',
+      from: '1.0.0',
+      to: '2.0.0',
+      restartRecommended: true,
+    });
   });
 });

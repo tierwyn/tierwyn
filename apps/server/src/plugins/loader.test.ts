@@ -1,11 +1,11 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from 'fs';
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import Database from 'better-sqlite3';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
-import { validateManifest, scanManifests, credentialKeysFrom, activatePlugins, activatePlugin, readPluginDir, MAX_HELP_BYTES } from './loader.js';
+import { validateManifest, scanManifests, recoverInterruptedUpdates, credentialKeysFrom, activatePlugins, activatePlugin, readPluginDir, MAX_HELP_BYTES } from './loader.js';
 import { PluginHost } from './host.js';
 import { getPluginState, setPluginDisabled } from '../repositories/settings.js';
 
@@ -370,6 +370,40 @@ describe('scanManifests / activatePlugins', () => {
     const data2 = (inv2 as { data: { v: string; loadedAt: number } }).data;
     expect(data2.v).toBe('v2');
     expect(data2.loadedAt).toBeGreaterThan(data1.loadedAt);
+  });
+
+  it('recoverInterruptedUpdates restores missing plugin from .prev-, removes redundant .prev-, and sweeps .import-', () => {
+    dir = mkdtempSync(join(dirname(fileURLToPath(import.meta.url)), '.tmp-'));
+    // 1. .prev-alpha-<uuid> with no alpha dir -> restored to alpha
+    const prevAlpha = join(dir, '.prev-alpha-11111111-2222-3333-4444-555555555555');
+    mkdirSync(prevAlpha, { recursive: true });
+    writeFileSync(join(prevAlpha, 'plugin.json'), JSON.stringify({
+      id: 'alpha',
+      name: 'Alpha',
+      version: '1.0.0',
+      apiVersion: 1,
+      capabilities: [{ name: 'ping', summary: 'ping', agentCallable: true }],
+    }));
+    writeFileSync(join(prevAlpha, 'index.js'), 'export default { activate() {} };\n');
+
+    // 2. .prev-beta-<uuid> with beta already present -> removed, beta untouched
+    writePlugin('beta');
+    const prevBeta = join(dir, '.prev-beta-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
+    mkdirSync(prevBeta, { recursive: true });
+    writeFileSync(join(prevBeta, 'stale.txt'), 'old');
+
+    // 3. Stale .import-* staging dir -> removed
+    const staleImport = join(dir, '.import-abc123');
+    mkdirSync(staleImport, { recursive: true });
+    writeFileSync(join(staleImport, 'tmp.txt'), 'staging');
+
+    recoverInterruptedUpdates(dir);
+
+    const found = scanManifests(dir);
+    expect(found.map((p) => p.manifest.id)).toEqual(['alpha', 'beta']);
+    expect(existsSync(prevAlpha)).toBe(false);
+    expect(existsSync(prevBeta)).toBe(false);
+    expect(existsSync(staleImport)).toBe(false);
   });
 });
 

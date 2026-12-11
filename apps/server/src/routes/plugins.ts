@@ -25,7 +25,7 @@ import { peekSpawnToken } from '../spawn/tokens.js';
 import { filterAgentPlugins } from '../spawn/preamble.js';
 import { PluginHost, MinuteBucket, PLUGIN_ERROR_HTTP_STATUS, PLUGIN_ERROR_RETRYABLE, MIN_SECRET_LEN } from '../plugins/host.js';
 import type { UsageTargetResult } from './agentUsage.js';
-import { setPluginDisabled, deletePluginSettings } from '../repositories/settings.js';
+import { getPluginState, setPluginDisabled, deletePluginSettings } from '../repositories/settings.js';
 import {
   vaultAvailable,
   vaultUnavailableReason,
@@ -39,6 +39,7 @@ import {
   readPluginDir,
   activatePlugin,
   isPluginId,
+  type ScannedPlugin,
 } from '../plugins/loader.js';
 import { setPluginScrubKeys } from '../childEnv.js';
 import { envPref } from '../config/env.js';
@@ -520,6 +521,56 @@ function operatorPayload(host: PluginHost): PluginsResponse {
   };
 }
 
+function isInsidePluginsRoot(dir: string, rootDir: string): boolean {
+  try {
+    const baseName = basename(dir);
+    if (!baseName || baseName === '.' || baseName === '..') return false;
+    const dirParentReal = realpathSync(dirname(dir));
+    const rootReal = realpathSync(rootDir);
+    return dirParentReal === rootReal;
+  } catch {
+    return false;
+  }
+}
+
+function hasSiblingJsFiles(pluginDir: string): boolean {
+  function walkJs(currentDir: string): boolean {
+    for (const ent of readdirSync(currentDir)) {
+      const fullPath = join(currentDir, ent);
+      const st = lstatSync(fullPath);
+      if (st.isDirectory()) {
+        if (walkJs(fullPath)) return true;
+      } else if (st.isFile() && ent.endsWith('.js')) {
+        if (!(currentDir === pluginDir && ent === 'index.js')) return true;
+      }
+    }
+    return false;
+  }
+  return walkJs(pluginDir);
+}
+
+async function activateWithTimeout(
+  host: PluginHost,
+  plugin: ScannedPlugin,
+  ctx: ReturnType<PluginHost['addManifest']>,
+  timeoutMs: number,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeoutPromise = new Promise<{ ok: false; error: string }>((resolve) => {
+    timer = setTimeout(() => {
+      resolve({ ok: false, error: `activate timed out after ${timeoutMs}ms` });
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([
+      activatePlugin(host, plugin, ctx, { bust: true }),
+      timeoutPromise,
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 function resolveDeclaredKey(
   host: PluginHost,
   pluginId: string,
@@ -624,6 +675,15 @@ export function registerPluginOperatorRoutes(app: Express, deps: OperatorDeps): 
       res.status(409).json({ error: 'plugin loading is disabled (TIERWYN_PLUGINS=off)' });
       return;
     }
+    const replaceParam = req.query.replace;
+    let replaceId: string | undefined;
+    if (replaceParam !== undefined) {
+      if (typeof replaceParam !== 'string' || !isPluginId(replaceParam)) {
+        res.status(400).json({ error: 'invalid plugin id' });
+        return;
+      }
+      replaceId = replaceParam;
+    }
     if (pluginMutationBusy) {
       res.status(409).json({ error: 'another plugin import or delete is in progress' });
       return;
@@ -634,6 +694,46 @@ export function registerPluginOperatorRoutes(app: Express, deps: OperatorDeps): 
       let staging: string | undefined;
       let final: string | undefined;
       let addedId: string | undefined;
+      let prevDir: string | undefined;
+      let prevTargetDir: string | undefined;
+      let prevWasEnabled = false;
+      let swapInFlight = false;
+      const pDir = pluginsDir();
+      const timeoutMs = deps.activateTimeoutMs ?? ACTIVATE_TIMEOUT_MS;
+
+      async function rollbackSwap(): Promise<void> {
+        if (addedId) {
+          deps.host.removePlugin(addedId);
+          addedId = undefined;
+        }
+        if (final && existsSync(final)) {
+          rmSync(final, { recursive: true, force: true });
+          final = undefined;
+        }
+        const restoreTarget = prevTargetDir ?? (replaceId ? join(pDir, replaceId) : undefined);
+        if (prevDir && existsSync(prevDir) && restoreTarget) {
+          renameSync(prevDir, restoreTarget);
+          prevDir = undefined;
+        }
+        if (restoreTarget && existsSync(restoreTarget)) {
+          const restored = readPluginDir(restoreTarget);
+          if (restored.ok) {
+            const restoredCtx = deps.host.addManifest(restored.plugin.manifest, {
+              enabled: prevWasEnabled,
+              dir: restoreTarget,
+              help: restored.plugin.help,
+            });
+            if (prevWasEnabled) {
+              const reactRes = await activateWithTimeout(deps.host, restored.plugin, restoredCtx, timeoutMs);
+              if (!reactRes.ok) {
+                deps.host.markDisabled(restored.plugin.manifest.id);
+              }
+            }
+          }
+        }
+        setPluginScrubKeys(deps.host.declaredCredentialKeys());
+        swapInFlight = false;
+      }
 
       try {
         if (err) {
@@ -723,7 +823,6 @@ export function registerPluginOperatorRoutes(app: Express, deps: OperatorDeps): 
         }
 
         // 6. Staging location
-        const pDir = pluginsDir();
         mkdirSync(pDir, { recursive: true });
         staging = mkdtempSync(join(pDir, '.import-'));
 
@@ -797,6 +896,89 @@ export function registerPluginOperatorRoutes(app: Express, deps: OperatorDeps): 
 
         const id = scanned.plugin.manifest.id;
 
+        if (replaceId) {
+          if (!deps.host.has(replaceId)) {
+            res.status(404).json({ error: 'unknown plugin' });
+            return;
+          }
+          if (id !== replaceId) {
+            res.status(400).json({ error: `archive is plugin ${id}, not ${replaceId}` });
+            return;
+          }
+
+          const wasEnabled = !getPluginState(deps.getDb()).disabled.includes(id);
+          const oldDir = deps.host.dirOf(id);
+          if (!oldDir || !isInsidePluginsRoot(oldDir, pDir)) {
+            res.status(400).json({ error: 'plugin directory is outside the plugins root' });
+            return;
+          }
+          const prevVersion = deps.host.listForOperator().find((p) => p.id === id)?.version ?? '';
+          const restartRecommended = hasSiblingJsFiles(root);
+          prevWasEnabled = wasEnabled;
+          prevTargetDir = oldDir;
+
+          // Unload old code (keeps vault, settings, invocations, disabled state).
+          deps.host.removePlugin(id);
+          swapInFlight = true;
+
+          // Atomic same-filesystem renames under pluginsDir().
+          const backupDir = join(pDir, `.prev-${id}-${randomUUID()}`);
+          renameSync(oldDir, backupDir);
+          prevDir = backupDir;
+
+          final = join(pDir, id);
+          renameSync(root, final);
+          if (root === staging) {
+            staging = undefined;
+          }
+          if (staging && existsSync(staging)) {
+            rmSync(staging, { recursive: true, force: true });
+            staging = undefined;
+          }
+
+          const finalScanned = readPluginDir(final);
+          if (!finalScanned.ok) {
+            throw new Error(`invalid manifest: ${finalScanned.reason}`);
+          }
+
+          addedId = id;
+          const ctx = deps.host.addManifest(finalScanned.plugin.manifest, {
+            enabled: wasEnabled,
+            dir: final,
+            help: finalScanned.plugin.help,
+          });
+          const credKeys = (finalScanned.plugin.manifest.credentials ?? []).map((c) => c.key);
+          deps.host.captureCredentials(credKeys);
+          setPluginScrubKeys(deps.host.declaredCredentialKeys());
+
+          if (wasEnabled) {
+            const actRes = await activateWithTimeout(deps.host, finalScanned.plugin, ctx, timeoutMs);
+            if (!actRes.ok) {
+              await rollbackSwap();
+              res.status(422).json({
+                error: 'activate failed: ' + deps.host.redactSecrets(actRes.error),
+                id,
+                rolledBackTo: prevVersion,
+              });
+              return;
+            }
+          }
+
+          if (prevDir && existsSync(prevDir)) {
+            rmSync(prevDir, { recursive: true, force: true });
+            prevDir = undefined;
+          }
+          swapInFlight = false;
+
+          const toVersion = finalScanned.plugin.manifest.version;
+          console.log(`[plugins] updated plugin=${id} ${prevVersion} -> ${toVersion}`);
+          res.json({
+            ...operatorPayload(deps.host),
+            updated: { id, from: prevVersion, to: toVersion, restartRecommended },
+          });
+          return;
+        }
+
         // 11. Conflict (D5)
         let existsOnDisk = false;
         try {
@@ -807,7 +989,13 @@ export function registerPluginOperatorRoutes(app: Express, deps: OperatorDeps): 
         }
 
         if (deps.host.has(id) || existsOnDisk) {
-          res.status(409).json({ error: 'plugin already installed', id });
+          const installed = deps.host.listForOperator().find((p) => p.id === id);
+          res.status(409).json({
+            error: 'plugin already installed',
+            id,
+            ...(installed ? { installedVersion: installed.version } : {}),
+            incomingVersion: scanned.plugin.manifest.version,
+          });
           return;
         }
 
@@ -821,7 +1009,13 @@ export function registerPluginOperatorRoutes(app: Express, deps: OperatorDeps): 
         } catch (renameErr) {
           const code = (renameErr as NodeJS.ErrnoException).code;
           if (code === 'EEXIST' || code === 'ENOTEMPTY') {
-            res.status(409).json({ error: 'plugin already installed', id });
+            const installed = deps.host.listForOperator().find((p) => p.id === id);
+            res.status(409).json({
+              error: 'plugin already installed',
+              id,
+              ...(installed ? { installedVersion: installed.version } : {}),
+              incomingVersion: scanned.plugin.manifest.version,
+            });
             return;
           }
           throw renameErr;
@@ -855,23 +1049,7 @@ export function registerPluginOperatorRoutes(app: Express, deps: OperatorDeps): 
         setPluginDisabled(deps.getDb(), id, false);
 
         // 14. Activate with bust: true raced against timeout
-        const timeoutMs = deps.activateTimeoutMs ?? ACTIVATE_TIMEOUT_MS;
-        let timer: NodeJS.Timeout | undefined;
-        const timeoutPromise = new Promise<{ ok: false; error: string }>((resolve) => {
-          timer = setTimeout(() => {
-            resolve({ ok: false, error: `activate timed out after ${timeoutMs}ms` });
-          }, timeoutMs);
-        });
-
-        let actRes: { ok: true } | { ok: false; error: string };
-        try {
-          actRes = await Promise.race([
-            activatePlugin(deps.host, finalScanned.plugin, ctx, { bust: true }),
-            timeoutPromise,
-          ]);
-        } finally {
-          if (timer) clearTimeout(timer);
-        }
+        const actRes = await activateWithTimeout(deps.host, finalScanned.plugin, ctx, timeoutMs);
 
         if (!actRes.ok) {
           // Rollback (D4)
@@ -892,12 +1070,20 @@ export function registerPluginOperatorRoutes(app: Express, deps: OperatorDeps): 
         res.json(operatorPayload(deps.host));
       } catch (unexpected) {
         // Rollback unexpected throw
-        if (addedId) {
-          deps.host.removePlugin(addedId);
-          setPluginScrubKeys(deps.host.declaredCredentialKeys());
-        }
-        if (final && existsSync(final)) {
-          rmSync(final, { recursive: true, force: true });
+        if (swapInFlight) {
+          try {
+            await rollbackSwap();
+          } catch (rbErr) {
+            console.error(`[plugins] rollback failed for ${replaceId}: ${rbErr instanceof Error ? rbErr.message : rbErr}`);
+          }
+        } else {
+          if (addedId) {
+            deps.host.removePlugin(addedId);
+            setPluginScrubKeys(deps.host.declaredCredentialKeys());
+          }
+          if (final && existsSync(final)) {
+            rmSync(final, { recursive: true, force: true });
+          }
         }
         const msg = unexpected instanceof Error ? unexpected.message : String(unexpected);
         res.status(500).json({ error: msg });
@@ -938,23 +1124,9 @@ export function registerPluginOperatorRoutes(app: Express, deps: OperatorDeps): 
     const rootDir = pluginsDir();
 
     // 5. Path guard on host.dirOf(id) (D9)
-    if (dir) {
-      try {
-        const baseName = basename(dir);
-        if (!baseName || baseName === '.' || baseName === '..') {
-          res.status(400).json({ error: 'plugin directory is outside the plugins root' });
-          return;
-        }
-        const dirParentReal = realpathSync(dirname(dir));
-        const rootReal = realpathSync(rootDir);
-        if (dirParentReal !== rootReal) {
-          res.status(400).json({ error: 'plugin directory is outside the plugins root' });
-          return;
-        }
-      } catch {
-        res.status(400).json({ error: 'plugin directory is outside the plugins root' });
-        return;
-      }
+    if (dir && !isInsidePluginsRoot(dir, rootDir)) {
+      res.status(400).json({ error: 'plugin directory is outside the plugins root' });
+      return;
     }
 
     pluginMutationBusy = true;

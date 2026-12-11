@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { credentialRowLabel, invocationLine, deleteConfirmText, isPluginArchiveName } from './pluginPanel.js';
+import { credentialRowLabel, invocationLine, deleteConfirmText, replaceConfirmText, replaceConfirmInfo, compareVersions, updatedNoticeText, isPluginArchiveName } from './pluginPanel.js';
 import type { PluginCredentialStatus, PluginInvocationRow } from '@tierwyn/shared';
 
 const SECRET = 'should-never-appear-in-label';
@@ -52,6 +52,40 @@ describe('deleteConfirmText', () => {
     const text = deleteConfirmText({ id: 'zai-usage', name: 'Z.ai Usage' });
     expect(text).toContain('Delete plugin "Z.ai Usage" (zai-usage)?');
     expect(text).toContain('Its files, stored credentials, settings and invocation history will be removed.');
+  });
+});
+
+describe('replaceConfirmText / updatedNoticeText', () => {
+  it('replaceConfirmText names the plugin, both versions, and kept state', () => {
+    const text = replaceConfirmText('firecrawl', '1.0.0', '2.0.0');
+    expect(text).toBe('Replace firecrawl v1.0.0 with v2.0.0? API keys, enabled state and the call log are kept.');
+  });
+
+  it('replaceConfirmInfo detects upgrade, same version, and downgrade', () => {
+    expect(compareVersions('2.0.0', '1.0.0')).toBe(1);
+    expect(compareVersions('1.0.0', '1.0.0')).toBe(0);
+    expect(compareVersions('1.0.0', '2.0.0')).toBe(-1);
+
+    const up = replaceConfirmInfo('firecrawl', '1.0.0', '2.0.0');
+    expect(up.kind).toBe('upgrade');
+    expect(up.confirmLabel).toBe('Update');
+
+    const same = replaceConfirmInfo('firecrawl', '2.0.0', '2.0.0');
+    expect(same.kind).toBe('same');
+    expect(same.message).toContain('already installed');
+    expect(same.confirmLabel).toBe('Proceed Anyway');
+
+    const down = replaceConfirmInfo('firecrawl', '2.0.0', '1.0.0');
+    expect(down.kind).toBe('downgrade');
+    expect(down.message).toContain('Warning: v1.0.0 is older than');
+    expect(down.confirmLabel).toBe('Downgrade');
+  });
+
+  it('updatedNoticeText includes restart hint only when restartRecommended is true', () => {
+    expect(updatedNoticeText({ id: 'firecrawl', from: '1.0.0', to: '2.0.0', restartRecommended: false }))
+      .toBe('Updated firecrawl v1.0.0 → v2.0.0.');
+    expect(updatedNoticeText({ id: 'gemini-podcast', from: '1.0.0', to: '1.1.0', restartRecommended: true }))
+      .toContain('Restart Tierwyn (`tierwyn restart`)');
   });
 });
 

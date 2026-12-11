@@ -4,7 +4,7 @@
  * Dir = `TIERWYN_PLUGINS_DIR ?? './plugins'`
  * — per-instance, gitignored, empty on a fresh clone; first-party source is `plugin-src/`.
  */
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'fs';
 import { join, resolve } from 'path';
 import { pathToFileURL } from 'url';
 import { isCredentialKeyAllowed, type PluginManifest } from '@tierwyn/shared';
@@ -12,8 +12,10 @@ import { envPref, envPrefOr } from '../config/env.js';
 import type { PluginHost } from './host.js';
 
 const ID_RE = /^[a-z][a-z0-9-]{1,48}$/;
+const PREV_BACKUP_RE = /^\.prev-([a-z][a-z0-9-]{1,48})-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CAP_RE = /^[a-z][a-z0-9.]*$/;
 const MAX_CAPABILITY_TIMEOUT_MS = 300_000;
+let bustSeq = 0;
 
 /** Per-plugin HELP.md cap; anything larger is treated as absent (warn at boot). */
 export const MAX_HELP_BYTES = 64 * 1024;
@@ -175,6 +177,56 @@ export function credentialKeysFrom(found: ScannedPlugin[]): string[] {
   return [...new Set(keys)];
 }
 
+/**
+ * Recover from an interrupted in-place plugin update or import crash.
+ * - `.prev-<id>-<uuid>`: if `<id>` is absent, rename it back; otherwise delete it.
+ * - `.import-*`: delete stale staging directories.
+ * Called synchronously at boot before `scanManifests`.
+ */
+export function recoverInterruptedUpdates(dir = pluginsDir()): void {
+  if (envPref('PLUGINS') === 'off') return;
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) return;
+  let entries: string[];
+  try {
+    entries = readdirSync(dir);
+  } catch (err) {
+    console.warn(`[plugins] cannot read ${dir} during recovery: ${err instanceof Error ? err.message : err}`);
+    return;
+  }
+  for (const name of entries) {
+    const fullPath = join(dir, name);
+    if (name.startsWith('.import-')) {
+      try {
+        rmSync(fullPath, { recursive: true, force: true });
+      } catch (err) {
+        console.warn(`[plugins] failed to sweep staging dir ${name}: ${err instanceof Error ? err.message : err}`);
+      }
+      continue;
+    }
+    const m = PREV_BACKUP_RE.exec(name);
+    if (!m) continue;
+    const id = m[1]!;
+    const target = join(dir, id);
+    try {
+      let targetExists = false;
+      try {
+        lstatSync(target);
+        targetExists = true;
+      } catch {
+        targetExists = false;
+      }
+      if (!targetExists) {
+        renameSync(fullPath, target);
+        console.warn(`[plugins] recovered interrupted update for ${id} from ${name}`);
+      } else {
+        rmSync(fullPath, { recursive: true, force: true });
+      }
+    } catch (err) {
+      console.warn(`[plugins] recovery failed for ${name}: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+}
+
 /** Synchronous: readdir + readFile + JSON.parse + validate. Ready before any spawn. */
 export function scanManifests(dir = pluginsDir()): ScannedPlugin[] {
   if (envPref('PLUGINS') === 'off') return [];
@@ -215,7 +267,7 @@ export async function activatePlugin(
   try {
     // Known ceiling: only index.js query param is busted; sibling modules imported
     // by it resolve without query and stay cached from previous incarnation.
-    const url = pathToFileURL(resolve(p.dir, 'index.js')).href + (opts.bust ? `?v=${Date.now()}` : '');
+    const url = pathToFileURL(resolve(p.dir, 'index.js')).href + (opts.bust ? `?v=${Date.now()}-${++bustSeq}` : '');
     const mod = await import(url) as {
       default?: { activate?: (c: typeof ctx) => unknown; deactivate?: () => void };
     };

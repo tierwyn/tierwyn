@@ -143,6 +143,8 @@ export interface PluginVaultStatus {
 export interface PluginsResponse {
   plugins: PluginSummary[];
   vault: PluginVaultStatus;
+  /** Present only on a successful POST /plugins?replace=<id>. */
+  updated?: { id: string; from: string; to: string; restartRecommended: boolean };
 }
 
 /** Exact names that a manifest must not declare as credential keys. */

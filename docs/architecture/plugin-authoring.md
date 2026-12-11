@@ -205,10 +205,19 @@ Archive requirements:
 - If plugin loading is disabled (`TIERWYN_PLUGINS=off`), mutation requests are rejected with `409 Conflict`.
 - Only one import or delete mutation may run at a time; concurrent attempts receive `409 Conflict`.
 - The archive is extracted safely into a staging folder and inspected.
-- If a plugin with the same ID already exists on disk or in the registry, the server responds with `409 Conflict`. To upgrade, delete the existing plugin first.
+- If a plugin with the same ID already exists on disk or in the registry (and `?replace=<id>` is not passed), the server responds with `409 Conflict` including `{ id, installedVersion, incomingVersion }` so the UI can offer an in-place replacement.
 - The plugin is placed into `plugins/<id>`, validated, and immediately activated with cache-busting query parameter (`?v=<timestamp>`) on `index.js`.
   - **Module Cache Ceiling (D3)**: Only `index.js` receives the cache-busting query parameter. Sibling files imported by `index.js` resolve without the query parameter and remain cached in Node's ESM loader. A multi-file plugin re-imported under the same ID requires a server restart to refresh internal helper modules.
 - If `activate()` fails or times out (default 30,000 ms), the installation is rolled back: files are deleted and registry entries are purged. The endpoint returns `422 Unprocessable Entity`. Note that any environment credentials captured from `process.env` during import stay captured in the server-level credential set (D4).
+
+### Updating an installed plugin (`POST /plugins?replace=<id>`)
+
+- Pass `?replace=<id>` on `POST /plugins` (or use **Update…** on a plugin card in Settings → Plugins, or confirm replacement when importing an already-installed archive).
+- **Upgrades and downgrades** are both allowed — no semver ordering check is enforced.
+- Vault credentials (`plugin_secrets`), enabled/disabled state, custom plugin settings (`plugin:<id>`), and invocation history (`plugin_invocations`) are all preserved across the swap. If the plugin was disabled, its files are replaced on disk without running `activate()`.
+- Returns `404 Not Found` if `<id>` is not currently installed, and `400 Bad Request` if the archive's manifest `id` does not match `<id>`.
+- **Atomic swap & rollback**: the existing directory is moved aside to `.prev-<id>-<uuid>` under `plugins/` before moving the new archive into place. If `activate()` throws or times out, the server removes the new files, restores the previous directory, re-activates the previous version, and replies `422 Unprocessable Entity` with `rolledBackTo`. On a hard crash mid-swap, boot-time recovery (`recoverInterruptedUpdates`) restores any missing plugin from `.prev-*` and sweeps stale `.import-*` directories before `scanManifests()`.
+- **Sibling-module cache**: as with fresh imports (D3), `?v=` cache-busting only covers `index.js`. When the uploaded archive contains any `.js` file other than `index.js`, the response sets `updated.restartRecommended: true` and the UI prompts the operator to restart Tierwyn (`tierwyn restart`) so Node loads all updated sibling modules cleanly.
 
 ### Deletion (`DELETE /plugins/:id`)
 

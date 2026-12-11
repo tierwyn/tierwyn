@@ -164,7 +164,7 @@ import { setCopilotTokenSource } from './adapters/copilot/index.js';
 import { PluginHost } from './plugins/host.js';
 import { setExtraRedactor } from './secrets/redactAll.js';
 import { assertOperatorEndpointIfPresent, OutboundUrlError } from './net/outboundUrl.js';
-import { scanManifests, credentialKeysFrom, activatePlugins } from './plugins/loader.js';
+import { recoverInterruptedUpdates, scanManifests, credentialKeysFrom, activatePlugins } from './plugins/loader.js';
 import { initVaultKey, vaultAvailable, vaultUnavailableReason } from './plugins/vault.js';
 import { registerPluginAgentRoutes, registerPluginOperatorRoutes } from './routes/plugins.js';
 import { registerMcpBridgeRoutes } from './routes/mcpBridge.js';
@@ -206,6 +206,7 @@ if (!authConfig.disabled && !authConfig.configured) {
 let db!: Database;
 const pluginHost = new PluginHost({ getDb: () => db });
 setExtraRedactor((t) => pluginHost.redactSecrets(t));
+recoverInterruptedUpdates();
 const scannedPlugins = scanManifests();
 const pluginCredentialKeys = credentialKeysFrom(scannedPlugins);
 setPluginScrubKeys(pluginCredentialKeys);

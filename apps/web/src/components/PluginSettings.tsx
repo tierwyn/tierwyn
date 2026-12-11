@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PluginInvocationRow, PluginSummary, PluginVaultStatus } from '@tierwyn/shared';
-import { api } from '../api.js';
-import { credentialRowLabel, invocationLine, deleteConfirmText, isPluginArchiveName } from '../pluginPanel.js';
+import { api, PluginConflictError } from '../api.js';
+import {
+  credentialRowLabel,
+  invocationLine,
+  deleteConfirmText,
+  replaceConfirmInfo,
+  updatedNoticeText,
+  isPluginArchiveName,
+} from '../pluginPanel.js';
 import { KEY_LIST_MAX, keyListSummary, serialiseKeyList, usesKeyListEditor, validateKeyRows, type KeyRow } from '../keyListEditor.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 
@@ -122,32 +129,108 @@ export function PluginSettings() {
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importing, setImporting] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const updateFileInputRef = useRef<HTMLInputElement>(null);
+  const updateTargetIdRef = useRef<string | null>(null);
+
+  const mutating = importing || !!deletingId || !!updatingId;
+
+  const [pendingReplace, setPendingReplace] = useState<{
+    file: File;
+    id: string;
+    installedVersion: string;
+    incomingVersion: string;
+  } | null>(null);
+
+  const onConfirmReplace = async () => {
+    if (!pendingReplace || mutating) return;
+    setImporting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const replaced = await api.importPlugin(pendingReplace.file, { replace: pendingReplace.id });
+      apply(replaced);
+      if (replaced.updated) setNotice(updatedNoticeText(replaced.updated));
+      setImportFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      setPendingReplace(null);
+    } catch (replaceErr) {
+      setError(replaceErr instanceof Error ? replaceErr.message : 'failed to update plugin');
+      setPendingReplace(null);
+    } finally {
+      setImporting(false);
+    }
+  };
 
   const onImport = async () => {
-    if (!importFile || importing) return;
+    if (!importFile || mutating) return;
     if (!isPluginArchiveName(importFile.name)) {
       setError('archive must be a .tar.gz or .tgz file');
       return;
     }
     setImporting(true);
     setError(null);
+    setNotice(null);
     try {
       apply(await api.importPlugin(importFile));
       setImportFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'failed to import plugin');
+      if (err instanceof PluginConflictError) {
+        setPendingReplace({
+          file: importFile,
+          id: err.id,
+          installedVersion: err.installedVersion,
+          incomingVersion: err.incomingVersion,
+        });
+      } else {
+        setError(err instanceof Error ? err.message : 'failed to import plugin');
+      }
     } finally {
       setImporting(false);
     }
   };
 
+  const onStartUpdate = (id: string) => {
+    if (mutating) return;
+    updateTargetIdRef.current = id;
+    if (updateFileInputRef.current) {
+      updateFileInputRef.current.value = '';
+      updateFileInputRef.current.click();
+    }
+  };
+
+  const onUpdateFile = async (file: File | null) => {
+    const targetId = updateTargetIdRef.current;
+    updateTargetIdRef.current = null;
+    if (updateFileInputRef.current) updateFileInputRef.current.value = '';
+    if (!file || !targetId || mutating) return;
+    if (!isPluginArchiveName(file.name)) {
+      setError('archive must be a .tar.gz or .tgz file');
+      return;
+    }
+    setUpdatingId(targetId);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.importPlugin(file, { replace: targetId });
+      apply(res);
+      if (res.updated) setNotice(updatedNoticeText(res.updated));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'failed to update plugin');
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
   const onDelete = async (p: PluginSummary) => {
-    if (deletingId) return;
+    if (mutating) return;
     if (!window.confirm(deleteConfirmText(p))) return;
     setDeletingId(p.id);
     setError(null);
+    setNotice(null);
     try {
       apply(await api.deletePlugin(p.id));
       if (openLog === p.id) setOpenLog(null);
@@ -174,17 +257,29 @@ export function PluginSettings() {
           type="file"
           accept=".tar.gz,.tgz,application/gzip"
           aria-label="Upload plugin archive"
-          disabled={importing}
+          disabled={mutating}
           style={{ display: 'none' }}
           onChange={(e) => {
             const f = e.target.files?.[0] ?? null;
             setImportFile(f);
           }}
         />
+        <input
+          ref={updateFileInputRef}
+          type="file"
+          accept=".tar.gz,.tgz,application/gzip"
+          aria-label="Upload plugin update archive"
+          disabled={mutating}
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            const f = e.target.files?.[0] ?? null;
+            void onUpdateFile(f);
+          }}
+        />
         <button
           type="button"
           className="modal-btn"
-          disabled={importing}
+          disabled={mutating}
           onClick={() => fileInputRef.current?.click()}
           style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
         >
@@ -212,7 +307,7 @@ export function PluginSettings() {
         <button
           type="button"
           className="modal-btn primary"
-          disabled={!importFile || importing}
+          disabled={!importFile || mutating}
           onClick={() => { void onImport(); }}
           style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
         >
@@ -236,6 +331,11 @@ export function PluginSettings() {
         </div>
       )}
       {error && <div className="usage-error">{error}</div>}
+      {notice && (
+        <div className="modal-hint" role="status" style={{ marginBottom: 12, color: 'var(--text-1)' }}>
+          {notice}
+        </div>
+      )}
       {plugins.length === 0 && !error && (
         <div className="modal-hint">No plugins loaded. Drop an ESM plugin under plugins/ and restart.</div>
       )}
@@ -386,8 +486,16 @@ export function PluginSettings() {
               </button>
               <button
                 type="button"
+                className="modal-btn"
+                disabled={mutating}
+                onClick={() => onStartUpdate(p.id)}
+              >
+                {updatingId === p.id ? 'Updating…' : 'Update…'}
+              </button>
+              <button
+                type="button"
                 className="modal-btn danger"
-                disabled={deletingId === p.id}
+                disabled={mutating}
                 onClick={() => { void onDelete(p); }}
               >
                 {deletingId === p.id ? 'Deleting…' : 'Delete'}
@@ -416,6 +524,24 @@ export function PluginSettings() {
           onCancel={() => setPendingSet(null)}
         />
       )}
+      {pendingReplace && (() => {
+        const info = replaceConfirmInfo(
+          pendingReplace.id,
+          pendingReplace.installedVersion,
+          pendingReplace.incomingVersion,
+        );
+        return (
+          <ConfirmDialog
+            title={info.title}
+            body={info.message}
+            confirmLabel={info.confirmLabel}
+            danger={info.kind === 'downgrade'}
+            busy={importing}
+            onConfirm={() => { void onConfirmReplace(); }}
+            onCancel={() => setPendingReplace(null)}
+          />
+        );
+      })()}
       {clearTarget && (
         <ConfirmDialog
           title="Clear vault credential"

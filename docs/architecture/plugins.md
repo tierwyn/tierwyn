@@ -211,7 +211,7 @@ operator cookie path and the Settings → Agent Usage UI.
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/plugins` | `{ plugins, vault }`; status, **never values**; `vault.available` / `reason` |
-| POST | `/plugins` | multipart upload `archive` (`.tar.gz`), unpacks, validates, activates; 400/403/409/413/422 |
+| POST | `/plugins` (optional `?replace=<id>`) | multipart upload `archive` (`.tar.gz`), unpacks, validates, activates; `?replace=<id>` swaps an installed plugin in place (upgrades and downgrades allowed), keeping vault credentials, enabled state, settings, and invocations; 400/403/404/409/413/422 (422 rolls back to the previous version on replace) |
 | DELETE | `/plugins/:id` | unload + rm + purge vault, invocations, and settings; 403/404/409/500 |
 | PATCH | `/plugins/:id` | `{ enabled }` blob toggle |
 | PUT | `/plugins/:id/credentials/:key` | `{ value }`; vault write; 503 if vault unavailable |

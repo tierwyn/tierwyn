@@ -148,6 +148,20 @@ export class ApiError extends Error {
   }
 }
 
+/** Thrown on POST /plugins 409 when the plugin is already installed and can be replaced in place. */
+export class PluginConflictError extends Error {
+  readonly id: string;
+  readonly installedVersion: string;
+  readonly incomingVersion: string;
+  constructor(id: string, installedVersion: string, incomingVersion: string, message?: string) {
+    super(message || 'plugin already installed');
+    this.name = 'PluginConflictError';
+    this.id = id;
+    this.installedVersion = installedVersion;
+    this.incomingVersion = incomingVersion;
+  }
+}
+
 export class PackFileConflictError extends Error {
   constructor(readonly conflicts: string[], message = 'pack file conflict') {
     super(`${message}: ${conflicts.join(', ')}`);
@@ -696,19 +710,29 @@ export const api = {
     getJson<{ agents: AgentUsageSnapshot[] }>(`/settings/agent-usage${fresh ? '?fresh=1' : ''}`)
       .then((r) => r.agents),
   listPlugins: () => getJson<PluginsResponse>('/plugins'),
-  importPlugin: async (file: File): Promise<PluginsResponse> => {
+  importPlugin: async (file: File, opts?: { replace?: string }): Promise<PluginsResponse> => {
     const fd = new FormData();
     fd.append('archive', file, file.name);
-    const r = await fetch(`${base}/plugins`, {
+    const qs = opts?.replace ? `?replace=${encodeURIComponent(opts.replace)}` : '';
+    const r = await fetch(`${base}/plugins${qs}`, {
       method: 'POST',
       credentials: 'include',
       body: fd,
     });
     if (r.status === 401) throw new UnauthorizedError('/plugins');
     if (!r.ok) {
-      let detail = '';
-      try { detail = (await r.json()).error ?? ''; } catch { /* ignore */ }
-      throw new Error(detail || `POST /plugins -> ${r.status}`);
+      let body: { error?: string; id?: string; installedVersion?: string; incomingVersion?: string } | null = null;
+      try { body = await r.json(); } catch { /* ignore */ }
+      if (
+        r.status === 409
+        && body
+        && typeof body.id === 'string'
+        && typeof body.installedVersion === 'string'
+        && typeof body.incomingVersion === 'string'
+      ) {
+        throw new PluginConflictError(body.id, body.installedVersion, body.incomingVersion, body.error);
+      }
+      throw new Error(body?.error || `POST /plugins -> ${r.status}`);
     }
     return r.json() as Promise<PluginsResponse>;
   },
