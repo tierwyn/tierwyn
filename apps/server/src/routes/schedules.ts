@@ -393,7 +393,7 @@ curl -s -X POST http://127.0.0.1:8787/projects/PROJECT_ID/schedules/agent \\
   -d '{
     "name": "Feature wave",
     "packSlug": "feature-wave",
-    "packVars": { "mode": "closed", "commitOnTick": "true" },
+    "packVars": { "mode": "closed", "commitOnTick": "true", "idleStopTicks": "30" },
     "goal": "Implement Phase 3 routes"
   }'
 \`\`\`
@@ -402,6 +402,7 @@ When applying a pack:
 - \`templateName\` is pinned to the creating conversation's template.
 - Pack files are materialised under \`.tierwyn/schedule/\` at apply time.
 - Pipeline stage roles are validated against the template roster; optional missing roles are skipped and listed in \`warnings\`.
+- **Feature wave:** \`idleStopTicks\` (6/12/30/60, default 30) = consecutive ticks with no operator action before the wave stops. If the operator did not state it in the wave request, **ask them** before applying; do not silently default.
 - \`goal\` is stored as pending context and substituted as \`[[goal]]\`.
 
 ## Completing a one-shot

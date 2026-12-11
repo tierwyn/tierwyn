@@ -18,6 +18,7 @@ The wave's theme is in the pending-context block below when the operator supplie
 README carries it durably.
 
 Active mode: {{vars.mode}}
+Disengagement STOP threshold: {{vars.idleStopTicks}} consecutive ticks with zero operator action (while ≥3 rows pend) — authoritative; overrides the policy file.
 
 {{pipeline}}
 
@@ -62,7 +63,7 @@ no-op. Spawn nothing, append nothing. Retire the job if it is still enabled.
 | Max fix loops per row per tick | **1** |
 | Max pending \`proposed\` rows in the roster | **5** (queue full ⇒ propose nothing, note it in the ledger) |
 | Max ticks before forced STOP | **30** |
-| Disengagement STOP | **6 consecutive ticks with zero operator action** while ≥3 rows pend |
+| Disengagement STOP | **[[idleStopTicks]] consecutive ticks with zero operator action** while ≥3 rows pend (initial value at apply; the tick prompt's \`{{vars.idleStopTicks}}\` is authoritative) |
 | Review note | every 3rd tick, append a short "what needs the operator" note to the ledger |
 
 Count "operator action" as any roster status flip you did not make yourself since the last tick.
@@ -213,7 +214,7 @@ row and say so — never rewrite history here.
 
 | tick | date (UTC) | operator actions | row piped | stages run | verdict | commit | proposed | notes |
 |---|---|---|---|---|---|---|---|---|
-| 0 | — | — | — | — | — | — | — | created from feature-wave v4[[pipelineNotes]] |
+| 0 | — | — | — | — | — | — | — | created from feature-wave v5[[pipelineNotes]] |
 
 ## Deferred
 
@@ -241,7 +242,7 @@ Created from the \`feature-wave\` schedule pack.
 
 ## Pipeline
 
-Edit \`stages\`, \`<id>Role\`, \`<id>Function\`, \`commitOnTick\`, \`mode\` in the Schedule Browser → Variables.
+Edit \`stages\`, \`<id>Role\`, \`<id>Function\`, \`commitOnTick\`, \`mode\`, \`idleStopTicks\` in the Schedule Browser → Variables.
 Takes effect on the next tick without modifying files.
 
 Workdir: \`shared\` (default) or \`worktree\` — set in the job's edit form.
@@ -284,7 +285,7 @@ Edit \`mode\` in Schedule Browser → Variables. The tick prompt's variable is a
 4. **Handling \`blocked\` rows:** when review yields \`BLOCK\`, inspect the reason in the ledger and roster note,
    address the feedback or provide guidance, and flip the status back to \`approved\` to re-enter the queue.
 5. **Pipeline configuration:** roles are auto-matched from the template's "use when" text at apply; fine-tune in the Variables tab.
-6. **Stopping:** the wave stops itself on its rails (30 ticks, or 6 zero-action ticks with ≥3 pending,
+6. **Stopping:** the wave stops itself on its rails (30 ticks, or \`idleStopTicks\` (default 30) zero-action ticks with ≥3 pending,
    or a drained pool in closed mode) and writes \`[[jobSlug]]-STOPPED.md\`. To stop it now, disable the
    job; to stop it permanently, disable and archive it.
 7. **Nudging one tick:** enable *Carry-forward context* and write under *Context for next run*.
@@ -295,7 +296,7 @@ export const featureWavePack: SchedulePack = {
   slug: 'feature-wave',
   title: 'Feature wave',
   description: 'Reconcile a roster; run an in-tick plan -> implement -> review pipeline for one approved row per tick.',
-  version: 4,
+  version: 5,
   origin: 'shipped',
   requiresTemplate: true,
   profileAgentHint: 'claude-code',
@@ -310,6 +311,7 @@ export const featureWavePack: SchedulePack = {
       stages: 'plan,implement,review',
       commitOnTick: 'true',
       mode: 'closed',
+      idleStopTicks: '30',
     },
     steps: [
       {
@@ -323,6 +325,17 @@ export const featureWavePack: SchedulePack = {
     ],
   },
   applyFields: [
+    {
+      key: 'idleStopTicks',
+      label: 'Stop after N ticks with no operator action',
+      type: 'select',
+      options: [
+        { value: '6', label: '6' },
+        { value: '12', label: '12' },
+        { value: '30', label: '30 (default)' },
+        { value: '60', label: '60' },
+      ],
+    },
     {
       key: 'mode',
       label: 'Wave mode',

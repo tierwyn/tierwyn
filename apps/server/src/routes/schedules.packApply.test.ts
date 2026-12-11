@@ -396,7 +396,7 @@ describe('POST /projects/:id/schedules pack apply', () => {
     expect(job.variables?.implementRole).toBe('Implementer');
     expect(existsSync(join(projectRoot, '.tierwyn/schedule/evolve-wave-roster.md'))).toBe(true);
     expect(readFileSync(join(projectRoot, '.tierwyn/schedule/evolve-wave-README.md'), 'utf8')).toContain('closed');
-    expect(readFileSync(join(projectRoot, '.tierwyn/schedule/evolve-wave-progress.md'), 'utf8')).toContain('created from feature-wave v4');
+    expect(readFileSync(join(projectRoot, '.tierwyn/schedule/evolve-wave-progress.md'), 'utf8')).toContain('created from feature-wave v5');
   });
 
   it('applies docs-campaign and seeds fire-time variables from packVars', async () => {

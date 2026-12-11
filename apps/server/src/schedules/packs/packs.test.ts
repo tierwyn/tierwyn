@@ -96,15 +96,16 @@ describe('shipped schedule packs', () => {
     expect(prompt).toContain('### Mode: open-propose');
   });
 
-  it('feature-wave v4 has single-schedule pipeline architecture and no schedule minting', () => {
+  it('feature-wave v5 has single-schedule pipeline architecture and no schedule minting', () => {
     const pack = SHIPPED_PACKS.find((p) => p.slug === 'feature-wave')!;
-    expect(pack.version).toBe(4);
+    expect(pack.version).toBe(5);
     expect(pack.requiredStages).toEqual(['implement']);
     expect(pack.job.promptTemplate).toContain('{{pipeline}}');
     expect(pack.job.steer).toBeUndefined();
     expect(pack.job.variables).toEqual({
       stages: 'plan,implement,review',
       commitOnTick: 'true',
+      idleStopTicks: '30',
       mode: 'closed',
     });
 
