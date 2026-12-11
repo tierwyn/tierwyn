@@ -37,7 +37,7 @@ Each plugin is a directory with `plugin.json` + `index.js` (ESM default export
 - `id` matches `^[a-z][a-z0-9-]{1,48}$`
 - `apiVersion` must be `1` (else skipped with a boot log line)
 - capability names `^[a-z][a-z0-9.]*$`
-- capability `timeoutMs` (optional, integer 1–300000) overrides the 15 s handler timeout for that capability
+- capability `timeoutMs` (optional, integer 1–600000) overrides the 15 s handler timeout for that capability
 - credential keys `^[A-Z][A-Z0-9_]+$` and **not** on the blocklist:
   exact `PATH HOME USER SHELL LANG TMPDIR OPENAI_API_KEY OPENAI_BASE_URL`,
   prefixes `LC_ XDG_ TIERWYN_`. A rejected key fails the whole manifest.

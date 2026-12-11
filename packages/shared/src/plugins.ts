@@ -20,9 +20,8 @@ export interface PluginCapabilityDecl {
   agentCallable: boolean;
   rateLimitPerMin?: number;
   /**
-   * Handler timeout for this capability in ms (integer, 1..300000). Absent ⇒ host default
-   * (15 s). Upper bound = Node's default http `requestTimeout` (300 s), past which the HTTP
-   * request would be torn down anyway.
+   * Handler timeout for this capability in ms (integer, 1..600000). Absent ⇒ host default
+   * (15 s). Upper bound 600 s; the plugin should abort its own upstream call before this.
    */
   timeoutMs?: number;
   /**

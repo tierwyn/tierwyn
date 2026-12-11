@@ -17,16 +17,16 @@ curl -s -X POST "http://127.0.0.1:$TIERWYN_LISTEN_PORT/agent/plugins/gemini-imag
   -d '{"prompt":"a watercolour fox in a snowy forest","aspectRatio":"16:9"}'
 ```
 
-Slow / large calls (Pro, 4K) need a longer client timeout:
+Slow / large calls (Pro, Nano Banana 3, 4K/8K) need a longer client timeout:
 
 ```bash
-curl --max-time 200 -s -X POST "http://127.0.0.1:$TIERWYN_LISTEN_PORT/agent/plugins/gemini-image/capabilities/image.generate" \
+curl --max-time 620 -s -X POST "http://127.0.0.1:$TIERWYN_LISTEN_PORT/agent/plugins/gemini-image/capabilities/image.generate" \
   -H "Authorization: Bearer <your spawn token>" \
   -H 'Content-Type: application/json' \
-  -d '{"prompt":"a watercolour fox","model":"gemini-3-pro-image","imageSize":"4K"}'
+  -d '{"prompt":"a watercolour fox","model":"gemini-nano-banana-3","imageSize":"8K"}'
 ```
 
-For Pro / 4K, set your Bash tool timeout to `200000` so the tool call outlives the fetch.
+For Nano Banana 3 `8K`, set your Bash tool timeout to `600000` (for Pro / 4K or non-8K Nano Banana 3, `320000` / `--max-time 320` is enough) so the tool call outlives the fetch.
 
 ## Input
 
@@ -35,10 +35,10 @@ For Pro / 4K, set your Bash tool timeout to `200000` so the tool call outlives t
 | `prompt` | yes | Text, max 8000 chars |
 | `model` | no | Registry key or `-preview` alias; default `gemini-3.1-flash-image` |
 | `aspectRatio` | no | Must be in the chosen model's ratio set |
-| `imageSize` | no | `512` `1K` `2K` `4K` (case-insensitive); must be in the model's sizes; omitted ⇒ API default 1K |
+| `imageSize` | no | `512` `1K` `2K` `4K` `8K` (case-insensitive); must be in the model's sizes; omitted ⇒ API default 1K |
 | `inputImages` | no | Absolute paths inside **your** artifacts shard; PNG/JPEG/WEBP; ≤7 MB each, ≤14 MB total, ≤14 files |
-| `thinkingLevel` | no | `minimal` or `high` (3.1 Flash / Lite only) |
-| `googleSearch` | no | `true` enables Search grounding (Flash and Pro; not Lite) |
+| `thinkingLevel` | no | `minimal` or `high` (3.1 Flash / Lite); `minimal` `medium` `high` (Nano Banana 3; omitted ⇒ API default medium) |
+| `googleSearch` | no | `true` enables Search grounding (Flash, Pro, Nano Banana 3; not Lite) |
 | `filename` | no | Bare basename `[A-Za-z0-9._-]`; `.png` appended then swapped to `.jpg` if the model returns JPEG; must not already exist |
 
 ## Models
@@ -48,6 +48,7 @@ For Pro / 4K, set your Bash tool timeout to `200000` so the tool call outlives t
 | `gemini-3.1-flash-image` (**default**) | `gemini-3.1-flash-image-preview` | 512 1K 2K 4K | standard + `1:4 4:1 1:8 8:1` | 14 | yes | yes | Default: fast, extreme ratios |
 | `gemini-3.1-flash-lite-image` | — | 1K | standard | 14 | yes | no | Cheapest; 1K only |
 | `gemini-3-pro-image` | `gemini-3-pro-image-preview` | 1K 2K 4K | standard | 14 | no | yes | Best quality and text rendering |
+| `gemini-nano-banana-3` | — | 1K 2K 4K 8K | standard + `1:4 4:1 1:8 8:1` | 14 | yes (minimal/medium/high) | yes | Highest quality, 8K; slowest and priciest |
 
 Standard ratios: `1:1 2:3 3:2 3:4 4:3 4:5 5:4 9:16 16:9 21:9`.
 
@@ -67,7 +68,9 @@ Read the returned `path` with your file tool and show the image to the user.
 
 ## Limits and errors
 
-One shared limit of **4 requests/min** covers all models; capability timeout is 180 s.
+One shared limit of **4 requests/min** covers all models; capability timeout is 600 s
+(Nano Banana 3 uses a 290 s fetch timeout by default, extended to 580 s for `imageSize: "8K"`).
+8K or `high` thinking on Nano Banana 3 can take several minutes; on 504 retry once, or use 4K / `minimal`.
 On 429 wait `retryAfter` seconds. Errors:
 
 | Status | Meaning | Action |

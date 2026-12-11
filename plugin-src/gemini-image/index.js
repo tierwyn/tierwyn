@@ -13,8 +13,10 @@ const MAX_PROMPT_CHARS = 8_000;
 const MAX_IMAGE_BYTES = 7 * 1024 * 1024;
 const MAX_TOTAL_IMAGE_BYTES = 14 * 1024 * 1024;
 
-// Each fetchMs stays under the manifest capability timeoutMs 180 000; the host
-// default of 15 s would otherwise cut Pro off.
+const FLASH_THINKING = new Set(['minimal', 'high']);
+
+// Each fetchMs (and fetchMs8k) stays under the manifest capability timeoutMs
+// 600 000; the host default of 15 s would otherwise cut slow models off.
 export const MODELS = {
   'gemini-3.1-flash-image': {
     id: 'gemini-3.1-flash-image',
@@ -22,7 +24,7 @@ export const MODELS = {
     sizes: new Set(['512', '1K', '2K', '4K']),
     ratios: EXTENDED_RATIOS,
     maxInputs: 14,
-    thinking: true,
+    thinking: FLASH_THINKING,
     search: true,
   },
   'gemini-3.1-flash-lite-image': {
@@ -31,7 +33,7 @@ export const MODELS = {
     sizes: new Set(['1K']),
     ratios: ASPECT_RATIOS,
     maxInputs: 14,
-    thinking: true,
+    thinking: FLASH_THINKING,
     search: false,
   },
   'gemini-3-pro-image': {
@@ -40,7 +42,17 @@ export const MODELS = {
     sizes: new Set(['1K', '2K', '4K']),
     ratios: ASPECT_RATIOS,
     maxInputs: 14,
-    thinking: false,
+    thinking: null,
+    search: true,
+  },
+  'gemini-nano-banana-3': {
+    id: 'gemini-nano-banana-3',
+    fetchMs: 290_000,
+    fetchMs8k: 580_000, // Google advises >=300 s for 8K; stays under manifest timeoutMs 600 000
+    sizes: new Set(['1K', '2K', '4K', '8K']),
+    ratios: EXTENDED_RATIOS,
+    maxInputs: 14,
+    thinking: new Set(['minimal', 'medium', 'high']),
     search: true,
   },
 };
@@ -113,7 +125,7 @@ export function validateInput(raw) {
   let thinkingLevel;
   if (raw.thinkingLevel !== undefined) {
     const tl = typeof raw.thinkingLevel === 'string' ? raw.thinkingLevel.trim().toLowerCase() : '';
-    if (!model.thinking || (tl !== 'minimal' && tl !== 'high')) {
+    if (!model.thinking?.has(tl)) {
       throw fail('bad_input', `thinkingLevel is not supported by ${model.key}`);
     }
     thinkingLevel = tl;
@@ -291,6 +303,7 @@ export default {
         throw fail('bad_input', `filename already exists: ${filename}`);
       }
       // 5. call Gemini — fetch and body read share the per-model AbortSignal
+      const fetchMs = imageSize === '8K' && model.fetchMs8k ? model.fetchMs8k : model.fetchMs;
       let image;
       try {
         const res = await ctx.http.fetch(endpointFor(model), {
@@ -299,7 +312,7 @@ export default {
           body: JSON.stringify(
             buildGeminiRequest({ prompt, aspectRatio, imageSize, images, thinkingLevel, googleSearch }),
           ),
-          signal: AbortSignal.timeout(model.fetchMs),
+          signal: AbortSignal.timeout(fetchMs),
         });
         if (!res.ok) throw fail('upstream_error', `gemini (${model.key}): HTTP ${res.status}`);
         image = extractImage(await res.json());
@@ -307,7 +320,7 @@ export default {
         // DOMException TimeoutError carries numeric code 23 — host would call it upstream_error.
         // The signal also governs the body read, so a stalled multi-MB download lands here too.
         if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
-          throw fail('timeout', `gemini (${model.key}): request timed out after ${model.fetchMs / 1000}s`);
+          throw fail('timeout', `gemini (${model.key}): request timed out after ${fetchMs / 1000}s`);
         }
         // Non-JSON 200 body (e.g. an HTML error page): never leak upstream text to the caller.
         if (err instanceof SyntaxError) throw fail('upstream_error', 'gemini: invalid JSON response');

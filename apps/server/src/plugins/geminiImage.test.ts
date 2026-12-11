@@ -251,9 +251,10 @@ describe('gemini-image manifest example', () => {
   it('plugin.json.example validates and matches the hardcoded host rules', () => {
     const json = JSON.parse(readFileSync(join(pluginDir, 'plugin.json.example'), 'utf8'));
     expect(validateManifest(json)).toEqual({ ok: true, manifest: expect.objectContaining({ id: 'gemini-image' }) });
+    expect(json.version).toBe('2.1.0');
     const cap = json.capabilities.find((c: any) => c.name === 'image.generate');
     expect(cap?.agentCallable).toBe(true);
-    expect(cap?.timeoutMs).toBe(180000);
+    expect(cap?.timeoutMs).toBe(600000);
     expect(cap?.rateLimitPerMin).toBe(4);
     expect(json.capabilities.some((c: any) => c.name === 'image.remix')).toBe(false);
     expect(json.permissions).toEqual(['outbound:https://generativelanguage.googleapis.com']);
@@ -375,6 +376,18 @@ describe('gemini-image v2 models', () => {
       const d = fakeCtx({ key: 'k', fetchImpl: async () => geminiOk() });
       await d.handler({ prompt: 'a cat', model: 'gemini-3.1-flash-lite-image' }, AGENT);
       expect(spy).toHaveBeenLastCalledWith(30_000);
+
+      const e = fakeCtx({ key: 'k', fetchImpl: async () => geminiOk() });
+      await e.handler({ prompt: 'a cat', model: 'gemini-nano-banana-3' }, AGENT);
+      expect(spy).toHaveBeenLastCalledWith(290_000);
+
+      const f = fakeCtx({ key: 'k', fetchImpl: async () => geminiOk() });
+      await f.handler({ prompt: 'a cat', model: 'gemini-nano-banana-3', imageSize: '4K' }, AGENT);
+      expect(spy).toHaveBeenLastCalledWith(290_000);
+
+      const g = fakeCtx({ key: 'k', fetchImpl: async () => geminiOk() });
+      await g.handler({ prompt: 'a cat', model: 'gemini-nano-banana-3', imageSize: '8k' }, AGENT);
+      expect(spy).toHaveBeenLastCalledWith(580_000);
     } finally {
       spy.mockRestore();
     }
@@ -383,14 +396,18 @@ describe('gemini-image v2 models', () => {
   it('B9 every MODELS fetchMs is under the example manifest timeoutMs', () => {
     const json = JSON.parse(readFileSync(join(pluginDir, 'plugin.json.example'), 'utf8'));
     const cap = json.capabilities.find((c: any) => c.name === 'image.generate');
-    expect(cap.timeoutMs).toBe(180000);
+    expect(cap.timeoutMs).toBe(600000);
     expect(Object.keys(plugin.MODELS)).toEqual([
       'gemini-3.1-flash-image',
       'gemini-3.1-flash-lite-image',
       'gemini-3-pro-image',
+      'gemini-nano-banana-3',
     ]);
     for (const spec of Object.values(plugin.MODELS) as any[]) {
       expect(spec.fetchMs).toBeLessThan(cap.timeoutMs);
+      if (spec.fetchMs8k !== undefined) {
+        expect(spec.fetchMs8k).toBeLessThan(cap.timeoutMs);
+      }
     }
   });
 
@@ -592,5 +609,67 @@ describe('gemini-image v2 inputImages + extractImage', () => {
     ]) {
       expect(help).toMatch(new RegExp(`\\\`${field}\\\``));
     }
+  });
+});
+
+describe('gemini-image nano banana 3', () => {
+  it("N1 model 'gemini-nano-banana-3' + imageSize '8k' + aspectRatio '1:8' → GA URL and uppercase 8K", async () => {
+    const { fetchMock, handler } = fakeCtx({ key: 'k', fetchImpl: async () => geminiOk() });
+    await handler({ prompt: 'a cat', model: 'gemini-nano-banana-3', imageSize: '8k', aspectRatio: '1:8' }, AGENT);
+    const [url, init] = fetchMock.mock.calls[0] as [string, any];
+    expect(url).toContain('/models/gemini-nano-banana-3:generateContent');
+    expect(JSON.parse(init.body).generationConfig.imageConfig).toEqual({
+      imageSize: '8K',
+      aspectRatio: '1:8',
+    });
+  });
+
+  it("N2 imageSize '512' on NB3 and '8K' on 3.1 flash → bad_input naming the model", () => {
+    expect(() => plugin.validateInput({ prompt: 'a', model: 'gemini-nano-banana-3', imageSize: '512' })).toThrow(
+      expect.objectContaining({ code: 'bad_input', message: expect.stringMatching(/gemini-nano-banana-3/) }),
+    );
+    expect(() => plugin.validateInput({ prompt: 'a', model: 'gemini-3.1-flash-image', imageSize: '8K' })).toThrow(
+      expect.objectContaining({ code: 'bad_input', message: expect.stringMatching(/gemini-3\.1-flash-image/) }),
+    );
+  });
+
+  it("N3 thinkingLevel 'medium' on NB3 → MEDIUM; on 3.1 flash → bad_input", async () => {
+    const { fetchMock, handler } = fakeCtx({ key: 'k', fetchImpl: async () => geminiOk() });
+    await handler({ prompt: 'a cat', model: 'gemini-nano-banana-3', thinkingLevel: 'medium' }, AGENT);
+    expect(
+      JSON.parse((fetchMock.mock.calls[0] as [string, any])[1].body).generationConfig.thinkingConfig.thinkingLevel,
+    ).toBe('MEDIUM');
+    expect(() =>
+      plugin.validateInput({ prompt: 'a', model: 'gemini-3.1-flash-image', thinkingLevel: 'medium' }),
+    ).toThrow(expect.objectContaining({ code: 'bad_input', message: expect.stringMatching(/gemini-3\.1-flash-image/) }));
+  });
+
+  it('N4 googleSearch true on NB3 → tools', async () => {
+    const { fetchMock, handler } = fakeCtx({ key: 'k', fetchImpl: async () => geminiOk() });
+    await handler({ prompt: 'a cat', model: 'gemini-nano-banana-3', googleSearch: true }, AGENT);
+    expect(JSON.parse((fetchMock.mock.calls[0] as [string, any])[1].body).tools).toEqual([{ googleSearch: {} }]);
+  });
+
+  it('N5 default model remains gemini-3.1-flash-image', () => {
+    expect(plugin.resolveModel(undefined).key).toBe('gemini-3.1-flash-image');
+  });
+
+  it('N6 NB3 timeout error reports 290s by default and 580s for 8K', async () => {
+    const timeoutFetch = async () => {
+      throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+    };
+    const dflt = fakeCtx({ key: 'k', fetchImpl: timeoutFetch });
+    const dfltErr: any = await dflt.handler({ prompt: 'a cat', model: 'gemini-nano-banana-3' }, AGENT).catch((e) => e);
+    expect(dfltErr.code).toBe('timeout');
+    expect(dfltErr.message).toMatch(/gemini-nano-banana-3/);
+    expect(dfltErr.message).toMatch(/290s/);
+
+    const eightK = fakeCtx({ key: 'k', fetchImpl: timeoutFetch });
+    const eightKErr: any = await eightK
+      .handler({ prompt: 'a cat', model: 'gemini-nano-banana-3', imageSize: '8K' }, AGENT)
+      .catch((e) => e);
+    expect(eightKErr.code).toBe('timeout');
+    expect(eightKErr.message).toMatch(/gemini-nano-banana-3/);
+    expect(eightKErr.message).toMatch(/580s/);
   });
 });

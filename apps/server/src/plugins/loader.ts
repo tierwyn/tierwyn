@@ -14,7 +14,7 @@ import type { PluginHost } from './host.js';
 const ID_RE = /^[a-z][a-z0-9-]{1,48}$/;
 const PREV_BACKUP_RE = /^\.prev-([a-z][a-z0-9-]{1,48})-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CAP_RE = /^[a-z][a-z0-9.]*$/;
-const MAX_CAPABILITY_TIMEOUT_MS = 300_000;
+const MAX_CAPABILITY_TIMEOUT_MS = 600_000;
 let bustSeq = 0;
 
 /** Per-plugin HELP.md cap; anything larger is treated as absent (warn at boot). */

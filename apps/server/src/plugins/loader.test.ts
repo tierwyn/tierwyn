@@ -90,15 +90,15 @@ describe('validateManifest', () => {
     expect(r.ok).toBe(false);
   });
 
-  it('accepts capability timeoutMs 120000 and 300000; rejects out-of-range values', () => {
-    for (const timeoutMs of [120000, 300000]) {
+  it('accepts capability timeoutMs up to 600000; rejects out-of-range values', () => {
+    for (const timeoutMs of [120000, 300000, 600000]) {
       const r = validateManifest({
         ...base,
         capabilities: [{ name: 'usage.get', summary: 'quota', agentCallable: true, timeoutMs }],
       });
       expect(r.ok).toBe(true);
     }
-    for (const timeoutMs of [0, -1, 1.5, '120000', 300001, NaN]) {
+    for (const timeoutMs of [0, -1, 1.5, '120000', 600001, NaN]) {
       const r = validateManifest({
         ...base,
         capabilities: [{ name: 'usage.get', summary: 'quota', agentCallable: true, timeoutMs }],
