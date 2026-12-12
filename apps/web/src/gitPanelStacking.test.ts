@@ -132,7 +132,7 @@ describe('git panel file modal stacking', () => {
     expect(src).toContain('resolveGitPromptTarget');
     expect(src).toMatch(/gitPanel\.via === 'conversation' \? gitPanel\.conversation/);
     expect(src).toContain("handleSteer(text, [], 'queue')");
-    expect(src).toContain('handleSend(text, selectedProfile.id, selectedProfile.agentType, selectedProfile.model, [])');
+    expect(src).toContain('handleSend(text, composerProfile.id, composerProfile.agentType, composerProfile.model, [])');
     expect(src).not.toMatch(/sendPrompt\(\{\s*projectId:\s*gitPromptTarget/);
     expect(src).not.toContain('gitPanelIsRunning');
   });
