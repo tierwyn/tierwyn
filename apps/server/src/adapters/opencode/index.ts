@@ -723,7 +723,10 @@ export class OpenCodeAdapter implements AgentAdapter {
   async listModels(): Promise<ModelDescriptor[]> {
     let stdout: string;
     try {
-      const result = await execAsync(`${this._bin} models`);
+      const result = await execAsync(`${this._bin} models`, {
+        timeout: 25_000,
+        maxBuffer: 16 << 20,
+      });
       stdout = result.stdout;
     } catch {
       return [];

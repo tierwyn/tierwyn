@@ -70,8 +70,8 @@ export function upsertDiscoveredModels(db: Database, agentId: string, models: Mo
          AND id NOT IN (SELECT agent_model_id FROM events WHERE agent_model_id IS NOT NULL)`
   );
   // Cheap indexed pre-check: prune/disable only touch enabled discovered rows
-  // missing from the new list. Skipping both when none exist avoids full-table
-  // scans of `events` (unindexed agent_model_id) on every discovery tick.
+  // missing from the new list. Skipping both when none exist avoids extra
+  // work on steady-state discovery ticks.
   const hasStaleEnabled = db.prepare(
     `SELECT 1 FROM agent_models
       WHERE agent_id = @agent_id
@@ -80,6 +80,15 @@ export function upsertDiscoveredModels(db: Database, agentId: string, models: Mo
         AND model_name NOT IN (SELECT value FROM json_each(@names))
       LIMIT 1`
   );
+  // Count enabled discovered rows BEFORE upserts so the shrink guard compares
+  // incoming count against the previously stored catalogue (not inflated by
+  // newly inserted rows).
+  const countEnabledDiscovered = db.prepare(
+    `SELECT COUNT(*) FROM agent_models
+      WHERE agent_id = @agent_id
+        AND source = 'discovered'
+        AND enabled_flag = 1`
+  ).pluck();
   // Stale-but-referenced rows: disable so they drop out of the picker without
   // breaking historical session FKs. Re-discovery that re-lists the same name
   // hits ON CONFLICT and preserves enabled_flag — so once disabled they stay
@@ -126,6 +135,7 @@ export function upsertDiscoveredModels(db: Database, agentId: string, models: Mo
   };
   const tx = db.transaction((rows: ModelDescriptor[]) => {
     const now = Date.now();
+    const existingEnabled = countEnabledDiscovered.get({ agent_id: agentId }) as number;
     for (const m of rows) {
       upsert.run({
         id: resolveId(m.name),
@@ -143,7 +153,17 @@ export function upsertDiscoveredModels(db: Database, agentId: string, models: Mo
     // json_each expects a JSON array string; empty array short-circuits the NOT IN
     // (which would otherwise match every row and wipe the agent's catalogue).
     const namesJson = JSON.stringify(rows.map((m) => m.name));
-    if (hasStaleEnabled.get({ agent_id: agentId, names: namesJson })) {
+    const incomingCount = new Set(rows.map((m) => m.name)).size;
+    // Shrink guard: a CLI that suddenly reports <50% of known enabled models
+    // (for catalogues of at least 10 models) is almost always truncated
+    // (process contention / provider fetch failure), not a real catalogue drop.
+    // Still upsert the returned rows above, but skip prune and
+    // disableStaleReferenced so in-use models aren't permanently disabled.
+    if (existingEnabled >= 10 && incomingCount < existingEnabled * 0.5) {
+      console.warn(
+        `[Tierwyn] model discovery for "${agentId}" returned ${incomingCount} models (<50% of ${existingEnabled} previously enabled); skipping prune/disable`,
+      );
+    } else if (hasStaleEnabled.get({ agent_id: agentId, names: namesJson })) {
       prune.run({ agent_id: agentId, names: namesJson });
       disableStaleReferenced.run({ agent_id: agentId, names: namesJson });
     }

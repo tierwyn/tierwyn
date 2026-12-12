@@ -634,4 +634,27 @@ describe('baseline schema', () => {
       expect(ensureSuperInboxes(db)).toEqual({ created: 0, archived: 0 });
     });
   });
+
+  describe('007 events.agent_model_id index', () => {
+    it('creates non-partial idx_events_agent_model and uses it for agent_model_id lookups', () => {
+      const db = fresh();
+      const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as { version: number }[])
+        .map((r) => r.version);
+      expect(versions).toContain(7);
+
+      const indexes = db.prepare("PRAGMA index_list('events')").all() as {
+        name: string;
+        unique: number;
+        partial: number;
+      }[];
+      const idx = indexes.find((i) => i.name === 'idx_events_agent_model');
+      expect(idx).toBeDefined();
+      expect(idx!.partial).toBe(0);
+
+      const plan = (db.prepare(
+        "EXPLAIN QUERY PLAN SELECT 1 FROM events WHERE agent_model_id = 'm1'",
+      ).all() as { detail: string }[]).map((r) => r.detail).join('\n');
+      expect(plan).toContain('idx_events_agent_model');
+    });
+  });
 });

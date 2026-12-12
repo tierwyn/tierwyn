@@ -444,11 +444,13 @@ export class CursorAdapter implements AgentAdapter {
       const chunks: Buffer[] = [];
       child.stdin?.on('error', () => {}); // async EPIPE must not crash the server
       child.stdin?.end();
-      const hardTimer = setTimeout(() => child.kill('SIGTERM'), 15_000);
+      let timedOut = false;
+      const hardTimer = setTimeout(() => { timedOut = true; child.kill('SIGTERM'); }, 15_000);
       child.stdout?.on('data', (d: Buffer) => chunks.push(d));
       child.on('error', () => { clearTimeout(hardTimer); resolve([]); });
-      child.on('close', () => {
+      child.on('close', (_code, signal) => {
         clearTimeout(hardTimer);
+        if (timedOut || signal) { resolve([]); return; }
         resolve(parseCursorModels(Buffer.concat(chunks).toString('utf-8')));
       });
     });

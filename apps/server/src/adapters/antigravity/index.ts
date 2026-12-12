@@ -1291,7 +1291,8 @@ export class AntigravityAdapter implements AgentAdapter {
       child.stdin?.end();
 
       // Safety net: kill if the process still hasn't exited after 15s.
-      const hardTimer = setTimeout(() => child.kill('SIGTERM'), 15_000);
+      let timedOut = false;
+      const hardTimer = setTimeout(() => { timedOut = true; child.kill('SIGTERM'); }, 15_000);
 
       child.stdout?.on('data', (d: Buffer) => chunks.push(d.toString()));
 
@@ -1300,8 +1301,12 @@ export class AntigravityAdapter implements AgentAdapter {
         reject(err);
       });
 
-      child.on('close', () => {
+      child.on('close', (_code, signal) => {
         clearTimeout(hardTimer);
+        if (timedOut || signal) {
+          resolve([]);
+          return;
+        }
         const lines = chunks
           .join('')
           .split('\n')

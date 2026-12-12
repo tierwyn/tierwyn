@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
@@ -379,5 +379,92 @@ describe('models repo', () => {
       { id: 'claude-code:claude-opus-5~2', model_name: 'claude-opus-5' },
       { id: 'claude-code:claude-opus-5', model_name: 'claude-sonnet-5-5' },
     ]);
+  });
+
+  describe('truncated model list guard (< 50%)', () => {
+    const makeModels = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        name: `prov/m${i + 1}`,
+        label: `Model ${i + 1}`,
+        provider: 'prov',
+        vision: false,
+        steer: false,
+      }));
+
+    it('upserts returned models but skips prune and disable when CLI returns < 50% of stored enabled models', () => {
+      const db = freshDb();
+      ensureAgent(db, { id: 'opencode', label: 'OpenCode' });
+      upsertDiscoveredModels(db, 'opencode', makeModels(10));
+
+      // FK-reference prov/m9 so disableStaleReferenced would disable it if not guarded
+      const now = Date.now();
+      db.prepare("INSERT INTO projects (id, name, root_path, created_at) VALUES ('p1', 'P', '/tmp', ?)").run(now);
+      db.prepare("INSERT INTO conversations (id, project_id, title, created_at, updated_at) VALUES ('c1', 'p1', 't', ?, ?)").run(now, now);
+      db.prepare(
+        "INSERT INTO sessions (id, conversation_id, agent_id, agent_model_id, created_at, updated_at) VALUES ('s1', 'c1', 'opencode', 'opencode:prov/m9', ?, ?)",
+      ).run(now, now);
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        // Return 4 models (< 50% of 10): 3 existing (with 1 label update) + 1 brand-new
+        upsertDiscoveredModels(db, 'opencode', [
+          { name: 'prov/m1', label: 'Model 1 Updated', provider: 'prov', vision: false, steer: false },
+          { name: 'prov/m2', label: 'Model 2', provider: 'prov', vision: false, steer: false },
+          { name: 'prov/m3', label: 'Model 3', provider: 'prov', vision: false, steer: false },
+          { name: 'prov/m-new', label: 'Model New', provider: 'prov', vision: false, steer: false },
+        ]);
+
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('skipping prune/disable'));
+      } finally {
+        warnSpy.mockRestore();
+      }
+
+      const rows = db.prepare(
+        "SELECT model_name, label, enabled_flag FROM agent_models WHERE agent_id='opencode' ORDER BY model_name",
+      ).all() as { model_name: string; label: string; enabled_flag: number }[];
+      // All 10 original models kept + 1 newly upserted model = 11
+      expect(rows).toHaveLength(11);
+      expect(rows.find((r) => r.model_name === 'prov/m1')?.label).toBe('Model 1 Updated');
+      expect(rows.find((r) => r.model_name === 'prov/m-new')?.enabled_flag).toBe(1);
+      // Missing unreferenced models not deleted, and missing FK-referenced model not disabled
+      expect(rows.find((r) => r.model_name === 'prov/m10')?.enabled_flag).toBe(1);
+      expect(rows.find((r) => r.model_name === 'prov/m9')?.enabled_flag).toBe(1);
+    });
+
+    it('still prunes unreferenced and disables referenced models when >= 50% are returned', () => {
+      const db = freshDb();
+      ensureAgent(db, { id: 'opencode', label: 'OpenCode' });
+      upsertDiscoveredModels(db, 'opencode', makeModels(10));
+
+      const now = Date.now();
+      db.prepare("INSERT INTO projects (id, name, root_path, created_at) VALUES ('p1', 'P', '/tmp', ?)").run(now);
+      db.prepare("INSERT INTO conversations (id, project_id, title, created_at, updated_at) VALUES ('c1', 'p1', 't', ?, ?)").run(now, now);
+      db.prepare(
+        "INSERT INTO sessions (id, conversation_id, agent_id, agent_model_id, created_at, updated_at) VALUES ('s1', 'c1', 'opencode', 'opencode:prov/m9', ?, ?)",
+      ).run(now, now);
+
+      // 8 of 10 (80% >= 50%): drops m9 (referenced) and m10 (unreferenced)
+      upsertDiscoveredModels(db, 'opencode', makeModels(8));
+
+      const rows = db.prepare(
+        "SELECT model_name, enabled_flag FROM agent_models WHERE agent_id='opencode' ORDER BY model_name",
+      ).all() as { model_name: string; enabled_flag: number }[];
+      expect(rows.find((r) => r.model_name === 'prov/m10')).toBeUndefined();
+      expect(rows.find((r) => r.model_name === 'prov/m9')?.enabled_flag).toBe(0);
+      expect(rows.filter((r) => r.enabled_flag === 1)).toHaveLength(8);
+    });
+
+    it('prunes normally at the exact 50% boundary (10 -> 5)', () => {
+      const db = freshDb();
+      ensureAgent(db, { id: 'opencode', label: 'OpenCode' });
+      upsertDiscoveredModels(db, 'opencode', makeModels(10));
+
+      upsertDiscoveredModels(db, 'opencode', makeModels(5));
+
+      const rows = db.prepare(
+        "SELECT model_name FROM agent_models WHERE agent_id='opencode' ORDER BY model_name",
+      ).all() as { model_name: string }[];
+      expect(rows).toHaveLength(5);
+    });
   });
 });
