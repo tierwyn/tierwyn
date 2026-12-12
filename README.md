@@ -10,21 +10,15 @@ Tierwyn, said "TEER-win", is **a meta-harness for coding agents**. One browser U
 
 Tierwyn drives the agent CLIs you have installed and signed in to, so every model call goes through that CLI. It streams their output to the browser as one normalised event stream and keeps conversations in SQLite.
 
-<!-- MEDIA: hero demo. Uncomment when docs/media/hero.gif exists (20-30 s loop, <8 MB).
-     VIDEO_URL = GitHub user-attachments mp4 or YouTube link to the full walkthrough.
 <p align="center">
-  <a href="VIDEO_URL"><img src="docs/media/hero.gif" alt="A planner agent delegates to three agents and their results come back into one conversation" width="900" /></a>
-  <br /><sub>▶ <a href="VIDEO_URL">Full 2-minute walkthrough</a></sub>
+  <!-- DEMO: swap src to docs/media/demo.gif once recorded (20-30 s loop, <8 MB); keep the link. -->
+  <a href="https://tierwyn.dev/#demo"><img src="docs/media/workspace-devices.png" alt="Tierwyn desktop workspace and mobile PWA: projects sidebar, spawn tree, remote hosts, and a live agent conversation" width="900" /></a>
+  <br /><sub>▶ <a href="https://tierwyn.dev/#demo"><b>Watch the demo</b></a> · desktop workspace &amp; mobile PWA</sub>
 </p>
--->
 
-| For | Not for |
-|---|---|
-| One person, self-hosted, on your own network | Multi-tenant SaaS |
-| CLIs with real privileges on machines you own | A hosted sandbox |
-| One command centre for many agent tools | A public HTTP API product |
-
-**Not a hosted sandbox.** Agents run with your user privileges by default, with an optional per-process [bubblewrap sandbox](docs/architecture/sandbox.md) to isolate agent execution. Read **[SECURITY.md](SECURITY.md)** before exposing Tierwyn on a network.
+```bash
+npx tierwyn   # clone + guided setup; details in Install below
+```
 
 ## What it does
 
@@ -44,14 +38,6 @@ Tierwyn drives the agent CLIs you have installed and signed in to, so every mode
 
 **Full feature map:** **[docs/capabilities.md](docs/capabilities.md)** · **All docs:** **[docs/README.md](docs/README.md)**
 
-## Screenshots
-
-<p align="center">
-  <img src="docs/media/workspace-devices.png" alt="Tierwyn desktop workspace and mobile PWA: projects sidebar, spawn tree, remote hosts, and a live agent conversation" width="960" />
-  <br />
-  <sub><b>Desktop workspace &amp; mobile PWA.</b> Projects, spawn tree, remote hosts, and live agent output on desktop and phone.</sub>
-</p>
-
 <!-- MEDIA: additional screenshots. Uncomment when the PNGs exist in docs/media/.
 | | |
 |---|---|
@@ -61,9 +47,26 @@ Tierwyn drives the agent CLIs you have installed and signed in to, so every mode
 | **Scheduled jobs.** Interval and cron runs. | |
 -->
 
+| For | Not for |
+|---|---|
+| One person, self-hosted, on your own network | Multi-tenant SaaS |
+| CLIs with real privileges on machines you own | A hosted sandbox |
+| One command centre for many agent tools | A public HTTP API product |
+
+**Not a hosted sandbox.** Agents run with your user privileges by default, with an optional per-process [bubblewrap sandbox](docs/architecture/sandbox.md) to isolate agent execution. Read **[SECURITY.md](SECURITY.md)** before exposing Tierwyn on a network.
+
 ## Install
 
-One command. First run starts guided setup.
+### Prerequisites
+
+- **Linux** (systemd user session recommended)
+- **Node.js 24 LTS recommended (22.13 minimum)**, **git**
+- At least one supported **agent CLI** on `PATH` (e.g. `claude`)
+- Optional:
+  - Systemd user session (for background services)
+  - Bubblewrap (`bwrap`, for agent sandboxing)
+  - Piper / Kokoro sidecars for high-quality TTS
+- For production LAN/remote access: a **TLS reverse proxy** (with WebSocket upgrade; see the [deploy guide](docs/guides/deploy-to-production.md))
 
 <!-- MEDIA: install recording. Uncomment when docs/media/install.gif exists (agg from install.cast, <5 MB).
      CAST_URL = asciinema.org recording or the tierwyn.dev install page with the live player.
@@ -71,6 +74,8 @@ One command. First run starts guided setup.
   <a href="CAST_URL"><img src="docs/media/install.gif" alt="Guided setup, from the one-line installer to a passing health check" width="800" /></a>
 </p>
 -->
+
+One command. First run starts guided setup.
 
 **npx:**
 
@@ -115,21 +120,6 @@ Common commands:
 | `tierwyn node …` | Remote-host daemon on another machine (see [remote hosts](docs/architecture/remote-hosts.md)) |
 
 Full production walkthrough (TLS, systemd, env): **[docs/deploy/deployment.md](docs/deploy/deployment.md)**.
-
-## Project status
-
-Single-maintainer project. Issues are welcome. Pull requests are accepted at the maintainer's discretion. There is no `CONTRIBUTING.md`.
-
-## Prerequisites
-
-- **Linux** (systemd user session recommended)
-- **Node.js 24 LTS recommended (22.13 minimum)**, **git**
-- At least one supported **agent CLI** on `PATH` (e.g. `claude`)
-- Optional:
-  - Systemd user session (for background services)
-  - Bubblewrap (`bwrap`, for agent sandboxing)
-  - Piper / Kokoro sidecars for high-quality TTS
-- For production LAN/remote access: a **TLS reverse proxy** (with WebSocket upgrade; see the [deploy guide](docs/guides/deploy-to-production.md))
 
 ## Quick start (development)
 
@@ -205,6 +195,10 @@ npm run deploy:prod        # web-only rebuild + restart
 | [SECURITY.md](SECURITY.md) | Threat model, spawn tokens, safe mode |
 | [CLAUDE.md](CLAUDE.md) | Architecture, adapters, prod gotchas |
 | [AGENTS.md](AGENTS.md) | Short guide for coding assistants |
+
+## Project status
+
+Single-maintainer project. Issues are welcome. Pull requests are accepted at the maintainer's discretion. There is no `CONTRIBUTING.md`.
 
 ## Licence
 
