@@ -11,6 +11,7 @@ import {
   isHtmlExtension,
   isMarkdownExtension,
   isTextExtension,
+  isOpenableDotfile,
   type TtsProvider,
   type VoiceTtsSettings,
 } from '@tierwyn/shared';
@@ -238,7 +239,8 @@ export function FileModal({
   const isAudio = isAudioExtension(ext);
   const isVideo = isVideoExtension(ext);
   const isMd = isMarkdownExtension(ext);
-  const isCode = isCodeExtension(ext) || isTextExtension(ext);
+  // Allowlisted extensionless dotfiles (.gitignore, .editorconfig, …) render as plain text.
+  const isCode = isCodeExtension(ext) || isTextExtension(ext) || isOpenableDotfile(path);
   const isHtml = isHtmlExtension(ext);
   // Security (F7): Default to 'source' view for HTML files so repo scripts don't auto-run.
   const [htmlView, setHtmlView] = useState<'preview' | 'source'>('source');
