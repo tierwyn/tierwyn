@@ -127,7 +127,7 @@ describe('super cookie routes', () => {
     }
   });
 
-  it('GET /projects hides the Super project while disabled and shows it while enabled', async () => {
+  it('GET /projects hides the Super project both while disabled and while enabled', async () => {
     const superAgent = ensureDefaultSuper(getDb(), dataDir);
     const hidden = await fetch(`${base}/projects`);
     expect(hidden.status).toBe(200);
@@ -141,9 +141,9 @@ describe('super cookie routes', () => {
     });
     expect(en.status).toBe(200);
 
-    const shown = await fetch(`${base}/projects`);
-    const shownIds = ((await shown.json()) as { projects: { id: string }[] }).projects.map((p) => p.id);
-    expect(shownIds).toContain(superAgent.projectId);
+    const afterEnable = await fetch(`${base}/projects`);
+    const afterEnableIds = ((await afterEnable.json()) as { projects: { id: string }[] }).projects.map((p) => p.id);
+    expect(afterEnableIds).not.toContain(superAgent.projectId);
   });
 
   it('POST /settings/super returns sandboxReady so the settings UI cannot crash on save', async () => {
