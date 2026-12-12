@@ -22,7 +22,8 @@ import {
   revokeAllSuperGrants,
   setSuperGlobal,
 } from '../api.js';
-import { exposureBadge, nextLevel, sortExposureRows } from '../superExposure.js';
+import { exposureBadge, hasZeroGrantedProjects, nextLevel, sortExposureRows } from '../superExposure.js';
+import { SelectDropdown } from './SelectDropdown.js';
 import { profilesForSuperProject, superConfirmMatches, superUnlockList } from '../superProfiles.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 import { Modal } from './Modal.js';
@@ -39,6 +40,19 @@ const LEVEL_LABELS: Record<string, string> = {
   request: 'Request',
   blocked: 'Blocked',
 };
+
+function superStatusPill(
+  enabled: boolean,
+  killSwitch: boolean,
+  globalKill: boolean,
+  sandboxOk: boolean,
+): { label: string; tone: 'error' | 'muted' | 'ok' } {
+  if (globalKill) return { label: 'Killed (global)', tone: 'error' };
+  if (killSwitch) return { label: 'Killed', tone: 'error' };
+  if (!sandboxOk) return { label: 'Sandbox unavailable', tone: 'muted' };
+  if (!enabled) return { label: 'Disabled', tone: 'muted' };
+  return { label: 'Running', tone: 'ok' };
+}
 
 function maskCodeChips(items: readonly string[]) {
   if (items.length === 0) return 'none';
@@ -437,8 +451,38 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
     </>
   );
 
+  const globalKillBanner = globalSettings.killSwitch ? (
+    <div
+      className="modal-field-error"
+      role="alert"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 8,
+        flexWrap: 'wrap',
+        padding: '8px 10px',
+        border: '1px solid rgba(248, 113, 113, 0.35)',
+        borderRadius: 8,
+        background: 'rgba(248, 113, 113, 0.14)',
+        margin: 0,
+      }}
+    >
+      <span>Global kill switch is on: all Super Agents are halted.</span>
+      <button
+        type="button"
+        className="modal-btn"
+        onClick={() => {
+          void applyGlobalKillSwitch(false);
+        }}
+      >
+        Turn off
+      </button>
+    </div>
+  ) : null;
+
   const globalControls = (
-    <div className="settings-card">
+    <div className="settings-card" id="super-global-controls">
       <div className="settings-card-header">
         <div className="settings-card-title-group">
           <span className="settings-card-title">Global Controls</span>
@@ -492,26 +536,15 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
             <span className="toggle-knob" />
           </button>
         </div>
-
-        {agents.length > 1 && (
-          <div className="modal-field">
-            <label className="modal-label" htmlFor="super-agent-select">Super Agent</label>
-            <select
-              id="super-agent-select"
-              className="modal-input"
-              value={activeSuperId ?? ''}
-              onChange={(e) => setSelectedId(e.target.value)}
-            >
-              {agents.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}{a.enabled ? '' : ' (Disabled)'}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
       </div>
     </div>
+  );
+
+  const globalZone = (
+    <>
+      <div className="settings-section-title">All Super Agents</div>
+      {globalControls}
+    </>
   );
 
   if (!superDto) {
@@ -519,7 +552,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
       <div className="settings-section super-agent-settings">
         <div className="settings-section-title">Super Agent</div>
         {error && <p className="field-error">{error}</p>}
-        {globalControls}
+        {globalKillBanner}
         <div className="settings-card">
           <div className="settings-card-body">
             <p className="modal-hint">
@@ -527,6 +560,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
             </p>
           </div>
         </div>
+        {globalZone}
         {globalModals}
       </div>
     );
@@ -538,97 +572,48 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
   const missingDefaults = DEFAULT_SUPER_MASKS.filter((d) => !masks.includes(d));
   const customMasks = masks.filter((m) => !DEFAULT_SUPER_MASKS.includes(m));
   const mergeWouldChange = missingDefaults.length > 0;
+  const statusPill = superStatusPill(
+    superDto.enabled,
+    s.killSwitch,
+    globalSettings.killSwitch,
+    sandboxReady.ok,
+  );
+  const noProjectsGranted = hasZeroGrantedProjects(exposure.map(exposureBadge));
 
   return (
     <div className="settings-section super-agent-settings">
       <div className="settings-section-title">Super Agent</div>
       {error && <p className="field-error">{error}</p>}
-
-      {globalControls}
-
-      <div className="settings-card">
-        <div className="settings-card-header">
-          <div className="settings-card-title-group">
-            <span className="settings-card-title">Project Exposure</span>
-          </div>
-          <button
-            type="button"
-            className="modal-btn danger"
-            onClick={() => setShowRevokeConfirm(true)}
-          >
-            Revoke all grants
-          </button>
-        </div>
-        <div className="settings-card-body">
-          {exposure.length === 0 ? (
-            <div className="modal-hint">No projects found.</div>
-          ) : (
-            <div className="exposure-table-scroll">
-              <table className="exposure-table">
-                <thead>
-                  <tr>
-                    <th>Project</th>
-                    <th>Host</th>
-                    <th>Level</th>
-                    <th>Host opt-in</th>
-                    <th>Masks</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {exposure.map((row) => {
-                    const badge = exposureBadge(row);
-                    return (
-                      <tr key={row.projectId}>
-                        <td className="exposure-table-project">{row.projectName}</td>
-                        <td>{row.hostName ?? 'Hub'}</td>
-                        <td className="exposure-table-level">
-                          <button
-                            type="button"
-                            className={`modal-btn exposure-level-${badge}`}
-                            disabled={row.blocked === 'host_opt_in'}
-                            onClick={() => {
-                              void handleCycleGrant(row);
-                            }}
-                          >
-                            {LEVEL_LABELS[badge]}
-                          </button>
-                          {row.blocked === 'host_opt_in' && (
-                            <div className="modal-hint exposure-table-blocked-hint">
-                              Enable Super access in Settings → Remote Hosts
-                            </div>
-                          )}
-                        </td>
-                        <td>{row.hostId === null ? 'N/A' : row.hostOptIn ? 'Enabled' : 'Disabled'}</td>
-                        <td className="exposure-table-masks">masks apply</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      </div>
+      {globalKillBanner}
 
       <div className="settings-card">
         <div className="settings-card-header">
           <div className="settings-card-title-group">
-            <span className="settings-card-title">General</span>
+            {agents.length > 1 ? (
+              <SelectDropdown
+                searchable
+                placement="bottom"
+                value={activeSuperId ?? ''}
+                onChange={(val) => setSelectedId(val)}
+                options={agents.map((a) => ({
+                  value: a.id,
+                  label: a.name,
+                  badge: a.enabled ? undefined : 'Disabled',
+                }))}
+              />
+            ) : (
+              <span className="settings-card-title">{superDto.name}</span>
+            )}
+            <span className={`super-agent-badge super-agent-badge--${statusPill.tone}`}>
+              {statusPill.label}
+            </span>
           </div>
-        </div>
-        <div className="settings-card-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              <strong>Enable Super Agent</strong>
-              <div className="settings-row-desc">
-                {sandboxReady.ok
-                  ? 'Run the Overseer in an isolated sandbox with read-only access to granted projects.'
-                  : `Disabled: ${sandboxReady.reason ?? 'sandbox unavailable'}`}
-              </div>
-            </div>
+          <div className="super-agent-enable-control">
+            <span className="modal-label">Enable</span>
             <button
               type="button"
               role="switch"
+              aria-label="Enable Super Agent"
               aria-checked={superDto.enabled}
               disabled={!sandboxReady.ok && !superDto.enabled}
               className={`toggle-switch${superDto.enabled ? ' on' : ''}`}
@@ -639,6 +624,18 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
               <span className="toggle-knob" />
             </button>
           </div>
+        </div>
+        <div className="settings-card-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {!sandboxReady.ok && (
+            <p className="modal-hint" style={{ margin: 0 }}>
+              Disabled: {sandboxReady.reason ?? 'sandbox unavailable'}
+            </p>
+          )}
+          {noProjectsGranted && (
+            <p className="modal-hint" style={{ margin: 0 }}>
+              No projects granted yet: grant access below before enabling.
+            </p>
+          )}
 
           <div className="settings-grid-2">
             <div className="modal-field">
@@ -683,6 +680,155 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
             </div>
           </div>
 
+          <div className="super-agent-emergency-stop">
+            <div className="modal-label">Emergency stop</div>
+            <div className="settings-row">
+              <div className="settings-row-label">
+                <strong>Kill switch</strong>
+                <div className="settings-row-desc">
+                  {globalSettings.killSwitch
+                    ? 'Global kill switch is also active below.'
+                    : "Halts this agent's sessions and expires its pending cards. Stays halted until turned off; Enable alone won't resume it."}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={s.killSwitch}
+                className={`toggle-switch${s.killSwitch ? ' on' : ''}`}
+                onClick={() => {
+                  void patchSuper({ settings: { killSwitch: !s.killSwitch } });
+                }}
+              >
+                <span className="toggle-knob" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="settings-card">
+        <div className="settings-card-header">
+          <div className="settings-card-title-group">
+            <span className="settings-card-title">Access</span>
+          </div>
+          <button
+            type="button"
+            className="modal-btn danger"
+            onClick={() => setShowRevokeConfirm(true)}
+          >
+            Revoke all grants
+          </button>
+        </div>
+        <div className="settings-card-body">
+          {exposure.length === 0 ? (
+            <div className="modal-hint">No projects found.</div>
+          ) : (
+            <div className="exposure-table-scroll">
+              <table className="exposure-table">
+                <thead>
+                  <tr>
+                    <th>Project</th>
+                    <th>Host</th>
+                    <th>Level</th>
+                    <th>Host opt-in</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {exposure.map((row) => {
+                    const badge = exposureBadge(row);
+                    return (
+                      <tr key={row.projectId}>
+                        <td className="exposure-table-project">{row.projectName}</td>
+                        <td>{row.hostName ?? 'Hub'}</td>
+                        <td className="exposure-table-level">
+                          <button
+                            type="button"
+                            className={`modal-btn exposure-level-${badge}`}
+                            disabled={row.blocked === 'host_opt_in'}
+                            onClick={() => {
+                              void handleCycleGrant(row);
+                            }}
+                          >
+                            {LEVEL_LABELS[badge]}
+                          </button>
+                          {row.blocked === 'host_opt_in' && (
+                            <div className="modal-hint exposure-table-blocked-hint">
+                              Enable Super access in Settings → Remote Hosts
+                            </div>
+                          )}
+                        </td>
+                        <td>{row.hostId === null ? 'N/A' : row.hostOptIn ? 'Enabled' : 'Disabled'}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <div className="super-agent-masks-block">
+            <div className="modal-label">Hidden files (masks)</div>
+            <div className="modal-hint">Always masked: {alwaysMasks.join(', ')}</div>
+            {masks.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {masks.map((m, idx) => (
+                  <div
+                    key={`${m}-${idx}`}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '4px 8px',
+                      borderRadius: 6,
+                      border: '1px solid var(--border)',
+                      background: 'var(--surface-2)',
+                    }}
+                  >
+                    <code style={{ fontSize: 12 }}>{m}</code>
+                    <button
+                      type="button"
+                      className="modal-btn"
+                      style={{ padding: '2px 6px', fontSize: 11 }}
+                      onClick={() => setPendingRemovePattern(m)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="rh-add">
+              <input
+                type="text"
+                className="modal-input"
+                placeholder="Add mask glob (e.g. *.pem)"
+                value={newMask}
+                onChange={(e) => setNewMask(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddMask();
+                  }
+                }}
+              />
+              <button type="button" className="modal-btn" onClick={handleAddMask}>
+                Add
+              </button>
+              <button type="button" className="modal-btn" onClick={() => setShowRestoreDefaults(true)}>
+                Restore defaults…
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="settings-card">
+        <div className="settings-card-header">
+          <div className="settings-card-title-group">
+            <span className="settings-card-title">Work requests</span>
+          </div>
+        </div>
+        <div className="settings-card-body">
           <div className="settings-row">
             <div className="settings-row-label">
               <strong>Auto-approve work requests</strong>
@@ -702,38 +848,6 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
               <span className="toggle-knob" />
             </button>
           </div>
-
-          <div className="settings-row">
-            <div className="settings-row-label">
-              <strong>Kill switch</strong>
-              <div className="settings-row-desc">
-                {globalSettings.killSwitch
-                  ? 'Global kill switch is also active above.'
-                  : 'Immediately halt this Super Agent.'}
-              </div>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={s.killSwitch}
-              className={`toggle-switch${s.killSwitch ? ' on' : ''}`}
-              onClick={() => {
-                void patchSuper({ settings: { killSwitch: !s.killSwitch } });
-              }}
-            >
-              <span className="toggle-knob" />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div className="settings-card">
-        <div className="settings-card-header">
-          <div className="settings-card-title-group">
-            <span className="settings-card-title">Limits</span>
-          </div>
-        </div>
-        <div className="settings-card-body">
           <div className="settings-grid-2">
             <div className="modal-field">
               <label className="modal-label" htmlFor="super-limit-open">Max open requests</label>
@@ -907,65 +1021,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
         </div>
       </div>
 
-      <div className="settings-card">
-        <div className="settings-card-header">
-          <div className="settings-card-title-group">
-            <span className="settings-card-title">Masks</span>
-          </div>
-        </div>
-        <div className="settings-card-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div className="modal-hint">Always masked: {alwaysMasks.join(', ')}</div>
-          {masks.length > 0 && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              {masks.map((m, idx) => (
-                <div
-                  key={`${m}-${idx}`}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    padding: '4px 8px',
-                    borderRadius: 6,
-                    border: '1px solid var(--border)',
-                    background: 'var(--surface-2)',
-                  }}
-                >
-                  <code style={{ fontSize: 12 }}>{m}</code>
-                  <button
-                    type="button"
-                    className="modal-btn"
-                    style={{ padding: '2px 6px', fontSize: 11 }}
-                    onClick={() => setPendingRemovePattern(m)}
-                  >
-                    Remove
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-          <div className="rh-add">
-            <input
-              type="text"
-              className="modal-input"
-              placeholder="Add mask glob (e.g. *.pem)"
-              value={newMask}
-              onChange={(e) => setNewMask(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleAddMask();
-                }
-              }}
-            />
-            <button type="button" className="modal-btn" onClick={handleAddMask}>
-              Add
-            </button>
-            <button type="button" className="modal-btn" onClick={() => setShowRestoreDefaults(true)}>
-              Restore defaults…
-            </button>
-          </div>
-        </div>
-      </div>
+      {globalZone}
 
       {globalModals}
 

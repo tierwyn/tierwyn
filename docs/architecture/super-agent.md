@@ -95,7 +95,7 @@ Grants are **edges** in `super_grants` (`target_kind = 'project'`). Levels:
 
 System projects (including the Super Agent's own project) cannot be granted.
 
-**Settings → Super Agent → Exposure** lists every non-system project. Upsert a grant with `PUT /super/grants` body `{ projectId, level }` (cookie). `GET /super/exposure` returns rows with optional `blocked: 'host_opt_in'` for remote projects whose host has not opted in.
+**Settings → Super Agent → Access** lists every non-system project. Upsert a grant with `PUT /super/grants` body `{ projectId, level }` (cookie). `GET /super/exposure` returns rows with optional `blocked: 'host_opt_in'` for remote projects whose host has not opted in.
 
 `POST /super/grants/revoke-all` removes every grant (cookie). Disabling Super (D23) does **not** revoke grants.
 
@@ -125,7 +125,7 @@ Paths matching masks are denied on hub bwrap binds and on `/agent/super/files/*`
 
 **Always masked** (not editable): `.git/config`, plus hub-sensitive roots (the hub DB directory, `dataDir`, the loaded `.env` file, and `/etc/tierwyn`) which are hard-denied on `/agent/super/files/*` and tmpfs-masked on hub bwrap binds regardless of editable masks (with an exception for each super agent's own workspace and dummy home directory).
 
-Settings → Super Agent → **Secret masks** requires confirmation before removing a mask and provides **Restore defaults…** (merge missing defaults, reset to defaults, or cancel).
+Settings → Super Agent → **Access → Hidden files (masks)** requires confirmation before removing a mask and provides **Restore defaults…** (merge missing defaults, reset to defaults, or cancel).
 
 Hub reads resolve **realpath** and re-check grant root + masks on the resolved path. Remote reads reject absolute paths, `~`, and `..` before RPC, then verify the node-reported path stays under the project root.
 
@@ -193,7 +193,7 @@ Regular project conversations do **not** use masks or the mask walk. Their bwrap
 |---|---|---|
 | Sandbox | Optional (conversation → project → global chain); off means no path hiding at all | Always on (dedicated `super` profile) |
 | Project mount | Working tree **read-write** (cwd + git common dir) | Grant roots **read-only** |
-| Path denies | Fixed: `~/.ssh`, `~/.gnupg`, `~/.git-credentials`, `~/.config/tierwyn`, hub data dir, `/etc/tierwyn`, `.env*` at the **Tierwyn install root** (not the project root); plus node secret paths on remote hosts | Operator glob masks (Settings → Super Agent → Secret masks) + `.git/config` + hub-sensitive roots |
+| Path denies | Fixed: `~/.ssh`, `~/.gnupg`, `~/.git-credentials`, `~/.config/tierwyn`, hub data dir, `/etc/tierwyn`, `.env*` at the **Tierwyn install root** (not the project root); plus node secret paths on remote hosts | Operator glob masks (Settings → Super Agent → Access → Hidden files) + `.git/config` + hub-sensitive roots |
 | Operator-configurable | No secret-path UI (custom host paths add binds, not denies) | Yes, glob list per Super |
 | Full-tree walk at launch | No | Yes, capped at 50,000 entries per root |
 | A project's own `.env` / `*.pem` | **Readable** (it is the agent's working tree) | Hidden if a mask matches and the walk reached it |
@@ -285,7 +285,7 @@ Threat model: [SECURITY.md § Super Agent](../../SECURITY.md#super-agent).
 - **Super Agents group:** a collapsible **Super Agents** group at the top of the sidebar (`apps/web/src/components/SuperAgentsGroup.tsx`, pure helpers in `apps/web/src/superAgentsGroup.ts`) lists one row per Super, opening its inbox conversation. Rows show a status dot (live / waiting / error / idle), a **Needs you** pill with the item count, and **Killed** / **Disabled** badges.
 - **Row overflow menu:** Settings…, Rename…, Enable / Disable, Kill switch on / off, Delete….
 - **`+` New Super Agent:** modal with a name and a `ModelSelector`; creates the Super **disabled** (`POST /super/agents`). Grant projects and enable it in Settings.
-- **Settings switcher:** Settings → Super Agent has a **Super Agent** select to edit each Super's settings, grants, masks, and limits.
+- **Settings switcher:** Settings → Super Agent has a **Super Agent** select (when more than one Super exists) in the identity card header to edit that Super's settings, grants, masks, and limits.
 - **Project list:** `GET /projects` omits every Super system project (`apps/server/src/routes/projects.ts`), so Super inboxes appear only in the Super Agents group, never in the normal project tree.
 
 ---
@@ -322,7 +322,7 @@ Cards may be `super_proposed` or `operator_asked`. For `operator_asked`, `intent
 
 ### Auto-approve work requests (`autoApproveWorkRequests`)
 
-Per-Super boolean (default **off**), stored in `super_agents.settings_json` and toggled in **Settings → Super Agent → General → Auto-approve work requests**. When on, `POST /agent/super/cards` approves and dispatches the card immediately (same `approveCard` path as the cookie route) when:
+Per-Super boolean (default **off**), stored in `super_agents.settings_json` and toggled in **Settings → Super Agent → Work requests → Auto-approve work requests**. When on, `POST /agent/super/cards` approves and dispatches the card immediately (same `approveCard` path as the cookie route) when:
 
 ```
 origin === 'operator_asked' && !hasProfileGuess

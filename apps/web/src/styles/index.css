@@ -13467,10 +13467,63 @@ html[data-theme="light"] .codex-login-waiting {
   margin-top: 4px;
   max-width: 11rem;
 }
-.exposure-table-masks {
-  white-space: nowrap;
-  color: var(--text-3);
+.super-agent-settings .settings-card-header {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.super-agent-settings .settings-card-title-group {
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.super-agent-settings .settings-card-header .modal-input {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 12rem;
+}
+.super-agent-enable-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.super-agent-enable-control .modal-label {
+  margin: 0;
+}
+@media (max-width: 600px) {
+  .super-agent-settings .settings-card-header {
+    justify-content: space-between;
+  }
+  .super-agent-settings .settings-card-title-group {
+    display: contents;
+  }
+  .super-agent-settings .settings-card-title-group > :first-child {
+    flex: 1 0 100%;
+    min-width: 0;
+  }
+}
+.super-agent-emergency-stop,
+.super-agent-masks-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.super-agent-settings .settings-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.super-agent-settings .settings-row-label {
+  min-width: 0;
+  flex: 1;
+}
+.super-agent-settings .settings-row-desc {
   font-size: 12px;
+  color: var(--text-3);
+  margin-top: 2px;
 }
 .sandbox-simple-block {
   display: flex;
@@ -24970,6 +25023,12 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
   color: var(--text-3, var(--c-gray-400));
   background: rgba(156, 163, 175, 0.12);
   border: 1px solid rgba(156, 163, 175, 0.25);
+}
+
+.super-agent-badge--ok {
+  color: var(--c-green-400, #30a46c);
+  background: rgba(48, 164, 108, 0.14);
+  border: 1px solid rgba(48, 164, 108, 0.35);
 }
 
 .super-agent-model-badge {
