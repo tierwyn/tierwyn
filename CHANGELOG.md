@@ -7,6 +7,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-12
+
+### Added
+- **Super Agent (Overseer)**: an optional supervising agent that reads granted projects, searches history and memories, and proposes work as approval cards that you review, edit, approve or reject before anything is dispatched.
+  - Settings → Super Agent: project exposure and grants, path masks, limits, timing, and support for several Super Agents with a per-agent model picker.
+  - Per-host opt-in for remote host projects.
+  - A **Needs you** modal and header chip collect pending cards, stuck work requests, errored children and stale tasks. It also has a compact mobile entry.
+  - Super Agents get a dedicated group at the top of the sidebar, with status, kill switch and disabled states. A disabled Super Agent is hidden and its composer is locked.
+  - Prompts that a Super Agent starts carry a "requested by" label, and settle/approve cards appear inline in the Super chat.
+  - Hybrid context with compaction at 100k tokens, plus self-search and transcript-tail tools. Idle and tail settings are per agent.
+  - New per-agent `autoApproveWorkRequests` setting (off by default). It immediately dispatches work requests that the operator explicitly asked for.
+  - Non-Claude Super Agents (Codex) are available behind a toggle that requires typed confirmation. Pickers are filtered to supported agents.
+- Remote hosts support read-only file grep, so a Super Agent can search remote projects.
+- Glass interface skin with an appearance toggle, and a true-black OLED theme option.
+- In-place plugin upgrade and downgrade. Vault credentials, enabled state and invocation history are kept, and the plugin rolls back if activation fails.
+- A memory rule suggestion can be promoted to a global rule preset. The preset editor is prefilled from the suggestion.
+- The file modal opens safe extensionless and allowlisted dotfiles (such as `.gitignore`) as plain text.
+- Gemini image plugin: adds the Nano Banana 3 model and raises the capability timeout to 600s.
+- The feature-wave idle stop threshold is now configurable.
+- The Usage panel splits the context breakdown into tabs, and the panel now scrolls.
+
+### Changed
+- Claude Code: in auto mode, actions the mode cannot check now raise permission cards instead of being decided silently.
+- The Firecrawl plugin now uses the Firecrawl v2 API.
+- Improved rule preset editor layout.
+
+### Fixed
+- Removed a freeze of two minutes or more after server boot during model discovery.
+- Claude Code context usage now uses the context window that the CLI reports.
+- Timeline tooltips now show dates.
+- Contrast fixes: glass-skin labels, the active recordings tab, and conversation text.
+- The transcript stays sharp behind the Usage panel in the glass skin.
+- Memory row actions wrap and stack below the text at every width.
+- Git compare branch pickers fit on phones.
+- The git name dialog uses the standard modal styling.
+- The header menu button no longer gets cut off by horizontal overflow.
+- The connection status icon has a fixed position in the topbar.
+- The Super Agent exposure table no longer overflows on narrow screens.
+
+### Security
+- Super Agents always run in a dedicated sandbox with:
+  - no direct network access, only an allowlisted egress proxy for each agent;
+  - an isolated, credentials-only home directory;
+  - read-only access to granted projects, with masks applied;
+  - hard denial of hub-sensitive paths.
+- At launch, planted agent configuration is wiped from the Super Agent workspace (`.claude/`, `AGENTS.override.md`, `.agents/`, `CLAUDE.local.md`).
+- Super Agent lockdown turns off provider-native tools. Codex fails closed when native MCP servers are configured.
+- Card approval is cookie-only by default (with an opt-in per-agent auto-approve toggle for operator-asked work requests). Work-request dispatch is serialized, with quota floors, daily self-caps and quote checks on operator intent.
+
 ## [0.2.0] - 2026-12-05
 
 ### Added
