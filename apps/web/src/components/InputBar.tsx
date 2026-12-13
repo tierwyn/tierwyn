@@ -2087,6 +2087,27 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
   const desktopMoreTitle = `${micSupported ? 'Tap to add, swipe up for mic' : 'Add'}${moreOverrideSuffix}`;
   const mobileMoreTitle = `${micSupported ? 'Tap for menu, swipe up for mic' : 'More actions'}${moreOverrideSuffix}`;
   const sandboxActive = Boolean(sandboxState?.on) || (!sandboxState && sandbox === 'on');
+  const lockedSandboxState: SandboxControlState | null = isSuper
+    ? {
+        label: 'Sandbox: on (Super Agent — locked)',
+        on: true,
+        locked: true,
+        lockedTitle: 'Super sandbox — locked',
+        onDisabledReason: null,
+        inheritLabel: 'Locked',
+        warning: false,
+      }
+    : isIsolated
+      ? {
+          label: 'Sandbox: on (Private Assistant — locked)',
+          on: true,
+          locked: true,
+          lockedTitle: 'Assistant sandbox — locked',
+          onDisabledReason: null,
+          inheritLabel: 'Locked',
+          warning: false,
+        }
+      : null;
 
   // Shared: the attach menu dropdown (used in both desktop and mobile sheet).
   const renderAttachMenu = (mobile: boolean) => menuOpen && (
@@ -2506,8 +2527,12 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
               onChange={onEffortChange}
             />
           )}
-          {isSuper ? (
-            <span className="super-sandbox-chip" title="Super sandbox — locked">🔒 Sandbox</span>
+          {lockedSandboxState ? (
+            <SandboxPill
+              state={lockedSandboxState}
+              value="on"
+              disabled
+            />
           ) : !isGrokBot && onSandboxChange ? (
             <SandboxPill
               state={sandboxState ?? null}
@@ -2876,8 +2901,12 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
                     onChange={onEffortChange}
                   />
                 )}
-                {isSuper ? (
-                  <span className="super-sandbox-chip" title="Super sandbox — locked">🔒 Sandbox</span>
+                {lockedSandboxState ? (
+                  <SandboxPill
+                    state={lockedSandboxState}
+                    value="on"
+                    disabled
+                  />
                 ) : !isGrokBot && onSandboxChange ? (
                   <SandboxPill
                     state={sandboxState ?? null}

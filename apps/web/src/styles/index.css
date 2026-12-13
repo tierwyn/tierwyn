@@ -5355,26 +5355,6 @@ html[data-theme="light"] .remote-agent-badge {
   border-color: var(--border);
   color: var(--text-2);
 }
-.super-sandbox-chip {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 8px;
-  box-sizing: border-box;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font: 11.5px var(--mono);
-  color: var(--text-3, var(--text-2));
-  white-space: nowrap;
-  cursor: default;
-}
-html[data-theme="light"] .super-sandbox-chip {
-  background: rgba(0, 0, 0, 0.03);
-  border-color: var(--border);
-  color: var(--text-2);
-}
 .input-controls .remote-agent-badge--model {
   flex: 1 1 auto;
   max-width: 360px;
@@ -5573,6 +5553,16 @@ html[data-theme="light"] .super-sandbox-chip {
 .sandbox-pill-warning .effort-pill-trigger {
   border-color: var(--color-warning, var(--c-amber-500));
   color: var(--color-warning, var(--c-amber-500));
+}
+.sandbox-pill-locked .effort-pill-trigger {
+  opacity: 0.55;
+  color: var(--text-3, var(--c-888888));
+  border-color: var(--border);
+  cursor: not-allowed;
+}
+html[data-theme="light"] .sandbox-pill-locked .effort-pill-trigger {
+  background: rgba(0, 0, 0, 0.02);
+  color: var(--text-3);
 }
 .effort-audit-pill {
   display: inline-block;
@@ -18429,9 +18419,6 @@ textarea.prompt-timer-textarea {
     min-width: 0;
     max-width: 100%;
     width: 100%;
-  }
-  .mobile-sheet-header-main .super-sandbox-chip {
-    flex: none;
   }
   .mobile-sheet-header-main .effort-pill {
     flex-shrink: 0;

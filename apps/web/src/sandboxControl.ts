@@ -33,8 +33,10 @@ export interface SandboxControlState {
   label: string;
   /** Effective resolved value (after node require / soft fallback). */
   on: boolean;
-  /** Control fully disabled (node policy 'require'). */
+  /** Control fully disabled (node policy 'require', Super Agent, or Private Assistant). */
   locked: boolean;
+  /** Optional tooltip override when locked; defaults to remote host policy message. */
+  lockedTitle?: string;
   /** Non-null ⇒ the "On" option is disabled; string is the tooltip. */
   onDisabledReason: string | null;
   /** Label for the Inherit option, e.g. "Inherit (project: on)". */

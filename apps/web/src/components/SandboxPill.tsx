@@ -8,7 +8,7 @@ export interface SandboxPillProps {
   value: SandboxSetting | null;
   disabled?: boolean;
   asMenuItem?: boolean;
-  onChange: (v: SandboxSetting | null) => void;
+  onChange?: (v: SandboxSetting | null) => void;
 }
 
 export function SandboxPill({
@@ -24,23 +24,29 @@ export function SandboxPill({
 
   const triggerDisabled = !!(disabled || state.locked);
   const title = state.locked
-    ? `${state.label} — enforced by remote host policy`
+    ? (state.lockedTitle ?? `${state.label} — enforced by remote host policy`)
     : state.warning
       ? `${state.label} — turn ran (or will run) unsandboxed`
       : `${state.label} (click to configure)`;
   const open = () => {
-    if (triggerDisabled) return;
+    if (triggerDisabled || !onChange) return;
     setModalOpen(true);
   };
 
   const isOn = state.on;
-  const badgeColor = state.warning
-    ? 'var(--amber, var(--c-amber-500))'
-    : isOn ? 'var(--emerald, var(--c-emerald-500))' : 'var(--text-3, var(--c-888888))';
-  const badgeBg = state.warning
-    ? 'var(--c-amber-500-a15)'
-    : isOn ? 'var(--c-emerald-500-a15)' : 'var(--c-white-a08)';
-  const warningClass = state.warning ? ' sandbox-pill-warning' : '';
+  const isLocked = state.locked;
+  const badgeColor = isLocked
+    ? 'var(--text-3, var(--c-888888))'
+    : state.warning
+      ? 'var(--amber, var(--c-amber-500))'
+      : isOn ? 'var(--emerald, var(--c-emerald-500))' : 'var(--text-3, var(--c-888888))';
+  const badgeBg = isLocked
+    ? 'var(--c-white-a08)'
+    : state.warning
+      ? 'var(--c-amber-500-a15)'
+      : isOn ? 'var(--c-emerald-500-a15)' : 'var(--c-white-a08)';
+  const warningClass = !isLocked && state.warning ? ' sandbox-pill-warning' : '';
+  const lockedClass = isLocked ? ' sandbox-pill-locked' : '';
 
   const lockIcon = (
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -71,7 +77,7 @@ export function SandboxPill({
       {asMenuItem ? (
         <button
           type="button"
-          className={`attach-menu-item sandbox-menu-item${warningClass}`}
+          className={`attach-menu-item sandbox-menu-item${warningClass}${lockedClass}`}
           onClick={open}
           disabled={triggerDisabled}
           title={title}
@@ -85,7 +91,7 @@ export function SandboxPill({
           {badge}
         </button>
       ) : (
-        <div className={`effort-pill sandbox-pill${warningClass}`}>
+        <div className={`effort-pill sandbox-pill${warningClass}${lockedClass}`}>
           <button
             type="button"
             className="effort-pill-trigger"
@@ -103,7 +109,7 @@ export function SandboxPill({
         </div>
       )}
 
-      {modalOpen && (
+      {modalOpen && onChange && (
         <SandboxModal
           state={state}
           value={value}

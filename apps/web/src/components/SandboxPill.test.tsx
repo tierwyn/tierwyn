@@ -50,7 +50,7 @@ describe('SandboxPill', () => {
     expect(html).toContain('Sandbox: off (this chat)');
   });
 
-  it('renders locked node require state as disabled', () => {
+  it('renders locked node require state as disabled and greyed out', () => {
     const state = sandboxControlState({
       ...baseInput,
       remote: true,
@@ -62,6 +62,31 @@ describe('SandboxPill', () => {
       <SandboxPill state={state} value={null} onChange={() => {}} />,
     );
     expect(html).toContain('Sandbox: on (forced by host)');
+    expect(html).toContain('sandbox-pill-locked');
+    expect(html).not.toContain('--emerald');
+    expect(html).toMatch(/<button[^>]*disabled/);
+  });
+
+  it('renders locked Super Agent / Assistant pill matching project SandboxPill with custom tooltip', () => {
+    const html = renderToStaticMarkup(
+      <SandboxPill
+        state={{
+          label: 'Sandbox: on (Super Agent — locked)',
+          on: true,
+          locked: true,
+          lockedTitle: 'Super sandbox — locked',
+          onDisabledReason: null,
+          inheritLabel: 'Locked',
+          warning: false,
+        }}
+        value="on"
+        disabled
+      />,
+    );
+    expect(html).toContain('effort-pill sandbox-pill sandbox-pill-locked');
+    expect(html).toContain('Super sandbox — locked');
+    expect(html).toContain('on');
+    expect(html).not.toContain('--emerald');
     expect(html).toMatch(/<button[^>]*disabled/);
   });
 

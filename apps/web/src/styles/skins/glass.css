@@ -526,8 +526,7 @@ html[data-skin="glass"] .effort-pill-trigger:hover:not(:disabled) {
   html[data-skin="glass"] .mobile-input-sheet .optC-pill-btn,
   html[data-skin="glass"] .mobile-input-sheet .optC-quick-actions .prompt-options-pill-idle,
   html[data-skin="glass"] .mobile-input-sheet .ms-trigger,
-  html[data-skin="glass"] .mobile-input-sheet .effort-pill-trigger,
-  html[data-skin="glass"] .mobile-input-sheet .super-sandbox-chip {
+  html[data-skin="glass"] .mobile-input-sheet .effort-pill-trigger {
     background: var(--skin-control-solid);
     border-color: var(--skin-border);
   }
