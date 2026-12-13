@@ -51,9 +51,17 @@ export const ISOLATED_ADAPTERS: Readonly<Record<string, IsolatedAdapterSpec>> = 
     label: 'Pi',
   },
   antigravity: {
-    // Unmeasured candidate list (plan S3 spike pending). www.googleapis.com also serves the
-    // GCS JSON API, so it is effectively Google-API-wide egress for a holder of the staged token.
-    egressHosts: ['cloudcode-pa.googleapis.com', 'oauth2.googleapis.com', 'www.googleapis.com'],
+    // agy acp defaults --cloud_code_endpoint to https://daily-cloudcode-pa.googleapis.com;
+    // blocking it leaves session/new with no model catalogue and prompts fail with
+    // "failed to construct executor: plan model not specified".
+    // www.googleapis.com also serves the GCS JSON API, so it is effectively Google-API-wide
+    // egress for a holder of the staged token.
+    egressHosts: [
+      'daily-cloudcode-pa.googleapis.com',
+      'cloudcode-pa.googleapis.com',
+      'oauth2.googleapis.com',
+      'www.googleapis.com',
+    ],
     homeDirs: ['.gemini'],
     credFiles: [
       '.gemini/antigravity-cli/antigravity-oauth-token',

@@ -34,6 +34,10 @@ describe('ISOLATED_ADAPTERS / SUPER_ADAPTERS split', () => {
     expect(row.providerToolsOff).toBe(false);
     expect(superAgentAllowed('antigravity', { allowOtherAgents: true })).toBe(false);
     expect(ISOLATED_WORKSPACE_WIPE).toContain('.antigravity');
+    expect(row.egressHosts).toContain('daily-cloudcode-pa.googleapis.com');
+    expect(row.egressHosts).toContain('cloudcode-pa.googleapis.com');
+    expect(row.egressHosts).toContain('oauth2.googleapis.com');
+    expect(row.egressHosts).toContain('www.googleapis.com');
     for (const h of row.egressHosts) {
       expect(h.startsWith('*')).toBe(false);
     }
