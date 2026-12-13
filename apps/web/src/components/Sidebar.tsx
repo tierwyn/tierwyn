@@ -659,6 +659,16 @@ export function Sidebar({
   const [collapsedPinnedGroups, setCollapsedPinnedGroups] = useState<Record<string, boolean>>(() => {
     try { return JSON.parse(localStorage.getItem('collapsedPinnedGroups') ?? '{}'); } catch { return {}; }
   });
+  const [projectsSectionCollapsed, setProjectsSectionCollapsed] = useState<boolean>(() => {
+    try { return localStorage.getItem('sidebarProjectsSectionCollapsed') === 'true'; } catch { return false; }
+  });
+  const toggleProjectsSection = useCallback(() => {
+    setProjectsSectionCollapsed((prev) => {
+      const next = !prev;
+      try { localStorage.setItem('sidebarProjectsSectionCollapsed', String(next)); } catch { /* ignore */ }
+      return next;
+    });
+  }, []);
   // Spawn children folded by default; remember per-parent fold state.
   // ponytail: a parent missing from localStorage defaults to folded (true) —
   // matches "should be folded when opened" without an explicit per-conv flag.
@@ -5170,10 +5180,23 @@ export function Sidebar({
               return (
                 <>
                   <div className="project-header super-agents-header">
-                    <span className="project-name">Projects</span>
+                    <button
+                      type="button"
+                      className="project-header-toggle"
+                      onClick={toggleProjectsSection}
+                      aria-expanded={!projectsSectionCollapsed}
+                      title={projectsSectionCollapsed ? 'Expand Projects' : 'Collapse Projects'}
+                    >
+                      <span className="project-chevron">{projectsSectionCollapsed ? '▸' : '▾'}</span>
+                      <span className="project-name">Projects</span>
+                    </button>
                   </div>
-                  {renderedPinned}
-                  {renderedProjects}
+                  {!projectsSectionCollapsed && (
+                    <>
+                      {renderedPinned}
+                      {renderedProjects}
+                    </>
+                  )}
                 </>
               );
             })()}
