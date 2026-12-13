@@ -2156,6 +2156,16 @@ describe('AntigravityAdapter setPermissionMode spawn-bound prompt dir', () => {
   });
 });
 
+describe('AntigravityAdapter unsandboxed file-token env', () => {
+  it.each([[true, '1'], [false, undefined]])('hasFileToken=%s sets AGY_CLI_FORCE_FILE_TOKEN_STORAGE=%s', (has, want) => {
+    const spawnSpy = vi.fn(() => { throw new Error('stop'); });
+    const adapter = new AntigravityAdapter({ spawn: spawnSpy as never, hasFileToken: () => has, settingsPath: null });
+    try { (adapter as any)._spawn('agy', [], { cwd: '/tmp' }); } catch { /* spy throws */ }
+    const env = (spawnSpy.mock.calls[0] as any)[2].env;
+    expect(env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe(want);
+  });
+});
+
 describe('AntigravityAdapter sandboxed file-token auth', () => {
   it('ACP mode fails fast without spawning when sandboxed and file token is missing', async () => {
     const prevKey = process.env.GEMINI_API_KEY;

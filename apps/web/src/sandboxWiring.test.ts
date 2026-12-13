@@ -59,7 +59,8 @@ describe('sandbox button memoization and persistence wiring', () => {
     expect(inputBar).toContain("!isSuper && !isIsolated ? ' input-bar--project' : ''");
     expect(inputBar).toContain('{(isSuper || isIsolated) && !isGrokBot && sandboxActive && (');
 
+    expect(inputBar).toContain("sandboxState?.warning ? ' input-bar--sandbox-warn' : ''");
     const css = src('./styles/index.css');
-    expect(css).toMatch(/\.input-bar--project:not\(:focus-within\)\s+\.input-controls-desktop\s+\.sandbox-pill\s*\{\s*display:\s*none;\s*\}/);
+    expect(css).toMatch(/\.input-bar--project:not\(\.input-bar--sandbox-warn\):not\(:focus-within\)\s+\.input-controls-desktop\s+\.sandbox-pill\s*\{\s*display:\s*none;\s*\}/);
   });
 });

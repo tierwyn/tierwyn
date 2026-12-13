@@ -293,7 +293,7 @@ export class AntigravityAdapter implements AgentAdapter {
     this._sandboxed = opts.sandboxed === true;
     this._spawn = (cmd, args, o) => {
       const baseEnv = buildChildEnv(undefined, o.cwd, 'antigravity');
-      const env = this._sandboxed ? applyAgyFileTokenEnv(baseEnv) : baseEnv;
+      const env = this._sandboxed || this._hasFileToken() ? applyAgyFileTokenEnv(baseEnv) : baseEnv;
       return (inner as AcpSpawnFn)(cmd, args, { ...o, stdio: ['pipe', 'pipe', 'pipe'], env });
     };
     this._spawnFn = this._spawn;
@@ -1056,7 +1056,7 @@ export class AntigravityAdapter implements AgentAdapter {
     acp.start({
       cwd: this._cwd || undefined,
       args,
-      ...(this._sandboxed
+      ...(this._sandboxed || this._hasFileToken()
         ? { extraEnv: { [AGY_FILE_TOKEN_ENV_NAME]: '1', DBUS_SESSION_BUS_ADDRESS: undefined } }
         : {}),
     });

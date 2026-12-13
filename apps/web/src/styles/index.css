@@ -5565,7 +5565,7 @@ html[data-theme="light"] .sandbox-pill-locked .effort-pill-trigger {
   color: var(--text-3);
 }
 /* Project chats already show SandboxInfoBar above the input; hide the desktop pill until the input bar is focused. */
-.input-bar--project:not(:focus-within) .input-controls-desktop .sandbox-pill {
+.input-bar--project:not(.input-bar--sandbox-warn):not(:focus-within) .input-controls-desktop .sandbox-pill {
   display: none;
 }
 .effort-audit-pill {
