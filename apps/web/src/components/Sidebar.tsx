@@ -3651,17 +3651,6 @@ export function Sidebar({
                       className="sidebar-create-item"
                       onClick={() => {
                         setCreateMenuOpen(false);
-                        addProject();
-                      }}
-                    >
-                      Project
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="sidebar-create-item"
-                      onClick={() => {
-                        setCreateMenuOpen(false);
                         setAssistantCreateTick((t) => t + 1);
                       }}
                     >
@@ -3679,6 +3668,17 @@ export function Sidebar({
                       }}
                     >
                       Super Agent
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="sidebar-create-item"
+                      onClick={() => {
+                        setCreateMenuOpen(false);
+                        addProject();
+                      }}
+                    >
+                      Project
                     </button>
                   </div>
                 )}
