@@ -1,0 +1,374 @@
+export interface IsolatedAdapterSpec {
+  egressHosts: readonly string[];
+  egressFromModel?: boolean;
+  homeDirs: readonly string[];
+  credFiles: readonly string[];
+  sessionDirs: readonly string[];
+  env: Readonly<Record<string, string>>;
+  baseUrlEnv?: string;
+  providerToolsOff: boolean;
+  superCapable: boolean;
+  label: string;
+}
+
+export const ISOLATED_ADAPTERS: Readonly<Record<string, IsolatedAdapterSpec>> = {
+  'claude-code': {
+    egressHosts: ['api.anthropic.com', 'console.anthropic.com', 'platform.claude.com'],
+    homeDirs: ['.claude'],
+    credFiles: ['.claude/.credentials.json'],
+    sessionDirs: ['.claude/projects'],
+    env: {
+      CLAUDE_CONFIG_DIR: '$HOME/.claude',
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+    },
+    baseUrlEnv: 'ANTHROPIC_BASE_URL',
+    providerToolsOff: true,
+    superCapable: true,
+    label: 'Claude Code',
+  },
+  codex: {
+    egressHosts: ['api.openai.com', 'chatgpt.com', 'auth.openai.com'],
+    homeDirs: ['.codex'],
+    credFiles: ['.codex/auth.json'],
+    sessionDirs: ['.codex/sessions'],
+    env: {
+      CODEX_HOME: '$HOME/.codex',
+    },
+    baseUrlEnv: 'OPENAI_BASE_URL',
+    providerToolsOff: true,
+    superCapable: true,
+    label: 'Codex',
+  },
+  pi: {
+    egressHosts: [],
+    egressFromModel: true,
+    homeDirs: ['.pi'],
+    credFiles: ['.pi/agent/auth.json', '.pi/agent/models.json', '.pi/agent/settings.json'],
+    sessionDirs: ['.pi/agent/sessions'],
+    env: { NODE_USE_ENV_PROXY: '1' },
+    providerToolsOff: false,
+    superCapable: false,
+    label: 'Pi',
+  },
+};
+
+export const ISOLATED_WORKSPACE_WIPE: readonly string[] = [
+  '.mcp.json',
+  '.claude',
+  '.codex',
+  '.agents',
+  '.kiro',
+  '.qwen',
+  '.opencode',
+  '.kilocode',
+  '.gemini',
+  '.pi',
+  'AGENTS.md',
+  'AGENTS.override.md',
+  'CLAUDE.md',
+  'CLAUDE.local.md',
+];
+
+export const ISOLATED_UNSUPPORTED: Readonly<Record<string, string>> = {
+  antigravity: "Keyring login can't run sandboxed",
+  'grok-bot': 'Desktop app, not a spawned CLI',
+};
+
+export function isolatedAgentAllowed(agentType: string | undefined): boolean {
+  return !!agentType && Object.hasOwn(ISOLATED_ADAPTERS, agentType);
+}
+
+export interface LocalRule {
+  dest: string;
+  ports: string;
+  label?: string;
+}
+
+export interface IsolationNetwork {
+  public: boolean;
+  private: boolean;
+  localRules: LocalRule[];
+}
+
+export interface IsolationSettings {
+  network: IsolationNetwork;
+  masks: string[];
+  defaultProfileId?: string | null;
+  templateName?: string | null;
+}
+
+export const ISOLATION_DEFAULTS: IsolationSettings = {
+  network: { public: false, private: false, localRules: [] },
+  masks: [],
+};
+
+export const MAX_LOCAL_RULES = 32;
+
+export type RuleError = 'rule_blocked_dest' | 'rule_bad_dest' | 'rule_bad_ports' | 'too_many_rules' | 'local_needs_rule';
+
+const PRIVATE_V4: Array<[string, number]> = [
+  ['10.0.0.0', 8],
+  ['172.16.0.0', 12],
+  ['192.168.0.0', 16],
+  ['100.64.0.0', 10],
+];
+
+function parseV4(addr: string): number | undefined {
+  const parts = addr.split('.');
+  if (parts.length !== 4) return undefined;
+  let n = 0;
+  for (const p of parts) {
+    if (!/^\d+$/.test(p)) return undefined;
+    const v = Number(p);
+    if (v > 255) return undefined;
+    n = (n << 8) | v;
+  }
+  return n >>> 0;
+}
+
+function v4Mask(bits: number): number {
+  return bits === 0 ? 0 : (0xFFFFFFFF << (32 - bits)) >>> 0;
+}
+
+function expandV6(addr: string): number[] | undefined {
+  const lower = addr.toLowerCase();
+  if (lower === '::') return Array(8).fill(0);
+  const [head, tail] = lower.split('::');
+  const h = head ? head.split(':') : [];
+  const t = tail !== undefined ? (tail ? tail.split(':') : []) : [];
+  if (tail === undefined && h.length !== 8) return undefined;
+  const fill = 8 - h.length - t.length;
+  if (fill < 0) return undefined;
+  const parts = [...h, ...Array(fill).fill('0'), ...t];
+  if (parts.length !== 8) return undefined;
+  const out: number[] = [];
+  for (const p of parts) {
+    if (!/^[0-9a-f]{1,4}$/.test(p)) return undefined;
+    out.push(parseInt(p, 16));
+  }
+  return out;
+}
+
+function v6Prefixed(addr: number[], prefix: string, bits: number): boolean {
+  const p = expandV6(prefix);
+  if (!p) return false;
+  let left = bits;
+  for (let i = 0; i < 8 && left > 0; i++) {
+    const take = Math.min(16, left);
+    const mask = take === 16 ? 0xFFFF : (0xFFFF << (16 - take)) & 0xFFFF;
+    if ((addr[i]! & mask) !== (p[i]! & mask)) return false;
+    left -= take;
+  }
+  return true;
+}
+
+export function isLiteralIp(s: string): boolean {
+  return parseV4(s) !== undefined || expandV6(s) !== undefined;
+}
+
+export function ipsEqual(a: string, b: string): boolean {
+  const a4 = parseV4(a);
+  const b4 = parseV4(b);
+  if (a4 !== undefined && b4 !== undefined) return a4 === b4;
+  const a6 = expandV6(a);
+  const b6 = expandV6(b);
+  if (a6 && b6) return a6.every((w, i) => w === b6[i]);
+  return a.toLowerCase() === b.toLowerCase();
+}
+
+function parseCidr(cidr: string): { v4?: { ip: number; bits: number }; v6?: { addr: number[]; bits: number } } | null {
+  const slash = cidr.lastIndexOf('/');
+  if (slash < 0) return null;
+  const host = cidr.slice(0, slash);
+  const bits = Number(cidr.slice(slash + 1));
+  if (!Number.isInteger(bits)) return null;
+  const v4 = parseV4(host);
+  if (v4 !== undefined) {
+    if (bits < 0 || bits > 32) return null;
+    return { v4: { ip: v4, bits } };
+  }
+  const v6 = expandV6(host);
+  if (v6) {
+    if (bits < 0 || bits > 128) return null;
+    return { v6: { addr: v6, bits } };
+  }
+  return null;
+}
+
+export function ipInCidr(ip: string, cidr: string): boolean {
+  const c = parseCidr(cidr);
+  if (!c) return false;
+  if (c.v4) {
+    const n = parseV4(ip);
+    if (n === undefined) return false;
+    const mask = v4Mask(c.v4.bits);
+    return (n & mask) === (c.v4.ip & mask);
+  }
+  if (c.v6) {
+    const addr = expandV6(ip);
+    if (!addr) return false;
+    return v6Prefixed(addr, cidr.slice(0, cidr.lastIndexOf('/')), c.v6.bits);
+  }
+  return false;
+}
+
+function v4InsidePrivate(ip: number, bits: number): boolean {
+  for (const [prefix, pb] of PRIVATE_V4) {
+    if (bits < pb) continue;
+    const base = parseV4(prefix);
+    if (base === undefined) continue;
+    const mask = v4Mask(pb);
+    if ((ip & mask) === (base & mask)) return true;
+  }
+  return false;
+}
+
+export function cidrInsidePrivateRanges(cidr: string): boolean {
+  const c = parseCidr(cidr);
+  if (!c) return false;
+  if (c.v4) return v4InsidePrivate(c.v4.ip, c.v4.bits);
+  if (c.v6) return c.v6.bits >= 7 && v6Prefixed(c.v6.addr, 'fc00::', 7);
+  return false;
+}
+
+const HOSTNAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
+
+function validHostname(s: string): boolean {
+  return s.length > 0 && s.length <= 253 && HOSTNAME_RE.test(s);
+}
+
+export function parsePorts(s: string): { any: true } | { ranges: [number, number][] } | null {
+  const t = s.trim();
+  if (!t) return null;
+  if (t === '*') return { any: true };
+  const ranges: [number, number][] = [];
+  for (const part of t.split(',')) {
+    const p = part.trim();
+    if (!p) return null;
+    const dash = p.indexOf('-');
+    if (dash >= 0) {
+      const loS = p.slice(0, dash);
+      const hiS = p.slice(dash + 1);
+      if (!/^\d+$/.test(loS) || !/^\d+$/.test(hiS)) return null;
+      const lo = Number(loS);
+      const hi = Number(hiS);
+      if (lo < 1 || hi > 65535 || lo > hi) return null;
+      ranges.push([lo, hi]);
+    } else {
+      if (!/^\d+$/.test(p)) return null;
+      const n = Number(p);
+      if (n < 1 || n > 65535) return null;
+      ranges.push([n, n]);
+    }
+  }
+  return ranges.length ? { ranges } : null;
+}
+
+export function portAllowed(ports: string, port: number): boolean {
+  const parsed = parsePorts(ports);
+  if (!parsed) return false;
+  if ('any' in parsed) return true;
+  return parsed.ranges.some(([lo, hi]) => port >= lo && port <= hi);
+}
+
+function canonicalPorts(s: string): string | null {
+  const parsed = parsePorts(s);
+  if (!parsed) return null;
+  if ('any' in parsed) return '*';
+  const ranges = [...parsed.ranges].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  return ranges.map(([lo, hi]) => (lo === hi ? String(lo) : `${lo}-${hi}`)).join(',');
+}
+
+export type DestKind =
+  | { kind: 'private' }
+  | { kind: 'ip'; ip: string }
+  | { kind: 'cidr'; cidr: string }
+  | { kind: 'host'; host: string }
+  | { kind: 'wildcard'; suffix: string };
+
+export function parseDest(raw: string): DestKind | null {
+  const dest = raw.trim().toLowerCase();
+  if (!dest) return null;
+  if (dest === 'private') return { kind: 'private' };
+  if (dest.includes('/')) {
+    if (!parseCidr(dest)) return null;
+    return { kind: 'cidr', cidr: dest };
+  }
+  if (isLiteralIp(dest)) return { kind: 'ip', ip: dest };
+  if (dest.startsWith('*.')) {
+    const suffixHost = dest.slice(2);
+    if (!validHostname(suffixHost)) return null;
+    return { kind: 'wildcard', suffix: dest.slice(1) };
+  }
+  if (!validHostname(dest)) return null;
+  return { kind: 'host', host: dest };
+}
+
+function cloneDefaults(): IsolationSettings {
+  return { network: { public: false, private: false, localRules: [] }, masks: [] };
+}
+
+function asBool(v: unknown, fallback: boolean): boolean {
+  return typeof v === 'boolean' ? v : fallback;
+}
+
+export function sanitiseIsolation(raw: unknown): { ok: true; value: IsolationSettings } | { ok: false; error: RuleError; index?: number } {
+  const value = cloneDefaults();
+  if (raw == null) return { ok: true, value };
+  if (typeof raw !== 'object') return { ok: true, value };
+
+  const o = raw as Record<string, unknown>;
+  if (Array.isArray(o.masks)) {
+    value.masks = o.masks.filter((m): m is string => typeof m === 'string').map((m) => m.trim()).filter(Boolean);
+  }
+  if (typeof o.defaultProfileId === 'string' || o.defaultProfileId === null) {
+    value.defaultProfileId = o.defaultProfileId;
+  }
+  if (typeof o.templateName === 'string' || o.templateName === null) {
+    value.templateName = o.templateName;
+  }
+
+  const net = o.network;
+  if (net != null && typeof net === 'object' && !Array.isArray(net)) {
+    const n = net as Record<string, unknown>;
+    value.network.public = asBool(n.public, false);
+    value.network.private = asBool(n.private, false);
+    const rawRules = Array.isArray(n.localRules) ? n.localRules : [];
+    const parsed: LocalRule[] = [];
+    for (let i = 0; i < rawRules.length; i++) {
+      const r = rawRules[i];
+      if (!r || typeof r !== 'object' || Array.isArray(r)) {
+        return { ok: false, error: 'rule_bad_dest', index: i };
+      }
+      const row = r as Record<string, unknown>;
+      if (typeof row.dest !== 'string' || typeof row.ports !== 'string') {
+        return { ok: false, error: 'rule_bad_dest', index: i };
+      }
+      const destKind = parseDest(row.dest);
+      if (!destKind) return { ok: false, error: 'rule_bad_dest', index: i };
+      if (destKind.kind === 'cidr' && !cidrInsidePrivateRanges(destKind.cidr)) {
+        return { ok: false, error: 'rule_blocked_dest', index: i };
+      }
+      const ports = canonicalPorts(row.ports);
+      if (!ports) return { ok: false, error: 'rule_bad_ports', index: i };
+      const dest = row.dest.trim().toLowerCase();
+      const label = typeof row.label === 'string' ? row.label.trim() : undefined;
+      parsed.push({ dest, ports, ...(label ? { label } : {}) });
+    }
+    const merged: LocalRule[] = [];
+    const seen = new Set<string>();
+    for (const r of parsed) {
+      const key = `${r.dest}\n${r.ports}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(r);
+    }
+    if (merged.length > MAX_LOCAL_RULES) return { ok: false, error: 'too_many_rules' };
+    value.network.localRules = merged;
+  }
+
+  if (value.network.private && value.network.localRules.length === 0) {
+    return { ok: false, error: 'local_needs_rule' };
+  }
+  return { ok: true, value };
+}

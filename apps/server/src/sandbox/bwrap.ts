@@ -4,7 +4,7 @@ import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, rea
 import { basename, dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import os from 'os';
-import { SUPER_ADAPTERS, type SandboxPath } from '@tierwyn/shared';
+import { ISOLATED_ADAPTERS, type SandboxPath } from '@tierwyn/shared';
 import type { SandboxProfile } from './profiles.js';
 import { hasSandboxProfile, SANDBOX_PROFILES } from './profiles.js';
 import { checkCustomPath } from './customPaths.js';
@@ -17,22 +17,35 @@ export const SUPER_SANDBOX_SOCK_DIR = '/tmp/.tierwyn-super';
 export const SUPER_SANDBOX_PROXY_SOCK = `${SUPER_SANDBOX_SOCK_DIR}/proxy.sock`;
 export const SUPER_SANDBOX_HUB_SOCK = `${SUPER_SANDBOX_SOCK_DIR}/hub.sock`;
 
-export interface SuperBwrapSpec {
-  workspace: string;
+export interface IsolatedBwrapSpec {
+  /** Isolated space (rw cwd). Super callers may set `workspace` instead. */
+  space?: string;
+  /** Super alias for `space`. */
+  workspace?: string;
   agentType: string;
-  /** Hub-owned dummy `$HOME`; not under the Super workspace bind. */
+  /** Hub-owned dummy `$HOME`; not under the space bind. */
   dummyHome: string;
   roProjects: { root: string; maskedFiles: string[]; maskedDirs: string[] }[];
   proxySock: string;
   hubSock: string;
 }
 
-export interface SuperSandboxLaunch {
-  spec: SuperBwrapSpec;
+export type SuperBwrapSpec = IsolatedBwrapSpec;
+
+export interface IsolatedSandboxLaunch {
+  spec: IsolatedBwrapSpec;
   hubPort: number;
   forwarderPath: string;
   /** When true (flowing native-resume turn), keep session files in `dummyHome` and only refresh credentials. */
   preserveSession?: boolean;
+}
+
+export type SuperSandboxLaunch = IsolatedSandboxLaunch;
+
+function isolatedSpace(spec: IsolatedBwrapSpec): string {
+  const v = spec.space ?? spec.workspace;
+  if (!v) throw new SandboxError('sandbox_path_missing', 'isolated space');
+  return v;
 }
 
 export const SUPER_CHILD_ENV: Readonly<Record<string, string>> = {
@@ -43,6 +56,8 @@ export const SUPER_CHILD_ENV: Readonly<Record<string, string>> = {
   DISABLE_ERROR_REPORTING: '1',
   DISABLE_AUTOUPDATER: '1',
 };
+
+export const ISOLATED_CHILD_ENV = SUPER_CHILD_ENV;
 
 export type SandboxErrorCode =
   | 'sandbox_unavailable'
@@ -91,8 +106,10 @@ export interface BwrapInput {
   listDir?: (dir: string) => string[];
   /** Injectable for tests (default realpathSync; on throw, skip the arg). */
   realpath?: (p: string) => string;
-  /** Super Agent bwrap shape: netns, ro grants, rw workspace, socket binds. */
-  superSandbox?: SuperBwrapSpec;
+  /** Isolated / Super bwrap shape: netns, ro grants, rw space, socket binds. */
+  isolated?: IsolatedBwrapSpec;
+  /** Super alias for `isolated`. */
+  superSandbox?: IsolatedBwrapSpec;
 }
 
 export const HOME_DENY: readonly string[] = [
@@ -292,10 +309,24 @@ function wipeDirExcept(dir: string, keepNames: ReadonlySet<string>): void {
   }
 }
 
-const SUPER_SESSION_DIRS: Readonly<Record<string, readonly string[]>> = {
-  'claude-code': ['.claude/projects'],
-  codex: ['.codex/sessions'],
-};
+/** Wipe one directory level, then recurse into kept nested relative paths. */
+function wipeKeepingRel(dir: string, keepRels: readonly string[]): void {
+  const byFirst = new Map<string, string[]>();
+  for (const rel of keepRels) {
+    const parts = rel.split('/').filter((s) => s.length > 0 && s !== '.');
+    if (parts.length === 0) continue;
+    const first = parts[0]!;
+    const rest = parts.slice(1).join('/');
+    const arr = byFirst.get(first) ?? [];
+    if (rest) arr.push(rest);
+    byFirst.set(first, arr);
+  }
+  wipeDirExcept(dir, new Set(byFirst.keys()));
+  for (const [name, rest] of byFirst) {
+    if (rest.length === 0) continue;
+    wipeKeepingRel(join(dir, name), rest);
+  }
+}
 
 /**
  * Drop everything in the hub-owned dummy `$HOME` except `agentType`'s `credFiles`
@@ -304,53 +335,68 @@ const SUPER_SESSION_DIRS: Readonly<Record<string, readonly string[]>> = {
  * planted config/hook files (`settings.json`, `CLAUDE.md`, `skills`, `config.toml`, etc.).
  * Uses lstat/unlink so planted symlinks are removed without touching their target.
  */
+export function wipeIsolatedHome(
+  dummyHome: string,
+  agentType: string,
+  opts?: { preserveSession?: boolean },
+): void {
+  const spec = Object.hasOwn(ISOLATED_ADAPTERS, agentType) ? ISOLATED_ADAPTERS[agentType] : undefined;
+  if (!spec) {
+    wipeDirExcept(dummyHome, new Set());
+    return;
+  }
+  wipeDirExcept(dummyHome, new Set(spec.homeDirs));
+  const root = resolve(dummyHome);
+  const sessionDirs = opts?.preserveSession ? spec.sessionDirs : [];
+  for (const relDir of spec.homeDirs) {
+    const keepRels: string[] = spec.credFiles
+      .filter((f) => f.startsWith(relDir + '/'))
+      .map((f) => f.slice(relDir.length + 1));
+    for (const sDir of sessionDirs) {
+      if (!sDir.startsWith(relDir + '/')) continue;
+      const entry = sDir.slice(relDir.length + 1);
+      try {
+        if (lstatSync(join(root, sDir)).isDirectory()) keepRels.push(entry);
+      } catch {
+        /* absent or unreadable — nothing to keep */
+      }
+    }
+    wipeKeepingRel(join(root, relDir), keepRels);
+  }
+}
+
 export function wipeSuperHome(
   dummyHome: string,
   agentType: string,
   opts?: { preserveSession?: boolean },
 ): void {
-  const spec = Object.hasOwn(SUPER_ADAPTERS, agentType) ? SUPER_ADAPTERS[agentType] : undefined;
-  if (!spec) {
-    wipeDirExcept(dummyHome, new Set());
-    return;
-  }
-  const allowedDirs = new Set(spec.homeDirs);
-  wipeDirExcept(dummyHome, allowedDirs);
-  const root = resolve(dummyHome);
-  const sessionDirs = opts?.preserveSession && Object.hasOwn(SUPER_SESSION_DIRS, agentType)
-    ? SUPER_SESSION_DIRS[agentType]!
-    : [];
-  for (const relDir of spec.homeDirs) {
-    const sub = join(root, relDir);
-    const keepFiles = new Set(
-      spec.credFiles
-        .filter((f) => f.startsWith(relDir + '/'))
-        .map((f) => f.slice(relDir.length + 1)),
-    );
-    for (const sDir of sessionDirs) {
-      if (!sDir.startsWith(relDir + '/')) continue;
-      const entry = sDir.slice(relDir.length + 1);
-      try {
-        if (lstatSync(join(sub, entry)).isDirectory()) {
-          keepFiles.add(entry);
-        }
-      } catch {
-        /* absent or unreadable — nothing to keep */
-      }
+  wipeIsolatedHome(dummyHome, agentType, opts);
+}
+
+function stagedCredBody(rel: string, src: Buffer): Buffer {
+  if (!rel.replace(/\\/g, '/').endsWith('/settings.json')) return src;
+  try {
+    const parsed: unknown = JSON.parse(src.toString('utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !('packages' in parsed)) {
+      return src;
     }
-    wipeDirExcept(sub, keepFiles);
+    const copy = { ...(parsed as Record<string, unknown>) };
+    delete copy.packages;
+    return Buffer.from(`${JSON.stringify(copy, null, 2)}\n`);
+  } catch {
+    return src;
   }
 }
 
 /** Copy host credentials for `agentType` into the hub-owned dummy home. Never writes the host tree. */
-export function stageSuperHome(
+export function stageIsolatedHome(
   dummyHome: string,
   realHome: string,
   agentType: string,
   opts?: { preserveSession?: boolean },
 ): void {
-  wipeSuperHome(dummyHome, agentType, opts);
-  const spec = Object.hasOwn(SUPER_ADAPTERS, agentType) ? SUPER_ADAPTERS[agentType] : undefined;
+  wipeIsolatedHome(dummyHome, agentType, opts);
+  const spec = Object.hasOwn(ISOLATED_ADAPTERS, agentType) ? ISOLATED_ADAPTERS[agentType] : undefined;
   if (!spec) return;
   for (const relDir of spec.homeDirs) {
     ensurePlainDir(join(dummyHome, relDir));
@@ -358,6 +404,7 @@ export function stageSuperHome(
   for (const rel of spec.credFiles) {
     const src = join(realHome, rel);
     const dest = join(dummyHome, rel);
+    ensurePlainDir(dirname(dest));
     removeEntryNoFollow(dest);
     if (!existsSync(src)) continue;
     let fd: number | undefined;
@@ -365,13 +412,22 @@ export function stageSuperHome(
       // Exclusive create + write through the fd. Never chmodSync a dest path:
       // a live Super can swap dest for a symlink between copy and chmod (L-1).
       fd = openSync(dest, 'wx', 0o600);
-      writeFileSync(fd, readFileSync(src));
+      writeFileSync(fd, stagedCredBody(rel, readFileSync(src)));
     } catch {
       /* unreadable source or exclusive-create lost a race */
     } finally {
       if (fd !== undefined) try { closeSync(fd); } catch { /* ignore */ }
     }
   }
+}
+
+export function stageSuperHome(
+  dummyHome: string,
+  realHome: string,
+  agentType: string,
+  opts?: { preserveSession?: boolean },
+): void {
+  stageIsolatedHome(dummyHome, realHome, agentType, opts);
 }
 
 function pathEqualOrInside(inner: string, outer: string): boolean {
@@ -467,8 +523,8 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
     throw new SandboxError('sandbox_no_cwd', 'cwd must not be home or an ancestor of home');
   }
 
-  const superSpec = i.superSandbox;
-  const superWorkspace = superSpec ? normAbs(superSpec.workspace) : undefined;
+  const superSpec = i.isolated ?? i.superSandbox;
+  const superWorkspace = superSpec ? normAbs(isolatedSpace(superSpec)) : undefined;
   const skipCwdDeny = superWorkspace !== undefined && cwd === superWorkspace;
 
   if (superSpec) {
@@ -711,9 +767,9 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
   }
 
   if (superSpec) {
-    pushRw(argv, boundSources, superSpec.workspace);
-    const adapterSpec = Object.hasOwn(SUPER_ADAPTERS, superSpec.agentType)
-      ? SUPER_ADAPTERS[superSpec.agentType]
+    pushRw(argv, boundSources, isolatedSpace(superSpec));
+    const adapterSpec = Object.hasOwn(ISOLATED_ADAPTERS, superSpec.agentType)
+      ? ISOLATED_ADAPTERS[superSpec.agentType]
       : undefined;
     if (adapterSpec) {
       for (const relDir of adapterSpec.homeDirs) {
@@ -971,7 +1027,9 @@ export type SandboxSpawnExtras = {
   customPaths?: SandboxPath[];
   roots?: string[];
   extraDeny?: string[];
-  superSandbox?: SuperSandboxLaunch;
+  isolated?: IsolatedSandboxLaunch;
+  /** Super alias for `isolated`. */
+  superSandbox?: IsolatedSandboxLaunch;
 };
 
 export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawnExtras): SpawnLike {
@@ -995,9 +1053,11 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
       throw new SandboxError('sandbox_unavailable');
     }
 
+    const isolated = extras?.isolated ?? extras?.superSandbox;
+
     let gitCommonDir: string | undefined;
     let gitDir: string | undefined;
-    if (!extras?.superSandbox) {
+    if (!isolated) {
       try {
         const raw = gitSync(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
           skipConfigScan: true,
@@ -1032,20 +1092,20 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
     const profile = SANDBOX_PROFILES[agent];
     const extraRo = [
       ...binaryExtraRo(cmd, home),
-      ...(extras?.superSandbox
+      ...(isolated
         ? [
             ...binaryExtraRo(process.execPath, home),
-            extras.superSandbox.forwarderPath,
+            isolated.forwarderPath,
             process.execPath,
           ]
         : []),
     ];
-    if (extras?.superSandbox) {
-      stageSuperHome(
-        extras.superSandbox.spec.dummyHome,
+    if (isolated) {
+      stageIsolatedHome(
+        isolated.spec.dummyHome,
         home,
-        extras.superSandbox.spec.agentType,
-        { preserveSession: extras.superSandbox.preserveSession },
+        isolated.spec.agentType,
+        { preserveSession: isolated.preserveSession },
       );
       try {
         extraRo.push(realpathSync(process.execPath));
@@ -1054,15 +1114,14 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
 
     let spawnCmd = cmd;
     let spawnArgs = args;
-    if (extras?.superSandbox) {
-      const s = extras.superSandbox;
+    if (isolated) {
       spawnCmd = process.execPath;
       spawnArgs = [
-        s.forwarderPath,
+        isolated.forwarderPath,
         '--proxy-sock', SUPER_SANDBOX_PROXY_SOCK,
         '--hub-sock', SUPER_SANDBOX_HUB_SOCK,
         '--proxy-port', '3128',
-        '--hub-port', String(s.hubPort),
+        '--hub-port', String(isolated.hubPort),
         '--',
         cmd,
         ...args,
@@ -1080,18 +1139,18 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
       tierwynRoot,
       exists: existsSync,
       extraRo,
-      customPaths: extras?.superSandbox ? undefined : extras?.customPaths,
+      customPaths: isolated ? undefined : extras?.customPaths,
       agentType: agent,
       roots: extras?.roots,
       extraDeny: extras?.extraDeny,
-      ...(extras?.superSandbox ? { superSandbox: extras.superSandbox.spec } : {}),
+      ...(isolated ? { isolated: isolated.spec } : {}),
     });
 
     const opts = applySpawnPwd(rawOpts) ?? rawOpts ?? {};
     let env = opts.env;
-    if (extras?.superSandbox) {
-      const adapterSpec = Object.hasOwn(SUPER_ADAPTERS, extras.superSandbox.spec.agentType)
-        ? SUPER_ADAPTERS[extras.superSandbox.spec.agentType]
+    if (isolated) {
+      const adapterSpec = Object.hasOwn(ISOLATED_ADAPTERS, isolated.spec.agentType)
+        ? ISOLATED_ADAPTERS[isolated.spec.agentType]
         : undefined;
       const adapterEnv: Record<string, string> = {};
       if (adapterSpec) {

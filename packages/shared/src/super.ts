@@ -1,4 +1,5 @@
 import type { AgentUsageAgentView, SpawnEdgeOutcome } from './domain.js';
+import { ISOLATED_ADAPTERS, ISOLATED_WORKSPACE_WIPE, type IsolatedAdapterSpec } from './isolation.js';
 
 export type SuperLevel = 'observe' | 'request';
 
@@ -90,57 +91,13 @@ export const SUPER_GLOBAL_DEFAULTS: SuperGlobalSettings = {
 
 export const SUPER_OTHER_AGENTS_CONFIRM = 'allow other super agents';
 
-export interface SuperAdapterSpec {
-  egressHosts: readonly string[];
-  homeDirs: readonly string[];
-  credFiles: readonly string[];
-  env: Readonly<Record<string, string>>;
-  baseUrlEnv?: string;
-  providerToolsOff: boolean;
-  label: string;
-}
+export type SuperAdapterSpec = IsolatedAdapterSpec;
 
-export const SUPER_ADAPTERS: Readonly<Record<string, SuperAdapterSpec>> = {
-  'claude-code': {
-    egressHosts: ['api.anthropic.com', 'console.anthropic.com', 'platform.claude.com'],
-    homeDirs: ['.claude'],
-    credFiles: ['.claude/.credentials.json'],
-    env: {
-      CLAUDE_CONFIG_DIR: '$HOME/.claude',
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
-    },
-    baseUrlEnv: 'ANTHROPIC_BASE_URL',
-    providerToolsOff: true,
-    label: 'Claude Code',
-  },
-  codex: {
-    egressHosts: ['api.openai.com', 'chatgpt.com', 'auth.openai.com'],
-    homeDirs: ['.codex'],
-    credFiles: ['.codex/auth.json'],
-    env: {
-      CODEX_HOME: '$HOME/.codex',
-    },
-    baseUrlEnv: 'OPENAI_BASE_URL',
-    providerToolsOff: true,
-    label: 'Codex',
-  },
-};
+export const SUPER_ADAPTERS: Readonly<Record<string, IsolatedAdapterSpec>> = Object.fromEntries(
+  Object.entries(ISOLATED_ADAPTERS).filter(([, spec]) => spec.superCapable),
+);
 
-export const SUPER_WORKSPACE_WIPE: readonly string[] = [
-  '.mcp.json',
-  '.claude',
-  '.codex',
-  '.agents',
-  '.kiro',
-  '.qwen',
-  '.opencode',
-  '.kilocode',
-  '.gemini',
-  'AGENTS.md',
-  'AGENTS.override.md',
-  'CLAUDE.md',
-  'CLAUDE.local.md',
-];
+export const SUPER_WORKSPACE_WIPE = ISOLATED_WORKSPACE_WIPE;
 
 export function superAgentAllowed(
   agentType: string | undefined,

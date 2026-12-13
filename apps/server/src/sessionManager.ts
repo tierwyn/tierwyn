@@ -1290,7 +1290,7 @@ export class SessionManager {
     sandboxOn = superState ? true : adapterOpts.sandbox;
     adapter = registry.create(input.agent, {
       ...toFactoryOpts(adapterOpts),
-      ...(superState ? { sandbox: true, superSandbox: superState.launch } : {}),
+      ...(superState ? { sandbox: true, isolated: superState.launch, superSandbox: superState.launch } : {}),
     });
 
     createSession(db, {
@@ -2249,7 +2249,7 @@ export class SessionManager {
     cmdSandboxOn = superState ? true : cmdAdapterOpts.sandbox;
     adapter = registry.create(input.agent, {
       ...toFactoryOpts(cmdAdapterOpts),
-      ...(superState ? { sandbox: true, superSandbox: superState.launch } : {}),
+      ...(superState ? { sandbox: true, isolated: superState.launch, superSandbox: superState.launch } : {}),
     });
 
     createSession(db, {

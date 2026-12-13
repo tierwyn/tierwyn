@@ -28,13 +28,15 @@ type StdioRegistry = {
 };
 
 /** Always inject a spawn that sets `PWD=cwd`. Sandboxed path also wraps bwrap. */
+const isolatedOf = (opts?: AdapterFactoryOpts) => opts?.isolated ?? opts?.superSandbox;
+
 const sb = (type: string, opts?: AdapterFactoryOpts) =>
-  opts?.superSandbox || opts?.sandbox
+  isolatedOf(opts) || opts?.sandbox
     ? { spawn: sandboxSpawnFor(type, {
-        customPaths: opts.sandboxPaths,
-        roots: opts.sandboxRoots,
-        extraDeny: opts.sandboxDeny,
-        superSandbox: opts.superSandbox,
+        customPaths: opts?.sandboxPaths,
+        roots: opts?.sandboxRoots,
+        extraDeny: opts?.sandboxDeny,
+        isolated: isolatedOf(opts),
       }), sandboxed: true as const }
     : { spawn: withPwdSpawn(nodeSpawn) };
 
@@ -44,10 +46,15 @@ export function registerStdioAdapters(
 ): void {
   reg.register('claude-code', (opts) => new ClaudeCodeAdapter({
     interactionMode: opts?.interactionMode ?? defaultMode(),
-    ...(opts?.superSandbox ? { claudeHome: join(opts.superSandbox.spec.dummyHome, '.claude') } : {}),
+    ...(isolatedOf(opts) ? { claudeHome: join(isolatedOf(opts)!.spec.dummyHome, '.claude') } : {}),
     ...sb('claude-code', opts),
   }), 'Claude Code');
-  reg.register('pi', (opts) => new PiAdapter({ ...sb('pi', opts), interactionMode: opts?.interactionMode ?? defaultMode() }), 'Pi');
+  reg.register('pi', (opts) => new PiAdapter({
+    ...sb('pi', opts),
+    interactionMode: opts?.interactionMode ?? defaultMode(),
+    // In-box path after dummy `.pi` bind. dummyHome itself is not mounted.
+    ...(isolatedOf(opts) ? { sessionDir: join(homedir(), '.pi', 'agent', 'sessions') } : {}),
+  }), 'Pi');
   reg.register('antigravity', (opts) => new AntigravityAdapter({
     interactionMode: opts?.interactionMode ?? defaultMode(),
     ...sb('antigravity', opts),
@@ -79,7 +86,7 @@ export function registerStdioAdapters(
   }), 'Hermes');
   reg.register('codex', (opts) => new CodexAdapter({
     interactionMode: opts?.interactionMode ?? defaultMode(),
-    ...(opts?.superSandbox ? { codexHome: join(opts.superSandbox.spec.dummyHome, '.codex') } : {}),
+    ...(isolatedOf(opts) ? { codexHome: join(isolatedOf(opts)!.spec.dummyHome, '.codex') } : {}),
     ...sb('codex', opts),
   }), 'Codex');
   reg.register('grok-build', (opts) => new GrokBuildAdapter({

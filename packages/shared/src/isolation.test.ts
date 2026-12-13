@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ISOLATED_ADAPTERS,
+  ISOLATED_UNSUPPORTED,
+  ISOLATED_WORKSPACE_WIPE,
+  ISOLATION_DEFAULTS,
+  isolatedAgentAllowed,
+  parsePorts,
+  sanitiseIsolation,
+} from './isolation.js';
+import {
+  SUPER_ADAPTERS,
+  SUPER_GLOBAL_DEFAULTS,
+  superAgentAllowed,
+} from './super.js';
+
+describe('ISOLATED_ADAPTERS / SUPER_ADAPTERS split', () => {
+  it('Super still offers only claude-code and codex', () => {
+    expect(Object.keys(SUPER_ADAPTERS).sort()).toEqual(['claude-code', 'codex']);
+  });
+
+  it('pi is isolatable but never Super-eligible', () => {
+    expect(isolatedAgentAllowed('pi')).toBe(true);
+    expect(superAgentAllowed('pi', SUPER_GLOBAL_DEFAULTS)).toBe(false);
+    expect(superAgentAllowed('pi', { allowOtherAgents: true })).toBe(false);
+    expect(ISOLATED_ADAPTERS.pi?.superCapable).toBe(false);
+  });
+
+  it('antigravity is not isolatable', () => {
+    expect(isolatedAgentAllowed('antigravity')).toBe(false);
+    expect(ISOLATED_UNSUPPORTED.antigravity).toMatch(/keyring/i);
+  });
+
+  it('workspace wipe includes planted .pi', () => {
+    expect(ISOLATED_WORKSPACE_WIPE).toContain('.pi');
+  });
+});
+
+describe('sanitiseIsolation', () => {
+  it('defaults are both switches off and no rules', () => {
+    expect(ISOLATION_DEFAULTS.network).toEqual({ public: false, private: false, localRules: [] });
+    expect(ISOLATION_DEFAULTS.masks).toEqual([]);
+    const got = sanitiseIsolation({});
+    expect(got.ok).toBe(true);
+    if (got.ok) expect(got.value.network).toEqual(ISOLATION_DEFAULTS.network);
+  });
+
+  it('33 rules is too_many_rules', () => {
+    const localRules = Array.from({ length: 33 }, (_, i) => ({
+      dest: `10.0.${Math.floor(i / 256)}.${i % 256}`,
+      ports: '80',
+    }));
+    const got = sanitiseIsolation({
+      network: { public: false, private: true, localRules },
+      masks: [],
+    });
+    expect(got).toEqual({ ok: false, error: 'too_many_rules' });
+  });
+
+  it('private true with no rules is local_needs_rule', () => {
+    const got = sanitiseIsolation({
+      network: { public: false, private: true, localRules: [] },
+      masks: [],
+    });
+    expect(got).toEqual({ ok: false, error: 'local_needs_rule' });
+  });
+
+  it('ports 0, 70000, and 90-80 are rule_bad_ports', () => {
+    for (const ports of ['0', '70000', '90-80']) {
+      const got = sanitiseIsolation({
+        network: { public: false, private: true, localRules: [{ dest: '192.168.1.0/24', ports }] },
+        masks: [],
+      });
+      expect(got, ports).toMatchObject({ ok: false, error: 'rule_bad_ports' });
+    }
+    expect(parsePorts('0')).toBeNull();
+    expect(parsePorts('70000')).toBeNull();
+    expect(parsePorts('90-80')).toBeNull();
+  });
+
+  it('CIDR 8.0.0.0/8 is rule_blocked_dest', () => {
+    const got = sanitiseIsolation({
+      network: { public: false, private: true, localRules: [{ dest: '8.0.0.0/8', ports: '80' }] },
+      masks: [],
+    });
+    expect(got).toMatchObject({ ok: false, error: 'rule_blocked_dest' });
+  });
+
+  it('duplicate dest+ports rules merge to one', () => {
+    const got = sanitiseIsolation({
+      network: {
+        public: false,
+        private: true,
+        localRules: [
+          { dest: 'NAS.LAN', ports: '80,443', label: 'a' },
+          { dest: 'nas.lan', ports: '443,80', label: 'b' },
+        ],
+      },
+      masks: [],
+    });
+    expect(got.ok).toBe(true);
+    if (!got.ok) return;
+    expect(got.value.network.localRules).toHaveLength(1);
+    expect(got.value.network.localRules[0]?.dest).toBe('nas.lan');
+  });
+});

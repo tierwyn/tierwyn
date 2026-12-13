@@ -1,5 +1,5 @@
 import type { AgentAdapter, SandboxPath } from '@tierwyn/shared';
-import type { SuperSandboxLaunch } from './sandbox/bwrap.js';
+import type { IsolatedSandboxLaunch } from './sandbox/bwrap.js';
 
 export type AdapterFactoryOpts = {
   interactionMode?: 'bypass' | 'questions' | 'prompt';
@@ -11,8 +11,10 @@ export type AdapterFactoryOpts = {
   sandboxRoots?: string[];
   /** Node-injected extra hard-deny paths. Hub must not set this. */
   sandboxDeny?: string[];
-  /** Super Agent dedicated bwrap + forwarder. Forces sandboxed spawn. */
-  superSandbox?: SuperSandboxLaunch;
+  /** Isolated / Super dedicated bwrap + forwarder. Forces sandboxed spawn. */
+  isolated?: IsolatedSandboxLaunch;
+  /** Super alias for `isolated`. */
+  superSandbox?: IsolatedSandboxLaunch;
 };
 
 // ponytail: factory takes opts so /spawn can force bypass on children without

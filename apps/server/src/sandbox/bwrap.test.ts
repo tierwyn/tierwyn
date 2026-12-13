@@ -8,6 +8,7 @@ import {
   buildBwrapArgv,
   sandboxSpawnFor,
   stageSuperHome,
+  stageIsolatedHome,
   bwrapAvailable,
   _resetBwrapProbeForTests,
   SandboxError,
@@ -1527,6 +1528,80 @@ describe('stageSuperHome', () => {
       expect(existsSync(join(dummy, '.codex', 'config.toml'))).toBe(false);
       expect(existsSync(join(dummy, '.codex', 'hooks.json'))).toBe(false);
       expect(existsSync(join(dummy, '.claude'))).toBe(false);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('isolated spec', () => {
+  it('isolated spec: --unshare-net, space rw as cwd, no host ~/.pi bind', () => {
+    const SPACE = '/tmp/iso-space';
+    const DUMMY = '/tmp/iso-home';
+    const PROXY = '/tmp/iso-proxy.sock';
+    const HUB = '/tmp/iso-hub.sock';
+    const hostPi = `${HOME}/.pi`;
+    const argv = buildBwrapArgv(baseInput({
+      cwd: SPACE,
+      profile: SANDBOX_PROFILES.pi,
+      agentType: 'pi',
+      exists: (p) => fixturePaths().has(p)
+        || p === SPACE || p === DUMMY || p === `${DUMMY}/.pi`
+        || p === PROXY || p === HUB,
+      isolated: {
+        space: SPACE,
+        agentType: 'pi',
+        dummyHome: DUMMY,
+        roProjects: [],
+        proxySock: PROXY,
+        hubSock: HUB,
+      },
+    }));
+    expect(argv).toContain('--unshare-net');
+    expect(argv).toContain('--unshare-ipc');
+    expect(argv.some((v, i) => v === '--bind' && argv[i + 1] === SPACE && argv[i + 2] === SPACE)).toBe(true);
+    // Host ~/.pi is never the bind source. Dummy .pi is bound onto $HOME/.pi.
+    expect(argv.some((v, i) => v === '--bind' && argv[i + 1] === hostPi)).toBe(false);
+  });
+
+  it('stageIsolatedHome(pi) copies only credFiles and keeps sessions only when preserveSession', () => {
+    const parent = mkdtempSync(join(tmpdir(), 'sb-iso-pi-'));
+    try {
+      const home = join(parent, 'home');
+      const dummy = join(parent, 'dummy-home');
+      const agent = join(home, '.pi', 'agent');
+      mkdirSync(join(agent, 'extensions'), { recursive: true });
+      mkdirSync(join(agent, 'sessions'), { recursive: true });
+      writeFileSync(join(agent, 'auth.json'), '{"ok":1}');
+      writeFileSync(join(agent, 'models.json'), '{"providers":{}}');
+      writeFileSync(join(agent, 'settings.json'), JSON.stringify({
+        packages: { git: 'github.com/obra/superpowers' },
+        theme: 'dark',
+      }));
+      writeFileSync(join(agent, 'mcp.json'), '{"mcp":true}');
+      writeFileSync(join(agent, 'extensions', 'x.js'), 'evil');
+      writeFileSync(join(agent, 'sessions', 'a.jsonl'), '{"host":true}');
+
+      stageIsolatedHome(dummy, home, 'pi');
+
+      expect(readFileSync(join(dummy, '.pi', 'agent', 'auth.json'), 'utf8')).toBe('{"ok":1}');
+      expect(readFileSync(join(dummy, '.pi', 'agent', 'models.json'), 'utf8')).toBe('{"providers":{}}');
+      const stagedSettings = JSON.parse(readFileSync(join(dummy, '.pi', 'agent', 'settings.json'), 'utf8')) as {
+        packages?: unknown;
+        theme?: string;
+      };
+      expect(stagedSettings.theme).toBe('dark');
+      expect(stagedSettings.packages).toBeUndefined();
+      expect(existsSync(join(dummy, '.pi', 'agent', 'mcp.json'))).toBe(false);
+      expect(existsSync(join(dummy, '.pi', 'agent', 'extensions'))).toBe(false);
+      expect(existsSync(join(dummy, '.pi', 'agent', 'sessions'))).toBe(false);
+
+      mkdirSync(join(dummy, '.pi', 'agent', 'sessions'), { recursive: true });
+      writeFileSync(join(dummy, '.pi', 'agent', 'sessions', 'keep.jsonl'), '{"dummy":true}');
+      stageIsolatedHome(dummy, home, 'pi', { preserveSession: true });
+      expect(readFileSync(join(dummy, '.pi', 'agent', 'sessions', 'keep.jsonl'), 'utf8')).toBe('{"dummy":true}');
+      expect(existsSync(join(dummy, '.pi', 'agent', 'mcp.json'))).toBe(false);
+      expect(existsSync(join(dummy, '.pi', 'agent', 'sessions', 'a.jsonl'))).toBe(false);
     } finally {
       rmSync(parent, { recursive: true, force: true });
     }

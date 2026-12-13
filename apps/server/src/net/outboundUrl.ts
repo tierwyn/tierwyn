@@ -142,10 +142,42 @@ function v4Blocked(ip: number, policy: OutboundPolicy): boolean {
   return false;
 }
 
+function isLoopbackAddress(address: string, family: number): boolean {
+  const asV4 = family === 4 ? address : mappedV4(address);
+  if (asV4) {
+    const ip = parseV4(asV4);
+    if (ip === undefined) return false;
+    return v4InCidr(ip, '127.0.0.0', 8);
+  }
+  const v6 = expandV6(address);
+  if (!v6) return false;
+  const embedded = embeddedV4(v6);
+  if (embedded) {
+    const ip = parseV4(embedded);
+    return ip !== undefined && v4InCidr(ip, '127.0.0.0', 8);
+  }
+  return v6[0] === 0 && v6[1] === 0 && v6[2] === 0 && v6[3] === 0
+    && v6[4] === 0 && v6[5] === 0 && v6[6] === 0 && v6[7] === 1;
+}
+
 /** True when `ip` is allowed under public-only outbound policy (not loopback/RFC1918/link-local/etc). */
 export function isPublicAddress(ip: string): boolean {
   const family = ip.includes(':') ? 6 : 4;
   return !addressBlocked(ip, family, 'public-only');
+}
+
+/** Loopback, link-local, metadata, multicast/broadcast, unspecified. Not RFC1918/CGNAT/ULA. */
+export function isAlwaysBlockedAddress(ip: string): boolean {
+  const family = ip.includes(':') ? 6 : 4;
+  if (addressBlocked(ip, family, 'operator-endpoint')) return true;
+  return isLoopbackAddress(ip, family);
+}
+
+/** RFC1918, CGNAT (except 100.100.100.200), IPv6 ULA. False for always-blocked addresses. */
+export function isPrivateAddress(ip: string): boolean {
+  if (isAlwaysBlockedAddress(ip)) return false;
+  const family = ip.includes(':') ? 6 : 4;
+  return addressBlocked(ip, family, 'public-only');
 }
 
 function addressBlocked(address: string, family: number, policy: OutboundPolicy): boolean {
