@@ -656,6 +656,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
                 maxTurns: 1,
                 strictMcpConfig: true,
                 mcpServers: {},
+                persistSession: false,
                 systemPrompt:
                   'You are a conversation summarizer. Output only the summary text. Never use tools or read files.',
               }
@@ -1775,6 +1776,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
           settingSources: [],
           strictMcpConfig: true,
           mcpServers: {},
+          ...(mode === 'none' ? { persistSession: false } : {}),
           ...(opts.systemPrompt !== undefined ? { systemPrompt: opts.systemPrompt } : {}),
           ...this._sdkSpawnProcessOpt(),
           ...claudeExecutableOpt(),

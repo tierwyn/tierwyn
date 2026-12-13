@@ -86,7 +86,7 @@ export function getSession(db: Database, id: string): SessionMeta | undefined {
 export function lastSessionForConversation(
   db: Database,
   conversationId: string,
-  opts: { agentId?: string; excludeId?: string } = {},
+  opts: { agentId?: string; excludeId?: string; requireNativeId?: boolean } = {},
 ): SessionMeta | undefined {
   const clauses = ['conversation_id = ?'];
   const params: (string | number)[] = [conversationId];
@@ -101,6 +101,9 @@ export function lastSessionForConversation(
   if (opts.excludeId) {
     clauses.push('id != ?');
     params.push(opts.excludeId);
+  }
+  if (opts.requireNativeId) {
+    clauses.push('native_session_id IS NOT NULL');
   }
   const r = db
     .prepare(

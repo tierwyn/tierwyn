@@ -635,6 +635,63 @@ describe('GET /agent/search helper snapshots', () => {
   });
 });
 
+describe('GET /agent/search isolated leak (I-8)', () => {
+  it('scope=all from a normal project does not return isolated chats', async () => {
+    const { mkdtempSync, rmSync } = await import('fs');
+    const { join } = await import('path');
+    const { tmpdir } = await import('os');
+    const { createIsolatedProject } = await import('../repositories/isolated.js');
+    const dir = mkdtempSync(join(tmpdir(), 'tierwyn-iso-srch-'));
+    try {
+      updateGeneralSettings(db, { agentSearchScope: 'all' });
+      seedPrompt(sessA, 'marmalade in alpha');
+      const asst = createIsolatedProject(db, dir, { name: 'Vault' });
+      const isoConv = createConversation(db, { projectId: asst.id, title: 'secret' }).id;
+      const isoSess = createSession(db, {
+        id: 'sess-iso', conversationId: isoConv, agentId: 'claude-code', agentModelId: PROFILE_ID,
+      }).id;
+      seedPrompt(isoSess, 'marmalade in vault');
+      const all = await get('/agent/search?q=marmalade&scope=all');
+      expect(all.status).toBe(200);
+      const ids = all.body.hits.map((h: { conversationId: string }) => h.conversationId);
+      expect(ids).not.toContain(isoConv);
+      expect(ids).toContain(convA);
+
+      const byId = await get(`/agent/search?q=marmalade&projectIds=${asst.id}`);
+      expect(byId.status).toBe(403);
+      expect(byId.body.error).toBe('isolated_project');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('an isolated caller only searches its own project', async () => {
+    const { mkdtempSync, rmSync } = await import('fs');
+    const { join } = await import('path');
+    const { tmpdir } = await import('os');
+    const { createIsolatedProject } = await import('../repositories/isolated.js');
+    const dir = mkdtempSync(join(tmpdir(), 'tierwyn-iso-srch2-'));
+    try {
+      updateGeneralSettings(db, { agentSearchScope: 'all' });
+      seedPrompt(sessA, 'marmalade in alpha');
+      const asst = createIsolatedProject(db, dir, { name: 'Vault' });
+      const isoConv = createConversation(db, { projectId: asst.id, title: 'secret' }).id;
+      const isoSess = createSession(db, {
+        id: 'sess-iso2', conversationId: isoConv, agentId: 'claude-code', agentModelId: PROFILE_ID,
+      }).id;
+      seedPrompt(isoSess, 'marmalade in vault');
+      const isoTok = issueSpawnToken(isoConv, isoSess, memoryScope());
+      const all = await get('/agent/search?q=marmalade&scope=all', isoTok);
+      expect(all.status).toBe(200);
+      const ids = all.body.hits.map((h: { conversationId: string }) => h.conversationId);
+      expect(ids).toEqual([isoConv]);
+      expect(ids).not.toContain(convA);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('GET /agent/search rate limit', () => {
   it('returns 429 after 30 requests in a minute', async () => {
     seedPrompt(sessA, 'marmalade');

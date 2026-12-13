@@ -86,6 +86,18 @@ describe('sanitiseIsolation', () => {
     expect(got).toMatchObject({ ok: false, error: 'rule_blocked_dest' });
   });
 
+  it('IPv4-mapped hex dest ::ffff:c0a8:10b is rule_bad_dest (N-D)', () => {
+    const got = sanitiseIsolation({
+      network: {
+        public: false,
+        private: true,
+        localRules: [{ dest: '::ffff:c0a8:10b', ports: '*' }],
+      },
+      masks: [],
+    });
+    expect(got).toMatchObject({ ok: false, error: 'rule_bad_dest' });
+  });
+
   it('duplicate dest+ports rules merge to one', () => {
     const got = sanitiseIsolation({
       network: {
@@ -102,5 +114,40 @@ describe('sanitiseIsolation', () => {
     if (!got.ok) return;
     expect(got.value.network.localRules).toHaveLength(1);
     expect(got.value.network.localRules[0]?.dest).toBe('nas.lan');
+  });
+
+  it('defaults enabled=true, idleResetMinutes=60, omits compactAtTokens; clamps idleResetMinutes 0..1440', () => {
+    expect(ISOLATION_DEFAULTS.enabled).toBe(true);
+    expect(ISOLATION_DEFAULTS.idleResetMinutes).toBe(60);
+    expect(ISOLATION_DEFAULTS.compactAtTokens).toBeUndefined();
+
+    const empty = sanitiseIsolation({});
+    expect(empty.ok).toBe(true);
+    if (empty.ok) {
+      expect(empty.value.enabled).toBe(true);
+      expect(empty.value.idleResetMinutes).toBe(60);
+      expect(empty.value.compactAtTokens).toBeUndefined();
+    }
+
+    const custom = sanitiseIsolation({ enabled: false, idleResetMinutes: 0, compactAtTokens: 50_000 });
+    expect(custom.ok).toBe(true);
+    if (custom.ok) {
+      expect(custom.value.enabled).toBe(false);
+      expect(custom.value.idleResetMinutes).toBe(0);
+      expect(custom.value.compactAtTokens).toBe(50_000);
+    }
+
+    const clampedLow = sanitiseIsolation({ idleResetMinutes: -5 });
+    expect(clampedLow.ok && clampedLow.value.idleResetMinutes).toBe(0);
+
+    const clampedHigh = sanitiseIsolation({ idleResetMinutes: 9999 });
+    expect(clampedHigh.ok && clampedHigh.value.idleResetMinutes).toBe(1440);
+
+    const invalid = sanitiseIsolation({ idleResetMinutes: Number.NaN, compactAtTokens: null });
+    expect(invalid.ok).toBe(true);
+    if (invalid.ok) {
+      expect(invalid.value.idleResetMinutes).toBe(60);
+      expect(invalid.value.compactAtTokens).toBeUndefined();
+    }
   });
 });

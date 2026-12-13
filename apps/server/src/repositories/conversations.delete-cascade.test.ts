@@ -7,7 +7,7 @@ import { createProject } from './projects.js';
 import { createConversation, getConversation, deleteConversation } from './conversations.js';
 import { createJob, listRunsForJob, createRun, getJob, hardDeleteJob } from './schedules.js';
 import { insertTtsRecording, listTtsRecordings, setTtsRecordingsRoot } from './ttsRecordings.js';
-import { mkdtempSync, writeFileSync, existsSync, rmSync } from 'fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 

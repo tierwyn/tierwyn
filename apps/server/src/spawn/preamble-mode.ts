@@ -9,7 +9,7 @@ import type { ResumePlan } from '@tierwyn/shared';
 export const STUB_MAX_AGE_MS = 12 * 60 * 60_000;
 export const MAX_CONSECUTIVE_STUBS = 20;
 
-export type PreambleKind = 'spawn' | 'schedule' | 'super';
+export type PreambleKind = 'spawn' | 'schedule' | 'super' | 'isolated';
 
 /** `<kind>:<hash12>` — ts/count appended by encodeFp. */
 export function makeFingerprint(kind: PreambleKind, payload: unknown): string {

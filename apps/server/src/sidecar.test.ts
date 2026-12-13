@@ -967,6 +967,21 @@ describe('sidecarComplete oneShotMode override', () => {
     expect(clean).not.toHaveBeenCalled();
   });
 
+  it('isolated project cwd forces mode none and drops cwd', async () => {
+    const { createIsolatedProject } = await import('./repositories/isolated.js');
+    const dataDir = mkdtempSync(join(tmpdir(), 'sidecar-iso-'));
+    try {
+      const asst = createIsolatedProject(db, dataDir, { name: 'Research' });
+      updateSidecarLlmSettings(db, { enhance: { backend: 'agent_oneshot', adapter: 'claude-code', model: 'm' } }, CAP);
+      const oneShot = stub(['none', 'read_only']);
+      await sidecarComplete(db, 'enhance', 'p', { subMode: 'project', cwd: asst.rootPath, oneShotMode: 'read_only' });
+      expect(oneShot.mock.calls[0]![1]).toMatchObject({ mode: 'none' });
+      expect((oneShot.mock.calls[0]![1] as { cwd?: string }).cwd).toBeUndefined();
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
   it('none override on an agent_readonly row downgrades to tools-off', async () => {
     updateSidecarLlmSettings(db, { enhance: { backend: 'agent_readonly', adapter: 'claude-code', model: 'm' } }, CAP);
     const oneShot = stub(['none', 'read_only']);

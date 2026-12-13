@@ -46,6 +46,10 @@ describe('vite HTTP_ROUTES', () => {
     expect(block).toMatch(/['"]\/sandbox['"]/);
   });
 
+  it('proxies /assistants so GET /assistants and /assistants/adapters reach the API', () => {
+    expect(block).toMatch(/['"]\/assistants['"]/);
+  });
+
   it('does not proxy /agent (loopback-only schedule-help)', () => {
     expect(block).not.toMatch(/['"]\/agent['"]/);
   });

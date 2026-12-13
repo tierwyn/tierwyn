@@ -38,6 +38,9 @@ export const SCHEDULE_CAPABILITIES: ReadonlySet<TokenCapability> = new Set(['sch
 export const CONVERSATION_CAPABILITIES: ReadonlySet<TokenCapability> = new Set(['schedule', 'plugin']);
 /** Super Agent (Overseer): hub API + usage telemetry. No spawn/schedule/mesh/tasks/memory. */
 export const SUPER_CAPABILITIES: ReadonlySet<TokenCapability> = new Set(['super', 'plugin']);
+/** Private Assistant: plugins + own-project memory. Spawn is added only when the
+ *  conversation template is isolatable. Never schedule / mesh / tasks. */
+export const ISOLATED_CAPABILITIES: ReadonlySet<TokenCapability> = new Set(['plugin', 'memory']);
 export const SUPER_CAP_PROFILE: ResolvedCapabilityProfile = {
   id: 'super',
   plugins: [],

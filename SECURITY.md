@@ -264,7 +264,7 @@ A live spawn token carries a **set** of independent capabilities (`spawn/tokens.
 | `memory` | `/agent/memory*` routes (`GET /agent/memory`, `POST /agent/memory`, `POST /agent/memory/:id/supersede`). Minted wherever a token is minted unless the conversation's capability profile sets `memory: false`. Scoped strictly to the caller's own `projectId`. |
 | `super` | `/agent/super/*` routes only. Minted for conversations in the Super Agent system project (`SUPER_CAPABILITIES = {super, plugin}` with profile `super`). Never inherited by work-request or spawn conversations. |
 
-Two mints exist today: a spawn-capable conversation gets `{spawn, schedule, plugin, memory}` (plus `mesh` when messaging is on, plus `tasks` when Global Tasks is in scope, unless `memory: false` on the profile); every other token-carrying conversation gets `{schedule, plugin, memory}` (`CONVERSATION_CAPABILITIES`, plus `mesh` when messaging is on, plus `tasks` when in scope, unless `memory: false` on the profile). This preserves the historical `spawn ⊃ {schedule, plugin}` lattice while making each capability independently grantable. `schedule ↛ spawn` remains enforced at `validateSpawnToken`. `mesh ↛ spawn`. `tasks ↛ spawn`. `memory ↛ spawn`. Reissue and wake-path remint apply the same capability rule as session start (so a conversation whose template changed since its token was minted gets the token that rule now produces).
+Two mints exist today: a spawn-capable conversation gets `{spawn, schedule, plugin, memory}` (plus `mesh` when messaging is on, plus `tasks` when Global Tasks is in scope, unless `memory: false` on the profile); every other token-carrying conversation gets `{schedule, plugin, memory}` (`CONVERSATION_CAPABILITIES`, plus `mesh` when messaging is on, plus `tasks` when in scope, unless `memory: false` on the profile). **Private Assistant** (`projects.kind = 'isolated'`) sessions mint `{plugin, memory}` (`ISOLATED_CAPABILITIES`), plus `spawn` only when a delegation template is set; they never receive `schedule`, `mesh`, or `tasks`. This preserves the historical `spawn ⊃ {schedule, plugin}` lattice while making each capability independently grantable. `schedule ↛ spawn` remains enforced at `validateSpawnToken`. `mesh ↛ spawn`. `tasks ↛ spawn`. `memory ↛ spawn`. Reissue and wake-path remint apply the same capability rule as session start (so a conversation whose template changed since its token was minted gets the token that rule now produces).
 
 The `'schedule'` scope also authorizes agent self-timers on the token's own conversation only (`POST /conversations/:id/timers/agent`). A token cannot create self-timers for other conversations, cannot select a profile, is capped at ≤ 8 hours (or the usage auto-resume defer cap), and existing operator timers remain completely immune. Child self-wakes never bridge upward to parents.
 
@@ -547,6 +547,37 @@ Card **approve**, **reject**, grant edits, enable/disable, kill switch, masks, a
 
 ---
 
+## Private Assistants
+
+Isolated projects (`projects.kind = 'isolated'`; UI name **Private Assistant**) run general-purpose agents in a sealed folder with the same always-on bwrap + netns engine as Super, but with operator-chosen Public/Local network, opt-in read-only grants, and a capability profile (default `minimal`). Operator guide: [docs/architecture/private-assistants.md](docs/architecture/private-assistants.md).
+
+All create / isolation / grant / archive / delete / global settings writes are **cookie-only**. Agents have no route to them. `GET /projects` omits isolated projects; `POST /projects` rejects `kind: 'isolated'`.
+
+### Token and isolation
+
+Sessions mint `{plugin, memory}`, plus `spawn` only when a delegation template is set. Never `schedule`, `mesh`, or `tasks`. The hub-socket path allowlist is derived from that set (`hubPathAllowFor`). Memory is own-project only; grants cover files, not memories or chat history. No registry MCP. Provider web tools are locked down unless Public is on. Missing `bwrap` / netns / forwarder fails closed (`isolated_sandbox_unavailable`) — never a silent unsandboxed fallback. `TIERWYN_OUTBOUND_ALLOW` does not widen assistants.
+
+Spawn children stay in the same isolated project. `worktree` is refused; a non-isolatable profile is `isolated_profile` at dispatch and again at session start.
+
+### Threat table
+
+| Threat | Mitigation | Residual |
+|---|---|---|
+| Agent reads other conversations' native transcripts | Dummy home; host `~/.<agent>` never mounted | none |
+| Agent reaches hub / LAN / metadata | netns; forwarder classifies resolved IPs; hub machine's own addresses, loopback and metadata always blocked; hub API only via the path-allowlisted socket | none known |
+| Prompt injection pivots into the LAN (Local on) | Off by default; per-destination port rules; suggestions default to this LAN on 80/443; rules into blocked classes rejected at save | **Real** when Local is on: the agent can call any allowed LAN HTTP API (router admin, home automation). Narrow the rules; the UI warns on the `private` keyword or a `*` port rule and also when Public + Local are both on (web page → LAN request). |
+| Prompt-injected web content exfiltrates granted project files | Grants are opt-in, masks cover secrets, plus typed confirm (`allow web with projects`) when Public and grants are combined | **Real** when web + grants are both on. Masks only hide what they name. |
+| Persistence via planted config in the rw space | Launch-time wipe of agent config files (`ISOLATED_WORKSPACE_WIPE`) | A file the agent *reads by instruction* (e.g. a planted `NOTES.md`) can still steer the next turn. Same as any memory. |
+| Credential theft | Only that adapter's creds file is copied in. Codex refresh-token rotation caveat as in Super. | The agent can read its own provider token (unavoidable, as for any CLI) |
+| Plugin abuse | Profile-scoped Bearer; default `minimal`; plugin rate limits | Granted plugins spend the operator's quota; a web-fetching plugin is internet even with Public off |
+| Spawn escape | Child forced into the same isolated project; `worktree` refused; roster limited to isolatable adapters; refused at session start otherwise | none known; cost bounded by the existing spawn caps |
+
+### Residual notes
+
+Same-UID host caveat as Super: bwrap is not a boundary against an unsandboxed same-user process on the hub. Remote Host isolated projects are out of scope in v1 (`isolated_remote`).
+
+---
+
 ## Development vs production
 
 | | Dev (repo `.env`) | Prod (`/etc/tierwyn/prod.env`) |
@@ -589,7 +620,7 @@ Never commit `.env`, production env files, password hashes, or `SESSION_SECRET`.
 
 If you discover a vulnerability (auth bypass, spawn scope bug, path traversal in `/files`, etc.), report it privately to the repository maintainer rather than opening a public issue with exploit details. Please report vulnerabilities via [GitHub Private Vulnerability Reporting](https://github.com/tierwyn/tierwyn/security/advisories/new).
 
-Further reading: [CLAUDE.md](CLAUDE.md), [docs/architecture/cross-agent-spawn.md](docs/architecture/cross-agent-spawn.md), [docs/architecture/remote-hosts.md](docs/architecture/remote-hosts.md), [docs/architecture/super-agent.md](docs/architecture/super-agent.md), [docs/deploy/deployment.md](docs/deploy/deployment.md).
+Further reading: [CLAUDE.md](CLAUDE.md), [docs/architecture/cross-agent-spawn.md](docs/architecture/cross-agent-spawn.md), [docs/architecture/remote-hosts.md](docs/architecture/remote-hosts.md), [docs/architecture/super-agent.md](docs/architecture/super-agent.md), [docs/architecture/private-assistants.md](docs/architecture/private-assistants.md), [docs/deploy/deployment.md](docs/deploy/deployment.md).
 
 ---
 

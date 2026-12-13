@@ -198,6 +198,7 @@ export async function startNetBridge(
   const httpRequest = deps.httpRequest ?? http.request;
   const hubHost = deps.hubHost ?? '127.0.0.1';
   const hubAddrs = deps.hubAddrs ?? hubOwnAddresses();
+  let closed = false;
 
   const track = (s: net.Socket) => {
     open.add(s);
@@ -262,6 +263,7 @@ export async function startNetBridge(
         res.end(denyBody(decision.reason, hostLc, port));
         return;
       }
+      if (closed) return;
       const headers = stripHopByHop(req.headers);
       headers.host = url.host;
       const fwd = httpRequest(
@@ -271,6 +273,7 @@ export async function startNetBridge(
           path: `${url.pathname}${url.search}`,
           method: req.method,
           headers,
+          agent: false,
         },
         (up) => {
           res.writeHead(up.statusCode ?? 502, up.headers);
@@ -316,6 +319,7 @@ export async function startNetBridge(
         reject(decision.reason, port);
         return;
       }
+      if (closed) return;
       let remote: net.Socket;
       try {
         remote = connect(decision.ip, port);
@@ -377,7 +381,6 @@ export async function startNetBridge(
   await listenUnix(proxyServer, proxySock);
   await listenUnix(hubServer, hubSock);
 
-  let closed = false;
   return {
     proxySock,
     hubSock,

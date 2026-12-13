@@ -31,6 +31,7 @@ export interface CommandPaletteProps {
   focusTick?: number;
   initialMode?: PaletteMode;
   activeProjectId?: string | null;
+  hideActions?: readonly PaletteActionType[];
 }
 
 function HighlightedSnippet({ text, query }: { text: string; query: string }) {
@@ -61,6 +62,7 @@ export function CommandPalette({
   focusTick = 0,
   initialMode,
   activeProjectId,
+  hideActions,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState<PaletteMode>('all');
@@ -155,6 +157,7 @@ export function CommandPalette({
       conversations,
       contentHits,
       recentSearches,
+      hideActions,
     });
     return groupPaletteItems({
       recentSearches: filtered.recentSearches,
@@ -164,7 +167,7 @@ export function CommandPalette({
       contentHits: filtered.contentHits,
       totalCap: 50,
     });
-  }, [isOpen, query, projects, conversations, contentHits, recentSearches, mode]);
+  }, [isOpen, query, projects, conversations, contentHits, recentSearches, mode, hideActions]);
 
   // Reset selectedIndex whenever query/mode/scope changes
   useEffect(() => {

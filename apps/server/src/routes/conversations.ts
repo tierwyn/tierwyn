@@ -41,6 +41,9 @@ import { getSandboxSettings } from '../repositories/sandboxSettings.js';
 import { sandboxCapability } from '../sandbox/capability.js';
 import { dbPathFromEnv } from '../config/env.js';
 import { annotateEffectivePaths, hubDataDir, hubTierwynRoot } from '../sandbox/customPaths.js';
+import { catalogue } from '../catalogue.js';
+import { describeSandboxAccess } from '../isolated/access.js';
+import { getIsolatedByConversationId } from '../repositories/isolated.js';
 import { renderConversationMarkdown, exportFilename } from '../conversationExport.js';
 import { getSession, lastSessionForConversation, setNativeSessionId } from '../repositories/sessions.js';
 import {
@@ -353,6 +356,9 @@ async function performConversationDeleteUnsafe(
   if (getSuperByConversationId(db, convId)) {
     return { ok: false, status: 409, error: 'super_inbox' };
   }
+  if (getIsolatedByConversationId(db, convId)) {
+    return { ok: false, status: 409, error: 'assistant_inbox' };
+  }
 
   // Guard + reap the whole spawn subtree (root + descendants) so cascade cannot
   // delete sessions out from under a live/parked adapter.
@@ -418,6 +424,11 @@ export function performConversationMove(
     }
     if (getSuperByProjectId(db, existing.projectId)) {
       return { ok: false, status: 409, error: 'Super conversations cannot be moved' };
+    }
+    const sourceProject = getProject(db, existing.projectId);
+    const targetProject = getProject(db, targetProjectId);
+    if (sourceProject?.kind === 'isolated' || targetProject?.kind === 'isolated') {
+      return { ok: false, status: 409, error: 'isolated conversations cannot be moved' };
     }
   }
   // Schedule homes are structural: schedule_jobs.project_id pins the job, so
@@ -556,6 +567,11 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
       }
       const existing = getConversation(db, req.params.id);
       if ((existing?.templateName ?? null) !== name && resolved.sessionManager) {
+        const project = existing ? getProject(db, existing.projectId) : undefined;
+        if (project?.kind === 'isolated') {
+          const live = resolved.sessionManager.inFlightSessionForConversation(req.params.id);
+          if (live) await resolved.sessionManager.stopSession(live.id);
+        }
         await resolved.sessionManager.reapParkedSessions(req.params.id, { all: true });
       }
       updated = setConversationTemplate(db, req.params.id, name);
@@ -599,6 +615,10 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
       }
       if (body.archived && getSuperByConversationId(db, req.params.id)) {
         res.status(409).json({ error: 'super_inbox' });
+        return;
+      }
+      if (body.archived && getIsolatedByConversationId(db, req.params.id)) {
+        res.status(409).json({ error: 'assistant_inbox' });
         return;
       }
       updated = setConversationArchived(db, req.params.id, body.archived);
@@ -837,10 +857,17 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
         },
       project.remoteHostId ? () => true : existsSync,
     );
+    const last = lastSessionForConversation(db, conversation.id);
+    const isolated = describeSandboxAccess(db, conversation.id, {
+      dataDir: resolved.dataDir ?? hubDataDir(dbPathFromEnv()),
+      agentType: last?.agentId,
+      model: last?.agentModelId ? catalogue.getProfile(last.agentModelId)?.model : undefined,
+    });
     res.json({
       resolved: resolveSandbox(input),
       chain: sandboxChain(input),
       paths,
+      ...(isolated ? { isolated } : { network: 'host' as const }),
     });
   });
 
@@ -926,7 +953,10 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
       return;
     }
     try {
-      const newConv = forkConversation(db, req.params.id, eventId, title);
+      let newConv = forkConversation(db, req.params.id, eventId, title);
+      if (source && getProject(db, source.projectId)?.kind === 'isolated') {
+        newConv = setConversationArchived(db, newConv.id, true) ?? newConv;
+      }
       res.json({ conversation: newConv });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
@@ -967,6 +997,11 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
     const targetProjectId = typeof projectId === 'string' ? projectId : source.projectId;
     if (getSuperByProjectId(db, targetProjectId)) {
       res.status(409).json({ error: 'super_single_thread' }); return;
+    }
+    const sourceProject = getProject(db, source.projectId);
+    const targetProject = getProject(db, targetProjectId);
+    if (sourceProject?.kind === 'isolated' || targetProject?.kind === 'isolated') {
+      res.status(409).json({ error: 'isolated conversations cannot be duplicated' }); return;
     }
 
     // ponytail: pre-checked above, so no try/catch — duplicateConversation's

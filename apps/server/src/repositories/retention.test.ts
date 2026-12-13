@@ -1,12 +1,13 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import Database from 'better-sqlite3';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync, statSync } from 'fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, statSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { openDb } from '../db/index.js';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
 import { createProject } from './projects.js';
+import { createIsolatedProject, isolatedHomeDir } from './isolated.js';
 import {
   createConversation, createScheduleHomeConversation, getConversation, setConversationPinned,
 } from './conversations.js';
@@ -232,6 +233,20 @@ describe('runRetentionPurge', () => {
     expect(res.deletedIds).toEqual([root.id]);
     expect(seen).toHaveLength(1);
     expect(seen[0]).toContainEqual({ agentId: 'a1', nativeSessionId: 'nat-1', projectId: p.id });
+  });
+
+  it('exempts isolated Private Assistant inbox conversations from retention purge', async () => {
+    const db = freshDb();
+    const dataDir = tmpDir();
+    const asst = createIsolatedProject(db, dataDir, { name: 'Research' });
+    const inboxId = asst.assistantConversationId!;
+    db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(NOW - 100 * DAY, inboxId);
+    const home = isolatedHomeDir(dataDir, asst.id, 'claude-code');
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, 'marker'), 'staged');
+    const res = await runRetentionPurge({ db, retentionDays: 90, now: NOW, dataDir });
+    expect(res.deletedIds).toEqual([]);
+    expect(existsSync(join(home, 'marker'))).toBe(true);
   });
 
   it('keeps the tree when archive write fails (unwritable dataDir)', async () => {

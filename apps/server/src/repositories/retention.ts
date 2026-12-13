@@ -4,6 +4,7 @@ import { dirname, join } from 'path';
 import type { RetentionStats } from '@tierwyn/shared';
 import { freeBytesFor } from './backups.js';
 import { deleteConversation } from './conversations.js';
+import { getProject } from './projects.js';
 import { unlinkTtsWavPaths } from './ttsRecordings.js';
 
 export interface PurgeCandidate {
@@ -54,6 +55,7 @@ export function listPurgeCandidates(db: Database, retentionDays: number, now = D
         AND (archived IS NULL OR archived = 0)
         AND parent_conversation_id IS NULL
         AND project_id NOT IN (SELECT project_id FROM super_agents)
+        AND project_id NOT IN (SELECT id FROM projects WHERE kind = 'isolated')
         AND updated_at < ?
       ORDER BY updated_at ASC`,
   ).all(cutoff) as PurgeCandidate[];

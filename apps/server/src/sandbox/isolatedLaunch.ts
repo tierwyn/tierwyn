@@ -1,7 +1,5 @@
-import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync, unlinkSync } from 'fs';
-import { join, resolve } from 'path';
+import { existsSync, lstatSync, mkdirSync, realpathSync } from 'fs';
 import { fileURLToPath } from 'url';
-import { ISOLATED_WORKSPACE_WIPE } from '@tierwyn/shared';
 import {
   bwrapAvailable,
   bwrapNetAvailable,
@@ -9,6 +7,7 @@ import {
   type IsolatedBwrapSpec,
   type IsolatedSandboxLaunch,
 } from './bwrap.js';
+import { wipeSpaceConfig } from './wipeSpace.js';
 import {
   isolatedBridgeRunRoot,
   startNetBridge,
@@ -19,7 +18,9 @@ import {
 import { pathInside, resolveHubSensitiveRoots } from '../super/hubSensitive.js';
 import { collectMaskedPaths } from '../super/masks.js';
 
-export type { BridgeEgress, HubPathRule, NetBridge };
+export { wipeSpaceConfig };
+
+export type { BridgeEgress, HubPathRule, NetBridge, IsolatedSandboxLaunch };
 
 export class IsolatedError extends Error {
   name = 'IsolatedError';
@@ -40,29 +41,6 @@ export function isolatedSandboxReady(): { ok: boolean; reason?: string } {
   if (!bwrapNetAvailable()) return { ok: false, reason: 'bwrap --unshare-net unavailable' };
   if (!existsSync(isolatedForwarderPath())) return { ok: false, reason: 'forwarder missing' };
   return { ok: true };
-}
-
-export function wipeSpaceConfig(space: string): void {
-  const root = resolve(space);
-  for (const name of ISOLATED_WORKSPACE_WIPE) {
-    if (!name || name === '.' || name === '..' || name.includes('/') || name.includes('\\') || name.includes('\0')) {
-      continue;
-    }
-    const target = join(root, name);
-    if (!target.startsWith(root + '/')) continue;
-    let st;
-    try {
-      st = lstatSync(target);
-    } catch {
-      continue;
-    }
-    try {
-      if (st.isSymbolicLink() || st.isFile()) unlinkSync(target);
-      else if (st.isDirectory()) rmSync(target, { recursive: true, force: true });
-    } catch {
-      /* best-effort */
-    }
-  }
 }
 
 export function collectRoProjects(

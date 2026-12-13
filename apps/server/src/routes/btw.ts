@@ -15,7 +15,7 @@ import { sessionHub } from '../sessionHub.js';
 import type { SessionManager } from '../sessionManager.js';
 import { catalogue } from '../catalogue.js';
 import { registry } from '../registry.js';
-import { duplicateConversation, getConversation } from '../repositories/conversations.js';
+import { duplicateConversation, getConversation, setConversationArchived } from '../repositories/conversations.js';
 import { getSuperByProjectId } from '../repositories/super.js';
 import { getProject } from '../repositories/projects.js';
 import { createSession } from '../repositories/sessions.js';
@@ -58,6 +58,7 @@ interface BtwJob {
   primingMode: string;
   primingMaxBytes: number;
   remoteHostId?: string | null;
+  isolated?: boolean;
 }
 
 /** Label + newlines around the question, plus a little wrapping slack. */
@@ -97,7 +98,7 @@ async function runBtwJob(job: BtwJob): Promise<void> {
     const runner = makeAdapterRunner({
       createAdapter: (t, opts) => registry.create(t, opts),
       resolveModel: (pid) => catalogue.getProfile(pid)?.model ?? '',
-      cwd: remoteHostId ? undefined : projectRoot,
+      cwd: remoteHostId || job.isolated ? undefined : projectRoot,
       toolFreeOnly: true,
     });
     const primingProfileOverride = getBtwPrimingProfileId(db);
@@ -127,9 +128,10 @@ async function runBtwJob(job: BtwJob): Promise<void> {
   const prompt = [primingPrompt, `Operator's side question:\n${question}`].filter(Boolean).join('\n\n');
   try {
     const answer = await sidecarComplete(db, 'btw', prompt, {
-      cwd: projectRoot,
+      cwd: job.isolated ? undefined : projectRoot,
       timeoutSecs: DEFAULT_SIDECAR_TIMEOUTS.btw,
       remoteHostId: remoteHostId ?? null,
+      isolated: job.isolated,
     });
     completeBtw(db, btwId, { answer, model: route.model });
     emit('done');
@@ -173,6 +175,9 @@ function forkBtwToConversation(db: Database, btw: BtwQuery): Conversation {
       payload: { chunk: btw.answer, final: true },
     });
     setBtwFork(db, btw.id, conv.id);
+    if (getProject(db, conv.projectId)?.kind === 'isolated') {
+      setConversationArchived(db, conv.id, true);
+    }
     return getConversation(db, conv.id)!;
   })();
 }
@@ -231,6 +236,7 @@ export function registerBtwRoutes(app: Express, deps: Deps): void {
       inflightId, primingMode: settings.primingMode,
       primingMaxBytes: btwPrimingMaxBytes(question, budget),
       remoteHostId: project.remoteHostId ?? null,
+      isolated: project.kind === 'isolated',
     }).catch((err: unknown) => {
       console.warn('[btw] background job failed:', err);
       try { failBtw(getDb(), btwId, err instanceof Error ? err.message : String(err)); } catch { /* */ }

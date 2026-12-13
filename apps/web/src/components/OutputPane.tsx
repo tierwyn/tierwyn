@@ -85,6 +85,8 @@ interface Props {
    *  session via rewind (reusing the existing rewind machinery, no checkpoint).
    *  Gated at App level on a v1-capable agent type AND a native session existing. */
   nativeSyncAvailable?: boolean;
+  /** Isolated assistant chats hide rewind / delete-turn / excise. */
+  allowDeleteTurn?: boolean;
   /** Fork-truncate the native session to keep events up to and including
    *  `anchorEventId`, then refetch. Anchor is the last surviving event of the
    *  turn BEFORE the one being deleted (rewind truncates strictly after anchor). */
@@ -361,6 +363,7 @@ export function OutputPane({
   allCollapsed = false,
   onDeleteEvent,
   nativeSyncAvailable = false,
+  allowDeleteTurn = true,
   onDeleteFromPointNative,
   onDeleteOneNative,
   autoScroll = true,
@@ -1355,7 +1358,7 @@ export function OutputPane({
                 onPrintEvent={handlePrintEvent}
                 onForkConversation={onForkConversation}
                 onRepeatTurn={setRepeatConfirmTurnIndex}
-                onDeleteTurn={setDeleteTurnIndex}
+                onDeleteTurn={allowDeleteTurn ? setDeleteTurnIndex : undefined}
                 onCancelTurnEdit={() => setEditingTurnId(null)}
                 onEditTextChange={setEditText}
                 onToggleTools={toggleTools}
@@ -1757,7 +1760,7 @@ interface TurnBlockProps {
   onPrintEvent: (turnId: string, eventKey: string) => void;
   onForkConversation?: (eventId: string) => void;
   onRepeatTurn: (idx: number) => void;
-  onDeleteTurn: (idx: number) => void;
+  onDeleteTurn?: (idx: number) => void;
   onCancelTurnEdit: () => void;
   onEditTextChange: (text: string) => void;
   onToggleTools: (turnId: string) => void;
@@ -2334,10 +2337,11 @@ const TurnBlock = memo(function TurnBlock({
                     <rect x="6" y="14" width="12" height="8" />
                   </svg>
                 </button>
+                {onForkConversation && (
                 <button
                   className="action-icon-btn"
                   title="Fork conversation from this point"
-                  onClick={() => turn.prompt?.event.id && onForkConversation?.(turn.prompt.event.id)}
+                  onClick={() => turn.prompt?.event.id && onForkConversation(turn.prompt.event.id)}
                   style={{ color: 'var(--accent, #6366f1)' }}
                 >
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -2347,6 +2351,7 @@ const TurnBlock = memo(function TurnBlock({
                     <path d="M18 9a9 9 0 0 1-9 9" />
                   </svg>
                 </button>
+                )}
                 <button
                   className="action-icon-btn"
                   title="Repeat/Re-run question from here (deletes everything after)"
@@ -2357,6 +2362,7 @@ const TurnBlock = memo(function TurnBlock({
                     <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
                   </svg>
                 </button>
+                {onDeleteTurn && (
                 <button
                   className="action-icon-btn"
                   title="Delete message and response"
@@ -2371,6 +2377,7 @@ const TurnBlock = memo(function TurnBlock({
                     <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
                   </svg>
                 </button>
+                )}
             </div>
             <div className="prompt-echo">
               <div className="prompt-echo-header">
@@ -2615,9 +2622,10 @@ const TurnBlock = memo(function TurnBlock({
                     <span className="btn-text-label">Print</span>
                   </button>
                   <span style={{ color: 'var(--border-hi)', fontSize: '9px' }} className="toolbar-separator">/</span>
+                  {onForkConversation && (
                   <button
                     onClick={() => {
-                      if (lastEvent?.id) onForkConversation?.(lastEvent.id);
+                      if (lastEvent?.id) onForkConversation(lastEvent.id);
                     }}
                     className="fork-btn-specific"
                     style={{
@@ -2645,6 +2653,7 @@ const TurnBlock = memo(function TurnBlock({
                     </svg>
                     <span className="btn-text-label">Fork</span>
                   </button>
+                  )}
                   <span style={{ color: 'var(--border-hi)', fontSize: '9px' }} className="toolbar-separator">/</span>
                   <div className="turn-info-anchor">
                     <button

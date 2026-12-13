@@ -1,0 +1,245 @@
+# Private Assistants
+
+A **Private Assistant** is a general-purpose agent that runs in **its own sealed folder**. It sees nothing else unless you allow it. Code/DB kind is `isolated`; the UI name is **Private Assistant**.
+
+Threat model: [SECURITY.md § Private Assistants](../../SECURITY.md#private-assistants). Sandbox engine: [sandbox.md § Isolated / Private Assistant shape](sandbox.md#isolated--private-assistant-shape). Overseer comparison: [super-agent.md](super-agent.md).
+
+---
+
+## Which one do I want?
+
+Every surface uses the same three sentences:
+
+| Concept | One-liner | Its question |
+|---|---|---|
+| **Project** | Agents work **in your code folder**. | *What should change in this repo?* |
+| **Super Agent** | An overseer that **watches your projects** read-only and **asks you** before any work starts. | *What's going on across my projects, and what should be done?* |
+| **Private Assistant** | A general-purpose assistant in **its own sealed folder**. It sees nothing else unless you allow it. | *Help me with something that isn't (or shouldn't touch) a repo.* |
+
+| | Project conversation | Super Agent | Private Assistant |
+|---|---|---|---|
+| Purpose | Do work in a repo | Oversee projects, propose work | General tasks: research, writing, media, scratch code |
+| Where it runs | Your project folder (rw) | Private workspace | Private workspace (its own folder) |
+| Sees your projects | Its own project, fully | Granted projects, **read-only** | **None** by default. Opt-in, read-only. |
+| Writes files | Yes, in the project | No (workspace scratch only) | Yes, **only in its own folder** |
+| Internet | Unrestricted (host network) | Model API only | Model API only by default; **Public** and/or **Local network** switches |
+| Plugins | Capability profile (default `all`) | None (usage telemetry only) | Capability profile (default **none** / `minimal`) |
+| Starts other agents | Yes (spawn, schedules) | Only via **cards you approve** | Yes, if you give it a delegation roster. Helpers stay **inside the same box**. |
+| Conversations | Many per project | **One** inbox per Super | Many per Private Assistant, sharing its folder |
+| Sandbox | Optional (Settings → Sandbox) | Always on, own shape | Always on, own shape (same engine as Super) |
+| Agent CLIs | All | claude-code (codex opt-in) | any sandboxable CLI with an isolation row (`claude-code`, `codex`, `pi` first) |
+| Created from | Sidebar **+ Project** | Super Agents group **+** | Private Assistants group **+** |
+
+Rule of thumb: **Changing a repo → Project. Watching repos → Super Agent. Anything else → Private Assistant.**
+
+---
+
+## Isolation layers
+
+Four independent layers. The first three are **walls** the agent cannot change. The fourth is **courtesy**: it asks you before it acts *inside* the walls.
+
+| # | Layer | Question | Mechanism | Who sets it | Default |
+|---|---|---|---|---|---|
+| 1 | **Disk** | What files can it see or change? | bwrap mount namespace: own folder rw; toolchains + system ro; granted projects ro + masks; dummy home with copied creds only; everything else absent | You (assistant settings) | own folder only |
+| 2 | **Network** | Where can it connect? | `--unshare-net` + proxy socket: model API always; **Public internet** and **Local network** switches. The hub machine itself, loopback and metadata are never reachable. Provider web tools are off unless Public is on. | You | Model API only |
+| 3 | **Tierwyn API** | Which Tierwyn features can it call? | Bearer `{plugin, memory}` plus `spawn` only when a delegation template is set; hub-socket path allowlist built from those caps; capability profile scopes plugins | You | no plugins, no delegation |
+| 4 | **Tool approvals** | Does it ask before running a command or editing a file? | Adapter permission mode (`bypass` / `auto` / `prompt`), as for any conversation | You (global or per-chat) | follows the global setting |
+
+Key consequences:
+
+- **The walls hold even in `bypass`.** A bypass-only CLI can do anything *inside* its folder, and nothing outside it.
+- **Safe mode** (`interactionMode !== 'bypass'`) normally greys out bypass-only CLIs. Private Assistants are exempt by default (**Settings → Private Assistants → Allow bypass-only adapters**, default **on**). Spawn approval is unchanged.
+- **Helpers** inherit layers 1–3 (same project; a profile can only narrow) and run `bypass` internally, as children do today.
+- **Hub-side sidecars** (`/btw`, Enhance, the handoff summariser) force tools-off and no project `cwd`, so a prompt-injected transcript cannot read the host filesystem.
+
+Compared with the others:
+
+- *Project + normal sandbox:* layer 1 only, and loosely (rw project, rw `~/.<agent>`, host network).
+- *Project, no sandbox:* layer 4 only.
+- *Super:* layers 1–3 with a fixed shape (read-only everywhere, no plugins, delegation only through cards).
+
+---
+
+## Network
+
+Always `--unshare-net`. Egress goes only through the forwarder, which classifies the **resolved IP** and connects to that same IP (no DNS-rebinding window). `TIERWYN_OUTBOUND_ALLOW` does **not** widen assistants.
+
+Two independent switches on top of the always-on model API:
+
+| Switch | What it opens | Default |
+|---|---|---|
+| **Public internet** | Any public IP, ports **80 and 443** only | Off |
+| **Local network** | Private-class IPs that match a `localRules` entry | Off (Local on with zero rules is **400** `local_needs_rule`) |
+
+There is no “internet off” mode: a model CLI needs its provider API. Both switches off = **model API only**.
+
+### Address classes
+
+| Class | Examples | Public | Local | Never |
+|---|---|---|---|---|
+| Model API host(s) | `api.anthropic.com` | always allowed | | |
+| Public | anything `isPublicAddress` accepts | ✔ 80/443 | | |
+| Private / LAN | `10/8`, `172.16/12`, `192.168/16`, `100.64/10` (CGNAT), IPv6 ULA `fc00::/7` | | ✔ only what a rule allows | |
+| **Always blocked** | loopback; link-local; cloud metadata (`169.254.169.254`, `fd00:ec2::254`, `100.100.100.200`); multicast/broadcast; **every address of the hub machine** (LAN IPs included) | | | ✔ |
+
+The hub’s own addresses are read from `os.networkInterfaces()` at bridge start. Without that rule, the web preview, Piper/Kokoro, or other hub-local services would be one hop away. Reach a service **on the hub** with a plugin, not Local rules.
+
+A hostname rule whose name resolves to a public IP **does not match** (so `nas.lan` pointing at a public IP cannot bypass the Public switch). Rules into blocked classes are rejected at save (**400** `rule_blocked_dest`).
+
+### Local rules
+
+Each rule pairs a destination with its own ports (≤32 rules; duplicates merged):
+
+| Form | Example | Matches when |
+|---|---|---|
+| Single IP | `192.168.1.20` | resolved IP equals it |
+| CIDR | `192.168.1.0/24` | resolved IP inside it (CIDR must sit in private ranges) |
+| Hostname | `nas.lan`, `homeassistant.local` | requested name equals it (case-insensitive) **and** resolved IP is private |
+| Wildcard suffix | `*.lan` | requested name ends with the suffix **and** resolved IP is private |
+| `private` | keyword | any private-class IP (UI: “Any device on my local networks”) |
+
+**Ports:** `80,443`, a single port, a range (`8000-8100`), or `*` (any TCP; warned in the UI). Public internet ports stay fixed at 80/443 — there is no public-side rule list.
+
+Local in practice is **HTTP(S) to LAN services** (a NAS web UI, Home Assistant, an internal git forge, a local LLM on `:11434`). Non-HTTP protocols do not go through an HTTP proxy.
+
+**Test a destination** before the agent hits it: **Settings → Private Assistants** has a check box that calls `POST /assistants/:id/network/test` `{ host, port }` and reports allowed/blocked plus the matching rule or reason. Suggestions (`GET /assistants/network/suggestions`) come from the hub’s private subnets (e.g. this LAN on 80/443).
+
+### Coupling the UI must show
+
+1. **Provider-side tools.** Claude Code `WebSearch`/`WebFetch` and Codex `web_search` run on the provider’s servers, so the netns does not stop them. With Public **off**, adapters apply lockdown (`superLockdown` / equivalent). With Public **on**, those tools may stay on. Local does not affect them.
+2. **Egress plugins.** A profile that grants `firecrawl` (or any plugin with hub-side HTTP) is internet access even with Public off. The settings panel warns when granted plugins fetch the web.
+
+**Public internet + readable project grants** together is the trifecta. Creating or widening that combination requires typing `allow web with projects`. Narrowing does not.
+
+---
+
+## Disk and dummy home
+
+| Path / resource | Access |
+|---|---|
+| `<dataDir>/isolated/<projectId>/` (the space) | **rw**, cwd; `git init`’d at create (0700) |
+| `$HOME` | tmpfs. Toolchains bound read-only. |
+| Agent config (`~/.claude`, `~/.codex`, `~/.pi`, …) | **Not** bound. Dummy home `<dataDir>/isolated-home/<projectId>/<conversationId>/<agentType>/` (outside the space) holds **copied** credential files (0600). Native session dirs are kept only on flowing turns (`preserveSession`). |
+| Granted projects | ro at `realpath`, secret masks overlaid |
+| Operator home, other projects, hub data dir, `/etc/tierwyn` | not mounted |
+| Network | own netns; only the forwarder’s `proxy.sock` and `hub.sock` |
+| Hub API | only via `hub.sock`; cookies stripped; paths from the token + profile |
+| IPC / PIDs | `--unshare-ipc`, `--unshare-pid`, `--die-with-parent` |
+
+Before every spawn, planted agent config inside the space is wiped (`ISOLATED_WORKSPACE_WIPE`: `.mcp.json`, `.claude`, `.codex`, `.pi`, `CLAUDE.md`, `AGENTS.md`, …). The agent cannot keep those files; operator instructions go through project **rules**.
+
+**Fail closed.** Missing `bwrap`, `bwrap --unshare-net`, or the forwarder refuses the turn (`isolated_sandbox_unavailable`). There is never a silent unsandboxed fallback. Settings → Sandbox does not apply.
+
+v1 is **hub only**. Binding an assistant to a Remote Host is refused (`isolated_remote`).
+
+---
+
+## Tokens, plugins, memory, spawn
+
+Isolated sessions mint `{plugin, memory}`, plus **`spawn`** only when a delegation template is set. **Never** `schedule`, `mesh`, or `tasks`. The capability profile (`minimal` by default) narrows plugins further.
+
+Hub-socket allowlist is built from that set (`hubPathAllowFor`): `/agent/help/` always; `/agent/plugins/` only if the profile grants any plugin; `/agent/usage` only if `usage`; `/agent/memory` and `/agent/search` when `memory`; `/spawn` when `spawn`.
+
+- **Memory:** own project only. Grants cover **files**, never memories or chat history.
+- **MCP:** no registry MCP injection. Dummy home + workspace wipe already kill native MCP. Codex still fail-closes if native MCP loads.
+- **Spawn:** the child is the same isolated project (same box, toggles, grants). `worktree` workdir is refused. A non-isolatable profile is **400** `isolated_profile` at dispatch and again at session start.
+- All assistant / grant / settings writes are **cookie-only**. Agents have no route to them.
+
+---
+
+## Lifecycle
+
+| Action | What happens |
+|---|---|
+| **Create** | Sidebar Private Assistants **+**, or Settings → Private Assistants. Cookie `POST /assistants`. Server assigns the space under `<dataDir>/isolated/<id>/` (0700, `git init`). Defaults: both network switches off, profile `minimal`, no grants, no delegation template. Refused if the isolated sandbox is not ready. |
+| **Chat** | Many conversations per assistant, sharing the folder. Header chip **🔒 Private** (with net / tools / grants summary) opens the read-only **Sandbox access** modal. **Edit in Settings** jumps to Settings → Private Assistants. There is no sandbox pill on assistant chats. |
+| **Archive Keep** | Hides the assistant from the sidebar. Chats stay. Folder and memories stay. Default button. |
+| **Archive Wipe** | Same hide, plus deletes folder contents **and** every memory row for that project (pending suggestions included) in one transaction. Promoted rules / global presets stay (operator-owned). Restored assistant starts with empty memory if wiped. Archiving a *single chat* never wipes the folder. |
+| **Unarchive** | Restores the sidebar row and re-ensures the space. |
+| **Delete** | `DELETE /assistants/:id`. **409** `helpers_running` unless `?force=1`. Disables, reaps sessions, archives chats to `data/archive/<id>.jsonl` (aborts **409** `archive_failed` with the row kept if a write fails), then removes DB rows, space, and dummy home. Confirm names folder size. |
+
+`GET /projects` **omits** isolated projects. `POST /projects` rejects `kind: 'isolated'` (one create path). `PATCH rootPath` and `POST /projects/:id/move` return **409** for isolated.
+
+Getting files out: the topbar File browser (`GET /files/list`) on the assistant root, plus plugin artifacts on the hub. Promoting a file into a real project is an operator action (not in v1).
+
+---
+
+## UI
+
+| Surface | What it is |
+|---|---|
+| Sidebar **Private Assistants** group | Between Super Agents and Projects. Collapse, **+** create, row overflow (New chat / Settings… / Archive…). Status pills: Ready, Running, Killed (global), Sandbox unavailable, Archived. Glyphs: 🌐 public, 🏠 local, 🧩 plugins, 📁 grants. |
+| **New Private Assistant** modal | Name, optional Public / Local / grants / profile. Trifecta confirm when Public + grants. Footer on New Project: “Not working on a repo? Create a Private Assistant.” |
+| **Settings → Private Assistants** | The only *editable* form. Selected-assistant zone (Reach, grants, masks, profile, delegation, folder usage, archive/delete) then **Global** (kill switch, allow bypass-only). Sidebar **Settings…** and Sandbox access **Edit in Settings** open this tab with that assistant selected. |
+| Header **🔒 Private** chip | Read-only Sandbox access: files (rw/ro/hidden + mask counts), network (Public, Local rules, model hosts, always-blocked), tools (profile, plugins, web-plugin warning, memory, delegation). |
+
+---
+
+## Adapters
+
+A CLI needs an `ISOLATED_ADAPTERS` row (`packages/shared/src/isolation.ts`): which files are credentials vs history, proxy env, and model API hosts. Without a row, the picker greys the agent out.
+
+Shipped rows: **`claude-code`**, **`codex`**, **`pi`**. Never supported: **`antigravity`** (keyring) and **`grok-bot`** (desktop app). Other CLIs land as later isolation rows; until then they stay greyed.
+
+---
+
+## REST (cookie-only)
+
+| Route | Role |
+|---|---|
+| `GET /assistants` | List + `sandboxReady` + global `{ killSwitch, allowBypassOnly }` |
+| `POST /assistants` | Create (`name`, isolation fields, optional `confirm`) |
+| `PATCH /assistants/:id` | Name / isolation / default profile / template; isolation change reaps parked sessions |
+| `DELETE /assistants/:id` | Delete (`?force=1` while helpers run) |
+| `POST /assistants/:id/archive` | `{ wipe?: true }` |
+| `POST /assistants/:id/unarchive` | Restore |
+| `GET/PUT /assistants/:id/grants` | Grant CRUD (`{ targetProjectIds, confirm? }`); target must be a non-system, non-isolated hub project |
+| `DELETE /assistants/:id/grants/:grantId` | Remove one grant |
+| `GET /assistants/:id/usage` | `{ files, bytes }` for the space |
+| `POST /assistants/:id/network/test` | `{ host, port }` → `{ allow, ip, rule? }` or `{ allow: false, reason, ip? }` |
+| `GET /assistants/network/suggestions` | Hub LAN CIDR suggestions |
+| `GET /assistants/adapters` | `{ supported, unsupported }` |
+| `GET\|POST /settings/assistants` | Global kill switch + allow bypass-only; turning kill **on** reaps every assistant |
+
+Bearer requests to these routes are **401**. Isolation changes and grant writes reap parked sessions of that assistant.
+
+`GET /conversations/:id/sandbox` includes an `isolated` block for assistant chats (same data as the Sandbox access modal).
+
+---
+
+## Prerequisites
+
+Enable is refused when the isolated sandbox is not ready (`sandboxReady` on `GET /assistants` and `GET /settings/assistants`):
+
+| `reason` | Fix |
+|---|---|
+| `bwrap missing` | Install bubblewrap; see [sandbox.md](sandbox.md) |
+| `bwrap --unshare-net unavailable` | User namespaces / AppArmor; `tierwyn setup` can install `tierwyn-bwrap` |
+| `forwarder missing` | Build the server; needs `dist/super/forwarder.mjs` (shared with Super) |
+
+`tierwyn doctor` reports `bwrap --unshare-net`. A global kill switch blocks every assistant launch until turned off (it does not auto-resume).
+
+---
+
+## Code map
+
+| Area | Path |
+|---|---|
+| Shared types + defaults + rule parse | `packages/shared/src/isolation.ts` (`ISOLATED_ADAPTERS`, `ISOLATION_DEFAULTS`) |
+| Space + dummy home | `apps/server/src/isolated/space.ts`, `repositories/isolated.ts` |
+| Launch + grants + hub paths | `apps/server/src/isolated/launch.ts`, `access.ts` |
+| Cookie routes | `apps/server/src/routes/assistants.ts` |
+| Net bridge / policy | `apps/server/src/sandbox/netBridge.ts`, `netPolicy.ts`, `isolatedLaunch.ts` |
+| bwrap isolated spec | `apps/server/src/sandbox/bwrap.ts` (`IsolatedBwrapSpec`) |
+| Settings UI | `apps/web/src/components/PrivateAssistantSettings.tsx` |
+| Sidebar group | `apps/web/src/components/PrivateAssistantsGroup.tsx` |
+| Create modal | `apps/web/src/components/NewPrivateAssistantModal.tsx` |
+| Sandbox access modal | `apps/web/src/components/SandboxAccessModal.tsx` |
+
+Migration **8** (`008_isolated_projects.sql`): `projects.kind`, `projects.isolation` JSON, `isolated_grants`.
+
+---
+
+## Out of scope (v1)
+
+Schedules / self-timers from assistants; delegating *out* of the box into a regular project; read-write project grants; Remote Host isolated projects; registry MCP; per-host public-domain allowlists; workspace quota.

@@ -34,6 +34,7 @@ describe('ClaudeCodeAdapter.oneShot', () => {
     expect(arg.options.allowedTools).toEqual([]);
     expect(arg.options.maxTurns).toBe(1);
     expect(arg.options.settingSources).toEqual([]);
+    expect(arg.options.persistSession).toBe(false);
     expect(arg.options.systemPrompt).toBe('You polish transcripts.');
     expect(arg.options.model).toBe('claude-sonnet-4-6');
   });
@@ -53,6 +54,7 @@ describe('ClaudeCodeAdapter.oneShot', () => {
     expect(opts.tools).toEqual([]);
     expect(opts.allowedTools).toEqual([]);
     expect(opts.maxTurns).toBe(1);
+    expect(opts.persistSession).toBe(false);
   });
 
   it('read_only mode uses Read/Glob/Grep allow-list and deny list', async () => {

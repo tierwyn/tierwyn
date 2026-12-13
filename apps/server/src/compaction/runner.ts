@@ -30,12 +30,21 @@ export const ONESHOT_PROMPT_MAX_BYTES = 120_000;
 const ONESHOT_NONE_ADAPTERS = new Set(['claude-code', 'pi', 'copilot']);
 const TEXT_ONLY_SESSION_ADAPTERS = new Set(['claude-code']);
 
+/** Isolated chats: tool-free summariser, no cwd (never the space or the hub checkout). */
+export function isolatedSummariserOpts(
+  isolated: boolean,
+  cwd?: string,
+): { toolFreeOnly?: true; cwd: string | undefined } {
+  if (isolated) return { toolFreeOnly: true, cwd: undefined };
+  return { cwd };
+}
+
 export function makeAdapterRunner(deps: {
   createAdapter: (agentType: string, opts?: AdapterFactoryOpts) => AgentAdapter;
   resolveModel: (profileId: string) => string;
   cwd?: string;
   timeoutMs?: number;
-  /** When true, never start a session that could have tools. BTW priming only. */
+  /** When true, never start a session that could have tools. Isolated chats and BTW priming. */
   toolFreeOnly?: boolean;
 }): CompactRunner {
   const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;

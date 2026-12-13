@@ -1,7 +1,7 @@
 import type { Express, Request, Response } from 'express';
 import type { Database } from 'better-sqlite3';
 import type { SpawnEdgeOutcome, SpawnRequest, SpawnResponse, SpawnResultResponse, SpawnTemplateRole, SpawnStopResponse, GrokBotLifecycleStatus, RemoteHostView, HandoffOverride } from '@tierwyn/shared';
-import { agentSupportsPermissionMode, agentTakesBarePrompt, grokBotUsable, hostHasFeature, interactionModeRequiresPermissionCapable, monotonicChildSandbox, profileAvailableOnHost, resolveSpawnWorkdir, resolveSpawnDesignation, resolveTimerFireAt, TIMER_MAX_PROMPT_CHARS, agentDeferCapError, BARE_PROMPT_ADAPTERS } from '@tierwyn/shared';
+import { agentSupportsPermissionMode, agentTakesBarePrompt, grokBotUsable, hostHasFeature, interactionModeRequiresPermissionCapable, isolatedAgentAllowed, monotonicChildSandbox, profileAvailableOnHost, resolveSpawnWorkdir, resolveSpawnDesignation, resolveTimerFireAt, TIMER_MAX_PROMPT_CHARS, agentDeferCapError, BARE_PROMPT_ADAPTERS } from '@tierwyn/shared';
 import { frameSubagentProse, failureHint, proseFromEvents, sanitizeToken, shortReason } from '../spawn/prose.js';
 import { tryMeshCallerRate } from '../mesh/rate.js';
 import { watchChildResult, type ChildWatchResult } from '../spawn/watch.js';
@@ -15,7 +15,7 @@ import { isProjectMoving, PROJECT_MOVING_ERROR } from '../projectMove.js';
 import {
   getConversation, createConversation, deleteConversation, childConversationIds, spawnPolicyDepth, isDescendedFrom, getStoppedAt,
 } from '../repositories/conversations.js';
-import { getTemplate, getCompactionSettings, listCustomDesignations } from '../repositories/settings.js';
+import { getTemplate, getCompactionSettings, listCustomDesignations, getPrivateAssistantsGlobal } from '../repositories/settings.js';
 import { resolveSandboxFor } from '../repositories/sandboxSettings.js';
 import { sandboxCapability } from '../sandbox/capability.js';
 import { resolveDescentOverride } from '../spawn/descentOverride.js';
@@ -298,9 +298,16 @@ async function dispatchSpawnInner(
   // knows they've configured an incompatible role for this permission mode.
   const parentMode = effectiveInteractionMode(db, body.parentConversationId);
   if (interactionModeRequiresPermissionCapable(parentMode) && !agentSupportsPermissionMode(profile.agentType)) {
-    res.status(400).json({
-      error: `Agent ${profile.label} (${profile.agentType}) does not support permission mode '${parentMode}' — use claude-code, codex, or hermes`,
-    });
+    const bypassOk = parentProject?.kind === 'isolated' && getPrivateAssistantsGlobal(db).allowBypassOnly;
+    if (!bypassOk) {
+      res.status(400).json({
+        error: `Agent ${profile.label} (${profile.agentType}) does not support permission mode '${parentMode}' — use claude-code, codex, or hermes`,
+      });
+      return;
+    }
+  }
+  if (parentProject?.kind === 'isolated' && !isolatedAgentAllowed(profile.agentType)) {
+    res.status(400).json({ error: 'child profile is not isolatable', code: 'isolated_profile' });
     return;
   }
 
@@ -393,6 +400,10 @@ async function dispatchSpawnInner(
     globalDefault: getCompactionSettings(db).defaultSpawnWorkdir,
   });
   const mode = resolved.workdir;
+  if (project.kind === 'isolated' && mode === 'worktree') {
+    res.status(400).json({ error: 'isolated assistants cannot spawn worktrees', code: 'isolated_worktree' });
+    return;
+  }
   const remoteHostId = project.remoteHostId;
   const hostHello = remoteHostId
     ? (deps.remoteHosts?.view(remoteHostId)?.hello ?? getRemoteHost(db, remoteHostId)?.hello)

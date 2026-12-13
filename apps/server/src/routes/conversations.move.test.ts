@@ -1,10 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import express from 'express';
 import Database from 'better-sqlite3';
+import { mkdtempSync, rmSync } from 'fs';
+import { join } from 'path';
+import { tmpdir } from 'os';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
 import { seedCatalogue, seedDefaultSettings, ensureRemoteAgentsProject, REMOTE_AGENTS_PROJECT_ID } from '../db/seed.js';
 import { createProject } from '../repositories/projects.js';
+import { createIsolatedProject } from '../repositories/isolated.js';
 import {
   createConversation, createScheduleHomeConversation, getConversation, moveConversationTree,
 } from '../repositories/conversations.js';
@@ -284,6 +288,27 @@ describe('PATCH /conversations/:id projectId (FW-10)', () => {
     expect(res.status).toBe(200);
     expect(getConversation(db, child.id)?.projectId).toBe(projectB);
     expect(getConversation(db, bystander.id)?.projectId).toBe(projectA);
+  });
+
+  it('409s a move into or out of an isolated project (I-5)', async () => {
+    const { db, app, conversationId, projectA } = bootApp();
+    const dataDir = mkdtempSync(join(tmpdir(), 'tierwyn-iso-move-'));
+    try {
+      const asst = createIsolatedProject(db, dataDir, { name: 'Research' });
+      const asstConv = createConversation(db, { projectId: asst.id, title: 'private' });
+
+      const into = await fetchPatch(app, `/conversations/${conversationId}`, { projectId: asst.id });
+      expect(into.status).toBe(409);
+      expect((into.body as PatchErr).error).toMatch(/isolated/i);
+      expect(getConversation(db, conversationId)?.projectId).toBe(projectA);
+
+      const out = await fetchPatch(app, `/conversations/${asstConv.id}`, { projectId: projectA });
+      expect(out.status).toBe(409);
+      expect((out.body as PatchErr).error).toMatch(/isolated/i);
+      expect(getConversation(db, asstConv.id)?.projectId).toBe(asst.id);
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
   });
 
   it('409s a move out of the Remote Agents container', async () => {

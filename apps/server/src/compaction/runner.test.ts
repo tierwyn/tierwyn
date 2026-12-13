@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { EventEmitter } from 'events';
-import { makeAdapterRunner } from './runner.js';
+import { isolatedSummariserOpts, makeAdapterRunner } from './runner.js';
 import type { AgentAdapter } from '@tierwyn/shared';
 
 function fakeAdapterFactory(): AgentAdapter {
@@ -183,6 +183,29 @@ describe('makeAdapterRunner', () => {
     expect(out).toBe('summary');
     expect(oneShot).not.toHaveBeenCalled();
     expect(start).toHaveBeenCalled();
+  });
+
+  it('isolatedSummariserOpts forces toolFreeOnly and drops cwd', () => {
+    expect(isolatedSummariserOpts(true, '/isolated/space')).toEqual({ toolFreeOnly: true, cwd: undefined });
+    expect(isolatedSummariserOpts(false, '/hub/cwd')).toEqual({ cwd: '/hub/cwd' });
+  });
+
+  it('toolFreeOnly rejects a codex summariser without calling start', async () => {
+    const start = vi.fn(async () => {});
+    const sendPrompt = vi.fn(async () => {});
+    const runner = makeAdapterRunner({
+      createAdapter: () => ({
+        ...fakeAdapterFactory(),
+        start,
+        sendPrompt,
+      }),
+      resolveModel: () => 'gpt-5.4',
+      cwd: '/tmp',
+      toolFreeOnly: true,
+    });
+    await expect(runner('codex:gpt-5.4', 'summarise this')).rejects.toThrow(/tool-free/);
+    expect(start).not.toHaveBeenCalled();
+    expect(sendPrompt).not.toHaveBeenCalled();
   });
 
   it('toolFreeOnly rejects an antigravity-like adapter without calling start', async () => {

@@ -4,6 +4,12 @@ Optional, operator-enabled **Super Agent** that watches explicitly granted proje
 
 Operator guide for enablement, grants, isolation, cards, limits, and settlement. Threat model: [SECURITY.md § Super Agent](../../SECURITY.md#super-agent).
 
+## Which one do I want?
+
+**Changing a repo → Project. Watching repos → Super Agent. Anything else → Private Assistant.**
+
+Super Agent is the read-only Overseer: one inbox, cookie-approved work cards, model API only. A **Private Assistant** is a general-purpose agent in its own sealed folder (optional Public/Local network, opt-in read-only grants, capability-profile plugins). Same bwrap engine; different product. Full table: [Private Assistants](private-assistants.md).
+
 ---
 
 ## What it is

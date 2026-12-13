@@ -6,6 +6,7 @@ import { tmpdir } from 'os';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
 import { createProject } from '../repositories/projects.js';
+import { createIsolatedProject } from '../repositories/isolated.js';
 import { createPendingHost, getRemoteHost, updateRemoteHost } from '../repositories/remoteHosts.js';
 import { ensureDefaultSuper, upsertGrant } from '../repositories/super.js';
 import { SuperError } from './errors.js';
@@ -74,6 +75,25 @@ describe('super access', () => {
       .find((r) => r.projectId === remote.id);
     expect(after?.blocked).toBeNull();
     expect(after?.hostOptIn).toBe(true);
+  });
+
+  it('isolated projects never appear in exposureRows and cannot be granted to a Super', () => {
+    const superAgent = ensureDefaultSuper(db, dataDir);
+    const hub = createProject(db, { name: 'Hub', rootPath: '/hub' });
+    const iso = createIsolatedProject(db, dataDir, { name: 'Iso' });
+
+    const rows = exposureRows(db, superAgent.id, () => null);
+    expect(rows.find((r) => r.projectId === iso.id)).toBeUndefined();
+    expect(rows.find((r) => r.projectId === hub.id)).toBeTruthy();
+
+    try {
+      upsertGrant(db, superAgent.id, iso.id, 'observe');
+      expect.fail('expected SuperError');
+    } catch (e) {
+      expect(e).toBeInstanceOf(SuperError);
+      expect((e as SuperError).code).toMatch(/system_project|isolated_project/);
+    }
+    expect(grantedProjects(db, superAgent.id)).toEqual([]);
   });
 
   it('grantFingerprint changes on mask, level, or opt-in and is stable otherwise', () => {

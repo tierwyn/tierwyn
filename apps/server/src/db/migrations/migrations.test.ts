@@ -10,7 +10,7 @@ const EXPECTED_TABLES = [
   'conversations', 'conversation_timers', 'decision_usage', 'draft_prompts',
   'event_fts', 'event_fts_buffer', 'event_fts_config', 'event_fts_data',
   'event_fts_docsize', 'event_fts_idx',
-  'events', 'git_commit_drafts', 'global_tasks', 'handoffs', 'plugin_invocations', 'plugin_secrets', 'projects',
+  'events', 'git_commit_drafts', 'global_tasks', 'handoffs', 'isolated_grants', 'plugin_invocations', 'plugin_secrets', 'projects',
   'push_subscriptions',
   'schedule_jobs', 'schedule_packs', 'schedule_runs', 'schedule_steps', 'sessions', 'settings',
   'mcp_servers', 'memories', 'memories_fts', 'memories_fts_config', 'memories_fts_content',
@@ -71,6 +71,7 @@ describe('baseline schema', () => {
       'auto_send', 'auto_send_profile_id', 'auto_send_agent', 'auto_send_model', 'profile_id',
     ]));
     expect(cols(db, 'projects')).toContain('system');
+    expect(cols(db, 'projects')).toEqual(expect.arrayContaining(['kind', 'isolation']));
   });
 
   // FW-15 (migration 111): the column must exist AND default to an empty JSON

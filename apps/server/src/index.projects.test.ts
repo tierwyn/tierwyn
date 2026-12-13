@@ -21,6 +21,10 @@ function registerDelete(
     const project = getProject(getDb(), id);
     if (!project) { res.status(404).json({ error: 'no such project' }); return; }
     if (project.system) { res.status(409).json({ error: 'system project cannot be deleted' }); return; }
+    if (project.kind === 'isolated') {
+      res.status(409).json({ error: 'use DELETE /assistants/:id', code: 'isolated_project' });
+      return;
+    }
     await stopSessions(id);
     const result = deleteProject(getDb(), id);
     if (!result.ok) { res.status(404).json({ error: 'no such project' }); return; }
@@ -60,6 +64,18 @@ describe('DELETE /projects/:id', () => {
     expect(res.status).toBe(409);
     expect(res.json.error).toBe('system project cannot be deleted');
     expect(getProject(db, REMOTE_AGENTS_PROJECT_ID)?.system).toBe(true);
+    expect(stopped).toEqual([]);
+  });
+
+  it('409s an isolated project and leaves the row (I-4)', async () => {
+    const { db, app, stopped } = boot();
+    db.prepare(
+      "INSERT INTO projects (id, name, root_path, created_at, kind) VALUES ('iso-1','Asst','/iso',?,'isolated')",
+    ).run(Date.now());
+    const res = await del(app, '/projects/iso-1');
+    expect(res.status).toBe(409);
+    expect(res.json.code ?? res.json.error).toMatch(/isolated_project/);
+    expect(getProject(db, 'iso-1')?.kind).toBe('isolated');
     expect(stopped).toEqual([]);
   });
 

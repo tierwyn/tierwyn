@@ -1,0 +1,48 @@
+import React from 'react';
+import { describe, expect, it } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import {
+  PrivateAssistantSettings,
+  normalizeAssistantDto,
+  normalizeAssistantGlobal,
+} from './PrivateAssistantSettings.js';
+
+describe('PrivateAssistantSettings', () => {
+  it('renders empty state and Global Private Assistants Settings with zero assistants', () => {
+    const html = renderToStaticMarkup(<PrivateAssistantSettings projects={[]} />);
+    expect(html).toContain('No Private Assistants yet. Create one from the sidebar.');
+    expect(html).toContain('Global Private Assistants Settings');
+    expect(html).toContain('Kill switch (block all Private Assistant launches)');
+    expect(html).toContain('Allow bypass-only adapters');
+  });
+
+  it('normalizes missing or partial global settings without throwing', () => {
+    expect(normalizeAssistantGlobal(undefined)).toEqual({
+      killSwitch: false,
+      allowBypassOnly: true,
+    });
+    expect(normalizeAssistantGlobal({ killSwitch: true })).toEqual({
+      killSwitch: true,
+      allowBypassOnly: true,
+    });
+    expect(
+      normalizeAssistantGlobal(null, { killSwitch: true, allowBypassOnly: false }),
+    ).toEqual({
+      killSwitch: true,
+      allowBypassOnly: false,
+    });
+  });
+
+  it('normalizes malformed assistant rows with missing isolation or grants', () => {
+    const dto = normalizeAssistantDto({ id: 'asst-1' });
+    expect(dto.id).toBe('asst-1');
+    expect(dto.name).toBe('asst-1');
+    expect(dto.grants).toEqual([]);
+    expect(dto.isolation.network).toEqual({
+      public: false,
+      private: false,
+      localRules: [],
+    });
+    expect(dto.isolation.masks).toEqual([]);
+  });
+});

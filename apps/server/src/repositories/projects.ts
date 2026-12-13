@@ -1,8 +1,8 @@
 import { randomUUID } from 'crypto';
 import { join } from 'path';
 import type { Database } from 'better-sqlite3';
-import type { AgentSearchScopeSetting, Project, SandboxPath, SandboxSetting } from '@tierwyn/shared';
-import { parseSandboxPathList } from '@tierwyn/shared';
+import type { AgentSearchScopeSetting, IsolationSettings, Project, SandboxPath, SandboxSetting } from '@tierwyn/shared';
+import { ISOLATION_DEFAULTS, parseSandboxPathList, sanitiseIsolation } from '@tierwyn/shared';
 
 import { parsePresetIdCell, serialisePresetIds } from './rulePresets.js';
 import { getTtsRecordingsDir } from './ttsRecordings.js';
@@ -21,6 +21,9 @@ interface Row {
   sandbox?: string | null;
   sandbox_paths?: string | null;
   agent_search_scope?: string | null;
+  kind?: string | null;
+  isolation?: string | null;
+  assistant_conversation_id?: string | null;
 }
 
 function toProject(r: Row): Project {
@@ -49,7 +52,26 @@ function toProject(r: Row): Project {
         return {};
       }
     })(),
+    ...(r.kind === 'isolated' ? {
+      kind: 'isolated' as const,
+      isolation: isolationFromCell(r.isolation),
+      assistantConversationId: r.assistant_conversation_id ?? null,
+    } : {}),
   };
+}
+
+export function isolationFromCell(raw: string | null | undefined): IsolationSettings {
+  if (!raw) return { ...ISOLATION_DEFAULTS };
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    const sanitised = sanitiseIsolation(parsed);
+    const archived = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      && (parsed as { archived?: unknown }).archived === true;
+    const base = sanitised.ok ? sanitised.value : { ...ISOLATION_DEFAULTS };
+    return archived ? { ...base, archived: true } : base;
+  } catch {
+    return { ...ISOLATION_DEFAULTS };
+  }
 }
 
 export function createProject(db: Database, input: { name: string; rootPath: string; remoteHostId?: string }): Project {
@@ -69,6 +91,10 @@ export function createProject(db: Database, input: { name: string; rootPath: str
 
 export function listProjects(db: Database): Project[] {
   return (db.prepare('SELECT * FROM projects ORDER BY created_at DESC').all() as Row[]).map(toProject);
+}
+
+export function listIsolatedProjects(db: Database): Project[] {
+  return (db.prepare("SELECT * FROM projects WHERE kind = 'isolated' ORDER BY created_at DESC").all() as Row[]).map(toProject);
 }
 
 export function getProject(db: Database, id: string): Project | undefined {
@@ -229,6 +255,7 @@ export function deleteProject(db: Database, id: string): DeleteProjectResult {
       db.prepare(`DELETE FROM events WHERE session_id IN (SELECT id FROM sessions WHERE conversation_id IN (${placeholders}))`)
         .run(...convIds);
       db.prepare(`DELETE FROM sessions WHERE conversation_id IN (${placeholders})`).run(...convIds);
+      db.prepare('UPDATE projects SET assistant_conversation_id = NULL WHERE id = ?').run(id);
       db.prepare('DELETE FROM conversations WHERE project_id = ?').run(id);
     }
     // shell_allow is keyed by project_id (not conversation); a project with zero

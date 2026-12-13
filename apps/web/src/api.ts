@@ -103,6 +103,12 @@ import type {
   WorkRequestDraft,
   WorkRequestDto,
   ProfilesResponse,
+  AssistantDto,
+  AssistantGrantDto,
+  AssistantsListResponse,
+  IsolationSettings,
+  LocalRule,
+  PrivateAssistantsGlobal,
 } from '@tierwyn/shared';
 import type { ScheduleCalendarResponse } from './scheduleCalendar.js';
 import { modelResourcePath } from './cataloguePaths.js';
@@ -2331,4 +2337,196 @@ export function listProjectConversations(
   const qs = opts?.limit ? `?limit=${opts.limit}` : '';
   return getJson<{ conversations: Conversation[] }>(`/projects/${encodeURIComponent(projectId)}/conversations${qs}`);
 }
+
+export interface AssistantAdapterSupported {
+  agentType: string;
+  label: string;
+  ready: boolean;
+  reason?: string;
+}
+
+export interface AssistantAdapterUnsupported {
+  agentType: string;
+  reason: string;
+}
+
+export interface AssistantAdaptersResponse {
+  supported: AssistantAdapterSupported[];
+  unsupported: AssistantAdapterUnsupported[];
+}
+
+/** @deprecated Use AssistantAdapterSupported — kept for any leftover imports. */
+export type AssistantAdapterOption = AssistantAdapterSupported;
+
+export interface AssistantNetworkSuggestion {
+  dest: string;
+  ports: string;
+  label?: string;
+}
+
+export interface IsolatedSandboxAccess {
+  files: Array<{ mode: 'rw' | 'ro' | 'hidden'; label: string; path?: string; maskedCount?: number }>;
+  network: {
+    modelHosts: string[];
+    public: boolean;
+    private: boolean;
+    localRules: LocalRule[];
+    alwaysBlocked: string[];
+  };
+  tierwyn: {
+    profileId: string;
+    plugins: string[];
+    webPlugins: string[];
+    memory: boolean;
+    delegation: { templateName: string; profiles: string[] } | null;
+  };
+  liveDiffers: boolean;
+}
+
+export interface ConversationSandboxResponse {
+  isolated?: IsolatedSandboxAccess;
+  resolved?: {
+    on: boolean;
+    source?: string;
+    reason?: string;
+    wanted?: boolean;
+  };
+  network?: 'host';
+}
+
+export interface AssistantUsage {
+  files: number;
+  bytes: number;
+}
+
+export interface AssistantNetworkTestResult {
+  allow: boolean;
+  ip?: string;
+  rule?: string | number;
+  reason?: string;
+}
+
+export interface AssistantGlobalSettingsResponse {
+  global: PrivateAssistantsGlobal;
+  sandboxReady: { ok: boolean; reason?: string };
+}
+
+export function getAssistants(signal?: AbortSignal): Promise<AssistantsListResponse> {
+  return getJson<AssistantsListResponse>('/assistants', signal);
+}
+
+export function getAssistantNetworkSuggestions(
+  signal?: AbortSignal,
+): Promise<{ suggestions: AssistantNetworkSuggestion[] }> {
+  return getJson<{ suggestions: AssistantNetworkSuggestion[] }>('/assistants/network/suggestions', signal);
+}
+
+export function getAssistantAdapters(
+  signal?: AbortSignal,
+): Promise<AssistantAdaptersResponse> {
+  return getJson<AssistantAdaptersResponse>('/assistants/adapters', signal);
+}
+
+export function getAssistantGlobalSettings(
+  signal?: AbortSignal,
+): Promise<AssistantGlobalSettingsResponse> {
+  return getJson<AssistantGlobalSettingsResponse>('/settings/assistants', signal);
+}
+
+export function saveAssistantGlobalSettings(
+  patch: Partial<PrivateAssistantsGlobal>,
+): Promise<AssistantGlobalSettingsResponse> {
+  return postJson<AssistantGlobalSettingsResponse>('/settings/assistants', patch);
+}
+
+export function createAssistant(body: {
+  name: string;
+  isolation?: Partial<IsolationSettings>;
+  confirm?: string;
+}): Promise<AssistantDto> {
+  const payload: Record<string, unknown> = { name: body.name };
+  if (body.isolation) payload.isolation = body.isolation;
+  if (body.confirm) payload.confirm = body.confirm;
+  return postJson<AssistantDto>('/assistants', payload);
+}
+
+export function patchAssistant(
+  id: string,
+  patch: {
+    name?: string;
+    isolation?: Partial<IsolationSettings>;
+    confirm?: string;
+  },
+): Promise<AssistantDto> {
+  return patchJson<AssistantDto>(`/assistants/${encodeURIComponent(id)}`, patch);
+}
+
+export function getAssistantGrants(
+  id: string,
+  signal?: AbortSignal,
+): Promise<AssistantGrantDto[]> {
+  return getJson<AssistantGrantDto[]>(`/assistants/${encodeURIComponent(id)}/grants`, signal);
+}
+
+export function putAssistantGrants(
+  id: string,
+  body: { targetProjectIds: string[]; confirm?: string },
+): Promise<AssistantGrantDto[]> {
+  return putJson<AssistantGrantDto[]>(`/assistants/${encodeURIComponent(id)}/grants`, body);
+}
+
+export function deleteAssistantGrant(
+  id: string,
+  grantId: string,
+): Promise<void> {
+  return delJson<void>(
+    `/assistants/${encodeURIComponent(id)}/grants/${encodeURIComponent(grantId)}`,
+  );
+}
+
+export function archiveAssistant(
+  id: string,
+  body: { wipe?: boolean } = {},
+): Promise<AssistantDto> {
+  return postJson<AssistantDto>(`/assistants/${encodeURIComponent(id)}/archive`, body);
+}
+
+export function unarchiveAssistant(id: string): Promise<AssistantDto> {
+  return postJson<AssistantDto>(`/assistants/${encodeURIComponent(id)}/unarchive`, {});
+}
+
+export function deleteAssistant(id: string): Promise<{ ok: boolean }> {
+  return delJson<{ ok: boolean }>(`/assistants/${encodeURIComponent(id)}`);
+}
+
+export function getAssistantUsage(
+  id: string,
+  signal?: AbortSignal,
+): Promise<AssistantUsage> {
+  return getJson<AssistantUsage>(
+    `/assistants/${encodeURIComponent(id)}/usage`,
+    signal,
+  );
+}
+
+export function testAssistantNetwork(
+  id: string,
+  body: { host: string; port: number },
+): Promise<AssistantNetworkTestResult> {
+  return postJson<AssistantNetworkTestResult>(
+    `/assistants/${encodeURIComponent(id)}/network/test`,
+    body,
+  );
+}
+
+export function getConversationSandbox(
+  id: string,
+  signal?: AbortSignal,
+): Promise<ConversationSandboxResponse> {
+  return getJson<ConversationSandboxResponse>(
+    `/conversations/${encodeURIComponent(id)}/sandbox`,
+    signal,
+  );
+}
+
 

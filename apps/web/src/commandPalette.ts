@@ -416,6 +416,7 @@ export function filterPaletteItems(params: {
   conversations: Conversation[] | Record<string, Conversation[]>;
   contentHits?: ConversationSearchHit[];
   recentSearches?: string[];
+  hideActions?: readonly PaletteActionType[];
 }): FilteredPaletteResult {
   const q = params.query.trim().toLowerCase();
 
@@ -450,6 +451,11 @@ export function filterPaletteItems(params: {
         return a.action.label.localeCompare(b.action.label);
       })
       .map((entry) => entry.action);
+  }
+
+  if (params.hideActions && params.hideActions.length > 0) {
+    const skip = new Set<PaletteActionType>(params.hideActions);
+    filteredActions = filteredActions.filter((a) => !skip.has(a.actionType));
   }
 
   // 2. Conversations

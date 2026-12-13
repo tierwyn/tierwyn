@@ -2,6 +2,7 @@ import type { Database } from 'better-sqlite3';
 import {
   SUPER_COMPACT_AT_TOKENS,
   SUPER_IDLE_RESET_MS,
+  type HandoffOverride,
   type SessionMeta,
 } from '@tierwyn/shared';
 import { lastSessionForConversation } from '../repositories/sessions.js';
@@ -10,11 +11,11 @@ import { getCompactionSettings } from '../repositories/settings.js';
 import { buildTranscript } from '../compaction/transcript.js';
 import { estimateTokens } from '../compaction/tokenizer.js';
 
-export type SuperResumeReason = 'first' | 'idle' | 'budget' | 'flowing';
+export type InboxResumeReason = 'first' | 'idle' | 'budget' | 'flowing';
 
-export interface SuperResumeDecision {
+export interface InboxResumeDecision {
   override: 'fresh' | 'summary' | undefined;
-  reason: SuperResumeReason;
+  reason: InboxResumeReason;
   occupancy?: number;
 }
 
@@ -51,18 +52,20 @@ export function superOccupancyTokens(
   return estimateTokens(transcript, estimate);
 }
 
-export function decideSuperResume(
+export function decideInboxResume(
   db: Database,
   i: {
     conversationId: string;
     excludeSessionId?: string;
     now: number;
-    /** Per-Super idle reset threshold in minutes (0 = always fresh). Defaults to SUPER_IDLE_RESET_MS / 60_000. */
+    /** Per-inbox idle reset threshold in minutes (0 = always fresh). Defaults to SUPER_IDLE_RESET_MS / 60_000. */
     idleResetMinutes?: number;
+    /** Occupancy threshold in tokens at/above which the next turn compacts. Defaults to SUPER_COMPACT_AT_TOKENS. */
+    compactAtTokens?: number;
     contextWindowFor: (profileId: string | undefined) => number | undefined;
     estimate?: (t: string) => number;
   },
-): SuperResumeDecision {
+): InboxResumeDecision {
   const last = lastSessionForConversation(db, i.conversationId, { excludeId: i.excludeSessionId });
   if (!last) {
     return { override: 'fresh', reason: 'first' };
@@ -102,7 +105,12 @@ export function decideSuperResume(
     i.contextWindowFor(last.agentModelId),
     i.estimate,
   );
-  if (occupancy >= SUPER_COMPACT_AT_TOKENS) {
+  const compactAt = typeof i.compactAtTokens === 'number'
+    && Number.isFinite(i.compactAtTokens)
+    && i.compactAtTokens > 0
+    ? i.compactAtTokens
+    : SUPER_COMPACT_AT_TOKENS;
+  if (occupancy >= compactAt) {
     const compactionEnabled = getCompactionSettings(db).compactionEnabled;
     return {
       override: compactionEnabled ? 'summary' : 'fresh',
@@ -112,4 +120,27 @@ export function decideSuperResume(
   }
 
   return { override: undefined, reason: 'flowing', occupancy };
+}
+
+/**
+ * Resolve the effective handoff override for an isolated Private Assistant inbox.
+ * - Explicit caller override always wins.
+ * - After idle reset or on first turn: `'fresh'` (even on cross-agent switch).
+ * - Inside idle window (`flowing`/`budget`): if switching agent type, automatically
+ *   force `'summary'` (no interactive handoff modal); otherwise follow `decision.override`.
+ */
+export function resolveIsolatedResumeOverride(opts: {
+  explicitOverride: HandoffOverride | undefined;
+  decision: InboxResumeDecision;
+  incomingAgent: string;
+  lastSessionAgent: string | undefined;
+}): HandoffOverride | undefined {
+  if (opts.explicitOverride) return opts.explicitOverride;
+  if (opts.decision.reason === 'first' || opts.decision.reason === 'idle') {
+    return opts.decision.override;
+  }
+  if (opts.lastSessionAgent && opts.lastSessionAgent !== opts.incomingAgent) {
+    return 'summary';
+  }
+  return opts.decision.override;
 }

@@ -2,9 +2,13 @@ import { describe, it, expect } from 'vitest';
 import express from 'express';
 import Database from 'better-sqlite3';
 import { randomUUID } from 'crypto';
+import { mkdtempSync, rmSync } from 'fs';
+import { join } from 'path';
+import { tmpdir } from 'os';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
 import { createProject } from '../repositories/projects.js';
+import { createIsolatedProject } from '../repositories/isolated.js';
 import {
   createConversation, createScheduleHomeConversation, getConversation,
 } from '../repositories/conversations.js';
@@ -163,6 +167,28 @@ describe('POST /conversations/:id/duplicate', () => {
     const native = db.prepare('SELECT native_session_id AS n FROM sessions WHERE conversation_id = ?')
       .get(sourceId) as { n: string | null };
     expect(native.n).toBe('native-abc');
+  });
+
+  it('409s duplicate of or into an isolated project (I-5)', async () => {
+    const { db, app, sourceId, projectA } = boot();
+    const dataDir = mkdtempSync(join(tmpdir(), 'tierwyn-iso-dup-'));
+    try {
+      const asst = createIsolatedProject(db, dataDir, { name: 'Research' });
+      const asstConv = createConversation(db, { projectId: asst.id, title: 'private' });
+
+      const into = await post(app, `/conversations/${sourceId}/duplicate`, { projectId: asst.id });
+      expect(into.status).toBe(409);
+      expect(into.json.error).toMatch(/isolated/i);
+
+      const out = await post(app, `/conversations/${asstConv.id}/duplicate`, { projectId: projectA });
+      expect(out.status).toBe(409);
+      expect(out.json.error).toMatch(/isolated/i);
+
+      const self = await post(app, `/conversations/${asstConv.id}/duplicate`, {});
+      expect(self.status).toBe(409);
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
   });
 
   it('409s a Remote Agents conversation and still 200s a normal one', async () => {

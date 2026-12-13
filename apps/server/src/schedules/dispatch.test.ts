@@ -12,6 +12,7 @@ import { catalogue } from '../catalogue.js';
 import { registry } from '../registry.js';
 import { sessionHub } from '../sessionHub.js';
 import { createProject } from '../repositories/projects.js';
+import { createIsolatedProject } from '../repositories/isolated.js';
 import { SCHEDULE_INHERIT_PROFILE_ID } from '@tierwyn/shared';
 import { createConversation, getConversation, setConversationArchived } from '../repositories/conversations.js';
 import { createSession, setNativeSessionId } from '../repositories/sessions.js';
@@ -544,6 +545,95 @@ describe('createScheduleDispatch: spawn_child path', () => {
     expect(handlePrompt).not.toHaveBeenCalled();
     const run = listRunsForJob(db, job.id)[0];
     expect(run.conversationId).toBeFalsy();
+  });
+
+  it('refuses worktree ticks in an isolated project', async () => {
+    const dataDir = (await import('os')).tmpdir();
+    const { mkdtempSync, rmSync } = await import('fs');
+    const { join } = await import('path');
+    const dir = mkdtempSync(join(dataDir, 'iso-sched-'));
+    try {
+      const asst = createIsolatedProject(db, dir, { name: 'Research' });
+      const home = createConversation(db, { projectId: asst.id, title: '⏱ job home', kind: 'schedule_home' }).id;
+      const now = Date.now();
+      const job = createJob(db, {
+        projectId: asst.id,
+        name: 'iso-wt',
+        timezone: 'UTC',
+        scheduleKind: 'interval',
+        scheduleExpr: JSON.stringify({ everyMs: 3_600_000, anchor: now - 3_600_000 - 1 }),
+        profileId: PROFILE,
+        homeConversationId: home,
+        promptTemplate: 'Do step: {{step.title}}\n{{step.body}}',
+        nextFireAt: now - 1,
+        workdir: 'worktree',
+        steps: [{ title: 'Scaffold', body: 'Create files' }],
+      });
+      const createWt = vi.spyOn(worktree, 'createWorktree');
+      const completions: { runId: string; result: unknown }[] = [];
+      const sessionManager = makeSessionManager();
+      const handlePrompt = vi.spyOn(sessionManager, 'handlePrompt');
+      const dispatchTick = createScheduleDispatch({
+        sessionManager,
+        getDb: () => db,
+        onComplete: (runId, result) => completions.push({ runId, result }),
+      });
+      const scheduler = new JobScheduler({ getDb: () => db, dispatchTick });
+      await scheduler.tickOnce();
+      expect(completions).toHaveLength(1);
+      expect(completions[0]!.result).toMatchObject({
+        status: 'failed',
+        error: expect.stringMatching(/isolated_worktree/),
+      });
+      expect(createWt).not.toHaveBeenCalled();
+      expect(handlePrompt).not.toHaveBeenCalled();
+      expect(listRunsForJob(db, job.id)[0]!.conversationId).toBeFalsy();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses spawn_child ticks in an isolated project without creating a conversation (I4)', async () => {
+    const dataDir = (await import('os')).tmpdir();
+    const { mkdtempSync, rmSync } = await import('fs');
+    const { join } = await import('path');
+    const dir = mkdtempSync(join(dataDir, 'iso-sched-block-'));
+    try {
+      const asst = createIsolatedProject(db, dir, { name: 'Research' });
+      const home = createConversation(db, { projectId: asst.id, title: '⏱ job home', kind: 'schedule_home' }).id;
+      const now = Date.now();
+      const job = createJob(db, {
+        projectId: asst.id,
+        name: 'iso-spawn',
+        timezone: 'UTC',
+        scheduleKind: 'interval',
+        scheduleExpr: JSON.stringify({ everyMs: 3_600_000, anchor: now - 3_600_000 - 1 }),
+        profileId: PROFILE,
+        homeConversationId: home,
+        promptTemplate: 'hello',
+        nextFireAt: now - 1,
+        workdir: 'shared',
+      });
+      const completions: { runId: string; result: unknown }[] = [];
+      const sessionManager = makeSessionManager();
+      const handlePrompt = vi.spyOn(sessionManager, 'handlePrompt');
+      const dispatchTick = createScheduleDispatch({
+        sessionManager,
+        getDb: () => db,
+        onComplete: (runId, result) => completions.push({ runId, result }),
+      });
+      const scheduler = new JobScheduler({ getDb: () => db, dispatchTick });
+      await scheduler.tickOnce();
+      expect(completions).toHaveLength(1);
+      expect(completions[0]!.result).toMatchObject({
+        status: 'failed',
+        error: expect.stringMatching(/assistant_single_conversation/),
+      });
+      expect(handlePrompt).not.toHaveBeenCalled();
+      expect(listRunsForJob(db, job.id)[0]!.conversationId).toBeFalsy();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('waits for active session to become idle before finalizing run (run-settle guard)', async () => {

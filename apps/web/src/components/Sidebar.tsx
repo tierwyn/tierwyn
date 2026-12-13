@@ -128,7 +128,9 @@ import { bulkCountLabel, canPin, summariseBulkResults, summariseScheduleBulkResu
 import { ShellAllowModal } from './ShellAllowModal.js';
 import { isGrokBotProject, isRemoteAgentsProject } from '../remoteAgentsProfile.js';
 import { isSuperProject } from '../superProfiles.js';
+import { assistantToProject, isAssistantProject } from '../isolatedChat.js';
 import { SuperAgentsGroup } from './SuperAgentsGroup.js';
+import { PrivateAssistantsGroup } from './PrivateAssistantsGroup.js';
 import { shouldNudgeRoster } from '../rosterNudge.js';
 import { filterGrokBotProject, statusDotColor } from '../grokBotStatus.js';
 import { GrokBotIcon } from './GrokBotIcon.js';
@@ -153,6 +155,12 @@ interface Props {
   superAgents?: SuperAgentListItem[];
   superGlobal?: SuperGlobalSettings;
   superSandboxReady?: { ok: boolean; reason?: string };
+  assistants?: import('@tierwyn/shared').AssistantDto[];
+  assistantsGlobal?: import('@tierwyn/shared').PrivateAssistantsGlobal;
+  onNewAssistantChat?: (assistantId: string) => void;
+  onOpenAssistantSettings?: (assistantId: string) => void;
+  onAssistantsMutated?: () => void;
+  onOpenAssistantConversation?: (conversationId: string) => void;
   onOpenSuperConversation?: (conversationId: string) => void;
   onOpenSuperSettings?: (superId: string) => void;
   onSuperMutated?: () => void;
@@ -500,6 +508,12 @@ export function Sidebar({
   superBadgeByProject,
   superProjectIds,
   superAgents = [],
+  assistants = [],
+  assistantsGlobal = { killSwitch: false, allowBypassOnly: true },
+  onNewAssistantChat,
+  onOpenAssistantSettings,
+  onAssistantsMutated,
+  onOpenAssistantConversation,
   superGlobal = SUPER_GLOBAL_DEFAULTS,
   superSandboxReady = { ok: false },
   onOpenSuperConversation,
@@ -945,6 +959,37 @@ export function Sidebar({
     });
   }, [liveConversationMeta]);
 
+  const assistantsRef = useRef(assistants);
+  assistantsRef.current = assistants;
+
+  const refreshAssistantConversations = useCallback((ids: readonly string[]) => {
+    for (const aid of ids) {
+      void api.listConversations(aid, { includeArchived: showArchivedRef.current })
+        .then((convs) => {
+          const mapped = convs.map((c) => ({
+            ...c,
+            isActive: c.isActive || activeConversationIdsRef.current.includes(c.id),
+          }));
+          setConversations((prev) => ({ ...prev, [aid]: mapped }));
+          if (!didInitialRestoreRef.current && !selectedConversationIdRef.current) {
+            try {
+              const savedConversationId = localStorage.getItem('lastProjectsConversationId')
+                ?? localStorage.getItem('lastConversationId');
+              const found = savedConversationId
+                ? mapped.find((c) => c.id === savedConversationId)
+                : undefined;
+              const asst = found ? assistantsRef.current.find((a) => a.id === aid) : undefined;
+              if (found && asst) {
+                didInitialRestoreRef.current = true;
+                onSelectConversationRef.current(assistantToProject(asst), found, undefined, { keepSidebarOpen: true });
+              }
+            } catch { /* ignore */ }
+          }
+        })
+        .catch(() => { /* ignore transient or deleted assistant */ });
+    }
+  }, []);
+
   const refreshProjects = useCallback(async () => {
     const list = await api.listProjects();
     setProjects(list);
@@ -1017,9 +1062,19 @@ export function Sidebar({
         });
       });
     });
-  }, [requestScheduleSelectionReveal]);
+    refreshAssistantConversations(assistantsRef.current.map((a) => a.id));
+  }, [requestScheduleSelectionReveal, refreshAssistantConversations]);
 
   useEffect(() => { refreshProjects(); }, [refreshProjects, refetchTrigger]);
+
+  const assistantIdsKey = useMemo(
+    () => assistants.map((a) => `${a.id}:${a.conversationCount}`).join(','),
+    [assistants],
+  );
+  useEffect(() => {
+    if (!assistantIdsKey) return;
+    refreshAssistantConversations(assistantsRef.current.map((a) => a.id));
+  }, [assistantIdsKey, refreshAssistantConversations]);
 
   // Locally clear lastStatus for a conversation when it becomes selected.
   // Subscribe is silent (no conversation_updated broadcast), so the cached
@@ -1388,6 +1443,8 @@ export function Sidebar({
 
   // Modals state
   const [showProjectModal, setShowProjectModal] = useState(false);
+  const [assistantCreateTick, setAssistantCreateTick] = useState(0);
+  const assistantProjectIds = useMemo(() => new Set(assistants.map((a) => a.id)), [assistants]);
   const [newProjectName, setNewProjectName] = useState('');
   const projectNameAutoFilled = useRef(true);
   const [newProjectHostId, setNewProjectHostId] = useState('');
@@ -1635,6 +1692,7 @@ export function Sidebar({
     () => allLoadedConvs.filter((c) => selectedIds.has(c.id)),
     [allLoadedConvs, selectedIds],
   );
+  const selectedHasIsolated = selectedConvs.some((c) => isAssistantProject(c.projectId, assistantProjectIds));
 
   // Schedules-tab selections mix schedule job rows with run/spawn conversation
   // rows. The project conversation list deliberately hides whole schedule trees
@@ -3332,11 +3390,12 @@ export function Sidebar({
   const pinnedConvs = useMemo(() => {
     const filtered: Record<string, Conversation[]> = {};
     for (const [pid, bucket] of Object.entries(conversations)) {
+      if (assistantProjectIds.has(pid)) continue;
       const scheduleConvIds = scheduleConversationIds(scheduleTrees[pid]);
       filtered[pid] = visibleOnProjectsTab(bucket, scheduleConvIds);
     }
     return collectPinnedConversations(filtered);
-  }, [conversations, scheduleTrees]);
+  }, [conversations, scheduleTrees, assistantProjectIds]);
   const projectNameById = useMemo(() => {
     const out: Record<string, string> = {};
     for (const p of projects) out[p.id] = p.name;
@@ -4557,9 +4616,9 @@ export function Sidebar({
                             onToggleArchive={toggleArchiveConv}
                             onMarkRead={markConvRead}
                             onMarkUnread={markConvUnread}
-                            onDuplicate={duplicateConv}
-                            onSchedule={scheduleFromConversation}
-                            onOpenGitPanel={onOpenGitPanel}
+                            onDuplicate={isAssistantProject(c.projectId, assistantProjectIds) ? undefined : duplicateConv}
+                            onSchedule={isAssistantProject(c.projectId, assistantProjectIds) ? undefined : scheduleFromConversation}
+                            onOpenGitPanel={isAssistantProject(c.projectId, assistantProjectIds) ? undefined : onOpenGitPanel}
                             onDelete={deleteConv}
                           />
                         );
@@ -4847,9 +4906,9 @@ export function Sidebar({
                     onToggleArchive={toggleArchiveConv}
                     onMarkRead={markConvRead}
                     onMarkUnread={markConvUnread}
-                    onDuplicate={duplicateConv}
-                    onSchedule={scheduleFromConversation}
-                    onOpenGitPanel={onOpenGitPanel}
+                    onDuplicate={isAssistantProject(c.projectId, assistantProjectIds) ? undefined : duplicateConv}
+                    onSchedule={isAssistantProject(c.projectId, assistantProjectIds) ? undefined : scheduleFromConversation}
+                    onOpenGitPanel={isAssistantProject(c.projectId, assistantProjectIds) ? undefined : onOpenGitPanel}
                     onDelete={deleteConv}
                   />
                 );
@@ -5056,9 +5115,9 @@ export function Sidebar({
                               onToggleArchive={toggleArchiveConv}
                               onMarkRead={markConvRead}
                               onMarkUnread={markConvUnread}
-                              onDuplicate={duplicateConv}
-                              onSchedule={scheduleFromConversation}
-                              onOpenGitPanel={onOpenGitPanel}
+                              onDuplicate={isAssistantProject(c.projectId, assistantProjectIds) ? undefined : duplicateConv}
+                              onSchedule={isAssistantProject(c.projectId, assistantProjectIds) ? undefined : scheduleFromConversation}
+                              onOpenGitPanel={isAssistantProject(c.projectId, assistantProjectIds) ? undefined : onOpenGitPanel}
                               onDelete={deleteConv}
                             />
                           );
@@ -5102,6 +5161,38 @@ export function Sidebar({
             }}
           >
             {superAgentsGroupEl}
+            <PrivateAssistantsGroup
+              assistants={assistants}
+              createRequestTick={assistantCreateTick}
+              global={assistantsGlobal}
+              profiles={profiles}
+              projects={projects}
+              conversationsByProject={conversations}
+              activeConversationId={selectedConversationId}
+              statusFor={(cid) => conversationStatuses[cid]}
+              onOpenConversation={(cid) => {
+                const matchedAssistant = assistants.find((a) =>
+                  (conversations[a.id] ?? []).some((c) => c.id === cid),
+                );
+                const conv = matchedAssistant
+                  ? (conversations[matchedAssistant.id] ?? []).find((c) => c.id === cid)
+                  : undefined;
+                if (matchedAssistant && conv) {
+                  onSelectConversation(assistantToProject(matchedAssistant), conv);
+                  onClose?.();
+                } else {
+                  onOpenAssistantConversation?.(cid);
+                  onClose?.();
+                }
+              }}
+              onNewChat={(aid) => onNewAssistantChat?.(aid)}
+              onOpenSettings={(aid) => {
+                onOpenAssistantSettings?.(aid);
+                onClose?.();
+              }}
+              onMutated={() => onAssistantsMutated?.()}
+              onToast={(msg) => showAlert(msg, 'Private Assistant')}
+            />
             {groupBy === 'project' && (() => {
               const renderedPinned = pinnedConvs.length > 0 ? renderProjectGroup(pinnedPseudoProject()) : null;
               const renderedProjects = orderedProjects.map((p) => renderProjectGroup(p)).filter(Boolean);
@@ -6049,7 +6140,18 @@ export function Sidebar({
                 />
               </div>
             </div>
-            <div className="modal-footer">
+            <div className="modal-footer" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <button
+                type="button"
+                className="sandbox-inline-link"
+                style={{ marginRight: 'auto' }}
+                onClick={() => {
+                  setShowProjectModal(false);
+                  setAssistantCreateTick((t) => t + 1);
+                }}
+              >
+                Not working on a repo? Create a Private Assistant.
+              </button>
               <button type="button" className="modal-btn" onClick={() => setShowProjectModal(false)}>Cancel</button>
               <button
                 type="submit"
@@ -6376,6 +6478,7 @@ export function Sidebar({
         <EditConversationModal
           conversation={renameConvData.conv}
           isSuper={isSuperProject(renameConvData.conv.projectId, superProjectIds)}
+          isIsolated={isAssistantProject(renameConvData.conv.projectId, assistantProjectIds)}
           profileLabels={profileLabels}
           knownTags={knownTags}
           onClose={() => setRenameConvData(null)}
@@ -6624,7 +6727,7 @@ export function Sidebar({
               Move {selectedIds.size} {selectedIds.size === 1 ? 'conversation' : 'conversations'} to…
             </div>
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-              {projects.map((proj) => {
+              {projects.filter((proj) => !isAssistantProject(proj.id, assistantProjectIds)).map((proj) => {
                 // "Source dimmed": only when EVERY selected row already lives
                 // there. A cross-project selection dims nothing — that is the point.
                 const isOnlySource = selectedConvs.length > 0
@@ -7530,6 +7633,7 @@ export function Sidebar({
               </>
             ) : (
               <>
+                {!selectedHasIsolated && (
                 <button
                   type="button"
                   className="sidebar-bulk-btn"
@@ -7538,6 +7642,7 @@ export function Sidebar({
                 >
                   Move to…
                 </button>
+                )}
                 <button
                   type="button"
                   className="sidebar-bulk-btn"

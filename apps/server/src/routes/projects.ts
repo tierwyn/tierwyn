@@ -92,16 +92,18 @@ export function registerProjectMutationRoutes(
     const db = getDb();
     let projects = listProjects(db);
     const hiddenSuperProjects = new Set(listSupers(db).map((s) => s.projectId));
-    if (hiddenSuperProjects.size > 0) {
-      projects = projects.filter((p) => !hiddenSuperProjects.has(p.id));
-    }
+    projects = projects.filter((p) => p.kind !== 'isolated' && !hiddenSuperProjects.has(p.id));
     const body: ProjectsResponse = { projects };
     res.json(body);
   });
 
   app.post('/projects', async (req, res) => {
     try {
-      const { name, rootPath, remoteHostId, cloneUrl, createIfMissing } = (req.body ?? {}) as CreateProjectRequest;
+      const { name, rootPath, remoteHostId, cloneUrl, createIfMissing, kind } = (req.body ?? {}) as CreateProjectRequest & { kind?: unknown };
+      if (kind === 'isolated') {
+        res.status(400).json({ error: 'use POST /assistants to create a Private Assistant' });
+        return;
+      }
       if (!name || !rootPath) { res.status(400).json({ error: 'name and rootPath required' }); return; }
       if (!isAbsolute(rootPath)) {
         res.status(400).json({ error: 'rootPath must be an absolute path (leading /)' });
@@ -374,6 +376,14 @@ export function registerProjectMutationRoutes(
         : 'system project cannot be renamed' });
       return;
     }
+    if (pathProvided && existing.kind === 'isolated') {
+      res.status(409).json({ error: 'isolated project rootPath is server-assigned', code: 'isolated_project' });
+      return;
+    }
+    if (existing.kind === 'isolated' && (sandboxProvided || sandboxPathsProvided || trustRepoConfigProvided || agentSearchScopeProvided)) {
+      res.status(409).json({ error: 'isolated project sandbox fields are not writable', code: 'isolated_project' });
+      return;
+    }
     if (pathProvided && existing.remoteHostId) {
       res.status(409).json({ error: 'rootPath of a remote-host project cannot change in P1' });
       return;
@@ -440,6 +450,10 @@ export function registerProjectMutationRoutes(
       }
       if (project.system) {
         res.status(409).json({ error: 'system project cannot be moved', code: 'system_project' });
+        return;
+      }
+      if (project.kind === 'isolated') {
+        res.status(409).json({ error: 'isolated project cannot be moved', code: 'isolated_project' });
         return;
       }
       if (!project.remoteHostId) {

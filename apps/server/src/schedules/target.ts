@@ -182,6 +182,9 @@ export function validateBoundConversationForResume(
 }
 
 export function validateScheduleTarget(db: Database, input: ScheduleTargetInput): ScheduleTargetResult {
+  if (input.project.kind === 'isolated') {
+    return { ok: false, status: 409, error: 'assistant_single_conversation' };
+  }
   const isInherit = input.profileId === SCHEDULE_INHERIT_PROFILE_ID;
 
   if (isInherit) {

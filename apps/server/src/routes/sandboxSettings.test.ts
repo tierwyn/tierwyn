@@ -313,10 +313,11 @@ describe('GET /conversations/:id/sandbox', () => {
     try {
       const res = await fetch(`http://127.0.0.1:${port}/conversations/${conv.id}/sandbox`);
       expect(res.status).toBe(200);
-      const body = await res.json() as { resolved: { on: boolean; source: string }; chain: unknown[]; paths: unknown[] };
+      const body = await res.json() as { resolved: { on: boolean; source: string }; chain: unknown[]; paths: unknown[]; network?: string };
       expect(body.resolved).toMatchObject({ on: false, source: 'global' });
       expect(Array.isArray(body.chain)).toBe(true);
       expect(body.paths).toEqual([]);
+      expect(body.network).toBe('host');
     } finally {
       await new Promise<void>((r) => srv.close(() => r()));
     }

@@ -64,6 +64,7 @@ import { RoleMatchKeywordsEditor } from './RoleMatchKeywordsEditor.js';
 import { MeshSettings } from './MeshSettings.js';
 import { GlobalTasksSettings } from './GlobalTasksSettings.js';
 import { SuperAgentSettings } from './SuperAgentSettings.js';
+import { PrivateAssistantSettings } from './PrivateAssistantSettings.js';
 import { RulePresetsSettings } from './RulePresetsSettings.js';
 import { SandboxSettings } from './SandboxSettings.js';
 import {
@@ -76,7 +77,7 @@ import {
   type WaveStyle, type VoiceDetectionVisual, type VoiceProcessingVisual,
 } from '../voiceSettings.js';
 
-export type SettingsTab = 'general' | 'notifications' | 'schedules' | 'voice' | 'directLlm' | 'compaction' | 'sandbox' | 'agents' | 'grokBot' | 'super' | 'agentUsage' | 'plugins' | 'mcp' | 'remoteHosts' | 'mesh' | 'globalTasks' | 'rulePresets' | 'templates' | 'capabilityProfiles';
+export type SettingsTab = 'general' | 'notifications' | 'schedules' | 'voice' | 'directLlm' | 'compaction' | 'sandbox' | 'agents' | 'grokBot' | 'super' | 'assistants' | 'agentUsage' | 'plugins' | 'mcp' | 'remoteHosts' | 'mesh' | 'globalTasks' | 'rulePresets' | 'templates' | 'capabilityProfiles';
 type Tab = SettingsTab;
 
 const TAB_ICONS: Record<Tab, React.ReactNode> = {
@@ -142,6 +143,12 @@ const TAB_ICONS: Record<Tab, React.ReactNode> = {
       <path d="M8 15h8"/>
       <path d="M12 7V4"/>
       <circle cx="12" cy="3" r="1"/>
+    </svg>
+  ),
+  assistants: (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
     </svg>
   ),
   super: (
@@ -225,6 +232,9 @@ interface Props {
   profilesLoaded?: boolean;
   initialTab?: Tab;
   initialSuperId?: string | null;
+  initialAssistantId?: string | null;
+  projects?: import('@tierwyn/shared').Project[];
+  onAssistantsChanged?: () => void;
   onSuperChanged?: () => void;
   onClose: () => void;
   onCompactionChanged?: (s: CompactionSettings) => void;
@@ -333,6 +343,7 @@ const TABS: { id: Tab; label: string; group: string }[] = [
   { id: 'remoteHosts', label: 'Remote Hosts', group: 'Agents' },
   { id: 'grokBot', label: 'Grok Bot', group: 'Agents' },
   { id: 'super', label: 'Super Agent', group: 'Agents' },
+  { id: 'assistants', label: 'Private Assistants', group: 'Agents' },
   { id: 'agentUsage', label: 'Usage', group: 'Agents' },
   { id: 'templates', label: 'Templates', group: 'Orchestration' },
   { id: 'schedules', label: 'Schedules', group: 'Orchestration' },
@@ -405,6 +416,9 @@ export function SettingsModal({
   profilesLoaded: agentProfilesLoaded = true,
   initialTab = 'general',
   initialSuperId = null,
+  initialAssistantId = null,
+  projects = [],
+  onAssistantsChanged,
   onSuperChanged,
   onClose,
   onCompactionChanged,
@@ -3411,6 +3425,13 @@ export function SettingsModal({
 
             {tab === 'super' && (
               <SuperAgentSettings superId={initialSuperId} onChanged={onSuperChanged} />
+            )}
+            {tab === 'assistants' && (
+              <PrivateAssistantSettings
+                assistantId={initialAssistantId}
+                projects={projects}
+                onChanged={onAssistantsChanged}
+              />
             )}
 
             {tab === 'rulePresets' && (

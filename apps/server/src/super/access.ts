@@ -35,7 +35,7 @@ export function grantedProjects(db: Database, superId: string, minLevel?: SuperL
     if (grant.targetKind !== 'project') continue;
     if (!meets(grant.level, minLevel)) continue;
     const project = getProject(db, grant.targetId);
-    if (!project || project.system) continue;
+    if (!project || project.system || project.kind === 'isolated') continue;
     const hostId = hostIdOf(project);
     if (isBlockedByHost(db, hostId)) continue;
     out.push({ project, level: grant.level, hostId });
@@ -50,7 +50,7 @@ export function requireGrant(
   minLevel: SuperLevel,
 ): GrantedProject {
   const project = getProject(db, projectId);
-  if (!project || project.system) throw new SuperError('not_granted');
+  if (!project || project.system || project.kind === 'isolated') throw new SuperError('not_granted');
   const grant = listGrants(db, superId).find((g) => g.targetId === projectId);
   if (!grant) throw new SuperError('not_granted');
   const hostId = hostIdOf(project);
@@ -67,7 +67,7 @@ export function exposureRows(
   const grants = new Map(listGrants(db, superId).map((g) => [g.targetId, g.level]));
   const rows: SuperExposureRow[] = [];
   for (const project of listProjects(db)) {
-    if (project.system) continue;
+    if (project.system || project.kind === 'isolated') continue;
     const hostId = hostIdOf(project);
     const blocked = isBlockedByHost(db, hostId) ? 'host_opt_in' as const : null;
     rows.push({

@@ -162,14 +162,16 @@ async function runEnhance(
       settleFailure(ENHANCE_PROJECT_NO_CWD);
       return;
     }
+    const isolated = proj?.kind === 'isolated';
     const out = await sidecarComplete(getDb(), 'enhance', userMessage, {
       subMode: effectiveMode,
       promptId: mode === 'project' || usedContext ? promptId : (mode === 'quick' ? promptId : undefined),
       timeoutSecs: cfg.timeoutSecs,
-      oneShotMode: mode === 'project' ? 'read_only' : 'none',
-      ...(cwd ? { cwd } : {}),
+      oneShotMode: isolated ? 'none' : (mode === 'project' ? 'read_only' : 'none'),
+      ...(cwd && !isolated ? { cwd } : {}),
       remoteHostId,
       trustRepoConfig,
+      isolated,
     });
     const enhanced = typeof out === 'string' ? out.trim() : '';
     if (!enhanced) {

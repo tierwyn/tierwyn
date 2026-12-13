@@ -135,6 +135,7 @@ export function searchAgentConversations(
     onlyConversationId?: string;
     limit: number;
     matchesPerConversation: number;
+    callerProjectId?: string;
   },
 ): SearchRow[] {
   const params: unknown[] = [match];
@@ -146,6 +147,8 @@ export function searchAgentConversations(
     projectClause = `AND c.project_id IN (${opts.projectIds.map(() => '?').join(',')})`;
     params.push(...opts.projectIds);
   }
+  const isolatedClause = 'AND (p.kind IS NULL OR p.kind <> \'isolated\' OR c.project_id = ?)';
+  params.push(opts.callerProjectId ?? '');
   let excludeClause = '';
   if (opts.excludeSelfId) {
     excludeClause = 'AND c.id <> ?';
@@ -185,6 +188,7 @@ export function searchAgentConversations(
           AND json_extract(e.payload, '$.recalledMemories') IS NULL
           AND COALESCE(json_extract(e.payload, '$.spawnMarker.kind'), '') <> 'heartbeat'
           ${projectClause}
+          ${isolatedClause}
           ${excludeClause}
           ${onlyClause}
      ),
@@ -516,10 +520,23 @@ export function registerAgentSearchRoutes(app: Express, deps: AgentSearchRouteDe
       res.status(403).json({ error: 'cross_project_search_disabled' });
       return;
     }
+    const callerProject = getProject(g.db, g.conv.projectId);
+    const callerIsolated = callerProject?.kind === 'isolated';
+    for (const id of parsedIds.ids) {
+      if (id === g.conv.projectId) continue;
+      const p = getProject(g.db, id);
+      if (p?.kind === 'isolated') {
+        res.status(403).json({ error: 'isolated_project' });
+        return;
+      }
+    }
 
     let projectIds: string[] | null;
     let effectiveScope: AgentSearchResponse['scope'];
-    if (scopeRaw === 'all') {
+    if (callerIsolated) {
+      projectIds = [g.conv.projectId];
+      effectiveScope = 'project';
+    } else if (scopeRaw === 'all') {
       projectIds = null;
       effectiveScope = 'all';
     } else if (parsedIds.ids.length > 0) {
@@ -540,6 +557,7 @@ export function registerAgentSearchRoutes(app: Express, deps: AgentSearchRouteDe
         excludeSelfId: excludeSelf ? g.conv.id : undefined,
         limit,
         matchesPerConversation,
+        callerProjectId: g.conv.projectId,
       });
       const hits = groupHits(rows, g.db, literalTokens(raw));
       touchSpawnToken(g.token);
@@ -562,6 +580,16 @@ export function registerAgentSearchRoutes(app: Express, deps: AgentSearchRouteDe
     }
     if (target.projectId !== g.conv.projectId && g.scopeSetting !== 'all') {
       res.status(403).json({ error: 'cross_project_search_disabled' });
+      return;
+    }
+    const targetProject = getProject(g.db, target.projectId);
+    const callerProject = getProject(g.db, g.conv.projectId);
+    if (targetProject?.kind === 'isolated' && target.projectId !== g.conv.projectId) {
+      res.status(403).json({ error: 'isolated_project' });
+      return;
+    }
+    if (callerProject?.kind === 'isolated' && target.projectId !== g.conv.projectId) {
+      res.status(403).json({ error: 'isolated_project' });
       return;
     }
     const loaded = loadAgentConversationContext(g.db, target, req.query);

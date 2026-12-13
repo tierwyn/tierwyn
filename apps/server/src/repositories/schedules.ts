@@ -6,6 +6,7 @@ import type {
   PatchScheduleJobRequest, Workdir,
 } from '@tierwyn/shared';
 import { deleteConversation } from './conversations.js';
+import { getProject } from './projects.js';
 
 export type OperatorJobPatch = PatchScheduleJobRequest;
 
@@ -370,7 +371,7 @@ export type HardDeleteJobResult = {
  *
  * Callers must ensure no active run and reaped sessions before invoking.
  */
-export function hardDeleteJob(db: Database, id: string): HardDeleteJobResult {
+export function hardDeleteJob(db: Database, id: string, dataDir?: string): HardDeleteJobResult {
   const job = getJob(db, id);
   if (!job) {
     return { ok: false, deletedConversationIds: [], nativeSessions: [], ttsWavPaths: [] };

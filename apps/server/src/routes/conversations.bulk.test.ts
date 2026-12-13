@@ -8,6 +8,7 @@ import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
 import { seedCatalogue, seedDefaultSettings } from '../db/seed.js';
 import { createProject } from '../repositories/projects.js';
+import { createIsolatedProject } from '../repositories/isolated.js';
 import {
   createConversation, createScheduleHomeConversation, getConversation,
 } from '../repositories/conversations.js';
@@ -313,6 +314,22 @@ describe('POST /conversations/bulk — move', () => {
     expect(resultFor(res.json, 'ghost')).toEqual({ id: 'ghost', ok: false, error: 'no such conversation' });
     expect(resultFor(res.json, real.id).ok).toBe(true);
     expect(getConversation(db, home.id)?.projectId).toBe(projectA);
+  });
+
+  it('fails a move into an isolated project per-id (I-5)', async () => {
+    const { db, app, projectA } = boot();
+    const dataDir = mkdtempSync(join(tmpdir(), 'tierwyn-iso-bulk-'));
+    try {
+      const asst = createIsolatedProject(db, dataDir, { name: 'Research' });
+      const c = createConversation(db, { projectId: projectA, title: 'C' });
+      const res = await post(app, { action: 'move', ids: [c.id], projectId: asst.id });
+      expect(res.status).toBe(200);
+      expect(resultFor(res.json, c.id).ok).toBe(false);
+      expect(resultFor(res.json, c.id).error).toMatch(/isolated/i);
+      expect(getConversation(db, c.id)?.projectId).toBe(projectA);
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
   });
 
   it('treats a same-project move as an ok no-op with no broadcast', async () => {

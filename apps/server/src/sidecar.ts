@@ -290,14 +290,23 @@ async function runOneShot(
   }
 }
 
+function isolatedSidecarCwd(db: Database, cwd?: string): boolean {
+  if (!cwd) return false;
+  const row = db.prepare('SELECT kind FROM projects WHERE root_path = ?').get(cwd) as { kind?: string } | undefined;
+  return row?.kind === 'isolated';
+}
+
 async function completeViaAgent(
   site: SidecarSite,
   target: { adapter: string; model: string },
   mode: SidecarOneShotMode,
   checkModes: boolean,
   prompt: string,
-  opts: { systemPrompt: string; timeoutSecs?: number; cwd?: string; remoteHostId?: string | null; trustRepoConfig?: boolean },
+  opts: { systemPrompt: string; timeoutSecs?: number; cwd?: string; remoteHostId?: string | null; trustRepoConfig?: boolean; isolated?: boolean },
 ): Promise<string> {
+  if (opts.isolated) {
+    return runOneShot(site, target, 'none', false, prompt, { ...opts, cwd: undefined });
+  }
   const hostId = opts.remoteHostId?.trim() || undefined;
   if (hostId) {
     let why = remoteIneligible(sidecarDeps.hostView(hostId), target, mode);
@@ -361,6 +370,7 @@ export async function sidecarComplete(
     oneShotMode?: SidecarOneShotMode;
     remoteHostId?: string | null;
     trustRepoConfig?: boolean;
+    isolated?: boolean;
   } = {},
 ): Promise<string> {
   const route = getSidecarLlmSettings(db)[site];
@@ -374,7 +384,8 @@ export async function sidecarComplete(
   const timeoutSecs = override === 'read_only'
     ? Math.max(route.timeoutSecs ?? READ_ONLY_TIMEOUT_FLOOR_SECS, READ_ONLY_TIMEOUT_FLOOR_SECS)
     : route.timeoutSecs ?? opts.timeoutSecs;
-  const callOpts = { systemPrompt, timeoutSecs, cwd: opts.cwd, remoteHostId: opts.remoteHostId, trustRepoConfig: opts.trustRepoConfig };
+  const isolated = opts.isolated === true || isolatedSidecarCwd(db, opts.cwd);
+  const callOpts = { systemPrompt, timeoutSecs, cwd: isolated ? undefined : opts.cwd, remoteHostId: opts.remoteHostId, trustRepoConfig: opts.trustRepoConfig, isolated };
   if (override === 'read_only') {
     const { adapter, model } = readOnlyTarget(route);
     if (!adapter || !model) throw new Error(`sidecar ${site}: read-only one-shot needs an adapter and model`);

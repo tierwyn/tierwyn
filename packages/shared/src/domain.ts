@@ -2,6 +2,7 @@ import type { NormalisedEventType, Sender, AgentStatus } from './events.js';
 import type { PluginErrorCode } from './plugins.js';
 import type { EffortLevel, EffortPreference } from './profiles.js';
 import type { SandboxPath, SandboxSetting } from './sandbox.js';
+import type { IsolationSettings } from './isolation.js';
 import type { AgentSearchScopeSetting } from './search.js';
 
 export type Workdir = 'shared' | 'worktree';
@@ -31,6 +32,12 @@ export interface Project {
   sandboxPaths?: SandboxPath[];
   /** Agent history search scope override. Omitted when NULL (inherit global). */
   agentSearchScope?: AgentSearchScopeSetting;
+  /** Isolated Private Assistant vs a normal repo project. Omitted = normal. */
+  kind?: 'normal' | 'isolated';
+  /** Isolation JSON for kind='isolated'. Omitted otherwise. */
+  isolation?: IsolationSettings;
+  /** Single inbox conversation id for kind='isolated'. Omitted otherwise. */
+  assistantConversationId?: string | null;
 }
 
 export interface RulePreset {

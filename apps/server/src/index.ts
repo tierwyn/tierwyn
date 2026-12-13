@@ -36,10 +36,12 @@ import { registerScheduleBulkRoutes } from './routes/schedulesBulk.js';
 import type { ScheduleRouteDeps } from './routes/schedules.js';
 import { registerProjectMutationRoutes } from './routes/projects.js';
 import { registerSuperRoutes } from './routes/super.js';
+import { registerAssistantsRoutes } from './routes/assistants.js';
 import { onSuperExposureChanged } from './super/lifecycle.js';
 import { dispatchWorkRequest } from './super/dispatch.js';
 import { SuperSettlementTracker, superStepIn, deliverSuperNotify } from './super/settlement.js';
 import { sweepStaleBridgeDirs, superBridgeRunRoot } from './super/bridge.js';
+import { isolatedBridgeRunRoot } from './sandbox/netBridge.js';
 import { createSuperUpdateScheduler, shouldPokeSuper } from './super/needsYou.js';
 import { registerProjectBrowseRoutes } from './routes/projectBrowse.js';
 import { registerRulePresetRoutes } from './routes/rulePresets.js';
@@ -113,7 +115,7 @@ import { decideDeps } from './decide.js';
 import { startRetentionScheduler } from './repositories/retention.js';
 import { getCapabilityProfile, listCapabilityProfiles, getDefaultCapabilityProfileId } from './repositories/capabilityProfiles.js';
 import { buildResumePlan } from './compaction/compactor.js';
-import { makeAdapterRunner } from './compaction/runner.js';
+import { isolatedSummariserOpts, makeAdapterRunner } from './compaction/runner.js';
 import { loadAuthConfig, assertAuthBindSafe } from './auth/config.js';
 import { registerAuthRoutes } from './auth/routes.js';
 import { requireAuth, csrfGuard } from './auth/middleware.js';
@@ -142,7 +144,7 @@ import type {
   RemoteHostView,
   AgentsLoginEvent,
 } from '@tierwyn/shared';
-import { agentSupportsPermissionMode, BUILTIN_DESIGNATIONS, canonicalCapabilityProfileId, isKnownDesignation, normaliseTags, parseOptionalDesignation } from '@tierwyn/shared';
+import { agentSupportsPermissionMode, BUILTIN_DESIGNATIONS, canonicalCapabilityProfileId, FALLBACK_CAPABILITY_PROFILE_ID, isKnownDesignation, normaliseTags, parseOptionalDesignation } from '@tierwyn/shared';
 
 const HOST = process.env.HOST ?? '127.0.0.1';
 const PORT = parseInt(process.env.PORT ?? '8787', 10);
@@ -956,6 +958,12 @@ registerSuperRoutes(app, {
     poke: (changed) => superUpdates?.poke(changed),
   }, req, kind),
 });
+registerAssistantsRoutes(app, {
+  getDb: () => db,
+  dataDir,
+  sessionManager,
+  broadcastAll: (frame) => fanOpenClients(frame),
+});
 pushRemoteHost = pushHost;
 applyRemoteLoginEvent = applyLoginEvent;
 
@@ -1014,6 +1022,10 @@ app.delete('/projects/:id', async (req, res) => {
   const project = getProject(db, id);
   if (!project) { res.status(404).json({ error: 'no such project' }); return; }
   if (project.system) { res.status(409).json({ error: 'system project cannot be deleted' }); return; }
+  if (project.kind === 'isolated') {
+    res.status(409).json({ error: 'use DELETE /assistants/:id', code: 'isolated_project' });
+    return;
+  }
   // Stop any active agent sessions for this project's conversations first,
   // so their child subprocesses are killed before the rows go away. Without
   // this, deleting a project mid-turn would orphan the subprocess.
@@ -1098,6 +1110,11 @@ app.post('/conversations', (req, res) => {
     res.status(409).json({ error: 'super_single_thread' });
     return;
   }
+  const destProject = getProject(db, projectId);
+  if (destProject?.kind === 'isolated') {
+    res.status(409).json({ error: 'assistant_single_conversation' });
+    return;
+  }
   if (spawnWorkdir !== undefined && spawnWorkdir !== 'shared' && spawnWorkdir !== 'worktree') {
     res.status(400).json({ error: `invalid spawnWorkdir: ${spawnWorkdir}` });
     return;
@@ -1128,13 +1145,16 @@ app.post('/conversations', (req, res) => {
     if (!parent) { res.status(400).json({ error: 'parent conversation not found' }); return; }
     if (parent.projectId !== projectId) { res.status(400).json({ error: 'parent conversation belongs to different project' }); return; }
   }
+  const stampProfile = capProfileId
+    ? (canonicalCapabilityProfileId(capProfileId, getDefaultCapabilityProfileId(db)) ?? undefined)
+    : undefined;
   const conv = createConversation(db, {
     projectId,
     title,
     templateName,
     spawnWorkdir,
     parentConversationId,
-    capabilityProfile: capProfileId ? (canonicalCapabilityProfileId(capProfileId, getDefaultCapabilityProfileId(db)) ?? undefined) : undefined,
+    capabilityProfile: stampProfile,
     designation: desToken,
   });
   res.json({ conversation: initialTags?.length ? updateConversationTags(db, conv.id, initialTags) : conv });
@@ -1210,6 +1230,7 @@ const scheduleRouteDeps: ScheduleRouteDeps = {
   getDb: () => db,
   jobScheduler,
   sessionManager,
+  dataDir,
   broadcast: (projectId, jobId, detail) => {
     sessionHub.broadcastAll({ type: 'schedule_updated', projectId, jobId, ...detail });
   },
@@ -1703,11 +1724,13 @@ app.get('/conversations/:id/subtree-timeline', async (req, res) => {
 // which burns an LLM call AND persists a summary row. Safe today (no client calls this),
 // but do NOT wire it up as a cheap "preview" without a dry-run flag through compact().
 app.get('/conversations/:id/resume-plan', async (req, res) => {
+  const convForPlan = getConversation(db, req.params.id);
+  const projectForPlan = convForPlan ? getProject(db, convForPlan.projectId) : undefined;
   const runner = makeAdapterRunner({
     // ponytail: compaction summariser stays on the hub; the preferred agent must be installed locally
     createAdapter: (t, opts) => registry.create(t, opts),
     resolveModel: (pid) => catalogue.getProfile(pid)?.model ?? '',
-    cwd: process.cwd(),
+    ...isolatedSummariserOpts(projectForPlan?.kind === 'isolated', process.cwd()),
   });
   const last = lastSessionForConversation(db, req.params.id);
   const plan = await buildResumePlan(db, req.params.id, {
@@ -2162,6 +2185,7 @@ httpServer.listen(PORT, HOST, () => {
   if (orphanShell > 0) console.log(`[shell] reconciled ${orphanShell} orphaned shell result(s) from previous run`);
   grokSupervisor.start();
   sweepStaleBridgeDirs(superBridgeRunRoot());
+  sweepStaleBridgeDirs(isolatedBridgeRunRoot());
   superTracker?.start();
   // Drop PORT/HOST from the process env AFTER bind so every agent subprocess
   // (and its MCP children, e.g. react-grab-mcp) inherits a clean env and cannot

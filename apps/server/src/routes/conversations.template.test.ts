@@ -53,6 +53,46 @@ describe('PATCH /conversations/:id templateName', () => {
     expect(res.status).toBe(200);
     expect(getConversation(getDb(), convId)!.title).toBe('renamed');
   });
+  it('stops a live isolated session when template changes', async () => {
+    const { createIsolatedProject } = await import('../repositories/isolated.js');
+    const { mkdtempSync, rmSync } = await import('fs');
+    const { join } = await import('path');
+    const { tmpdir } = await import('os');
+    const dataDir = mkdtempSync(join(tmpdir(), 'iso-tmpl-'));
+    try {
+      const asst = createIsolatedProject(getDb(), dataDir, { name: 'Research' });
+      const isoConv = createConversation(getDb(), { projectId: asst.id, title: 'chat', templateName: 'team' }).id;
+      const stopFn = vi.fn(async () => ({ stopped: true }));
+      const reapFn = vi.fn(async () => {});
+      const app2 = express();
+      app2.use(express.json());
+      registerConversationMutationRoutes(app2, {
+        getDb,
+        sessionManager: {
+          inFlightSessionForConversation: () => ({ id: 'live-iso' }),
+          stopSession: stopFn,
+          reapParkedSessions: reapFn,
+        } as any,
+      });
+      const s2 = app2.listen(0);
+      const b2 = `http://127.0.0.1:${(s2.address() as { port: number }).port}`;
+      try {
+        const res = await fetch(`${b2}/conversations/${isoConv}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ templateName: null }),
+        });
+        expect(res.status).toBe(200);
+        expect(stopFn).toHaveBeenCalledWith('live-iso');
+        expect(reapFn).toHaveBeenCalledWith(isoConv, { all: true });
+      } finally {
+        s2.close();
+      }
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
   it('reaps parked sessions when template changes and sessionManager is present', async () => {
     const reapFn = vi.fn(async () => {});
     const app2 = express();

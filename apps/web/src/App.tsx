@@ -61,7 +61,7 @@ import { FileModal } from './components/FileModal.js';
 import { Modal } from './components/Modal.js';
 import { ConfirmDialog } from './components/ConfirmDialog.js';
 import { collectHelpers, helpersSignature, latestTodos, runningHelperCount } from './subagents';
-import { BARE_PROMPT_ADAPTERS, slashCommandUnsupportedMessage, ttsSummarizeConfigured, DEFAULT_EFFORT, resolveEffortForModel, REMOTE_AGENTS_PROJECT_ID, promptOptionsFor, sanitisePromptOptions, sessionBoundOptions, stripCommandIncompatibleOptions, agentSupportsPermissionMode, type InteractionMode, type PromptOptions, type AgentStatus, type AgentProfile, type Project, type Conversation, type NormalisedEvent, type HandoffMode, type HandoffOverride, type PendingHandoffMode, type Handoff, type SpawnTemplate, type Summary, type TtsRecording, type VoiceTtsSettings, type TtsProvider, type BtwQuery, type BtwUpdatedFrame, type SpawnRequestRow, type SpawnRequestUpdatedFrame, type Checkpoint, type CheckpointsUpdatedFrame, type GitCommitDraftUpdatedFrame, type ScheduleUpdatedFrame, type ConversationsChangedFrame, type Workdir, type EffortLevel, type EffortPreference, type GrokBotLifecycleStatus, type GlobalTasksSettings, type GlobalTaskCounts, type GlobalTaskUpdatedFrame, type RemoteHostView, type SandboxSetting, type SandboxSettings, SANDBOX_SETTINGS_DEFAULTS, type NeedsYouItem, type SuperAgentListItem, type SuperGlobalSettings, SUPER_GLOBAL_DEFAULTS, type SuperUpdatedFrame } from '@tierwyn/shared';
+import { BARE_PROMPT_ADAPTERS, slashCommandUnsupportedMessage, ttsSummarizeConfigured, DEFAULT_EFFORT, resolveEffortForModel, REMOTE_AGENTS_PROJECT_ID, promptOptionsFor, sanitisePromptOptions, sessionBoundOptions, stripCommandIncompatibleOptions, agentSupportsPermissionMode, type InteractionMode, type PromptOptions, type AgentStatus, type AgentProfile, type Project, type Conversation, type NormalisedEvent, type HandoffMode, type HandoffOverride, type PendingHandoffMode, type Handoff, type SpawnTemplate, type Summary, type TtsRecording, type VoiceTtsSettings, type TtsProvider, type BtwQuery, type BtwUpdatedFrame, type SpawnRequestRow, type SpawnRequestUpdatedFrame, type Checkpoint, type CheckpointsUpdatedFrame, type GitCommitDraftUpdatedFrame, type ScheduleUpdatedFrame, type ConversationsChangedFrame, type Workdir, type EffortLevel, type EffortPreference, type GrokBotLifecycleStatus, type GlobalTasksSettings, type GlobalTaskCounts, type GlobalTaskUpdatedFrame, type RemoteHostView, type SandboxSetting, type SandboxSettings, SANDBOX_SETTINGS_DEFAULTS, type NeedsYouItem, type SuperAgentListItem, type SuperGlobalSettings, SUPER_GLOBAL_DEFAULTS, type SuperUpdatedFrame, type AssistantDto, type PrivateAssistantsGlobal, PRIVATE_ASSISTANTS_GLOBAL_DEFAULTS } from '@tierwyn/shared';
 import { sandboxControlState } from './sandboxControl.js';
 import { loadSticky, saveSticky, clearSticky } from './promptOptionsSticky.js';
 import { pickSeedProfile } from './profileSeed.js';
@@ -77,9 +77,11 @@ import { isRemoteAgentsProject, resolveConversationProfile } from './remoteAgent
 import { filterChatProfilesForHost, remoteProfileAvailability } from './remoteProfileAvailability.js';
 import { applyGrokBotStatus, grokBotEnabledFromProfiles, isGrokBotChat, statusBanner } from './grokBotStatus.js';
 import { filterProfilesForProjectChats } from './grokBotProjectChats.js';
-import { getSuperExposure, getSuperNeedsYou, listSuperAgents } from './api.js';
+import { getAssistants, getSuperExposure, getSuperNeedsYou, listSuperAgents } from './api.js';
+import { SandboxAccessModal } from './components/SandboxAccessModal.js';
 import { exposureBadge, type ExposureBadge } from './superExposure.js';
 import { isSuperProject, lockedSuperProfileLabel, profilesForSuperProject } from './superProfiles.js';
+import { filterIsolatedChatProfiles, isAssistantProject, ISOLATED_HIDDEN_PALETTE_ACTIONS, resolveProjectForConversation } from './isolatedChat.js';
 import { decideSteerDispatch } from './steerSend.js';
 import { pickerEffortLevels } from './effortLevels.js';
 import { ConversationInfoModal } from './components/ConversationInfoModal.js';
@@ -661,10 +663,17 @@ function Shell({ onDeauthenticate }: ShellProps) {
   const [superCardsRefreshKey, setSuperCardsRefreshKey] = useState(0);
   const [showSuperNeedsYou, setShowSuperNeedsYou] = useState(false);
   const [settingsSuperId, setSettingsSuperId] = useState<string | null>(null);
+  const [assistants, setAssistants] = useState<AssistantDto[]>([]);
+  const assistantsRef = useRef<AssistantDto[]>([]);
+  assistantsRef.current = assistants;
+  const [assistantsGlobal, setAssistantsGlobal] = useState<PrivateAssistantsGlobal>(PRIVATE_ASSISTANTS_GLOBAL_DEFAULTS);
+  const [settingsAssistantId, setSettingsAssistantId] = useState<string | null>(null);
+  const [showSandboxAccess, setShowSandboxAccess] = useState(false);
   const onSuperUpdatedHandlerRef = useRef<(frame: SuperUpdatedFrame) => void>(() => {});
   const superRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const superEnabled = useMemo(() => superAgents.some((a) => a.enabled), [superAgents]);
   const superProjectIds = useMemo(() => new Set(superAgents.map((a) => a.projectId)), [superAgents]);
+  const assistantProjectIds = useMemo(() => new Set(assistants.map((a) => a.id)), [assistants]);
   const superNeedsYouSections = useMemo(
     () =>
       superAgents
@@ -1830,7 +1839,11 @@ function Shell({ onDeauthenticate }: ShellProps) {
     try {
       const target = await api.getConversation(cid);
       const projects = await api.listProjects();
-      let p = projects.find((proj) => proj.id === target.projectId);
+      let p = resolveProjectForConversation(target.projectId, {
+        projects,
+        superAgents: superAgentsRef.current,
+        assistants: assistantsRef.current,
+      });
       if (!p) {
         let agents = superAgentsRef.current;
         if (agents.length === 0) {
@@ -1841,16 +1854,26 @@ function Shell({ onDeauthenticate }: ShellProps) {
             agents = [];
           }
         }
-        const matchedSuper = agents.find((a) => a.projectId === target.projectId);
-        if (matchedSuper) {
-          p = {
-            id: matchedSuper.projectId,
-            name: matchedSuper.name,
-            rootPath: '',
-            createdAt: matchedSuper.createdAt,
-            system: true,
-          };
+        p = resolveProjectForConversation(target.projectId, {
+          projects: [],
+          superAgents: agents,
+        });
+      }
+      if (!p) {
+        let assistantList = assistantsRef.current;
+        if (!assistantList.some((a) => a.id === target.projectId)) {
+          try {
+            const res = await getAssistants();
+            assistantList = Array.isArray(res.assistants) ? res.assistants : [];
+            setAssistants(assistantList);
+          } catch {
+            assistantList = [];
+          }
         }
+        p = resolveProjectForConversation(target.projectId, {
+          projects: [],
+          assistants: assistantList,
+        });
       }
       if (!p) return;
       setSidebarRevealTick((t) => t + 1);
@@ -2221,8 +2244,9 @@ function Shell({ onDeauthenticate }: ShellProps) {
 
   const handleForkConversation = useCallback((eventId: string) => {
     if (!conversation || !project) return;
+    if (isAssistantProject(conversation.projectId, assistantProjectIds)) return;
     setPendingFork({ eventId, title: `Fork of ${conversation.title}` });
-  }, [conversation, project]);
+  }, [conversation, project, assistantProjectIds]);
 
   const refetchAfterRewind = useCallback(async () => {
     if (!conversation) return;
@@ -2259,8 +2283,9 @@ function Shell({ onDeauthenticate }: ShellProps) {
   // from "Copy conversation" (clipboard markdown) right above it in the menu.
   const handleDuplicateConversation = useCallback(() => {
     if (!conversation || !project) return;
+    if (isAssistantProject(conversation.projectId, assistantProjectIds)) return;
     setDuplicateConfirmConv(conversation);
-  }, [conversation, project]);
+  }, [conversation, project, assistantProjectIds]);
 
   const submitDuplicateConversation = async () => {
     if (!duplicateConfirmConv || !project) return;
@@ -2567,15 +2592,37 @@ function Shell({ onDeauthenticate }: ShellProps) {
       const superFiltered = activePid && isSuperProject(activePid, superProjectIds)
         ? profilesForSuperProject(filtered, superGlobal.allowOtherAgents)
         : filtered;
-      return filterChatProfilesForHost(
+      const hosted = filterChatProfilesForHost(
         superFiltered,
         hostForCurrent,
         selectedProfileId,
       );
+      const isolatedChat = project?.kind === 'isolated'
+        || isAssistantProject(conversation?.projectId ?? project?.id, assistantProjectIds);
+      return isolatedChat
+        ? filterIsolatedChatProfiles(hosted, { allowBypassOnly: assistantsGlobal.allowBypassOnly })
+        : hosted;
     },
-    [profiles, hostProfiles, conversation?.projectId, project?.id, grokBotInProjectChats, grokBotStatus, hostForCurrent, selectedProfileId, superProjectIds, superGlobal.allowOtherAgents],
+    [profiles, hostProfiles, conversation?.projectId, project?.id, grokBotInProjectChats, grokBotStatus, hostForCurrent, selectedProfileId, superProjectIds, superGlobal.allowOtherAgents, assistantProjectIds, assistantsGlobal.allowBypassOnly],
   );
 
+
+  const refreshAssistants = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const res = await getAssistants(signal);
+      if (signal?.aborted) return;
+      setAssistants(Array.isArray(res.assistants) ? res.assistants : []);
+      setAssistantsGlobal(res.global ?? PRIVATE_ASSISTANTS_GLOBAL_DEFAULTS);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    const ac = new AbortController();
+    void refreshAssistants(ac.signal);
+    return () => ac.abort();
+  }, [refreshAssistants]);
 
   const refreshSuper = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -2682,6 +2729,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
     [superAgents, conversation?.projectId],
   );
   const isSuper = isSuperProject(conversation?.projectId, superProjectIds);
+  const isIsolated = project?.kind === 'isolated' || isAssistantProject(conversation?.projectId ?? project?.id, assistantProjectIds);
   const superLockedProfile = isSuper && activeSuperAgent?.profileId
     ? profiles.find((p) => p.id === activeSuperAgent.profileId) ?? selectedProfile
     : undefined;
@@ -3471,10 +3519,10 @@ function Shell({ onDeauthenticate }: ShellProps) {
         void openTtsRecordings();
         break;
       case 'open_checkpoints':
-        setShowCheckpointList(true);
+        if (!isIsolated) setShowCheckpointList(true);
         break;
       case 'open_git_panel':
-        setGitPanel({ via: 'palette' });
+        if (!isIsolated) setGitPanel({ via: 'palette' });
         break;
       case 'open_file_browser':
         setFileBrowserOpen(true);
@@ -3489,7 +3537,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
         setShowCopyConversationModal(true);
         break;
       case 'duplicate_conversation':
-        void handleDuplicateConversation();
+        if (!isIsolated) void handleDuplicateConversation();
         break;
       case 'export_markdown':
         exportConversationMarkdown();
@@ -3507,7 +3555,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
         setSpawnApprovalOpen(true);
         break;
     }
-  }, [project, conversation, openAddSubagentModal, openSummaryList, openTtsRecordings, handleDuplicateConversation, openScheduleCalendar]);
+  }, [project, conversation, openAddSubagentModal, openSummaryList, openTtsRecordings, handleDuplicateConversation, openScheduleCalendar, isIsolated]);
 
   /** Manual "push result up" — operator forwards this child conversation's
    *  latest answer to its parent (side quests after the recovery slot is
@@ -3692,6 +3740,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
         </span>
         <span>Recordings</span>
       </button>
+      {!isIsolated && (
       <button
         className="dropdown-item"
         disabled={checkpoints.length === 0}
@@ -3705,6 +3754,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
         </span>
         <span>Checkpoints</span>
       </button>
+      )}
       <button
         className="dropdown-item"
         disabled={btwQueries.length === 0}
@@ -3750,6 +3800,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
         </span>
         <span>{copiedConv ? 'Copied!' : 'Copy conversation'}</span>
       </button>
+      {!isIsolated && (
       <button
         className="dropdown-item"
         disabled={!conversation}
@@ -3763,6 +3814,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
         </span>
         <span>Duplicate</span>
       </button>
+      )}
       <button
         className="dropdown-item"
         disabled={!conversation}
@@ -3892,6 +3944,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
               <path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3" />
             </svg>
           </button>
+          {!isIsolated && (
           <button
             type="button"
             className={`theme-toggle topbar-git${gitPanel ? ' active' : ''}`}
@@ -3908,6 +3961,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
               <path d="M18 9a9 9 0 0 1-9 9" />
             </svg>
           </button>
+          )}
           <button
             type="button"
             className={`theme-toggle topbar-filebrowser${fileBrowserOpen ? ' active' : ''}`}
@@ -4214,6 +4268,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
             </button>
             {showTopbarOverflow && (
               <div className="topbar-overflow-menu">
+                {!isIsolated && (
                 <button
                   type="button"
                   className="dropdown-item"
@@ -4232,6 +4287,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
                   </span>
                   <span>Git working tree</span>
                 </button>
+                )}
                 <button
                   type="button"
                   className="dropdown-item"
@@ -4317,6 +4373,21 @@ function Shell({ onDeauthenticate }: ShellProps) {
         superAgents={superAgents}
         superGlobal={superGlobal}
         superSandboxReady={superSandboxReady}
+        assistants={assistants}
+        assistantsGlobal={assistantsGlobal}
+        onNewAssistantChat={(aid) => {
+          void api.createConversation(aid, 'New chat').then((c) => {
+            void selectConversationById(c.id);
+            void refreshAssistants();
+          }).catch(() => {});
+        }}
+        onOpenAssistantSettings={(aid) => {
+          setSettingsAssistantId(aid);
+          setSettingsTab('assistants');
+          setShowSettings(true);
+        }}
+        onAssistantsMutated={() => { void refreshAssistants(); }}
+        onOpenAssistantConversation={(cid) => { void selectConversationById(cid); }}
         onOpenSuperConversation={(cid) => { void selectConversationById(cid); }}
         onOpenSuperSettings={(sid) => {
           setSettingsSuperId(sid);
@@ -4652,10 +4723,11 @@ function Shell({ onDeauthenticate }: ShellProps) {
                 // fork option. pi/codex/etc are deferred. AND only when a native
                 // session file actually exists for the active agent (the badge signal
                 // from GET /conversations/:id/active-agent — same source the native
-                // "session available" pill uses).
-                !!nativeAvailable && activeAgentType === 'claude-code'
+                // "session available" pill uses). Isolated chats never rewind/excise.
+                !isIsolated && !!nativeAvailable && activeAgentType === 'claude-code'
               }
-              onDeleteFromPointNative={async (anchorEventId) => {
+              allowDeleteTurn={!isIsolated}
+              onDeleteFromPointNative={isIsolated ? undefined : async (anchorEventId) => {
                 if (!conversation) return;
                 try {
                   await api.rewindConversation(conversation.id, {
@@ -4669,7 +4741,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
                   showAlert('Failed to delete from this point (native): ' + (err instanceof Error ? err.message : String(err)), 'Error');
                 }
               }}
-              onDeleteOneNative={async (turnIndex, eventIds, promptEventId) => {
+              onDeleteOneNative={isIsolated ? undefined : async (turnIndex, eventIds, promptEventId) => {
                 // v2: surgical single-turn delete. Same agent gate as the suffix
                 // flow (nativeSyncAvailable already covers it). The route converts
                 // the 0-indexed turnIndex to the helper's 1-indexed counting.
@@ -4709,8 +4781,8 @@ function Shell({ onDeauthenticate }: ShellProps) {
               lastResolveIndexByRequestId={lastResolveIndexById}
               onRespond={handleInteractionResponse}
               hideToolCalls={hideToolCalls}
-              onForkConversation={handleForkConversation}
-              onRepeatQuestion={handleRepeatQuestion}
+              onForkConversation={isIsolated ? undefined : handleForkConversation}
+              onRepeatQuestion={isIsolated ? undefined : handleRepeatQuestion}
               summaryByEventId={summaryByEventId}
               handoffByAnchorId={handoffByAnchorId}
               checkpointByEventId={checkpointByEventId}
@@ -4783,6 +4855,27 @@ function Shell({ onDeauthenticate }: ShellProps) {
         )}
         {selection?.type !== 'schedule_job' && selection?.type !== 'schedule_calendar' && (
           <>
+          {conversation && isIsolated && (() => {
+            const activeAssistant = assistants.find((a) => a.id === project?.id);
+            const pub = activeAssistant?.isolation.network.public;
+            const loc = activeAssistant?.isolation.network.private;
+            const netLabel = pub && loc ? 'public+local' : pub ? 'public' : loc ? 'local' : 'offline';
+            const grantCount = activeAssistant?.grants.length ?? 0;
+            const capId = activeAssistant?.isolation.defaultProfileId ?? 'minimal';
+            const toolCount = capId === 'all' ? 'all' : capId === 'minimal' ? 0 : capId;
+            return (
+              <div style={{ padding: '4px 12px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowSandboxAccess(true)}
+                  className="px-2 py-0.5 rounded-full text-xs border border-[var(--border)] bg-[var(--bg-secondary)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  title="View sandbox access"
+                >
+                  🔒 Private · {netLabel} · {toolCount} tools · {grantCount} projects
+                </button>
+              </div>
+            );
+          })()}
           {conversation && activeSuperAgent && (
             <>
               {activeSuperAgent.grantCount === 0 && (
@@ -4845,6 +4938,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
             isScheduleHome={conversation?.kind === 'schedule_home'}
             roles={isSuper ? [] : (spawnTemplate?.roles ?? []).map((r) => r.role)}
             isSuper={isSuper}
+            isIsolated={isIsolated}
             lockedProfileLabel={isSuper ? lockedSuperProfileLabel(superLockedProfile ?? composerProfile) : undefined}
             onBtw={conversation ? () => inputBarRef.current?.setText('/btw ') : undefined}
             onBtwQuestion={conversation ? askBtw : undefined}
@@ -4861,7 +4955,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
             onPermissionModeChange={conversation && !grokChat && selectedProfile?.agentType !== 'grok-bot' ? handlePermissionModeChange : undefined}
             sandbox={conversation?.sandbox ?? null}
             sandboxState={sandboxState}
-            onSandboxChange={!isSuper && conversation && !grokChat && selectedProfile?.agentType !== 'grok-bot' ? handleSandboxChange : undefined}
+            onSandboxChange={!isSuper && !isIsolated && conversation && !grokChat && selectedProfile?.agentType !== 'grok-bot' ? handleSandboxChange : undefined}
             promptOptionDescriptors={promptOptionDescriptors}
             promptOptions={promptOptions}
             promptOptionCount={stagedPromptOptionCount}
@@ -4882,7 +4976,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
             onCloseSidebar={() => { setSidebarOpen(false); setSidebarPeek(false); }}
             liveAgentType={activeAgentType}
             hasLiveSession={Boolean(currentSessionId || isRunning)}
-            onMcpServersChange={isSuper ? undefined : handleMcpServersChange}
+            onMcpServersChange={isSuper || isIsolated ? undefined : handleMcpServersChange}
             onOpenRules={conversation && project && !project.system ? () => setRulesTarget({ kind: 'conversation', conversation, project }) : undefined}
             commandsRev={commandsRev}
           />
@@ -4981,6 +5075,18 @@ function Shell({ onDeauthenticate }: ShellProps) {
           pingOnce={pingOnce}
         />
       )}
+      {showSandboxAccess && conversation && (
+        <SandboxAccessModal
+          conversationId={conversation.id}
+          isIsolated={isIsolated}
+          onClose={() => setShowSandboxAccess(false)}
+          onEditInSettings={() => {
+            if (project?.id) setSettingsAssistantId(project.id);
+            setSettingsTab('assistants');
+            setShowSettings(true);
+          }}
+        />
+      )}
       {showSettings && (
         <SettingsModal
           key={`${settingsTab}:${settingsSuperId ?? ''}`}
@@ -4988,8 +5094,10 @@ function Shell({ onDeauthenticate }: ShellProps) {
           profilesLoaded={profilesLoaded}
           initialTab={settingsTab}
           initialSuperId={settingsSuperId}
+          initialAssistantId={settingsAssistantId}
+          onAssistantsChanged={() => { void refreshAssistants(); }}
           onSuperChanged={() => { void refreshSuper(); }}
-          onClose={() => { setShowSettings(false); setSettingsSuperId(null); void refreshSuper(); }}
+          onClose={() => { setShowSettings(false); setSettingsSuperId(null); setSettingsAssistantId(null); void refreshSuper(); void refreshAssistants(); }}
           onCompactionChanged={(updated) => {
             setHandoffMode(updated.handoffMode);
             setDefaultSpawnWorkdir(updated.defaultSpawnWorkdir);
@@ -5090,6 +5198,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
         <EditConversationModal
           conversation={conversation}
           isSuper={isSuper}
+          isIsolated={isIsolated}
           profileLabels={profileLabels}
           onClose={() => setEditConvOpen(false)}
           onSaved={(updated) => {
@@ -5313,7 +5422,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
           agentRunning={isRunning}
         />
       )}
-      {showCheckpointList && conversation && (
+      {showCheckpointList && conversation && !isIsolated && (
         <CheckpointListModal
           conversationId={conversation.id}
           checkpoints={checkpoints}
@@ -5324,7 +5433,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
           onClose={() => setShowCheckpointList(false)}
         />
       )}
-      {restoreTarget && conversation && (
+      {restoreTarget && conversation && !isIsolated && (
         <RestoreChoiceModal
           checkpoint={restoreTarget.cp}
           hasCodeChanges={restoreTarget.hasCode}
@@ -5388,6 +5497,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
         focusTick={paletteFocusTick}
         initialMode={paletteInitialMode}
         activeProjectId={project?.id ?? null}
+        hideActions={isIsolated ? ISOLATED_HIDDEN_PALETTE_ACTIONS : undefined}
       />
       </div>
     </OpenFileContext.Provider>

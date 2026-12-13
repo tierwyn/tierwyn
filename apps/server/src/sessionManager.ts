@@ -22,7 +22,7 @@ import { getEdgeByChild, consumeFollowupSlot, resolveSpawnEdge } from './reposit
 import { cancelPendingNonOperatorTimers } from './repositories/conversationTimers.js';
 import { resolveConversationProfile } from './repositories/capabilityProfiles.js';
 import { createProseAccumulator, frameSubagentProse, failureHint, shortReason } from './spawn/prose.js';
-import { getCompactionSettings, getGeneralSettings, getGlobalTasksSettings, getSuperGlobalSettings, getTemplate, listDesignationCatalogue } from './repositories/settings.js';
+import { getCompactionSettings, getGeneralSettings, getGlobalTasksSettings, getSuperGlobalSettings, getTemplate, listDesignationCatalogue, getPrivateAssistantsGlobal } from './repositories/settings.js';
 import {
   assertValidRemoteAgentProfile,
   assertGrokBotConversationWritable,
@@ -49,18 +49,22 @@ import { MAX_SPAWN_DEPTH, AGENT_SELF_TIMERS } from './spawn/config.js';
 import { envPref } from './config/env.js';
 import { ensureProjectStateGitExclude } from './git/exclude.js';
 
-import { issueSpawnToken, revokeSpawnTokensForSession, revokeSpawnTokensForConversation, touchSpawnToken, touchSpawnTokensForSession, getLiveTokenForConversation, peekSpawnToken, SPAWN_CAPABILITIES, SCHEDULE_CAPABILITIES, CONVERSATION_CAPABILITIES, SUPER_CAPABILITIES, SUPER_CAP_PROFILE, getSpawnTokenTtlMs, type TokenCapability } from './spawn/tokens.js';
+import { issueSpawnToken, revokeSpawnTokensForSession, revokeSpawnTokensForConversation, touchSpawnToken, touchSpawnTokensForSession, getLiveTokenForConversation, peekSpawnToken, SPAWN_CAPABILITIES, SCHEDULE_CAPABILITIES, CONVERSATION_CAPABILITIES, SUPER_CAPABILITIES, SUPER_CAP_PROFILE, ISOLATED_CAPABILITIES, getSpawnTokenTtlMs, type TokenCapability } from './spawn/tokens.js';
+import { isolatedSpaceDir } from './repositories/isolated.js';
 import { getSuper, getSuperByProjectId } from './repositories/super.js';
 import { grantedProjects, grantFingerprint } from './super/access.js';
 import { SuperError } from './super/errors.js';
 import { buildSuperPreamble, buildSuperStub } from './super/preamble.js';
 import { buildSuperContext } from './super/context.js';
-import { decideSuperResume, type SuperResumeDecision } from './super/resume.js';
+import { decideInboxResume, resolveIsolatedResumeOverride, type InboxResumeDecision } from './super/resume.js';
 import { liveEdgeSetHash } from './mesh/edges.js';
 import { flushMeshMailbox } from './mesh/mailbox.js';
-import { globalTasksAllowed, profileAvailableOnHost, superAgentAllowed, unionSandboxPaths, type RemoteHostView, type ResolvedSandbox, type SandboxPath, type SandboxSetting } from '@tierwyn/shared';
+import { globalTasksAllowed, ISOLATED_ADAPTERS, profileAvailableOnHost, superAgentAllowed, unionSandboxPaths, type RemoteHostView, type ResolvedSandbox, type SandboxPath, type SandboxSetting } from '@tierwyn/shared';
 import { SandboxError, bwrapAvailable, type SuperSandboxLaunch } from './sandbox/bwrap.js';
 import { prepareSuperLaunch } from './super/launch.js';
+import { IsolatedError } from './sandbox/isolatedLaunch.js';
+import { prepareAssistantLaunch, isolatedErrorMessage } from './isolated/launch.js';
+import { describeSandboxAccess, isolationFingerprint, templateIsolatable, buildIsolatedStub } from './isolated/access.js';
 import type { SuperBridge } from './super/bridge.js';
 import { dbPathFromEnv } from './config/env.js';
 import { dirname, resolve } from 'path';
@@ -89,7 +93,8 @@ type TokenEntitlement =
   | { kind: 'none' }
   | { kind: 'spawn'; template: SpawnTemplate }
   | { kind: 'schedule' }
-  | { kind: 'super'; superId: string };
+  | { kind: 'super'; superId: string }
+  | { kind: 'isolated'; projectId: string; spawn: boolean };
 
 function assertSuperProjectTurn(
   db: ReturnType<typeof getDb>,
@@ -113,6 +118,15 @@ function assertSuperProjectTurn(
   }
 }
 
+function assertIsolatedProjectTurn(
+  project: ReturnType<typeof getProject>,
+): void {
+  if (project?.kind !== 'isolated') return;
+  if (project.isolation?.enabled === false) {
+    throw new IsolatedError('assistant_disabled', 'This Private Assistant is disabled');
+  }
+}
+
 function tokenEntitlement(
   db: ReturnType<typeof getDb>,
   conv: NonNullable<ReturnType<typeof getConversation>> | undefined,
@@ -120,6 +134,12 @@ function tokenEntitlement(
   profile: AgentProfile | undefined,
 ): TokenEntitlement {
   if (!conv || agentTakesBarePrompt(agentType)) return { kind: 'none' };
+  const project = getProject(db, conv.projectId);
+  if (project?.kind === 'isolated') {
+    const template = conv.templateName ? getTemplate(db, conv.templateName) : undefined;
+    const spawn = !!template && templateIsolatable(template).ok;
+    return { kind: 'isolated', projectId: conv.projectId, spawn };
+  }
   const superRow = getSuperByProjectId(db, conv.projectId);
   if (superRow) {
     return conv.id === superRow.conversationId
@@ -138,7 +158,7 @@ function tokenEntitlement(
 import { buildResumePlan } from './compaction/compactor.js';
 import { mergePromptAttachments } from './compaction/handoffAttachments.js';
 import { ARGV_PRIMING_BYTES, ARGV_PROMPT_ADAPTERS } from './compaction/primingCap.js';
-import { makeAdapterRunner } from './compaction/runner.js';
+import { isolatedSummariserOpts, makeAdapterRunner } from './compaction/runner.js';
 import { estimateTokens } from './compaction/tokenizer.js';
 import { recordAutoCheckpoint } from './checkpointService.js';
 import { autoTagConversationIfDue } from './autoTags.js';
@@ -146,7 +166,7 @@ import { resolveConversationCwd } from './git/shadowCheckpoint.js';
 import { collectParkedSessions } from './git/workingTreeContext.js';
 import { describeConversationIfFirst } from './conversationDescribe.js';
 import type { AgentAdapter, AgentProfile, AgentStatus, CommandDescriptor, EffortLevel, HandoffOverride, HandoffRequestedMode, NormalisedEvent, ServerFrame, StatusEvent, StopSessionResult, SteerSessionResult, QueuedMessage, SpawnMarker, SubagentNotifyMeta, PromptOptions, SpawnTemplate } from '@tierwyn/shared';
-import { agentSupportsPermissionMode, agentTakesBarePrompt, hostHasFeature, BARE_PROMPT_ADAPTERS, capabilityProfileFp, clampEffort, grokBotUsable, HARD_STOP_ADAPTERS, HOLD_OPEN_FOLLOWUP_ADAPTERS, interactionModeRequiresPermissionCapable, matchesQuotaShape, profileAcceptsImages, profileAllowsMemory, promptOptionsEqual, sanitisePromptOptions, stripCommandIncompatibleOptions, PromptOptionError, type GrokBotLifecycleStatus, selfTimerAllowed } from '@tierwyn/shared';
+import { agentSupportsPermissionMode, agentTakesBarePrompt, hostHasFeature, BARE_PROMPT_ADAPTERS, capabilityProfileFp, clampEffort, FALLBACK_CAPABILITY_PROFILE_ID, grokBotUsable, HARD_STOP_ADAPTERS, HOLD_OPEN_FOLLOWUP_ADAPTERS, interactionModeRequiresPermissionCapable, matchesQuotaShape, profileAcceptsImages, profileAllowsMemory, promptOptionsEqual, sanitisePromptOptions, stripCommandIncompatibleOptions, PromptOptionError, type GrokBotLifecycleStatus, selfTimerAllowed } from '@tierwyn/shared';
 
 import type { LimitCandidate } from './schedules/usageLimitWatcher.js';
 import type { ResolvedCapabilityProfile, ResolvedMcpServer } from '@tierwyn/shared';
@@ -371,10 +391,9 @@ export interface SessionRecord {
   templateHash?: string;
   /** Hub-local live slash-command list from the adapter `'commands'` emitter. */
   liveCommands?: CommandDescriptor[];
-  /** Token entitlement kind ('none' | 'spawn' | 'schedule') at spawn time.
-   *  Parked adoption requires equality so enabling/disabling maxConcurrentSpawns
-   *  on the model reaps the parked session and injects the updated preamble + token. */
-  tokenKind?: TokenEntitlement['kind'];
+  /** Token entitlement kind at spawn time. Isolated spawn is tagged
+   *  `isolated+spawn` so clearing the template mid-session reaps / revokes. */
+  tokenKind?: TokenEntitlement['kind'] | 'isolated+spawn';
   /** resolveSessionMcp hash the process was spawned with ('' = none). Parked
    *  adoption requires equality so a selection / registry / secret change reaps. */
   mcpHash?: string;
@@ -393,6 +412,8 @@ export interface SessionRecord {
   superBridge?: SuperBridge;
   /** Grant+mask fingerprint at Super spawn; parked adoption requires equality. */
   superGrantFp?: string;
+  /** Isolation JSON + grants + profile fingerprint; parked adoption requires equality. */
+  isolationFp?: string;
 }
 
 /** ponytail: codex binds effort per turn via turn/start.effort (0.171), but that
@@ -589,6 +610,8 @@ interface Deps {
   dataDir?: string;
   /** Test seam for Super sandbox launch. */
   prepareSuperLaunch?: typeof prepareSuperLaunch;
+  /** Test seam for Private Assistant sandbox launch. */
+  prepareAssistantLaunch?: typeof prepareAssistantLaunch;
   /** Super settlement: turn end (done/error) and session end are activity. */
   onConversationActivity?: (conversationId: string) => void;
 }
@@ -698,11 +721,35 @@ function shouldPreserveSuperHome(
   conversationId: string,
   agentId: string,
   handoffOverride: HandoffOverride | undefined,
-  superDecision: SuperResumeDecision | undefined,
+  inboxDecision: InboxResumeDecision | undefined,
 ): boolean {
-  if (handoffOverride || superDecision?.reason !== 'flowing') return false;
+  if (handoffOverride || inboxDecision?.reason !== 'flowing') return false;
   const last = lastSessionForConversation(db, conversationId);
   return last?.agentId === agentId && Boolean(last.nativeSessionId);
+}
+
+/**
+ * Isolated chats: preserve native home when not overridden and the last resumable
+ * session belongs to this agent. For the assistant's single inbox, `inboxDecision`
+ * is present and must be `'flowing'`; non-inbox threads use their own per-thread
+ * dummy home and follow normal native-resume preservation.
+ */
+function shouldPreserveIsolatedHome(
+  db: ReturnType<typeof getDb>,
+  conversationId: string,
+  agentId: string,
+  handoffOverride: HandoffOverride | undefined,
+  inboxDecision: InboxResumeDecision | undefined,
+): boolean {
+  if (handoffOverride) return false;
+  if (inboxDecision && inboxDecision.reason !== 'flowing') return false;
+  const last = lastSessionForConversation(db, conversationId, { requireNativeId: true });
+  return last?.agentId === agentId && Boolean(last.nativeSessionId);
+}
+
+function entitlementKindTag(ent: TokenEntitlement): NonNullable<SessionRecord['tokenKind']> {
+  if (ent.kind === 'isolated') return ent.spawn ? 'isolated+spawn' : 'isolated';
+  return ent.kind;
 }
 
 async function prepareSuperState(
@@ -728,6 +775,86 @@ async function prepareSuperState(
     preserveSession,
   });
   return { launch, bridge, grantFp: grantFingerprint(db, superRow.id, superRow.settings.masks) };
+}
+
+async function prepareIsolatedState(
+  db: ReturnType<typeof getDb>,
+  project: NonNullable<ReturnType<typeof getProject>>,
+  conversationId: string,
+  sessionId: string,
+  agentType: string,
+  model: string | undefined,
+  cwd: string,
+  deps: Deps,
+  preserveSession = false,
+): Promise<{ launch: SuperSandboxLaunch; bridge: SuperBridge; isolationFp: string } | undefined> {
+  if (project.kind !== 'isolated') return undefined;
+  const dataDir = resolveHubDataDir(deps.dataDir);
+  if (!dataDir) throw new IsolatedError('isolated_sandbox_unavailable', 'no data dir');
+  const space = isolatedSpaceDir(dataDir, project.id);
+  if (resolve(cwd) !== resolve(space)) {
+    throw new IsolatedError('isolated_sandbox_unavailable', 'cwd is not the assistant space');
+  }
+  const conv = getConversation(db, conversationId);
+  const capProfile = resolveConversationProfile(
+    db,
+    conv?.capabilityProfile ?? project.isolation?.defaultProfileId ?? FALLBACK_CAPABILITY_PROFILE_ID,
+  );
+  const ent = tokenEntitlement(db, conv, agentType, conv?.capabilityProfile ? catalogue.getProfile(conv.capabilityProfile) : undefined);
+  const caps = new Set(ISOLATED_CAPABILITIES);
+  if (ent.kind === 'isolated' && ent.spawn) caps.add('spawn');
+  const port = parseInt(envPref('LISTEN_PORT') ?? process.env.PORT ?? '8787', 10);
+  const snapshotFp = isolationFingerprint(db, project.id, conv?.capabilityProfile);
+  const start = deps.prepareAssistantLaunch ?? prepareAssistantLaunch;
+  const { launch, bridge } = await start(db, {
+    project,
+    conversationId,
+    sessionId,
+    agentType,
+    model,
+    hubPort: port,
+    dataDir,
+    caps,
+    capProfile,
+    childEnv: process.env,
+    preserveSession,
+  });
+  const freshConv = getConversation(db, conversationId);
+  if (!freshConv) {
+    await bridge.close().catch((e) => console.warn('[isolated] bridge close after deleted conversation:', e));
+    throw new IsolatedError('isolated_sandbox_unavailable', 'conversation deleted during launch');
+  }
+  if (
+    (freshConv?.capabilityProfile ?? null) !== (conv?.capabilityProfile ?? null)
+    || (freshConv?.templateName ?? null) !== (conv?.templateName ?? null)
+  ) {
+    await bridge.close().catch((e) => console.warn('[isolated] bridge close after stale conversation:', e));
+    throw new IsolatedError('isolated_sandbox_unavailable', 'conversation changed during launch');
+  }
+  const fresh = getProject(db, project.id);
+  const global = getPrivateAssistantsGlobal(db);
+  const freshFp = isolationFingerprint(db, project.id, conv?.capabilityProfile);
+  if (global.killSwitch || fresh?.isolation?.archived || fresh?.isolation?.enabled === false || freshFp !== snapshotFp) {
+    await bridge.close().catch((e) => console.warn('[isolated] bridge close after stale launch:', e));
+    if (global.killSwitch) throw new IsolatedError('isolated_killed');
+    if (fresh?.isolation?.archived) throw new IsolatedError('isolated_archived');
+    if (fresh?.isolation?.enabled === false) throw new IsolatedError('assistant_disabled');
+    throw new IsolatedError('isolated_sandbox_unavailable', 'isolation changed during launch');
+  }
+  return {
+    launch,
+    bridge,
+    isolationFp: snapshotFp,
+  };
+}
+
+function isolatedParkedFp(
+  db: ReturnType<typeof getDb>,
+  project: NonNullable<ReturnType<typeof getProject>>,
+  capabilityProfile?: string | null,
+): string | undefined {
+  if (project.kind !== 'isolated') return undefined;
+  return isolationFingerprint(db, project.id, capabilityProfile);
 }
 
 function superParkedGrantFp(
@@ -1114,14 +1241,19 @@ export class SessionManager {
     // ponytail: checked before session creation so no orphan DB rows on rejection.
     const effectiveMode = effectiveInteractionMode(db, input.conversationId, input.interactionMode);
     if (interactionModeRequiresPermissionCapable(effectiveMode) && !agentSupportsPermissionMode(profile.agentType)) {
-      throw new Error(
-        `Agent ${profile.label} does not support permission mode '${effectiveMode}' — use a capable agent (claude-code, codex, or hermes)`,
-      );
+      const bypassOk = project?.kind === 'isolated' && getPrivateAssistantsGlobal(db).allowBypassOnly;
+      if (!bypassOk) {
+        throw new Error(
+          `Agent ${profile.label} does not support permission mode '${effectiveMode}' — use a capable agent (claude-code, codex, or hermes)`,
+        );
+      }
     }
     if (!project) throw new Error(`Unknown project: ${input.projectId}`);
     assertSuperProjectTurn(db, project.id, input.conversationId, profile.agentType, input.profileId);
+    assertIsolatedProjectTurn(project);
     const superRow = getSuperByProjectId(db, project.id);
     const isSuper = !!superRow;
+    const isIsolated = project.kind === 'isolated';
     if (isProjectMoving(project.id)) throw new Error(PROJECT_MOVING_ERROR);
     assertProfileAvailableOnHost(project, profile, this.deps.remoteHosts?.view);
     assertHostSupportsUntrustedProject(project, this.deps.remoteHosts?.view);
@@ -1144,8 +1276,8 @@ export class SessionManager {
     let record!: SessionRecord;
     const tempFiles: ReturnType<typeof writeTempAttachments> = [];
     let sandboxOn = false;
-    let superLaunchFailed: SuperError | undefined;
-    let superDecision: SuperResumeDecision | undefined;
+    let superLaunchFailed: SuperError | IsolatedError | undefined;
+    let inboxDecision: InboxResumeDecision | undefined;
     let hubProject = project;
     let cwd = input.cwd
       ?? resolveConversationCwd(db, input.conversationId)
@@ -1180,21 +1312,24 @@ export class SessionManager {
       const currentEnt = tokenEntitlement(db, conv, input.agent, catalogue.getProfile(input.profileId));
       const isSameProfile = parked.agentType === input.agent && parked.profileId === input.profileId;
       const superFp = superParkedGrantFp(db, hubProject.id);
-      const parkedSandboxOn = superFp !== undefined
+      const isoFp = isolatedParkedFp(db, hubProject, conv?.capabilityProfile);
+      const sealed = superFp !== undefined || isoFp !== undefined;
+      const parkedSandboxOn = sealed
         ? true
         : liveAdapterOpts(effectiveMode, hubProject, conv, db, input.agent, this.deps.remoteHosts?.view).sandbox;
       const isSameTemplate = (parked.templateName ?? null) === (conv?.templateName ?? null)
         && (parked.templateHash ?? '') === getTemplateHash(currentTemplate)
-        && (parked.tokenKind ?? currentEnt.kind) === currentEnt.kind
+        && (parked.tokenKind ?? entitlementKindTag(currentEnt)) === entitlementKindTag(currentEnt)
         // MCP servers bind at spawn: a changed selection / registry row / secret reaps.
-        // Super never injects MCP (mcpHash is ''); ignore a stale conv selection.
-        && (parked.mcpHash ?? '') === (superFp !== undefined
+        // Super/isolated never inject MCP (mcpHash is ''); ignore a stale conv selection.
+        && (parked.mcpHash ?? '') === (sealed
           ? ''
           : resolveMcpForConversation(db, input.conversationId, input.agent, input.profileId, promptOptions).hash)
         // WP-2.1: a parked session created under a different mode must be stopped, not adopted.
         && (parked.interactionMode ?? 'bypass') === effectiveMode
         && (parked.sandbox ?? false) === parkedSandboxOn
         && (superFp === undefined || (parked.superGrantFp ?? '') === superFp)
+        && (isoFp === undefined || (parked.isolationFp ?? '') === isoFp)
         // Effort is per-turn on codex but sticky inside a parked process: a changed
         // level reaps so the fresh turn/start binds it.
         && !parkedEffortStale(parked, input.agent, input.effort);
@@ -1203,14 +1338,28 @@ export class SessionManager {
       // so this turn gets a fresh process with the new (or empty) flags.
       // Similarly, if the conversation's delegation template changed, reap
       // so the new turn gets a fresh process with the updated preamble & spawn token.
-      const parkedOverride = superRow
-        ? (handoffOverride ?? decideSuperResume(db, {
+      const isParkedIsolatedInbox = hubProject.kind === 'isolated'
+        && input.conversationId === hubProject.assistantConversationId;
+      const parkedInboxDecision = superRow
+        ? decideInboxResume(db, {
           conversationId: input.conversationId,
           now: Date.now(),
           idleResetMinutes: superRow.settings.idleResetMinutes,
           contextWindowFor: (id) => (id ? catalogue.getProfile(id)?.contextWindow : undefined),
           estimate: compactorTokenEstimator(db),
-        }).override)
+        })
+        : (isParkedIsolatedInbox
+          ? decideInboxResume(db, {
+            conversationId: input.conversationId,
+            now: Date.now(),
+            idleResetMinutes: hubProject.isolation?.idleResetMinutes,
+            compactAtTokens: hubProject.isolation?.compactAtTokens,
+            contextWindowFor: (id) => (id ? catalogue.getProfile(id)?.contextWindow : undefined),
+            estimate: compactorTokenEstimator(db),
+          })
+          : undefined);
+      const parkedOverride = parkedInboxDecision
+        ? (handoffOverride ?? parkedInboxDecision.override)
         : handoffOverride;
       if (isSameProfile && isSameTemplate && !parkedOverride && promptOptionsEqual(promptOptions, parked.appliedOptions)) {
         adopt = parked;
@@ -1243,32 +1392,60 @@ export class SessionManager {
     cwd = input.cwd
       ?? resolveConversationCwd(db, input.conversationId)
       ?? currentProject.rootPath;
+    if (currentProject.kind === 'isolated') {
+      const dd = resolveHubDataDir(this.deps.dataDir);
+      if (dd) cwd = isolatedSpaceDir(dd, currentProject.id);
+    }
 
     sessionId = randomUUID();
     const conv = getConversation(db, input.conversationId);
     const adapterOpts = liveAdapterOpts(effectiveMode, currentProject, conv, db, input.agent, this.deps.remoteHosts?.view);
-    superDecision = superRow
-      ? decideSuperResume(db, {
+    const isIsolatedInbox = currentProject.kind === 'isolated'
+      && input.conversationId === currentProject.assistantConversationId;
+    inboxDecision = superRow
+      ? decideInboxResume(db, {
         conversationId: input.conversationId,
         now: Date.now(),
         idleResetMinutes: superRow.settings.idleResetMinutes,
         contextWindowFor: (id) => (id ? catalogue.getProfile(id)?.contextWindow : undefined),
         estimate: lazyCompactorEstimate(db),
       })
-      : undefined;
+      : (isIsolatedInbox
+        ? decideInboxResume(db, {
+          conversationId: input.conversationId,
+          now: Date.now(),
+          idleResetMinutes: currentProject.isolation?.idleResetMinutes,
+          compactAtTokens: currentProject.isolation?.compactAtTokens,
+          contextWindowFor: (id) => (id ? catalogue.getProfile(id)?.contextWindow : undefined),
+          estimate: lazyCompactorEstimate(db),
+        })
+        : undefined);
     const preserveSuperHome = shouldPreserveSuperHome(
       db,
       input.conversationId,
       input.agent,
       handoffOverride,
-      superDecision,
+      inboxDecision,
+    );
+    const preserveIsolatedHome = shouldPreserveIsolatedHome(
+      db,
+      input.conversationId,
+      input.agent,
+      handoffOverride,
+      inboxDecision,
     );
     let superState: Awaited<ReturnType<typeof prepareSuperState>>;
+    let isolatedState: Awaited<ReturnType<typeof prepareIsolatedState>>;
     try {
       superState = await prepareSuperState(db, currentProject, sessionId, this.deps, preserveSuperHome);
+      isolatedState = superState ? undefined : await prepareIsolatedState(
+        db, currentProject, input.conversationId, sessionId, input.agent, input.model, cwd, this.deps, preserveIsolatedHome,
+      );
     } catch (e) {
-      if (!(e instanceof SuperError)) throw e;
+      if (!(e instanceof SuperError) && !(e instanceof IsolatedError)) throw e;
       superLaunchFailed = e;
+      const message = e instanceof IsolatedError ? isolatedErrorMessage(e) : e.message;
+      if (!getConversation(db, input.conversationId)) return;
       createSession(db, {
         id: sessionId,
         conversationId: input.conversationId,
@@ -1278,7 +1455,7 @@ export class SessionManager {
       this.persistAndBroadcast(input.conversationId, {
         type: 'error', sessionId, seq: 0, ts: Date.now(), sender: 'system',
         agentProfileId: input.profileId,
-        payload: { message: e.message },
+        payload: { message },
       });
       this.persistAndBroadcast(input.conversationId, {
         type: 'status', sessionId, seq: 0, ts: Date.now(), sender: 'system',
@@ -1287,11 +1464,14 @@ export class SessionManager {
       });
       return;
     }
-    sandboxOn = superState ? true : adapterOpts.sandbox;
-    adapter = registry.create(input.agent, {
-      ...toFactoryOpts(adapterOpts),
-      ...(superState ? { sandbox: true, isolated: superState.launch, superSandbox: superState.launch } : {}),
-    });
+    const sealedLaunch = superState ?? isolatedState;
+    sandboxOn = sealedLaunch ? true : adapterOpts.sandbox;
+    adapter = registry.create(input.agent, isolatedState
+      ? { interactionMode: adapterOpts.interactionMode, sandbox: true, isolated: isolatedState.launch }
+      : {
+        ...toFactoryOpts(adapterOpts),
+        ...(superState ? { sandbox: true, isolated: superState.launch, superSandbox: superState.launch } : {}),
+      });
 
     createSession(db, {
       id: sessionId,
@@ -1302,11 +1482,13 @@ export class SessionManager {
 
     const initialTemplate = conv?.templateName ? getTemplate(db, conv.templateName) : undefined;
     const effectiveEffort = clampEffort(input.agent, input.effort);
+    const isolatedLockdown = !!(isolatedState && currentProject.isolation?.network.public !== true
+      && ISOLATED_ADAPTERS[input.agent]?.providerToolsOff);
     record = {
       id: sessionId, conversationId: input.conversationId, agentType: input.agent,
       model: input.model, profileId: input.profileId, adapter, startedAt: this.now(),
       interactionMode: effectiveMode,
-      sandbox: superState ? true : adapterOpts.sandbox,
+      sandbox: sealedLaunch ? true : adapterOpts.sandbox,
       abortController: new AbortController(), started: false,
       steerQueue: [],
       injectable: profile.steer === true && typeof adapter.steer === 'function',
@@ -1322,7 +1504,7 @@ export class SessionManager {
       ...(promptOptions ? { appliedOptions: promptOptions } : {}),
       templateName: conv?.templateName ?? null,
       templateHash: getTemplateHash(initialTemplate),
-      tokenKind: tokenEntitlement(db, conv, input.agent, catalogue.getProfile(input.profileId)).kind,
+      tokenKind: entitlementKindTag(tokenEntitlement(db, conv, input.agent, catalogue.getProfile(input.profileId))),
       ...mcpRecordFields(resolveMcpForConversation(db, input.conversationId, input.agent, input.profileId, promptOptions)),
       ...(superState ? {
         disableNativeMcp: true,
@@ -1331,6 +1513,14 @@ export class SessionManager {
         mcpHash: '',
         superBridge: superState.bridge,
         superGrantFp: superState.grantFp,
+      } : {}),
+      ...(isolatedState ? {
+        disableNativeMcp: true,
+        superLockdown: isolatedLockdown,
+        mcpServers: undefined,
+        mcpHash: '',
+        superBridge: isolatedState.bridge,
+        isolationFp: isolatedState.isolationFp,
       } : {}),
       rulesHash: !agentTakesBarePrompt(input.agent) && conv
         ? (loadRules(db, conv, currentProject)?.hash ?? '')
@@ -1721,15 +1911,26 @@ export class SessionManager {
         // ponytail: compaction summariser stays on the hub; the preferred agent must be installed locally
         createAdapter: (agentType, opts) => registry.create(agentType, opts),
         resolveModel: (profileId) => catalogue.getProfile(profileId)?.model ?? input.model,
-        cwd,
+        ...isolatedSummariserOpts(hubProject.kind === 'isolated', cwd),
       });
       const isNativeAvailable = adapter.isNativeSessionAvailable?.bind(adapter)
         ?? (() => Promise.resolve(false));
       const settings = getCompactionSettings(db);
       const estimate = compactorTokenEstimator(db, settings);
+      const isIsolatedInboxForPlan = isIsolated && input.conversationId === hubProject.assistantConversationId;
+      const lastPriorSession = isIsolatedInboxForPlan
+        ? lastSessionForConversation(db, input.conversationId, { excludeId: sessionId, requireNativeId: true })
+        : undefined;
       const resumeOverride: HandoffOverride | undefined = isSuper
-        ? (handoffOverride ?? superDecision!.override)
-        : handoffOverride;
+        ? (handoffOverride ?? inboxDecision!.override)
+        : (isIsolatedInboxForPlan && inboxDecision
+          ? resolveIsolatedResumeOverride({
+            explicitOverride: handoffOverride,
+            decision: inboxDecision,
+            incomingAgent: input.agent,
+            lastSessionAgent: lastPriorSession?.agentId,
+          })
+          : handoffOverride);
       const plan = await buildResumePlan(db, input.conversationId, {
         runner,
         isNativeAvailable,
@@ -1765,9 +1966,13 @@ export class SessionManager {
           }
         },
       });
-      if (isSuper && superDecision) {
+      if (isSuper && inboxDecision) {
         console.log(
-          `[super] resume=${superDecision.reason} occupancy=${superDecision.occupancy ?? '-'} mode=${plan.mode}`,
+          `[super] resume=${inboxDecision.reason} occupancy=${inboxDecision.occupancy ?? '-'} mode=${plan.mode}`,
+        );
+      } else if (isIsolatedInboxForPlan && inboxDecision) {
+        console.log(
+          `[isolated] resume=${inboxDecision.reason} occupancy=${inboxDecision.occupancy ?? '-'} mode=${plan.mode}`,
         );
       }
 
@@ -1775,7 +1980,9 @@ export class SessionManager {
         conversationId: input.conversationId,
         sessionId,
         toProfileId: input.profileId,
-        handoffOverride: isSuper ? (resumeOverride ?? (plan.mode !== 'native' ? 'fresh' : undefined)) : handoffOverride,
+        handoffOverride: isSuper
+          ? (resumeOverride ?? (plan.mode !== 'native' ? 'fresh' : undefined))
+          : (isIsolatedInboxForPlan ? resumeOverride : handoffOverride),
         handoffMode: settings.handoffMode,
         plan,
       });
@@ -1846,6 +2053,34 @@ export class SessionManager {
           wantFp = superBuild.wantFp;
           build = superBuild.build;
         }
+      }
+      if (ent.kind === 'isolated' && conv) {
+        const caps = this.capabilityArgs(conv);
+        const scope = new Set(ISOLATED_CAPABILITIES);
+        if (ent.spawn) scope.add('spawn');
+        const spawnToken = issueSpawnToken(input.conversationId, sessionId, scope, caps.capProfile);
+        const dataDir = resolveHubDataDir(this.deps.dataDir);
+        const access = describeSandboxAccess(db, conv.id, {
+          dataDir: dataDir ?? '',
+          liveIsolationFp: record.isolationFp,
+          agentType: input.agent,
+          model: input.model,
+        });
+        wantFp = makeFingerprint('isolated', {
+          v: 1,
+          spawn: ent.spawn ? 1 : 0,
+          pluginSetHash: caps.pluginSetHash,
+          iso: record.isolationFp ?? '',
+        });
+        build = () => buildIsolatedStub({
+          token: spawnToken,
+          port,
+          plugins: caps.plugins,
+          usage: caps.usage,
+          memoryEnabled: getGeneralSettings(db).memories && profileAllowsMemory(caps.capProfile),
+          spawn: ent.spawn,
+          access,
+        });
       }
       if (ent.kind === 'spawn' && conv) {
         const template = ent.template;
@@ -2097,8 +2332,10 @@ export class SessionManager {
     if (profile.agentType !== 'grok-bot') input.model = profile.model;
     if (!project) throw new Error(`Unknown project: ${input.projectId}`);
     assertSuperProjectTurn(db, project.id, input.conversationId, profile.agentType, input.profileId, input.name);
+    assertIsolatedProjectTurn(project);
     const superRow = getSuperByProjectId(db, project.id);
     const isSuper = !!superRow;
+    const isIsolated = project.kind === 'isolated';
     if (isProjectMoving(project.id)) throw new Error(PROJECT_MOVING_ERROR);
     assertProfileAvailableOnHost(project, profile, this.deps.remoteHosts?.view);
     assertHostSupportsUntrustedProject(project, this.deps.remoteHosts?.view);
@@ -2113,8 +2350,8 @@ export class SessionManager {
     let record!: SessionRecord;
     const slashText = `/${input.name}${input.args ? ` ${input.args}` : ''}`;
     let cmdSandboxOn = false;
-    let superLaunchFailed: SuperError | undefined;
-    let superDecision: SuperResumeDecision | undefined;
+    let superLaunchFailed: SuperError | IsolatedError | undefined;
+    let inboxDecision: InboxResumeDecision | undefined;
     let hubProject = project;
     let cwd = input.cwd
       ?? resolveConversationCwd(db, input.conversationId)
@@ -2143,21 +2380,24 @@ export class SessionManager {
       const currentEnt = tokenEntitlement(db, conv, input.agent, catalogue.getProfile(input.profileId));
       const isSameProfile = parked.agentType === input.agent && parked.profileId === input.profileId;
       const superFp = superParkedGrantFp(db, hubProject.id);
-      const parkedSandboxOn = superFp !== undefined
+      const isoFp = isolatedParkedFp(db, hubProject, conv?.capabilityProfile);
+      const sealed = superFp !== undefined || isoFp !== undefined;
+      const parkedSandboxOn = sealed
         ? true
         : liveAdapterOpts(effectiveMode, hubProject, conv, db, input.agent, this.deps.remoteHosts?.view).sandbox;
       const isSameTemplate = (parked.templateName ?? null) === (conv?.templateName ?? null)
         && (parked.templateHash ?? '') === getTemplateHash(currentTemplate)
-        && (parked.tokenKind ?? currentEnt.kind) === currentEnt.kind
+        && (parked.tokenKind ?? entitlementKindTag(currentEnt)) === entitlementKindTag(currentEnt)
         // MCP servers bind at spawn: a changed selection / registry row / secret reaps.
-        // Super never injects MCP (mcpHash is ''); ignore a stale conv selection.
-        && (parked.mcpHash ?? '') === (superFp !== undefined
+        // Super/isolated never inject MCP (mcpHash is ''); ignore a stale conv selection.
+        && (parked.mcpHash ?? '') === (sealed
           ? ''
           : resolveMcpForConversation(db, input.conversationId, input.agent, input.profileId, promptOptions).hash)
         // WP-2.1: a parked session created under a different mode must be stopped, not adopted.
         && (parked.interactionMode ?? 'bypass') === effectiveMode
         && (parked.sandbox ?? false) === parkedSandboxOn
         && (superFp === undefined || (parked.superGrantFp ?? '') === superFp)
+        && (isoFp === undefined || (parked.isolationFp ?? '') === isoFp)
         // Effort is per-turn on codex but sticky inside a parked process: a changed
         // level reaps so the fresh turn/start binds it.
         && !parkedEffortStale(parked, input.agent, input.effort);
@@ -2166,14 +2406,28 @@ export class SessionManager {
       // so this turn gets a fresh process with the new (or empty) flags.
       // Similarly, if the conversation's delegation template changed, reap
       // so the new turn gets a fresh process with the updated preamble & spawn token.
-      const parkedOverride = superRow
-        ? (handoffOverride ?? decideSuperResume(db, {
+      const isParkedIsolatedInbox = hubProject.kind === 'isolated'
+        && input.conversationId === hubProject.assistantConversationId;
+      const parkedInboxDecision = superRow
+        ? decideInboxResume(db, {
           conversationId: input.conversationId,
           now: Date.now(),
           idleResetMinutes: superRow.settings.idleResetMinutes,
           contextWindowFor: (id) => (id ? catalogue.getProfile(id)?.contextWindow : undefined),
           estimate: compactorTokenEstimator(db),
-        }).override)
+        })
+        : (isParkedIsolatedInbox
+          ? decideInboxResume(db, {
+            conversationId: input.conversationId,
+            now: Date.now(),
+            idleResetMinutes: hubProject.isolation?.idleResetMinutes,
+            compactAtTokens: hubProject.isolation?.compactAtTokens,
+            contextWindowFor: (id) => (id ? catalogue.getProfile(id)?.contextWindow : undefined),
+            estimate: compactorTokenEstimator(db),
+          })
+          : undefined);
+      const parkedOverride = parkedInboxDecision
+        ? (handoffOverride ?? parkedInboxDecision.override)
         : handoffOverride;
       if (isSameProfile && isSameTemplate && !parkedOverride && promptOptionsEqual(promptOptions, parked.appliedOptions)) {
         adopt = parked;
@@ -2202,32 +2456,60 @@ export class SessionManager {
     cwd = input.cwd
       ?? resolveConversationCwd(db, input.conversationId)
       ?? currentProject.rootPath;
+    if (currentProject.kind === 'isolated') {
+      const dd = resolveHubDataDir(this.deps.dataDir);
+      if (dd) cwd = isolatedSpaceDir(dd, currentProject.id);
+    }
 
     sessionId = randomUUID();
     const conv = getConversation(db, input.conversationId);
     const cmdAdapterOpts = liveAdapterOpts(effectiveMode, currentProject, conv, db, input.agent, this.deps.remoteHosts?.view);
-    superDecision = superRow
-      ? decideSuperResume(db, {
+    const isIsolatedInbox = currentProject.kind === 'isolated'
+      && input.conversationId === currentProject.assistantConversationId;
+    inboxDecision = superRow
+      ? decideInboxResume(db, {
         conversationId: input.conversationId,
         now: Date.now(),
         idleResetMinutes: superRow.settings.idleResetMinutes,
         contextWindowFor: (id) => (id ? catalogue.getProfile(id)?.contextWindow : undefined),
         estimate: lazyCompactorEstimate(db),
       })
-      : undefined;
+      : (isIsolatedInbox
+        ? decideInboxResume(db, {
+          conversationId: input.conversationId,
+          now: Date.now(),
+          idleResetMinutes: currentProject.isolation?.idleResetMinutes,
+          compactAtTokens: currentProject.isolation?.compactAtTokens,
+          contextWindowFor: (id) => (id ? catalogue.getProfile(id)?.contextWindow : undefined),
+          estimate: lazyCompactorEstimate(db),
+        })
+        : undefined);
     const preserveSuperHome = shouldPreserveSuperHome(
       db,
       input.conversationId,
       input.agent,
       handoffOverride,
-      superDecision,
+      inboxDecision,
+    );
+    const preserveIsolatedHome = shouldPreserveIsolatedHome(
+      db,
+      input.conversationId,
+      input.agent,
+      handoffOverride,
+      inboxDecision,
     );
     let superState: Awaited<ReturnType<typeof prepareSuperState>>;
+    let isolatedState: Awaited<ReturnType<typeof prepareIsolatedState>>;
     try {
       superState = await prepareSuperState(db, currentProject, sessionId, this.deps, preserveSuperHome);
+      isolatedState = superState ? undefined : await prepareIsolatedState(
+        db, currentProject, input.conversationId, sessionId, input.agent, input.model, cwd, this.deps, preserveIsolatedHome,
+      );
     } catch (e) {
-      if (!(e instanceof SuperError)) throw e;
+      if (!(e instanceof SuperError) && !(e instanceof IsolatedError)) throw e;
       superLaunchFailed = e;
+      const message = e instanceof IsolatedError ? isolatedErrorMessage(e) : e.message;
+      if (!getConversation(db, input.conversationId)) return;
       createSession(db, {
         id: sessionId,
         conversationId: input.conversationId,
@@ -2237,7 +2519,7 @@ export class SessionManager {
       this.persistAndBroadcast(input.conversationId, {
         type: 'error', sessionId, seq: 0, ts: Date.now(), sender: 'system',
         agentProfileId: input.profileId,
-        payload: { message: e.message },
+        payload: { message },
       });
       this.persistAndBroadcast(input.conversationId, {
         type: 'status', sessionId, seq: 0, ts: Date.now(), sender: 'system',
@@ -2246,11 +2528,14 @@ export class SessionManager {
       });
       return;
     }
-    cmdSandboxOn = superState ? true : cmdAdapterOpts.sandbox;
-    adapter = registry.create(input.agent, {
-      ...toFactoryOpts(cmdAdapterOpts),
-      ...(superState ? { sandbox: true, isolated: superState.launch, superSandbox: superState.launch } : {}),
-    });
+    const sealedLaunch = superState ?? isolatedState;
+    cmdSandboxOn = sealedLaunch ? true : cmdAdapterOpts.sandbox;
+    adapter = registry.create(input.agent, isolatedState
+      ? { interactionMode: cmdAdapterOpts.interactionMode, sandbox: true, isolated: isolatedState.launch }
+      : {
+        ...toFactoryOpts(cmdAdapterOpts),
+        ...(superState ? { sandbox: true, isolated: superState.launch, superSandbox: superState.launch } : {}),
+      });
 
     createSession(db, {
       id: sessionId,
@@ -2261,11 +2546,13 @@ export class SessionManager {
 
     const initialTemplate = conv?.templateName ? getTemplate(db, conv.templateName) : undefined;
     const commandEffort = clampEffort(input.agent, input.effort);
+    const isolatedLockdown = !!(isolatedState && currentProject.isolation?.network.public !== true
+      && ISOLATED_ADAPTERS[input.agent]?.providerToolsOff);
     record = {
       id: sessionId, conversationId: input.conversationId, agentType: input.agent,
       model: input.model, profileId: input.profileId, adapter, startedAt: this.now(),
       interactionMode: effectiveMode,
-      sandbox: superState ? true : cmdAdapterOpts.sandbox,
+      sandbox: sealedLaunch ? true : cmdAdapterOpts.sandbox,
       abortController: new AbortController(), started: false,
       steerQueue: [],
       // Injectable adapters (pi, grok-build, hermes) need getNextSteer + injectable
@@ -2284,7 +2571,7 @@ export class SessionManager {
       ...(promptOptions ? { appliedOptions: promptOptions } : {}),
       templateName: conv?.templateName ?? null,
       templateHash: getTemplateHash(initialTemplate),
-      tokenKind: tokenEntitlement(db, conv, input.agent, catalogue.getProfile(input.profileId)).kind,
+      tokenKind: entitlementKindTag(tokenEntitlement(db, conv, input.agent, catalogue.getProfile(input.profileId))),
       ...mcpRecordFields(resolveMcpForConversation(db, input.conversationId, input.agent, input.profileId, promptOptions)),
       ...(superState ? {
         disableNativeMcp: true,
@@ -2293,6 +2580,14 @@ export class SessionManager {
         mcpHash: '',
         superBridge: superState.bridge,
         superGrantFp: superState.grantFp,
+      } : {}),
+      ...(isolatedState ? {
+        disableNativeMcp: true,
+        superLockdown: isolatedLockdown,
+        mcpServers: undefined,
+        mcpHash: '',
+        superBridge: isolatedState.bridge,
+        isolationFp: isolatedState.isolationFp,
       } : {}),
       rulesHash: !agentTakesBarePrompt(input.agent) && conv
         ? (loadRules(db, conv, currentProject)?.hash ?? '')
@@ -2470,15 +2765,26 @@ export class SessionManager {
         // ponytail: compaction summariser stays on the hub; the preferred agent must be installed locally
         createAdapter: (agentType, opts) => registry.create(agentType, opts),
         resolveModel: (profileId) => catalogue.getProfile(profileId)?.model ?? input.model,
-        cwd,
+        ...isolatedSummariserOpts(hubProject.kind === 'isolated', cwd),
       });
       const isNativeAvailable = adapter.isNativeSessionAvailable?.bind(adapter)
         ?? (() => Promise.resolve(false));
       const settings = getCompactionSettings(db);
       const estimate = compactorTokenEstimator(db, settings);
+      const isIsolatedInboxForPlan = isIsolated && input.conversationId === hubProject.assistantConversationId;
+      const lastPriorSession = isIsolatedInboxForPlan
+        ? lastSessionForConversation(db, input.conversationId, { excludeId: sessionId, requireNativeId: true })
+        : undefined;
       const resumeOverride: HandoffOverride | undefined = isSuper
-        ? (handoffOverride ?? superDecision!.override)
-        : handoffOverride;
+        ? (handoffOverride ?? inboxDecision!.override)
+        : (isIsolatedInboxForPlan && inboxDecision
+          ? resolveIsolatedResumeOverride({
+            explicitOverride: handoffOverride,
+            decision: inboxDecision,
+            incomingAgent: input.agent,
+            lastSessionAgent: lastPriorSession?.agentId,
+          })
+          : handoffOverride);
       const plan = await buildResumePlan(db, input.conversationId, {
         runner,
         isNativeAvailable,
@@ -2500,9 +2806,13 @@ export class SessionManager {
           }
         },
       });
-      if (isSuper && superDecision) {
+      if (isSuper && inboxDecision) {
         console.log(
-          `[super] resume=${superDecision.reason} occupancy=${superDecision.occupancy ?? '-'} mode=${plan.mode}`,
+          `[super] resume=${inboxDecision.reason} occupancy=${inboxDecision.occupancy ?? '-'} mode=${plan.mode}`,
+        );
+      } else if (isIsolatedInboxForPlan && inboxDecision) {
+        console.log(
+          `[isolated] resume=${inboxDecision.reason} occupancy=${inboxDecision.occupancy ?? '-'} mode=${plan.mode}`,
         );
       }
 
@@ -2510,7 +2820,9 @@ export class SessionManager {
         conversationId: input.conversationId,
         sessionId,
         toProfileId: input.profileId,
-        handoffOverride: isSuper ? (resumeOverride ?? (plan.mode !== 'native' ? 'fresh' : undefined)) : handoffOverride,
+        handoffOverride: isSuper
+          ? (resumeOverride ?? (plan.mode !== 'native' ? 'fresh' : undefined))
+          : (isIsolatedInboxForPlan ? resumeOverride : handoffOverride),
         handoffMode: settings.handoffMode,
         plan,
       });
@@ -2811,7 +3123,12 @@ export class SessionManager {
     usage: boolean;
     pluginSetHash: string;
   } {
-    const capProfile = resolveConversationProfile(getDb(), conv.capabilityProfile);
+    const db = getDb();
+    const project = getProject(db, conv.projectId);
+    const isolatedId = project?.kind === 'isolated'
+      ? (conv.capabilityProfile ?? project.isolation?.defaultProfileId ?? FALLBACK_CAPABILITY_PROFILE_ID)
+      : conv.capabilityProfile;
+    const capProfile = resolveConversationProfile(db, isolatedId);
     return {
       capProfile,
       plugins: scopeAgentPlugins(this.deps.pluginHost?.listForAgent() ?? [], capProfile),
@@ -2844,6 +3161,29 @@ export class SessionManager {
         ? grantFingerprint(db, superRow.id, superRow.settings.masks)
         : '';
       return { token, stub: buildSuperStub({ token, port, grantFp }) };
+    }
+    if (ent.kind === 'isolated') {
+      const scope = new Set(ISOLATED_CAPABILITIES);
+      if (ent.spawn) scope.add('spawn');
+      const token = issueSpawnToken(conversationId, sessionId, scope, caps.capProfile);
+      const dataDir = resolveHubDataDir(this.deps.dataDir);
+      const access = describeSandboxAccess(db, conv.id, {
+        dataDir: dataDir ?? '',
+        agentType,
+        model: profileId ? catalogue.getProfile(profileId)?.model : undefined,
+      });
+      return {
+        token,
+        stub: buildIsolatedStub({
+          token,
+          port,
+          plugins: caps.plugins,
+          usage: caps.usage,
+          memoryEnabled: getGeneralSettings(db).memories && profileAllowsMemory(caps.capProfile),
+          spawn: ent.spawn,
+          access,
+        }),
+      };
     }
     if (ent.kind === 'spawn') {
       const token = issueSpawnToken(conversationId, sessionId, withSessionScope(db, SPAWN_CAPABILITIES, conv), caps.capProfile);
@@ -3266,8 +3606,9 @@ export class SessionManager {
           record.agentType,
           record.profileId ? catalogue.getProfile(record.profileId) : undefined,
         );
-        if (record.tokenKind !== currentEnt.kind) {
-          record.tokenKind = currentEnt.kind;
+        const currentTag = entitlementKindTag(currentEnt);
+        if (record.tokenKind !== currentTag) {
+          record.tokenKind = currentTag;
           revokeSpawnTokensForConversation(record.conversationId);
         }
       }
@@ -3817,11 +4158,16 @@ export class SessionManager {
     if (!overrideId && profile.agentType !== last.agentId) return 'dropped';
 
     // Only a cross-agent switch needs a handoff; a same-agent model change keeps native resume.
+    // For isolated assistants, let handlePrompt apply resolveIsolatedResumeOverride (summary
+    // inside the idle window, fresh after idle reset).
     const crossAgent = !!overrideId && profile.agentType !== last.agentId;
+    const targetProject = getProject(db, target.projectId);
+    const isTargetIsolatedInbox = targetProject?.kind === 'isolated'
+      && targetProject.assistantConversationId === targetConversationId;
     const staged = target.pendingHandoffMode;
     const handoffOverride = meta.handoff
       ?? staged
-      ?? (crossAgent && getCompactionSettings(db).handoffMode === 'prompt' ? 'summary' : undefined);
+      ?? (!isTargetIsolatedInbox && crossAgent && getCompactionSettings(db).handoffMode === 'prompt' ? 'summary' : undefined);
 
     if (staged && clearConversationPendingHandoffMode(db, targetConversationId)) {
       this.deps.broadcastAll?.({

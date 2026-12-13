@@ -264,7 +264,7 @@ export function listGrants(db: Database, superId: string): SuperGrantDto[] {
 export function upsertGrant(db: Database, superId: string, projectId: string, level: SuperLevel): SuperGrantDto {
   const project = getProject(db, projectId);
   if (!project) throw new SuperError('unknown_project');
-  if (project.system) throw new SuperError('system_project');
+  if (project.system || project.kind === 'isolated') throw new SuperError('system_project');
   const now = Date.now();
   const id = randomUUID();
   const row = db.prepare(

@@ -116,6 +116,8 @@ export interface ScheduleRouteDeps {
   getDb: () => Database;
   jobScheduler?: JobSchedulerLike;
   broadcast: ScheduleBroadcast;
+  /** Hub data dir — isolated conversation dummy homes are removed on job delete. */
+  dataDir?: string;
   /** Optional — used to reap parked sessions before hard-deleting run conversations. */
   sessionManager?: {
     activeSessionForConversation(id: string): { lastStatus?: import('@tierwyn/shared').AgentStatus } | undefined;
@@ -835,6 +837,10 @@ export function registerScheduleAgentRoutes(app: Express, deps: AgentDeps): void
     const project = getProject(db, projectId);
     if (!project) {
       res.status(404).json({ error: 'no such project' });
+      return;
+    }
+    if (project.kind === 'isolated') {
+      res.status(409).json({ error: 'assistant_single_conversation' });
       return;
     }
 
@@ -2061,7 +2067,7 @@ async function performScheduleDeleteUnsafe(
     await Promise.all([...allIds].map((id) => sm.reapParkedSessions(id, { all: true })));
   }
 
-  const result = hardDeleteJob(db, job.id);
+  const result = hardDeleteJob(db, job.id, deps.dataDir);
   if (!result.ok) {
     return { ok: false, status: 404, error: 'no such schedule job' };
   }
@@ -2247,6 +2253,10 @@ export function registerScheduleRoutes(app: Express, deps: Deps): void {
     const { projectId } = req.params;
     const project = getProject(db, projectId);
     if (!project) { res.status(404).json({ error: 'no such project' }); return; }
+    if (project.kind === 'isolated') {
+      res.status(409).json({ error: 'assistant_single_conversation' });
+      return;
+    }
 
     const overwritePackFiles = req.body?.overwritePackFiles === true;
     let body = req.body as CreateScheduleJobRequest;

@@ -9,6 +9,7 @@ import { TemplatePreviewModal } from './TemplatePreviewModal.js';
 interface Props {
   conversation: Conversation;
   isSuper?: boolean;
+  isIsolated?: boolean;
   profileLabels: Record<string, string>;
   /** Previously saved tags from the sidebar's loaded conversations. */
   knownTags?: string[];
@@ -16,7 +17,7 @@ interface Props {
   onSaved: (updated: Conversation) => void;
 }
 
-export function EditConversationModal({ conversation, isSuper = false, profileLabels, knownTags: knownTagsProp, onClose, onSaved }: Props) {
+export function EditConversationModal({ conversation, isSuper = false, isIsolated = false, profileLabels, knownTags: knownTagsProp, onClose, onSaved }: Props) {
   const [title, setTitle] = useState(conversation.title);
   const [description, setDescription] = useState(conversation.description ?? '');
   const [tags, setTags] = useState<string[]>(conversation.tags ?? []);
@@ -47,12 +48,12 @@ export function EditConversationModal({ conversation, isSuper = false, profileLa
   const [error, setError] = useState<string | null>(null);
 
   const isRemoteAgent = conversation.projectId === REMOTE_AGENTS_PROJECT_ID;
-  const hidePolicy = isRemoteAgent || isSuper;
+  const hidePolicy = isRemoteAgent || isSuper || isIsolated;
 
   // Mirrors the PATCH route's guards: schedule homes are structural, move
   // applies to root conversations only, and Remote Agents conversations cannot
   // leave (or enter) the container.
-  const canMove = !isRemoteAgent && conversation.kind !== 'schedule_home' && !conversation.parentConversationId;
+  const canMove = !isRemoteAgent && !isIsolated && conversation.kind !== 'schedule_home' && !conversation.parentConversationId;
 
   useEffect(() => {
     if (hidePolicy) return;

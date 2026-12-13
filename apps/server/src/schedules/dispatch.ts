@@ -392,6 +392,14 @@ export function createScheduleDispatch(
     const hostHello = remoteHostId ? getRemoteHost(db, remoteHostId)?.hello : undefined;
     const remoteSupportsWorktree = Boolean(remoteHostId && deps.nodeHub && hostHasFeature(hostHello, 'git.worktree'));
     const wantWorktree = job.workdir === 'worktree' && (!remoteHostId || remoteSupportsWorktree);
+    if (project.kind === 'isolated' && job.workdir === 'worktree') {
+      fail('isolated_worktree');
+      return;
+    }
+    if (project.kind === 'isolated') {
+      fail('assistant_single_conversation');
+      return;
+    }
     if (wantWorktree) {
       let repoOk = false;
       try {

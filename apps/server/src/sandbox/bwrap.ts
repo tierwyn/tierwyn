@@ -7,6 +7,7 @@ import os from 'os';
 import { ISOLATED_ADAPTERS, type SandboxPath } from '@tierwyn/shared';
 import type { SandboxProfile } from './profiles.js';
 import { hasSandboxProfile, SANDBOX_PROFILES } from './profiles.js';
+import { wipeSpaceConfig } from './wipeSpace.js';
 import { checkCustomPath } from './customPaths.js';
 import { dbPathFromEnv } from '../config/env.js';
 import { escalateKill } from '../adapters/escalateKill.js';
@@ -1101,6 +1102,7 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
         : []),
     ];
     if (isolated) {
+      wipeSpaceConfig(isolatedSpace(isolated.spec));
       stageIsolatedHome(
         isolated.spec.dummyHome,
         home,

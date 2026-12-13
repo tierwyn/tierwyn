@@ -28,6 +28,10 @@ export function SandboxPill({
     : state.warning
       ? `${state.label} — turn ran (or will run) unsandboxed`
       : `${state.label} (click to configure)`;
+  const open = () => {
+    if (triggerDisabled) return;
+    setModalOpen(true);
+  };
 
   const isOn = state.on;
   const badgeColor = state.warning
@@ -68,7 +72,7 @@ export function SandboxPill({
         <button
           type="button"
           className={`attach-menu-item sandbox-menu-item${warningClass}`}
-          onClick={() => { if (!triggerDisabled) setModalOpen(true); }}
+          onClick={open}
           disabled={triggerDisabled}
           title={title}
           aria-label={state.label}
@@ -85,7 +89,7 @@ export function SandboxPill({
           <button
             type="button"
             className="effort-pill-trigger"
-            onClick={() => { if (!triggerDisabled) setModalOpen(true); }}
+            onClick={open}
             disabled={triggerDisabled}
             title={title}
             aria-label={state.label}

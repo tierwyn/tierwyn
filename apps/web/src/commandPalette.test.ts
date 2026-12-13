@@ -196,6 +196,19 @@ describe('filterPaletteItems', () => {
     expect(result.actions.map((a) => a.label)).toEqual(['Open settings']);
   });
 
+  it('omits hideActions even when they match the query', () => {
+    const all = filterPaletteItems({ query: 'duplicate', projects, conversations });
+    expect(all.actions.map((a) => a.actionType)).toContain('duplicate_conversation');
+
+    const hidden = filterPaletteItems({
+      query: 'duplicate',
+      projects,
+      conversations,
+      hideActions: ['duplicate_conversation'],
+    });
+    expect(hidden.actions.map((a) => a.actionType)).not.toContain('duplicate_conversation');
+  });
+
   it('matches settings tabs and ⋮-menu actions when queried', () => {
     const voice = filterPaletteItems({ query: 'voice', projects, conversations });
     expect(voice.actions.map((a) => a.label)).toContain('Settings: Voice');

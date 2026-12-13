@@ -9,6 +9,7 @@ import { migrations } from '../db/migrations/index.js';
 import { seedCatalogue, seedDefaultSettings } from '../db/seed.js';
 import { createProject } from '../repositories/projects.js';
 import { createConversation } from '../repositories/conversations.js';
+import { createIsolatedProject, isolatedHomeDir } from '../repositories/isolated.js';
 import { createPendingHost } from '../repositories/remoteHosts.js';
 import { registerConversationMutationRoutes } from './conversations.js';
 import { registry } from '../registry.js';
@@ -161,6 +162,40 @@ describe('DELETE /conversations/:id', () => {
       expect(res.status).toBe(200);
       expect(existsSync(join(dataDir, 'attachments', conversationId))).toBe(false);
       expect(existsSync(join(dataDir, 'attachments', child.id))).toBe(false);
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects deleting a Private Assistant inbox conversation with 409 assistant_inbox', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'tw-iso-del-home-'));
+    try {
+      const db = new Database(':memory:');
+      db.pragma('foreign_keys = ON');
+      runMigrations(db, migrations);
+      seedCatalogue(db);
+      seedDefaultSettings(db);
+      const asst = createIsolatedProject(db, dataDir, { name: 'Research' });
+      const inboxId = asst.assistantConversationId!;
+      const home = isolatedHomeDir(dataDir, asst.id, 'claude-code');
+      mkdirSync(join(home, '.claude', 'projects'), { recursive: true });
+      writeFileSync(join(home, '.claude', 'projects', 'a1.jsonl'), 'a');
+
+      const app = express();
+      app.use(express.json());
+      registerConversationMutationRoutes(app, {
+        getDb: () => db,
+        sessionManager: {
+          inFlightSessionForConversation: () => undefined,
+          reapParkedSessions: async () => {},
+        } as never,
+        dataDir,
+      });
+
+      const res = await fetchDelete(app, `/conversations/${inboxId}`);
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ error: 'assistant_inbox' });
+      expect(existsSync(join(home, '.claude', 'projects', 'a1.jsonl'))).toBe(true);
     } finally {
       rmSync(dataDir, { recursive: true, force: true });
     }

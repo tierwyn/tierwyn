@@ -79,6 +79,7 @@ Agents: same rule in [AGENTS.md](../AGENTS.md) and [CLAUDE.md](../CLAUDE.md).
 - **[Remote Hosts](architecture/remote-hosts.md)**: `tierwyn node` daemon, hub-package vs GitHub install, enrollment, Trust, `node.json`, Runs on, P3 streaming tunnel / remote edit / worktrees / checkpoints / self-update
 - **[Agent sandbox (bwrap)](architecture/sandbox.md)**: bubblewrap isolation for agent CLIs: settings precedence, capability fail-closed paths, monotonic spawn inheritance, timing
 - **[Super Agent](architecture/super-agent.md)**: optional Overseer: grants, host opt-in, masks, cards, limits, settlement, CONNECT and hub path allowlists
+- **[Private Assistants](architecture/private-assistants.md)**: isolated projects (`kind='isolated'`): sealed folder, dummy home, Public/Local network, opt-in read-only grants, capability profile; vs Super Agent vs project chat
 - **[Small Server Modules](architecture/server-modules.md)**: auth, shell, files, net, tts, secrets, and notifications utility modules: architecture, who calls them, and security boundaries
 
 ## Deployment & Operations
@@ -93,4 +94,4 @@ Agents: same rule in [AGENTS.md](../AGENTS.md) and [CLAUDE.md](../CLAUDE.md).
 - **[README](../README.md)**: project landing page and quickstart
 - **[AGENTS.md](../AGENTS.md)**: portable agent guide, critical safety rules, and operational commands
 - **[CLAUDE.md](../CLAUDE.md)**: developer architecture guide and subsystem reference
-- **[SECURITY.md](../SECURITY.md)**: security model, local binding, authentication boundaries; **§ Per-agent env vault** includes the sandbox + vault comparison table
+- **[SECURITY.md](../SECURITY.md)**: security model, local binding, authentication boundaries; **§ Per-agent env vault** includes the sandbox + vault comparison table; **§ Private Assistants** is the isolated-project threat table

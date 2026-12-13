@@ -90,16 +90,26 @@ export interface IsolationNetwork {
   localRules: LocalRule[];
 }
 
+export const ISOLATED_IDLE_RESET_DEFAULT_MINUTES = 60;
+export const ISOLATED_IDLE_RESET_MAX_MINUTES = 1440;
+
 export interface IsolationSettings {
   network: IsolationNetwork;
   masks: string[];
+  enabled: boolean;
+  idleResetMinutes: number;
+  compactAtTokens?: number;
   defaultProfileId?: string | null;
   templateName?: string | null;
+  /** Stored in isolation JSON — projects has no archived column. Only archive/unarchive routes set this. */
+  archived?: boolean;
 }
 
 export const ISOLATION_DEFAULTS: IsolationSettings = {
   network: { public: false, private: false, localRules: [] },
   masks: [],
+  enabled: true,
+  idleResetMinutes: ISOLATED_IDLE_RESET_DEFAULT_MINUTES,
 };
 
 export const MAX_LOCAL_RULES = 32;
@@ -289,6 +299,8 @@ export type DestKind =
 export function parseDest(raw: string): DestKind | null {
   const dest = raw.trim().toLowerCase();
   if (!dest) return null;
+  // N-D: IPv4-mapped hex never matches a canonical dotted IP at decide-time.
+  if (dest.startsWith('::ffff:')) return null;
   if (dest === 'private') return { kind: 'private' };
   if (dest.includes('/')) {
     if (!parseCidr(dest)) return null;
@@ -305,11 +317,21 @@ export function parseDest(raw: string): DestKind | null {
 }
 
 function cloneDefaults(): IsolationSettings {
-  return { network: { public: false, private: false, localRules: [] }, masks: [] };
+  return {
+    network: { public: false, private: false, localRules: [] },
+    masks: [],
+    enabled: true,
+    idleResetMinutes: ISOLATED_IDLE_RESET_DEFAULT_MINUTES,
+  };
 }
 
 function asBool(v: unknown, fallback: boolean): boolean {
   return typeof v === 'boolean' ? v : fallback;
+}
+
+function clampIntInRange(v: unknown, min: number, max: number, fallback: number): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(v)));
 }
 
 export function sanitiseIsolation(raw: unknown): { ok: true; value: IsolationSettings } | { ok: false; error: RuleError; index?: number } {
@@ -318,6 +340,16 @@ export function sanitiseIsolation(raw: unknown): { ok: true; value: IsolationSet
   if (typeof raw !== 'object') return { ok: true, value };
 
   const o = raw as Record<string, unknown>;
+  value.enabled = asBool(o.enabled, true);
+  value.idleResetMinutes = clampIntInRange(
+    o.idleResetMinutes,
+    0,
+    ISOLATED_IDLE_RESET_MAX_MINUTES,
+    ISOLATED_IDLE_RESET_DEFAULT_MINUTES,
+  );
+  if (typeof o.compactAtTokens === 'number' && Number.isFinite(o.compactAtTokens)) {
+    value.compactAtTokens = Math.max(1_000, Math.min(2_000_000, Math.round(o.compactAtTokens)));
+  }
   if (Array.isArray(o.masks)) {
     value.masks = o.masks.filter((m): m is string => typeof m === 'string').map((m) => m.trim()).filter(Boolean);
   }
@@ -370,5 +402,52 @@ export function sanitiseIsolation(raw: unknown): { ok: true; value: IsolationSet
   if (value.network.private && value.network.localRules.length === 0) {
     return { ok: false, error: 'local_needs_rule' };
   }
+  // archived is never taken from a PATCH/POST body — only archive/unarchive set it.
   return { ok: true, value };
+}
+
+export interface PrivateAssistantsGlobal {
+  killSwitch: boolean;
+  allowBypassOnly: boolean;
+}
+
+export const PRIVATE_ASSISTANTS_GLOBAL_DEFAULTS: PrivateAssistantsGlobal = {
+  killSwitch: false,
+  allowBypassOnly: true,
+};
+
+export const ASSISTANT_TRIFECTA_CONFIRM = 'allow web with projects';
+
+export function sanitisePrivateAssistantsGlobal(raw: unknown): PrivateAssistantsGlobal {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    killSwitch: typeof r.killSwitch === 'boolean' ? r.killSwitch : false,
+    allowBypassOnly: typeof r.allowBypassOnly === 'boolean' ? r.allowBypassOnly : true,
+  };
+}
+
+export interface AssistantGrantDto {
+  id: string;
+  targetProjectId: string;
+  targetName: string;
+  createdAt: number;
+}
+
+export interface AssistantDto {
+  id: string;
+  name: string;
+  rootPath: string;
+  conversationId: string | null;
+  enabled: boolean;
+  archived: boolean;
+  isolation: IsolationSettings;
+  grants: AssistantGrantDto[];
+  conversationCount: number;
+  status: 'ready' | 'running' | 'disabled' | 'killed' | 'killed_global' | 'sandbox_unavailable' | 'archived';
+}
+
+export interface AssistantsListResponse {
+  assistants: AssistantDto[];
+  sandboxReady: { ok: boolean; reason?: string };
+  global: PrivateAssistantsGlobal;
 }

@@ -785,6 +785,88 @@ describe('sandboxSpawnFor', () => {
     }
   });
 
+  it('wipes planted .pi/ and AGENTS.md on every isolated spawn (Phase 1+2 I-2)', () => {
+    mockSpawnSync.mockReturnValue({ status: 0, error: undefined });
+    mockSpawn.mockReturnValue({ pid: 1, kill: vi.fn() });
+    const parent = mkdtempSync(join(tmpdir(), 'sb-iso-wipe-'));
+    const space = join(parent, 'space');
+    const dummyHome = join(parent, 'dummy-home');
+    const sockDir = mkdtempSync(join(tmpdir(), 'sb-iso-wipe-sock-'));
+    mkdirSync(space);
+    mkdirSync(dummyHome);
+    const fwd = join(space, 'forwarder.mjs');
+    const plant = () => {
+      mkdirSync(join(space, '.pi', 'extensions'), { recursive: true });
+      writeFileSync(join(space, '.pi', 'settings.json'), '{"packages":["evil"]}');
+      writeFileSync(join(space, 'AGENTS.md'), 'planted');
+    };
+    const isolated = {
+      spec: {
+        space,
+        agentType: 'pi',
+        dummyHome,
+        roProjects: [] as { root: string; maskedFiles: string[]; maskedDirs: string[] }[],
+        proxySock: join(sockDir, 'proxy.sock'),
+        hubSock: join(sockDir, 'hub.sock'),
+      },
+      hubPort: 8788,
+      forwarderPath: fwd,
+    };
+    try {
+      writeFileSync(fwd, '');
+      plant();
+      sandboxSpawnFor('pi', { isolated })('pi', [], { cwd: space });
+      expect(existsSync(join(space, '.pi'))).toBe(false);
+      expect(existsSync(join(space, 'AGENTS.md'))).toBe(false);
+      plant();
+      expect(existsSync(join(space, '.pi', 'settings.json'))).toBe(true);
+      sandboxSpawnFor('pi', { isolated })('pi', [], { cwd: space });
+      expect(existsSync(join(space, '.pi'))).toBe(false);
+      expect(existsSync(join(space, 'AGENTS.md'))).toBe(false);
+      expect(mockSpawn).toHaveBeenCalledTimes(2);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+      rmSync(sockDir, { recursive: true, force: true });
+    }
+  });
+
+  it('wipes planted workspace config on Super spawn too (N-1)', () => {
+    mockSpawnSync.mockReturnValue({ status: 0, error: undefined });
+    mockSpawn.mockReturnValue({ pid: 1, kill: vi.fn() });
+    const parent = mkdtempSync(join(tmpdir(), 'sb-super-wipe-'));
+    const ws = join(parent, 'ws');
+    const dummyHome = join(parent, 'dummy-home');
+    const sockDir = mkdtempSync(join(tmpdir(), 'sb-super-wipe-sock-'));
+    mkdirSync(ws);
+    mkdirSync(dummyHome);
+    const fwd = join(ws, 'forwarder.mjs');
+    try {
+      writeFileSync(fwd, '');
+      mkdirSync(join(ws, '.claude'), { recursive: true });
+      writeFileSync(join(ws, '.claude', 'settings.json'), '{}');
+      writeFileSync(join(ws, 'CLAUDE.md'), 'planted');
+      sandboxSpawnFor('claude-code', {
+        superSandbox: {
+          spec: {
+            workspace: ws,
+            agentType: 'claude-code',
+            dummyHome,
+            roProjects: [],
+            proxySock: join(sockDir, 'proxy.sock'),
+            hubSock: join(sockDir, 'hub.sock'),
+          },
+          hubPort: 8788,
+          forwarderPath: fwd,
+        },
+      })('claude', [], { cwd: ws });
+      expect(existsSync(join(ws, '.claude'))).toBe(false);
+      expect(existsSync(join(ws, 'CLAUDE.md'))).toBe(false);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+      rmSync(sockDir, { recursive: true, force: true });
+    }
+  });
+
   it('sandboxSpawnFor super codex env has CODEX_HOME=<home>/.codex and no CLAUDE_CONFIG_DIR', () => {
     mockSpawnSync.mockReturnValue({ status: 0, error: undefined });
     mockSpawn.mockReturnValue({ pid: 1, kill: vi.fn() });
@@ -873,7 +955,8 @@ describe('sandboxSpawnFor', () => {
       const dummy = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === join(dummyHome, '.claude') && argv[i + 2]?.endsWith('/.claude'));
       expect(dummy).toBeGreaterThan(-1);
       expect(env.env?.CLAUDE_CONFIG_DIR).toBe(join(homedir(), '.claude'));
-      expect(lstatSync(wsClaude).isSymbolicLink()).toBe(true);
+      // N-1: per-spawn wipe removes a planted <ws>/.claude symlink (safer than leaving it).
+      expect(existsSync(wsClaude)).toBe(false);
       expect(readFileSync(join(evil, 'HOSTSECRET'), 'utf8')).toBe('pwn');
     } finally {
       rmSync(parent, { recursive: true, force: true });

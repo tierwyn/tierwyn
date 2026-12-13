@@ -7,6 +7,7 @@ import Database from 'better-sqlite3';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
 import { createProject, getProject } from '../repositories/projects.js';
+import { createIsolatedProject } from '../repositories/isolated.js';
 import { createSuper, updateSuper } from '../repositories/super.js';
 import { createConversation } from '../repositories/conversations.js';
 import { createPendingHost, setRemoteHostStatus } from '../repositories/remoteHosts.js';
@@ -193,6 +194,28 @@ describe('PATCH /projects/:id', () => {
     ensureRemoteAgentsProject(db);
     const res = await patch(app, `/projects/${REMOTE_AGENTS_PROJECT_ID}`, { agentSearchScope: 'all' });
     expect(res.status).toBe(409);
+  });
+
+  it('409s sandbox fields on isolated projects but still accepts rules (I-6)', async () => {
+    const { db, app } = boot();
+    const dataDir = mkdtempSync(join(tmpdir(), 'tierwyn-iso-proj-'));
+    try {
+      const asst = createIsolatedProject(db, dataDir, { name: 'Research' });
+      for (const body of [
+        { sandbox: 'off' },
+        { sandboxPaths: [{ path: '/opt/models', mode: 'ro' }] },
+        { agentSearchScope: 'all' },
+        { trustRepoConfig: true },
+      ]) {
+        const res = await patch(app, `/projects/${asst.id}`, body);
+        expect(res.status, JSON.stringify(body)).toBe(409);
+        expect(res.json.code ?? res.json.error).toMatch(/isolated_project/);
+      }
+      const rules = await patch(app, `/projects/${asst.id}`, { rules: 'Be brief.' });
+      expect(rules.status).toBe(200);
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
   });
 
   it('updates rootPath when it is an existing absolute directory', async () => {

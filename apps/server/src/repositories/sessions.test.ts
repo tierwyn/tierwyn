@@ -27,6 +27,15 @@ describe('sessions repository', () => {
     expect(lastSessionForConversation(db, conversationId)?.id).toBe(s2.id);
   });
 
+  it('requireNativeId skips a failed launch row with no native id', () => {
+    const { db, conversationId } = setup();
+    const good = createSession(db, { id: 's-good', conversationId, agentId: 'claude-code', agentModelId: 'claude-code:opus-4.8' });
+    setNativeSessionId(db, good.id, 'native-1');
+    createSession(db, { id: 's-fail', conversationId, agentId: 'claude-code', agentModelId: 'claude-code:opus-4.8' });
+    expect(lastSessionForConversation(db, conversationId)?.id).toBe('s-fail');
+    expect(lastSessionForConversation(db, conversationId, { agentId: 'claude-code', requireNativeId: true })?.id).toBe('s-good');
+  });
+
   it('stores the native session id', () => {
     const { db, conversationId } = setup();
     createSession(db, { id: 's1', conversationId, agentId: 'claude-code', agentModelId: 'claude-code:opus-4.8' });

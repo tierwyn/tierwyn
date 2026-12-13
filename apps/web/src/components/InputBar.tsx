@@ -367,6 +367,8 @@ interface Props {
   onMcpServersChange?: (mcpServers: string[] | null) => void;
   /** Super project: lock model/sandbox and hide MCP / roster. */
   isSuper?: boolean;
+  /** Private Assistant chat: hide MCP, prompt timer, and worktree controls. */
+  isIsolated?: boolean;
   /** When set, render a locked profile badge instead of ModelSelector. */
   lockedProfileLabel?: string;
   /** Open operator rules modal for the active conversation/project. */
@@ -394,7 +396,7 @@ export interface InputBarHandle {
   applyRemoteDraft: (frame: DraftUpdatedFrame) => void;
 }
 
-export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ resolvedProfile, profiles, profilesLoaded = false, unavailable, selectedProfileId, onProfileChange, onSend, disabled, isRunning, onSteer, onEditSteer, steerQueueLength = 0, steerQueue = [], onCancelSteer, onStop, stopDisabled, showStop, wrappingUp = false, conversationId, projectId, isScheduleHome = false, onBtw, btwDisabledReason, onBtwQuestion, onOpenFile, effort, effectiveEffort, effortLevels = [], effortSessionState = 'immediate', onEffortChange, permissionMode, permissionDefaultMode = 'bypass', permissionCapable = true, onPermissionModeChange, sandbox, sandboxState, onSandboxChange, roles, conversationTitle, isSidebarOpen = false, onCloseSidebar, promptOptionDescriptors = [], promptOptions = {}, promptOptionCount, promptOptionsError = null, promptOptionsSticky = false, onPromptOptionsApply, onPromptOptionsClear, lastSessionProfileId, pendingSessionAction = null, onSessionActionChange, sessionActionsDisabled = false, grokBotBanner, onGrokBotAction, grokBotInputDisabled = false, liveAgentType, hasLiveSession, onMcpServersChange, isSuper = false, lockedProfileLabel, onOpenRules, commandsRev = 0 }, ref) {
+export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ resolvedProfile, profiles, profilesLoaded = false, unavailable, selectedProfileId, onProfileChange, onSend, disabled, isRunning, onSteer, onEditSteer, steerQueueLength = 0, steerQueue = [], onCancelSteer, onStop, stopDisabled, showStop, wrappingUp = false, conversationId, projectId, isScheduleHome = false, onBtw, btwDisabledReason, onBtwQuestion, onOpenFile, effort, effectiveEffort, effortLevels = [], effortSessionState = 'immediate', onEffortChange, permissionMode, permissionDefaultMode = 'bypass', permissionCapable = true, onPermissionModeChange, sandbox, sandboxState, onSandboxChange, roles, conversationTitle, isSidebarOpen = false, onCloseSidebar, promptOptionDescriptors = [], promptOptions = {}, promptOptionCount, promptOptionsError = null, promptOptionsSticky = false, onPromptOptionsApply, onPromptOptionsClear, lastSessionProfileId, pendingSessionAction = null, onSessionActionChange, sessionActionsDisabled = false, grokBotBanner, onGrokBotAction, grokBotInputDisabled = false, liveAgentType, hasLiveSession, onMcpServersChange, isSuper = false, isIsolated = false, lockedProfileLabel, onOpenRules, commandsRev = 0 }, ref) {
   const isRemoteAgents = projectId === REMOTE_AGENTS_PROJECT_ID;
   const isRemoteAgentsRef = useRef(isRemoteAgents);
   isRemoteAgentsRef.current = isRemoteAgents;
@@ -2514,7 +2516,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
               onChange={onSandboxChange}
             />
           ) : null}
-          {!isSuper && (
+          {!isSuper && !isIsolated && (
             <McpStatusChip
               conversationId={conversationId}
               agentType={(hasLiveSession ? liveAgentType : undefined) ?? selectedProfile?.agentType ?? liveAgentType}
@@ -2601,7 +2603,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
                   )}
                 </div>
               )}
-              {Boolean(conversationId) && (
+              {Boolean(conversationId) && !isIsolated && (
                 <button
                   type="button"
                   className="prompt-timer-btn"
@@ -2972,7 +2974,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
 
             <div className="mobile-sheet-actions optC-footer">
               <div className="optC-quick-actions">
-                {!isSuper && (
+                {!isSuper && !isIsolated && (
                 <McpStatusChip
                   conversationId={conversationId}
                   agentType={(hasLiveSession ? liveAgentType : undefined) ?? selectedProfile?.agentType ?? liveAgentType}
@@ -3014,6 +3016,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
                 )}
 
                 {/* 3. Direct Timer Button */}
+                {!isIsolated && (
                 <button
                   type="button"
                   className="optC-action-btn"
@@ -3031,6 +3034,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
                   </svg>
                   <span>Timer</span>
                 </button>
+                )}
 
                 {/* 4. More / Attach Menu Wrap (on left of send) */}
                 <div className="optC-menu-wrap" ref={mobileMenuRef}>

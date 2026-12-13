@@ -590,6 +590,7 @@ describe('ClaudeCodeAdapter prompt options', () => {
     expect(opts.tools).toEqual([]);
     expect(opts.mcpServers).toEqual({});
     expect(opts.strictMcpConfig).toBe(true);
+    expect(opts.persistSession).toBe(false);
   });
 
   it('superLockdown adds WebSearch and WebFetch to disallowedTools', async () => {

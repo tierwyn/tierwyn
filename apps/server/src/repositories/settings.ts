@@ -4,6 +4,7 @@ import type {
   DecisionSettings, GeneralSettings, NotificationSettings, TagCatalogueParseResult, TagCatalogueSettings,
   PublicDecisionSettings, PublicNotificationSettings, PromptCollectionEntry, RoleWhenPreset, SpawnTemplate,
   GlobalTasksSettings,
+  PrivateAssistantsGlobal,
   SuperGlobalSettings,
   VoiceCleanupProvider, VoiceCleanupProviderValues, VoiceCleanupSettings, VoiceSettings,
   VoiceTtsSettings, SidecarBackend, SidecarLlmSettings, SidecarPrompt, SidecarSite, SidecarSiteRoute,
@@ -26,6 +27,7 @@ import {
   parseTagCatalogue,
   TAG_CATALOGUE_DEFAULTS,
   sanitiseGlobalTasksSettings,
+  sanitisePrivateAssistantsGlobal,
   sanitiseSuperGlobal,
   TIMER_MAX_DELAY_MS, AGENT_DEFER_MAX_MS,
 } from '@tierwyn/shared';
@@ -296,6 +298,26 @@ export function updateGlobalTasksSettings(db: Database, patch: unknown): GlobalT
     : current;
   const next = sanitiseGlobalTasksSettings(merged);
   db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('global_tasks', ?)").run(JSON.stringify(next));
+  return next;
+}
+
+export function getPrivateAssistantsGlobal(db: Database): PrivateAssistantsGlobal {
+  const row = db.prepare("SELECT value FROM settings WHERE key = 'private_assistants'").get() as { value: string } | undefined;
+  if (!row) return sanitisePrivateAssistantsGlobal(null);
+  try {
+    return sanitisePrivateAssistantsGlobal(JSON.parse(row.value));
+  } catch {
+    return sanitisePrivateAssistantsGlobal(null);
+  }
+}
+
+export function updatePrivateAssistantsGlobal(
+  db: Database,
+  patch: Partial<PrivateAssistantsGlobal>,
+): PrivateAssistantsGlobal {
+  const current = getPrivateAssistantsGlobal(db);
+  const next = sanitisePrivateAssistantsGlobal({ ...current, ...patch });
+  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('private_assistants', ?)").run(JSON.stringify(next));
   return next;
 }
 

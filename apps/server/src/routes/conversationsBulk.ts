@@ -1,6 +1,7 @@
 import type { Express } from 'express';
 import { getConversation, setConversationPinned, setConversationArchived } from '../repositories/conversations.js';
 import { getProject } from '../repositories/projects.js';
+import { getIsolatedByConversationId } from '../repositories/isolated.js';
 import { getSuperByConversationId } from '../repositories/super.js';
 import {
   performConversationDelete, performConversationMove, type ConversationRouteDeps,
@@ -107,6 +108,10 @@ export function registerConversationBulkRoutes(app: Express, deps: ConversationR
       if (action === 'archive' || action === 'unarchive') {
         if (action === 'archive' && getSuperByConversationId(db, id)) {
           results.push({ id, ok: false, error: 'super_inbox' });
+          continue;
+        }
+        if (action === 'archive' && getIsolatedByConversationId(db, id)) {
+          results.push({ id, ok: false, error: 'assistant_inbox' });
           continue;
         }
         setConversationArchived(db, id, action === 'archive');

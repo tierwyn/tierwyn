@@ -142,6 +142,24 @@ A later live Super smoke (not covered by unit tests) must check: the Super Claud
 
 Operator guide: [super-agent.md](super-agent.md). `tierwyn doctor` reports whether `bwrap --unshare-net` is available for Super.
 
+## Isolated / Private Assistant shape
+
+A **Private Assistant** (`projects.kind = 'isolated'`) uses the **same isolated bwrap engine** as Super (`IsolatedBwrapSpec` in `sandbox/bwrap.ts`, launch prep in `sandbox/isolatedLaunch.ts`, CONNECT + hub path bridge in `sandbox/netBridge.ts` + `netPolicy.ts`). Super is a thin caller of that shape with a fixed allowlist. Operator guide: [private-assistants.md](private-assistants.md). Threat model: [SECURITY.md § Private Assistants](../../SECURITY.md#private-assistants).
+
+Like Super, isolated sessions **do not** follow the conversation → project → global sandbox chain. They always run this shape, independent of Settings → Sandbox. Missing `bwrap`, `bwrap --unshare-net`, or the forwarder refuses the turn (`isolated_sandbox_unavailable`) — never a silent unsandboxed fallback.
+
+| Piece | Behaviour |
+|---|---|
+| **Space** | `<dataDir>/isolated/<projectId>/` (0700, `git init`), cwd, **rw**. Planted agent config (`ISOLATED_WORKSPACE_WIPE`) is wiped on every spawn. |
+| **Dummy home** | `<dataDir>/isolated-home/<projectId>/<conversationId>/<agentType>/`, outside the space. Host `~/.<agent>` is **not** bound. Only `ISOLATED_ADAPTERS` `credFiles` are copied 0600; native session dirs stay only on flowing turns (`preserveSession`). |
+| **Network** | Always `--unshare-net`. Model API hosts always allowed. **Public** = any public IP on ports **80/443**. **Local** = private IPs matching `localRules` (CIDR / hostname / `private` keyword). Always blocked: loopback, link-local, cloud metadata, multicast, **every hub-host address** (`os.networkInterfaces()` at bridge start). Forwarder classifies the resolved IP and connects to that IP. `TIERWYN_OUTBOUND_ALLOW` does not widen assistants. |
+| **Grants** | Opt-in hub projects, read-only at `realpath`, Super-style glob masks (`collectMaskedPaths`). Grants cover files only — not memories or chat history. |
+| **Hub socket** | Path allowlist from the token + capability profile (`hubPathAllowFor`): help always; plugins / usage / memory / search / spawn only when granted. Cookies stripped. |
+| **Token** | `{plugin, memory}` plus `spawn` only when a delegation template is set. Never `schedule`, `mesh`, `tasks`. Default profile `minimal`. |
+| **Fail closed** | No isolation row → picker grey + session `isolated_profile`. Remote Host bind → `isolated_remote`. |
+
+Shipped isolation rows: `claude-code`, `codex`, `pi`. Never: `antigravity`, `grok-bot`. Header **🔒 Private** chip opens the read-only Sandbox access modal (`GET /conversations/:id/sandbox` `isolated` block). Settings → Sandbox pills do not apply.
+
 ## Quick reference
 
 | Question | Answer |

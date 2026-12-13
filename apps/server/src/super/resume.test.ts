@@ -7,7 +7,11 @@ import { createProject } from '../repositories/projects.js';
 import { createConversation } from '../repositories/conversations.js';
 import { appendEvent } from '../repositories/events.js';
 import { updateCompactionSettings } from '../repositories/settings.js';
-import { decideSuperResume, superOccupancyTokens } from './resume.js';
+import {
+  decideInboxResume,
+  resolveIsolatedResumeOverride,
+  superOccupancyTokens,
+} from './resume.js';
 
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
@@ -42,7 +46,7 @@ function insertSession(
   );
 }
 
-describe('decideSuperResume', () => {
+describe('decideInboxResume', () => {
   let db: Database.Database;
   let conversationId: string;
 
@@ -64,7 +68,7 @@ describe('decideSuperResume', () => {
   const ctx200k = () => 200_000;
 
   it('first: returns fresh when no prior sessions exist', () => {
-    const d = decideSuperResume(db, {
+    const d = decideInboxResume(db, {
       conversationId,
       now: NOW,
       contextWindowFor: ctx200k,
@@ -88,7 +92,7 @@ describe('decideSuperResume', () => {
       payload: { text: 'hello' },
     });
 
-    const d = decideSuperResume(db, {
+    const d = decideInboxResume(db, {
       conversationId,
       now: NOW,
       contextWindowFor: ctx200k,
@@ -112,7 +116,7 @@ describe('decideSuperResume', () => {
       payload: { text: 'boundary' },
     });
 
-    const d = decideSuperResume(db, {
+    const d = decideInboxResume(db, {
       conversationId,
       now: NOW,
       contextWindowFor: ctx200k,
@@ -136,7 +140,7 @@ describe('decideSuperResume', () => {
       payload: { text: 'recent enough for 120m' },
     });
 
-    const flowing = decideSuperResume(db, {
+    const flowing = decideInboxResume(db, {
       conversationId,
       now: NOW,
       idleResetMinutes: 120,
@@ -153,7 +157,7 @@ describe('decideSuperResume', () => {
       ts: NOW - 1 * MIN,
       payload: { text: 'just now' },
     });
-    const alwaysFresh = decideSuperResume(db, {
+    const alwaysFresh = decideInboxResume(db, {
       conversationId,
       now: NOW,
       idleResetMinutes: 0,
@@ -178,7 +182,7 @@ describe('decideSuperResume', () => {
       payload: { text: 'working' },
     });
 
-    const d = decideSuperResume(db, {
+    const d = decideInboxResume(db, {
       conversationId,
       now: NOW,
       contextWindowFor: ctx200k,
@@ -203,7 +207,7 @@ describe('decideSuperResume', () => {
       payload: { text: 'working' },
     });
 
-    const d = decideSuperResume(db, {
+    const d = decideInboxResume(db, {
       conversationId,
       now: NOW,
       contextWindowFor: ctx200k,
@@ -227,7 +231,7 @@ describe('decideSuperResume', () => {
       payload: { text: 'flowing' },
     });
 
-    const d = decideSuperResume(db, {
+    const d = decideInboxResume(db, {
       conversationId,
       now: NOW,
       contextWindowFor: ctx200k,
@@ -266,7 +270,7 @@ describe('decideSuperResume', () => {
       payload: { chunk: 'text '.repeat(48_000), final: true },
     });
 
-    const d = decideSuperResume(db, {
+    const d = decideInboxResume(db, {
       conversationId,
       now: NOW,
       contextWindowFor: () => undefined,
@@ -307,7 +311,7 @@ describe('decideSuperResume', () => {
       payload: { chunk: 'short reply', final: true },
     });
 
-    const d = decideSuperResume(db, {
+    const d = decideInboxResume(db, {
       conversationId,
       now: NOW,
       contextWindowFor: () => undefined,
@@ -341,13 +345,90 @@ describe('decideSuperResume', () => {
       createdAt: NOW,
     });
 
-    const d = decideSuperResume(db, {
+    const d = decideInboxResume(db, {
       conversationId,
       excludeSessionId: 's-new',
       now: NOW,
       contextWindowFor: ctx200k,
     });
     expect(d).toEqual({ override: 'summary', reason: 'budget', occupancy: 120_000 });
+  });
+
+  it('decideInboxResume respects custom compactAtTokens threshold', () => {
+    insertSession(db, {
+      id: 's-custom',
+      conversationId,
+      nativeSessionId: 'nat-1',
+      contextWindowPct: 25, // 50_000 of 200k
+      createdAt: NOW - 5 * MIN,
+    });
+    appendEvent(db, {
+      sessionId: 's-custom',
+      type: 'prompt',
+      sender: 'user',
+      ts: NOW - 5 * MIN,
+      payload: { text: 'hello' },
+    });
+
+    const under = decideInboxResume(db, {
+      conversationId,
+      now: NOW,
+      compactAtTokens: 60_000,
+      contextWindowFor: ctx200k,
+    });
+    expect(under).toEqual({ override: undefined, reason: 'flowing', occupancy: 50_000 });
+
+    const over = decideInboxResume(db, {
+      conversationId,
+      now: NOW,
+      compactAtTokens: 40_000,
+      contextWindowFor: ctx200k,
+    });
+    expect(over).toEqual({ override: 'summary', reason: 'budget', occupancy: 50_000 });
+  });
+
+  it('resolveIsolatedResumeOverride: cross-agent inside window -> summary; after idle -> fresh; same agent flowing -> undefined', () => {
+    expect(resolveIsolatedResumeOverride({
+      explicitOverride: undefined,
+      decision: { override: undefined, reason: 'flowing', occupancy: 1000 },
+      incomingAgent: 'claude-code',
+      lastSessionAgent: 'claude-code',
+    })).toBeUndefined();
+
+    expect(resolveIsolatedResumeOverride({
+      explicitOverride: undefined,
+      decision: { override: undefined, reason: 'flowing', occupancy: 1000 },
+      incomingAgent: 'codex',
+      lastSessionAgent: 'claude-code',
+    })).toBe('summary');
+
+    expect(resolveIsolatedResumeOverride({
+      explicitOverride: undefined,
+      decision: { override: 'fresh', reason: 'budget', occupancy: 120_000 },
+      incomingAgent: 'codex',
+      lastSessionAgent: 'claude-code',
+    })).toBe('summary');
+
+    expect(resolveIsolatedResumeOverride({
+      explicitOverride: undefined,
+      decision: { override: 'fresh', reason: 'idle' },
+      incomingAgent: 'codex',
+      lastSessionAgent: 'claude-code',
+    })).toBe('fresh');
+
+    expect(resolveIsolatedResumeOverride({
+      explicitOverride: undefined,
+      decision: { override: 'fresh', reason: 'first' },
+      incomingAgent: 'codex',
+      lastSessionAgent: undefined,
+    })).toBe('fresh');
+
+    expect(resolveIsolatedResumeOverride({
+      explicitOverride: 'transcript',
+      decision: { override: 'fresh', reason: 'idle' },
+      incomingAgent: 'codex',
+      lastSessionAgent: 'claude-code',
+    })).toBe('transcript');
   });
 
   it('superOccupancyTokens uses only last.id events when nativeSessionId is absent', () => {
