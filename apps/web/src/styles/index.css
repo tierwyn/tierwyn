@@ -7288,6 +7288,55 @@ a[data-nuncii-file="true"] {
 .sidebar-recent-item--selected { color: var(--accent); }
 .sidebar-recent-item .check { font-size: 10px; width: 10px; flex-shrink: 0; }
 
+.sidebar-create-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 150px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-hi);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px var(--c-black-a40);
+  z-index: 200;
+  overflow: hidden;
+  padding: 3px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.sidebar-create-header {
+  padding: 4px 8px 3px;
+  font-family: var(--ui);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.sidebar-create-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font-family: var(--ui);
+  font-size: 12px;
+  color: var(--text-2);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.1s, color 0.1s;
+}
+.sidebar-create-item:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text-1);
+}
+.sidebar-create-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* ── Sidebar Resizing ── */
 .sidebar-resize-handle {
   position: absolute;
@@ -24952,14 +25001,19 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
 
 /* Super Agents sidebar group */
 .super-agents-group {
-  padding-bottom: 10px;
-  margin-bottom: 10px;
+  padding: 8px 0;
+  margin-bottom: 0;
   border-bottom: 1px solid var(--border);
 }
 .super-agents-group:last-child {
   padding-bottom: 0;
   margin-bottom: 6px;
   border-bottom: none;
+}
+
+.sidebar-projects-header {
+  margin-top: 8px;
+  margin-bottom: 4px;
 }
 
 .super-agents-header {

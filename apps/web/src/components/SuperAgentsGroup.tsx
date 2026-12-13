@@ -40,6 +40,8 @@ export interface SuperAgentsGroupProps {
   onMutated?: () => void;
   onDeleted?: (superId: string, deletedIds: string[]) => void;
   onToast?: (message: string) => void;
+  /** Bump to open the create modal (e.g. sidebar header + menu). */
+  createRequestTick?: number;
 }
 
 function NewSuperAgentModal({
@@ -149,8 +151,12 @@ export function SuperAgentsGroup({
   onMutated,
   onDeleted,
   onToast,
+  createRequestTick = 0,
 }: SuperAgentsGroupProps) {
   const [showCreate, setShowCreate] = useState(false);
+  useEffect(() => {
+    if (createRequestTick > 0) setShowCreate(true);
+  }, [createRequestTick]);
   const [renameTarget, setRenameTarget] = useState<SuperAgentListItem | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [renameBusy, setRenameBusy] = useState(false);

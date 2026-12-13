@@ -130,6 +130,7 @@ import { isGrokBotProject, isRemoteAgentsProject } from '../remoteAgentsProfile.
 import { isSuperProject } from '../superProfiles.js';
 import { isAssistantProject } from '../isolatedChat.js';
 import { SuperAgentsGroup } from './SuperAgentsGroup.js';
+import { shouldShowSuperAgentsGroup } from '../superAgentsGroup.js';
 import { PrivateAssistantsGroup } from './PrivateAssistantsGroup.js';
 import { shouldNudgeRoster } from '../rosterNudge.js';
 import { filterGrokBotProject, statusDotColor } from '../grokBotStatus.js';
@@ -1431,6 +1432,7 @@ export function Sidebar({
   // Modals state
   const [showProjectModal, setShowProjectModal] = useState(false);
   const [assistantCreateTick, setAssistantCreateTick] = useState(0);
+  const [superCreateTick, setSuperCreateTick] = useState(0);
   const assistantProjectIds = useMemo(() => new Set(assistants.map((a) => a.id)), [assistants]);
   const [newProjectName, setNewProjectName] = useState('');
   const projectNameAutoFilled = useRef(true);
@@ -3335,6 +3337,24 @@ export function Sidebar({
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
   }, [recentOpen]);
+  const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const createMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!createMenuOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (createMenuRef.current && !createMenuRef.current.contains(e.target as Node)) setCreateMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCreateMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [createMenuOpen]);
+  const superAgentsAvailable = shouldShowSuperAgentsGroup(superAgents, superSandboxReady);
   const RECENT_OPTIONS = [
     { label: 'All', value: 0 },
     { label: '24 h', value: 1 },
@@ -3610,7 +3630,59 @@ export function Sidebar({
         <div className="sidebar-header-actions">
           {sidebarMainTab === 'projects' && (
             <>
-              <button className="sidebar-add" onClick={addProject} title="New project" aria-label="New project">+</button>
+              <div ref={createMenuRef} style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  className={`sidebar-add${createMenuOpen ? ' active' : ''}`}
+                  onClick={() => setCreateMenuOpen((v) => !v)}
+                  title="Create new…"
+                  aria-label="Create new"
+                  aria-haspopup="menu"
+                  aria-expanded={createMenuOpen}
+                >
+                  +
+                </button>
+                {createMenuOpen && (
+                  <div className="sidebar-create-panel" role="menu" aria-label="Create new">
+                    <div className="sidebar-create-header">Create new</div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="sidebar-create-item"
+                      onClick={() => {
+                        setCreateMenuOpen(false);
+                        addProject();
+                      }}
+                    >
+                      Project
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="sidebar-create-item"
+                      onClick={() => {
+                        setCreateMenuOpen(false);
+                        setAssistantCreateTick((t) => t + 1);
+                      }}
+                    >
+                      Assistant
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="sidebar-create-item"
+                      disabled={!superAgentsAvailable}
+                      title={!superAgentsAvailable ? (superSandboxReady.reason ?? 'Super Agents require bwrap sandbox') : undefined}
+                      onClick={() => {
+                        setCreateMenuOpen(false);
+                        setSuperCreateTick((t) => t + 1);
+                      }}
+                    >
+                      Super Agent
+                    </button>
+                  </div>
+                )}
+              </div>
               <button
                 className="sidebar-collapse-toggle"
                 onClick={() => {
@@ -4644,6 +4716,7 @@ export function Sidebar({
             onMutated={onSuperMutated}
             onDeleted={onSuperDeleted}
             onToast={(msg) => showAlert(msg, 'Super Agent')}
+            createRequestTick={superCreateTick}
           />
         );
 
@@ -5147,7 +5220,6 @@ export function Sidebar({
               try { sessionStorage.setItem('sidebarProjectsScrollTop', String(st)); } catch { /* ignore */ }
             }}
           >
-            {superAgentsGroupEl}
             <PrivateAssistantsGroup
               assistants={assistants}
               createRequestTick={assistantCreateTick}
@@ -5167,6 +5239,7 @@ export function Sidebar({
               onDeleted={onAssistantDeleted}
               onToast={(msg) => showAlert(msg, 'Private Assistant')}
             />
+            {superAgentsGroupEl}
             {groupBy === 'project' && (() => {
               const renderedPinned = pinnedConvs.length > 0 ? renderProjectGroup(pinnedPseudoProject()) : null;
               const renderedProjects = orderedProjects.map((p) => renderProjectGroup(p)).filter(Boolean);
@@ -5179,7 +5252,7 @@ export function Sidebar({
               }
               return (
                 <>
-                  <div className="project-header super-agents-header">
+                  <div className="project-header super-agents-header sidebar-projects-header">
                     <button
                       type="button"
                       className="project-header-toggle super-agents-header-toggle"
@@ -5195,6 +5268,20 @@ export function Sidebar({
                       </span>
                       <span className="project-name super-agents-header-name">Projects</span>
                     </button>
+                    <div className="project-actions super-agents-actions">
+                      <button
+                        type="button"
+                        className="sidebar-add super-agents-add-btn"
+                        aria-label="New project"
+                        title="New project"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          addProject();
+                        }}
+                      >
+                        +
+                      </button>
+                    </div>
                   </div>
                   {!projectsSectionCollapsed && (
                     <>
