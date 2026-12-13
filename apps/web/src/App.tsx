@@ -2794,7 +2794,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
       sandboxState={sandboxState}
       activeAssistant={isIsolated ? assistants.find((a) => a.id === project?.id) : undefined}
       superGrantCount={activeSuperAgent?.grantCount}
-      onOpenAccess={isIsolated ? () => setShowSandboxAccess(true) : undefined}
+      onOpenAccess={() => setShowSandboxAccess(true)}
     />
   ) : null;
 
@@ -5067,14 +5067,26 @@ function Shell({ onDeauthenticate }: ShellProps) {
         <SandboxAccessModal
           conversationId={conversation.id}
           isIsolated={isIsolated}
+          isSuper={isSuper}
           assistantId={isIsolated ? project?.id : undefined}
           assistantName={isIsolated ? project?.name : undefined}
+          superId={isSuper ? activeSuperAgent?.id : undefined}
+          superName={isSuper ? activeSuperAgent?.name : undefined}
+          projectName={!isIsolated && !isSuper ? project?.name : undefined}
+          projectRootPath={!isIsolated && !isSuper ? project?.rootPath : undefined}
           projects={directoryRef.current.projects}
           onGrantsChanged={() => { void refreshAssistants(); }}
           onClose={() => setShowSandboxAccess(false)}
           onEditInSettings={() => {
-            if (project?.id) setSettingsAssistantId(project.id);
-            setSettingsTab('assistants');
+            if (isIsolated) {
+              if (project?.id) setSettingsAssistantId(project.id);
+              setSettingsTab('assistants');
+            } else if (isSuper) {
+              if (activeSuperAgent?.id) setSettingsSuperId(activeSuperAgent.id);
+              setSettingsTab('super');
+            } else {
+              setSettingsTab('sandbox');
+            }
             setShowSettings(true);
           }}
         />

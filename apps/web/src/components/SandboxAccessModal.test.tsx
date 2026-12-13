@@ -55,13 +55,83 @@ describe('SandboxAccessBody (C-3)', () => {
     expect(html).not.toContain('undefined');
   });
 
-  it('renders resolved.on for normal chats, not resolved.enabled', () => {
+  it('renders resolved.on and preset permissions breakdown for Project chats', () => {
+    const projectFixture: ConversationSandboxResponse = {
+      resolved: { on: true, source: 'project', wanted: true },
+      paths: [
+        { path: '/opt/shared-data', mode: 'ro', from: 'project', status: 'ok' },
+        { path: '/etc/shadow', mode: 'ro', from: 'host', status: 'denied', reason: 'system deny' },
+      ],
+      network: 'host',
+    };
     const html = renderToStaticMarkup(
-      <SandboxAccessBody data={normalFixture} isIsolated={false} />,
+      <SandboxAccessBody
+        data={projectFixture}
+        isIsolated={false}
+        projectName="Alpha"
+        projectRootPath="/srv/alpha"
+      />,
     );
     expect(html).toContain('Sandbox: On');
+    expect(html).toContain('Preset bubblewrap sandbox for project conversations.');
+    expect(html).toContain('Project directory: Alpha (/srv/alpha)');
+    expect(html).toContain('Isolated home (tmpfs) &amp; agent tool caches');
+    expect(html).toContain('/opt/shared-data');
+    expect(html).toContain('/etc/shadow');
+    expect(html).toContain('system deny');
     expect(html).toContain('unrestricted');
     expect(html).not.toContain('Sandbox: Off');
+  });
+
+  it('renders preset read-only permissions breakdown for Super Agent chats', () => {
+    const html = renderToStaticMarkup(
+      <SandboxAccessBody
+        data={normalFixture}
+        isIsolated={false}
+        isSuper
+        superExposure={[
+          {
+            projectId: 'p-1',
+            projectName: 'Alpha',
+            hostId: null,
+            hostName: null,
+            level: 'observe',
+            hostOptIn: null,
+            blocked: null,
+          },
+          {
+            projectId: 'p-2',
+            projectName: 'Beta',
+            hostId: 'h-1',
+            hostName: 'worker-1',
+            level: 'request',
+            hostOptIn: true,
+            blocked: null,
+          },
+          {
+            projectId: 'p-3',
+            projectName: 'Unshared',
+            hostId: null,
+            hostName: null,
+            level: null,
+            hostOptIn: null,
+            blocked: null,
+          },
+        ]}
+        superMasks={['*.secret']}
+      />,
+    );
+    expect(html).toContain('Preset bubblewrap sandbox (read-only observer');
+    expect(html).toContain('Isolated home &amp; scratch workspace');
+    expect(html).toContain('Alpha');
+    expect(html).toContain('observe');
+    expect(html).toContain('Beta');
+    expect(html).toContain('observe + work requests');
+    expect(html).toContain('worker-1');
+    expect(html).not.toContain('Unshared');
+    expect(html).toContain('*.secret');
+    expect(html).toContain('Isolated network namespace (bridge proxy only)');
+    expect(html).toContain('operator-approved work cards');
   });
 });
 

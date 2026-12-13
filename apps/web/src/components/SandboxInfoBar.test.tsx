@@ -64,40 +64,42 @@ describe('SandboxInfoBar', () => {
     expect(html).toContain('Access');
   });
 
-  it('renders non-interactive preset info bar for Super Agent (no modal)', () => {
+  it('renders interactive button for Super Agent that opens sandbox permissions modal', () => {
     const html = renderToStaticMarkup(
       <SandboxInfoBar
         isSuper
         isIsolated={false}
         sandboxState={sandboxOffState}
         superGrantCount={2}
+        onOpenAccess={() => {}}
       />,
     );
-    expect(html).toContain('<div');
-    expect(html).not.toContain('<button');
-    expect(html).not.toContain('is-interactive');
+    expect(html).toContain('<button');
+    expect(html).toContain('sandbox-info-bar is-interactive');
     expect(html).toContain('Super Sandbox');
     expect(html).toContain('Preset');
     expect(html).toContain('Isolated home');
     expect(html).toContain('2 projects (read-only)');
+    expect(html).toContain('Permissions');
   });
 
-  it('renders non-interactive preset info bar for Project when sandbox is on (no modal)', () => {
+  it('renders interactive button for Project when sandbox is on that opens sandbox permissions modal', () => {
     const html = renderToStaticMarkup(
       <SandboxInfoBar
         isSuper={false}
         isIsolated={false}
         sandboxState={sandboxOnState}
+        onOpenAccess={() => {}}
       />,
     );
-    expect(html).toContain('<div');
-    expect(html).not.toContain('<button');
-    expect(html).not.toContain('is-interactive');
+    expect(html).toContain('<button');
+    expect(html).toContain('sandbox-info-bar is-interactive');
     expect(html).toContain('Project Sandbox');
     expect(html).toContain('Preset');
     expect(html).toContain('Project dir &amp; caches');
     expect(html).toContain('Isolated home');
     expect(html).toContain('Host network');
+    expect(html).toContain('Permissions');
   });
 
   it('renders nothing for Project when sandbox is off or unavailable', () => {

@@ -98,33 +98,45 @@ export function SandboxInfoBar({
       : 'read-only granted projects';
 
     return (
-      <div
-        className="sandbox-info-bar"
-        role="status"
-        title="Super Agent runs in a preset bubblewrap sandbox with an isolated home and read-only access to granted projects."
+      <button
+        type="button"
+        className="sandbox-info-bar is-interactive"
+        onClick={onOpenAccess}
+        title="View Super Agent sandbox permissions"
+        aria-label="View Super Agent sandbox permissions"
       >
         <span className="sandbox-info-bar-main">
           {lockIcon}
           <span className="sandbox-info-bar-label">Super Sandbox</span>
           {renderItems(['Preset', 'Isolated home', projectLabel])}
         </span>
-      </div>
+        <span className="sandbox-info-bar-action">
+          Permissions
+          {chevronIcon}
+        </span>
+      </button>
     );
   }
 
   if (sandboxState?.on) {
     return (
-      <div
-        className="sandbox-info-bar"
-        role="status"
-        title="Project runs in a preset bubblewrap sandbox: isolated home tmpfs, project directory and tool caches mounted, host network."
+      <button
+        type="button"
+        className="sandbox-info-bar is-interactive"
+        onClick={onOpenAccess}
+        title="View project sandbox permissions"
+        aria-label="View project sandbox permissions"
       >
         <span className="sandbox-info-bar-main">
           {lockIcon}
           <span className="sandbox-info-bar-label">Project Sandbox</span>
           {renderItems(['Preset', 'Project dir & caches', 'Isolated home', 'Host network'])}
         </span>
-      </div>
+        <span className="sandbox-info-bar-action">
+          Permissions
+          {chevronIcon}
+        </span>
+      </button>
     );
   }
 

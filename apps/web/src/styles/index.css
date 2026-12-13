@@ -25444,7 +25444,8 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
 
 .pa-sandbox-mode.is-rw { color: #6ee7b7; }
 .pa-sandbox-mode.is-ro { color: #7dd3fc; }
-.pa-sandbox-mode.is-masked { color: var(--text-3); }
+.pa-sandbox-mode.is-masked,
+.pa-sandbox-mode.is-hidden { color: var(--text-3); }
 
 .pa-sandbox-muted { color: var(--text-3); }
 .pa-sandbox-warn { color: #fcd34d; }

@@ -95,6 +95,7 @@ import type {
   HostScopedProfile,
   SelectionIssue,
   SandboxSettings,
+  EffectivePath,
   SubtreeTimeSummary,
   SubtreeTimeline,
   EffortPreference,
@@ -2391,6 +2392,7 @@ export interface ConversationSandboxResponse {
     reason?: string;
     wanted?: boolean;
   };
+  paths?: EffectivePath[];
   network?: 'host';
 }
 

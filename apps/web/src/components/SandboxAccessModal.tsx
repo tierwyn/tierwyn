@@ -1,13 +1,17 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ASSISTANT_TRIFECTA_CONFIRM,
+  SUPER_ALWAYS_MASKS,
   type AssistantGrantDto,
   type Project,
+  type SuperExposureRow,
 } from '@tierwyn/shared';
 import {
   api,
   getAssistantGrants,
   getConversationSandbox,
+  getSuperExposure,
+  getSuperSettings,
   putAssistantGrants,
   type ConversationSandboxResponse,
 } from '../api.js';
@@ -20,8 +24,13 @@ export type { ConversationSandboxResponse };
 export interface SandboxAccessModalProps {
   conversationId: string;
   isIsolated: boolean;
+  isSuper?: boolean;
   assistantId?: string;
   assistantName?: string;
+  superId?: string;
+  superName?: string;
+  projectName?: string;
+  projectRootPath?: string;
   projects?: Project[];
   onGrantsChanged?: () => void;
   onClose: () => void;
@@ -113,9 +122,21 @@ export function SandboxProjectGrantsSection({
 export function SandboxAccessBody({
   data,
   isIsolated,
+  isSuper = false,
+  superExposure,
+  superExposureLoading = false,
+  superMasks,
+  projectName,
+  projectRootPath,
 }: {
   data: ConversationSandboxResponse;
   isIsolated: boolean;
+  isSuper?: boolean;
+  superExposure?: readonly SuperExposureRow[];
+  superExposureLoading?: boolean;
+  superMasks?: readonly string[];
+  projectName?: string;
+  projectRootPath?: string;
 }) {
   const iso = data.isolated;
   if (isIsolated && iso) {
@@ -193,12 +214,155 @@ export function SandboxAccessBody({
     );
   }
 
-  return (
-    <div className="pa-sandbox-list">
-      <div>
-        Sandbox: {data.resolved?.on ? `On (${data.resolved.source ?? 'bwrap'})` : 'Off'}
+  if (isSuper) {
+    const activeGrants = (superExposure ?? []).filter((r) => r.level != null && !r.blocked);
+    const masks = Array.from(new Set([...(superMasks ?? []), ...SUPER_ALWAYS_MASKS]));
+    return (
+      <div className="pa-sandbox-body">
+        <div className="pa-sandbox-muted">
+          Preset bubblewrap sandbox (read-only observer; managed in Super Agent settings).
+        </div>
+
+        <div className="pa-sandbox-section">
+          <div className="pa-sandbox-heading">Files</div>
+          <div className="pa-sandbox-list">
+            <div>
+              <span className="pa-sandbox-mode is-rw">rw</span>
+              {' · Isolated home & scratch workspace'}
+            </div>
+            {superExposureLoading ? (
+              <div className="pa-sandbox-muted">Loading granted projects…</div>
+            ) : superExposure !== undefined ? (
+              activeGrants.length > 0 ? (
+                activeGrants.map((row) => (
+                  <div key={row.projectId}>
+                    <span className="pa-sandbox-mode is-ro">ro</span>
+                    {' · '}
+                    {row.projectName}
+                    <span className="pa-sandbox-muted">
+                      {' · '}
+                      {row.level === 'request' ? 'observe + work requests' : 'observe'}
+                      {row.hostName ? ` · ${row.hostName}` : ''}
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <div className="pa-sandbox-muted">
+                  No projects currently granted.
+                </div>
+              )
+            ) : (
+              <div>
+                <span className="pa-sandbox-mode is-ro">ro</span>
+                {' · Granted projects (read-only)'}
+              </div>
+            )}
+            <div>
+              <span className="pa-sandbox-mode is-masked">masked</span>
+              {' · Sensitive files '}
+              <span className="pa-sandbox-muted">
+                ({masks.join(', ')})
+              </span>
+            </div>
+            <div>
+              <span className="pa-sandbox-mode is-hidden">hidden</span>
+              {' · Everything else on the host'}
+            </div>
+          </div>
+        </div>
+
+        <div className="pa-sandbox-section">
+          <div className="pa-sandbox-heading">Network</div>
+          <div className="pa-sandbox-list">
+            <div>Policy: Isolated network namespace (bridge proxy only)</div>
+            <div className="pa-sandbox-muted">
+              Model API and Tierwyn hub observer endpoints only; public internet and local network blocked.
+            </div>
+          </div>
+        </div>
+
+        <div className="pa-sandbox-section">
+          <div className="pa-sandbox-heading">Capabilities</div>
+          <div className="pa-sandbox-list">
+            <div>Read-only observation across granted projects</div>
+            <div className="pa-sandbox-muted">
+              Project changes require operator-approved work cards.
+            </div>
+          </div>
+        </div>
       </div>
-      <div>Network: unrestricted (host network)</div>
+    );
+  }
+
+  const sandboxOn = Boolean(data.resolved?.on);
+  const customPaths = data.paths ?? [];
+
+  return (
+    <div className="pa-sandbox-body">
+      <div className="pa-sandbox-section">
+        <div className="pa-sandbox-heading">Sandbox</div>
+        <div className="pa-sandbox-list">
+          <div>
+            Sandbox: {sandboxOn ? `On (${data.resolved?.source ?? 'bwrap'})` : 'Off'}
+          </div>
+          {data.resolved?.reason && (
+            <div className="pa-sandbox-muted">{data.resolved.reason}</div>
+          )}
+          {sandboxOn && (
+            <div className="pa-sandbox-muted">
+              Preset bubblewrap sandbox for project conversations.
+            </div>
+          )}
+        </div>
+      </div>
+
+      {sandboxOn && (
+        <div className="pa-sandbox-section">
+          <div className="pa-sandbox-heading">Files</div>
+          <div className="pa-sandbox-list">
+            <div>
+              <span className="pa-sandbox-mode is-rw">rw</span>
+              {' · Project directory'}
+              {projectName ? `: ${projectName}` : ''}
+              {projectRootPath ? ` (${projectRootPath})` : ''}
+            </div>
+            <div>
+              <span className="pa-sandbox-mode is-rw">rw</span>
+              {' · Isolated home (tmpfs) & agent tool caches'}
+            </div>
+            {customPaths.map((p, i) => (
+              <div key={`${p.mode}-${p.path}-${i}`}>
+                <span className={`pa-sandbox-mode is-${p.mode}`}>{p.mode}</span>
+                {' · '}
+                {p.path}
+                <span className="pa-sandbox-muted"> ({p.from})</span>
+                {p.status !== 'ok' && (
+                  <span className={p.status === 'denied' ? 'pa-sandbox-warn' : 'pa-sandbox-muted'}>
+                    {' · '}
+                    {p.status}
+                    {p.reason ? `: ${p.reason}` : ''}
+                  </span>
+                )}
+              </div>
+            ))}
+            <div>
+              <span className="pa-sandbox-mode is-ro">ro</span>
+              {' · System binaries & libraries'}
+            </div>
+            <div>
+              <span className="pa-sandbox-mode is-hidden">hidden</span>
+              {' · Host home secrets (~/.ssh, ~/.gnupg, ~/.git-credentials, ~/.config/tierwyn)'}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="pa-sandbox-section">
+        <div className="pa-sandbox-heading">Network</div>
+        <div className="pa-sandbox-list">
+          <div>Network: unrestricted (host network)</div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -206,8 +370,13 @@ export function SandboxAccessBody({
 export function SandboxAccessModal({
   conversationId,
   isIsolated,
+  isSuper = false,
   assistantId,
   assistantName,
+  superId,
+  superName,
+  projectName,
+  projectRootPath,
   projects: projectsProp,
   onGrantsChanged,
   onClose,
@@ -216,6 +385,10 @@ export function SandboxAccessModal({
   const [data, setData] = useState<ConversationSandboxResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const [superExposure, setSuperExposure] = useState<SuperExposureRow[] | undefined>(undefined);
+  const [superExposureLoading, setSuperExposureLoading] = useState(false);
+  const [superMasks, setSuperMasks] = useState<string[] | undefined>(undefined);
 
   const [grants, setGrants] = useState<AssistantGrantDto[]>([]);
   const [grantsLoading, setGrantsLoading] = useState(false);
@@ -282,6 +455,27 @@ export function SandboxAccessModal({
       });
     return () => ac.abort();
   }, [isIsolated, assistantId, projectsProp]);
+
+  useEffect(() => {
+    if (!isSuper) {
+      setSuperExposure(undefined);
+      setSuperMasks(undefined);
+      setSuperExposureLoading(false);
+      return;
+    }
+    const ac = new AbortController();
+    setSuperExposureLoading(true);
+    Promise.all([
+      getSuperExposure(superId, ac.signal).catch(() => null),
+      getSuperSettings(superId, ac.signal).catch(() => null),
+    ]).then(([exposureRes, settingsRes]) => {
+      if (ac.signal.aborted) return;
+      if (exposureRes) setSuperExposure(exposureRes.rows);
+      if (settingsRes?.super?.settings?.masks) setSuperMasks(settingsRes.super.settings.masks);
+      setSuperExposureLoading(false);
+    });
+    return () => ac.abort();
+  }, [isSuper, superId]);
 
   const projects = projectsProp && projectsProp.length > 0 ? projectsProp : loadedProjects;
   const grantedIds = useMemo(
@@ -363,9 +557,21 @@ export function SandboxAccessModal({
     if (ok && mountedRef.current) setShowRevokeConfirm(false);
   };
 
+  const modalTitle = isIsolated
+    ? 'Sandbox access'
+    : isSuper
+      ? (superName ? `${superName} — Sandbox permissions` : 'Super Agent sandbox permissions')
+      : 'Project sandbox permissions';
+
+  const settingsButtonLabel = isIsolated
+    ? 'Edit in Settings'
+    : isSuper
+      ? 'Manage in Settings'
+      : 'Sandbox Settings';
+
   return (
     <>
-      <Modal title="Sandbox access" onClose={onClose}>
+      <Modal title={modalTitle} onClose={onClose}>
         <div className="pa-modal-form">
           {loading && <div className="modal-hint">Loading…</div>}
           {error && (
@@ -376,7 +582,16 @@ export function SandboxAccessModal({
 
           {!loading && !error && data && (
             <>
-              <SandboxAccessBody data={data} isIsolated={isIsolated} />
+              <SandboxAccessBody
+                data={data}
+                isIsolated={isIsolated}
+                isSuper={isSuper}
+                superExposure={superExposure}
+                superExposureLoading={superExposureLoading}
+                superMasks={superMasks}
+                projectName={projectName}
+                projectRootPath={projectRootPath}
+              />
               {isIsolated && assistantId && data.isolated && (
                 <SandboxProjectGrantsSection
                   projects={projects}
@@ -392,7 +607,7 @@ export function SandboxAccessModal({
           )}
 
           <div className="modal-footer">
-            {isIsolated && onEditInSettings && (
+            {onEditInSettings && (
               <button
                 type="button"
                 onClick={() => {
@@ -401,7 +616,7 @@ export function SandboxAccessModal({
                 }}
                 className="modal-btn"
               >
-                Edit in Settings
+                {settingsButtonLabel}
               </button>
             )}
             <button
