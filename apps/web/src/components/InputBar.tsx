@@ -2293,7 +2293,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
   return (
     <>
       <div
-        className={`input-bar${resizeDragging ? ' is-resizing' : ''}${!isSuper && !isIsolated ? ' input-bar--project' : ''}${sandboxState?.warning ? ' input-bar--sandbox-warn' : ''}`}
+        className={`input-bar${resizeDragging ? ' is-resizing' : ''}`}
         style={{
           ['--composer-extra' as string]: `${composerExtra}px`,
           ['--queue-extra' as string]: `${Math.round(composerExtra * 0.3)}px`,

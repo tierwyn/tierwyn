@@ -54,13 +54,14 @@ describe('sandbox button memoization and persistence wiring', () => {
     expect(patchedNull?.[0].sandbox).toBeUndefined();
   });
 
-  it('hides project SandboxPill / bwrap pill when the input is not in focus', () => {
+  it('keeps desktop SandboxPill visible when unfocused and restricts closed mobile trigger bwrap pill to Super/Isolated', () => {
     const inputBar = src('./components/InputBar.tsx');
-    expect(inputBar).toContain("!isSuper && !isIsolated ? ' input-bar--project' : ''");
+    expect(inputBar).not.toContain('input-bar--project');
+    expect(inputBar).not.toContain('input-bar--sandbox-warn');
     expect(inputBar).toContain('{(isSuper || isIsolated) && !isGrokBot && sandboxActive && (');
 
-    expect(inputBar).toContain("sandboxState?.warning ? ' input-bar--sandbox-warn' : ''");
     const css = src('./styles/index.css');
-    expect(css).toMatch(/\.input-bar--project:not\(\.input-bar--sandbox-warn\):not\(:focus-within\)\s+\.input-controls-desktop\s+\.sandbox-pill\s*\{\s*display:\s*none;\s*\}/);
+    expect(css).not.toMatch(/\.sandbox-pill\s*\{\s*display:\s*none;\s*\}/);
+    expect(css).not.toContain('input-bar--project');
   });
 });
