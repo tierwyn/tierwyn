@@ -79,6 +79,7 @@ import { applyGrokBotStatus, grokBotEnabledFromProfiles, isGrokBotChat, statusBa
 import { filterProfilesForProjectChats } from './grokBotProjectChats.js';
 import { getAssistants, getSuperExposure, getSuperNeedsYou, listSuperAgents } from './api.js';
 import { SandboxAccessModal } from './components/SandboxAccessModal.js';
+import { SandboxInfoBar } from './components/SandboxInfoBar.js';
 import { exposureBadge, type ExposureBadge } from './superExposure.js';
 import { isSuperProject, lockedSuperProfileLabel, profilesForSuperProject } from './superProfiles.js';
 import { filterIsolatedChatProfiles, isAssistantProject, ISOLATED_HIDDEN_PALETTE_ACTIONS, resolveProjectForConversation } from './isolatedChat.js';
@@ -4851,27 +4852,6 @@ function Shell({ onDeauthenticate }: ShellProps) {
         )}
         {selection?.type !== 'schedule_job' && selection?.type !== 'schedule_calendar' && (
           <>
-          {conversation && isIsolated && (() => {
-            const activeAssistant = assistants.find((a) => a.id === project?.id);
-            const pub = activeAssistant?.isolation.network.public;
-            const loc = activeAssistant?.isolation.network.private;
-            const netLabel = pub && loc ? 'public+local' : pub ? 'public' : loc ? 'local' : 'offline';
-            const grantCount = activeAssistant?.grants.length ?? 0;
-            const capId = activeAssistant?.isolation.defaultProfileId ?? 'minimal';
-            const toolCount = capId === 'all' ? 'all' : capId === 'minimal' ? 0 : capId;
-            return (
-              <div style={{ padding: '4px 12px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <button
-                  type="button"
-                  onClick={() => setShowSandboxAccess(true)}
-                  className="px-2 py-0.5 rounded-full text-xs border border-[var(--border)] bg-[var(--bg-secondary)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                  title="View sandbox access"
-                >
-                  🔒 Private · {netLabel} · {toolCount} tools · {grantCount} projects
-                </button>
-              </div>
-            );
-          })()}
           {conversation && activeSuperAgent && (
             <>
               {activeSuperAgent.grantCount === 0 && (
@@ -4901,6 +4881,16 @@ function Shell({ onDeauthenticate }: ShellProps) {
               }}
             />
             </>
+          )}
+          {conversation && (
+            <SandboxInfoBar
+              isSuper={isSuper}
+              isIsolated={isIsolated}
+              sandboxState={sandboxState}
+              activeAssistant={isIsolated ? assistants.find((a) => a.id === project?.id) : undefined}
+              superGrantCount={activeSuperAgent?.grantCount}
+              onOpenAccess={isIsolated ? () => setShowSandboxAccess(true) : undefined}
+            />
           )}
           <InputBar
             ref={inputBarRef}

@@ -8468,6 +8468,102 @@ body {
   background: color-mix(in srgb, var(--amber) 8%, var(--surface-2));
   border-top-color: color-mix(in srgb, var(--amber) 30%, var(--border));
 }
+/* ── Low-profile sandbox info bar attached directly above .input-bar ── */
+.sandbox-info-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  flex-shrink: 0;
+  min-height: 26px;
+  padding: 4px 16px;
+  font-family: var(--ui);
+  font-size: 11px;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+  color: var(--text-3);
+  background: color-mix(in srgb, var(--green) 5%, var(--surface-1));
+  border: none;
+  border-top: 1px solid color-mix(in srgb, var(--green) 24%, var(--border));
+  text-align: left;
+  position: relative;
+  z-index: 3;
+}
+.sandbox-info-bar + .input-bar {
+  border-top-color: color-mix(in srgb, var(--border) 55%, transparent);
+}
+.sandbox-info-bar.is-interactive {
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+.sandbox-info-bar.is-interactive:hover {
+  background: color-mix(in srgb, var(--green) 10%, var(--surface-1));
+  color: var(--text-2);
+}
+.sandbox-info-bar.is-interactive:focus-visible {
+  outline: 1px solid var(--accent-focus);
+  outline-offset: -1px;
+}
+.sandbox-info-bar-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sandbox-info-bar-icon {
+  color: var(--green);
+  flex-shrink: 0;
+}
+.sandbox-info-bar-label {
+  color: color-mix(in srgb, var(--green) 86%, var(--text-1));
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.sandbox-info-bar-sep {
+  color: var(--text-3);
+  opacity: 0.48;
+  flex-shrink: 0;
+}
+.sandbox-info-bar-item {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sandbox-info-bar-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-3);
+  transition: color 0.14s ease;
+}
+.sandbox-info-bar.is-interactive:hover .sandbox-info-bar-action {
+  color: var(--green);
+}
+html[data-theme="light"] .sandbox-info-bar {
+  background: color-mix(in srgb, var(--green) 6%, var(--surface-1));
+  border-top-color: color-mix(in srgb, var(--green) 26%, var(--border));
+}
+html[data-theme="light"] .sandbox-info-bar.is-interactive:hover {
+  background: color-mix(in srgb, var(--green) 11%, var(--surface-1));
+}
+html[data-theme="light"] .sandbox-info-bar-label,
+html[data-theme="light"] .sandbox-info-bar-icon {
+  color: color-mix(in srgb, var(--green) 82%, #000000);
+}
+@media (max-width: 768px) {
+  .sandbox-info-bar {
+    padding: 4px 12px;
+    font-size: 10.5px;
+  }
+}
 html[data-theme="light"] .project-item:hover {
   background: rgba(15, 118, 110, 0.04) !important;
 }

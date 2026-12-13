@@ -337,6 +337,16 @@ html[data-skin="glass"][data-theme="light"] .input-bar {
   box-shadow: var(--skin-highlight), 0 -6px 24px rgba(15, 23, 42, 0.06);
 }
 
+html[data-skin="glass"] .sandbox-info-bar {
+  background: color-mix(in srgb, var(--green) 7%, var(--skin-chrome-bg));
+  border-top-color: color-mix(in srgb, var(--green) 26%, var(--skin-border));
+  backdrop-filter: var(--skin-blur);
+  -webkit-backdrop-filter: var(--skin-blur);
+}
+html[data-skin="glass"] .sandbox-info-bar.is-interactive:hover {
+  background: color-mix(in srgb, var(--green) 13%, var(--skin-chrome-bg));
+}
+
 /* ── Modals & overlays ── */
 html[data-skin="glass"] .modal-overlay,
 html[data-skin="glass"] .command-palette-overlay,
