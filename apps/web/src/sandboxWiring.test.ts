@@ -53,4 +53,13 @@ describe('sandbox button memoization and persistence wiring', () => {
     const patchedNull = patchConversationInList(patchedOn, { id: 'c1', sandbox: undefined });
     expect(patchedNull?.[0].sandbox).toBeUndefined();
   });
+
+  it('hides project SandboxPill / bwrap pill when the input is not in focus', () => {
+    const inputBar = src('./components/InputBar.tsx');
+    expect(inputBar).toContain("!isSuper && !isIsolated ? ' input-bar--project' : ''");
+    expect(inputBar).toContain('{(isSuper || isIsolated) && !isGrokBot && sandboxActive && (');
+
+    const css = src('./styles/index.css');
+    expect(css).toMatch(/\.input-bar--project:not\(:focus-within\)\s+\.input-controls-desktop\s+\.sandbox-pill\s*\{\s*display:\s*none;\s*\}/);
+  });
 });

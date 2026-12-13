@@ -2293,7 +2293,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
   return (
     <>
       <div
-        className={`input-bar${resizeDragging ? ' is-resizing' : ''}`}
+        className={`input-bar${resizeDragging ? ' is-resizing' : ''}${!isSuper && !isIsolated ? ' input-bar--project' : ''}`}
         style={{
           ['--composer-extra' as string]: `${composerExtra}px`,
           ['--queue-extra' as string]: `${Math.round(composerExtra * 0.3)}px`,
@@ -2738,7 +2738,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
           disabled={disabled}
         >
           <span className="mobile-trigger-agent">{selectedProfile?.label ?? 'Loading'}</span>
-          {!isGrokBot && sandboxActive && (
+          {(isSuper || isIsolated) && !isGrokBot && sandboxActive && (
             <span
               className={`mobile-trigger-pill mobile-trigger-sandbox${sandboxState?.warning ? ' is-warning' : ''}`}
               title={sandboxState?.label ?? 'Sandbox: on'}
