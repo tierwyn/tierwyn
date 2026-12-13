@@ -5087,6 +5087,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
           initialTab={settingsTab}
           initialSuperId={settingsSuperId}
           initialAssistantId={settingsAssistantId}
+          projects={directoryRef.current.projects}
           onAssistantsChanged={() => { void refreshAssistants(); }}
           onSuperChanged={() => { void refreshSuper(); }}
           onClose={() => { setShowSettings(false); setSettingsSuperId(null); setSettingsAssistantId(null); void refreshSuper(); void refreshAssistants(); }}

@@ -38,7 +38,7 @@ import { SelectDropdown } from './SelectDropdown.js';
 
 export interface PrivateAssistantSettingsProps {
   assistantId?: string | null;
-  projects: Project[];
+  projects?: Project[];
   onChanged?: () => void;
 }
 
@@ -113,6 +113,7 @@ export function PrivateAssistantSettings({
   onChanged,
 }: PrivateAssistantSettingsProps) {
   const [assistants, setAssistants] = useState<AssistantDto[]>([]);
+  const [loadedProjects, setLoadedProjects] = useState<Project[]>([]);
   const [global, setGlobal] = useState<PrivateAssistantsGlobal>(DEFAULT_GLOBAL);
   const [sandboxReady, setSandboxReady] = useState<{ ok: boolean; reason?: string }>({ ok: true });
   const [supported, setSupported] = useState<AssistantAdapterSupported[]>([]);
@@ -245,7 +246,19 @@ export function PrivateAssistantSettings({
     [selected, selectedCap, selectedAdapterLabel],
   );
 
-  const readableProjects = useMemo(() => grantableProjects(projects), [projects]);
+  useEffect(() => {
+    if (projects && projects.length > 0) return;
+    let cancelled = false;
+    api.listProjects()
+      .then((rows) => {
+        if (!cancelled && Array.isArray(rows)) setLoadedProjects(rows);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [projects]);
+
+  const effectiveProjects = projects && projects.length > 0 ? projects : loadedProjects;
+  const readableProjects = useMemo(() => grantableProjects(effectiveProjects), [effectiveProjects]);
 
   const handleGlobalChange = async (patch: Partial<PrivateAssistantsGlobal>) => {
     setBusy(true);

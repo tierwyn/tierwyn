@@ -219,4 +219,12 @@ describe('Phase 6 isolated-chat UI wiring', () => {
     expect(app).toContain('resolveProjectForConversation');
     expect(app).toContain('onOpenAssistantConversation={(cid) => { void selectConversationById(cid); }}');
   });
+
+  it('App passes projects to SettingsModal, and PrivateAssistantSettings / SandboxAccessModal fall back to api.listProjects() when empty', () => {
+    expect(app).toMatch(/<SettingsModal[\s\S]{0,400}projects=\{directoryRef\.current\.projects\}/);
+    const paSettings = readFileSync(new URL('./components/PrivateAssistantSettings.tsx', import.meta.url), 'utf8');
+    expect(paSettings).toContain('api.listProjects()');
+    const sandboxModal = readFileSync(new URL('./components/SandboxAccessModal.tsx', import.meta.url), 'utf8');
+    expect(sandboxModal).toContain('const needProjects = !projectsProp || projectsProp.length === 0;');
+  });
 });

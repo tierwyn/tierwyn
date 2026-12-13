@@ -262,7 +262,7 @@ export function SandboxAccessModal({
     const ac = new AbortController();
     setGrantsLoading(true);
     setGrantError(null);
-    const needProjects = !projectsProp;
+    const needProjects = !projectsProp || projectsProp.length === 0;
     Promise.all([
       getAssistantGrants(assistantId, ac.signal),
       needProjects ? api.listProjects() : Promise.resolve(null),
@@ -283,7 +283,7 @@ export function SandboxAccessModal({
     return () => ac.abort();
   }, [isIsolated, assistantId, projectsProp]);
 
-  const projects = projectsProp ?? loadedProjects;
+  const projects = projectsProp && projectsProp.length > 0 ? projectsProp : loadedProjects;
   const grantedIds = useMemo(
     () => new Set(grants.map((g) => g.targetProjectId)),
     [grants],
