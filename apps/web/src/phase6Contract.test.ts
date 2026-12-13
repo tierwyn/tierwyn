@@ -4,10 +4,11 @@ import { describe, expect, it } from 'vitest';
 const create = readFileSync(new URL('./components/NewPrivateAssistantModal.tsx', import.meta.url), 'utf8');
 const settings = readFileSync(new URL('./components/PrivateAssistantSettings.tsx', import.meta.url), 'utf8');
 const group = readFileSync(new URL('./components/PrivateAssistantsGroup.tsx', import.meta.url), 'utf8');
+const superGroup = readFileSync(new URL('./components/SuperAgentsGroup.tsx', import.meta.url), 'utf8');
 const editor = readFileSync(new URL('./components/LocalRulesEditor.tsx', import.meta.url), 'utf8');
 const pill = readFileSync(new URL('./components/SandboxPill.tsx', import.meta.url), 'utf8');
 
-describe('Phase 6 contract call sites', () => {
+describe('Phase 6 + Redesign contract call sites', () => {
   it('Create modal iterates supported/unsupported and sends capability profile + grants PUT (C-1, C-2)', () => {
     expect(create).toContain('res.supported');
     expect(create).toContain('res.unsupported');
@@ -21,9 +22,7 @@ describe('Phase 6 contract call sites', () => {
     expect(create).toContain('grantableProjects');
   });
 
-  it('Create modal still completes create when grants PUT fails (N-8)', () => {
-    // createAssistant success must always reach onCreated; grants live in their own try
-    // so a failed PUT cannot leave the operator able to click Create again.
+  it('Create modal still completes create when grants PUT fails (N-8) and opens inbox conversationId', () => {
     expect(create).toMatch(/const created = await createAssistant\(/);
     expect(create).toMatch(
       /try \{\s*await putAssistantGrants\([\s\S]*?\}\s*catch \(grantErr\)/,
@@ -31,23 +30,35 @@ describe('Phase 6 contract call sites', () => {
     expect(create).toContain('onCreated(created');
     expect(create).toContain('Edit grants in Settings');
     expect(group).toContain('opts?.grantError');
+    expect(group).toContain('onOpenConversation(created.conversationId)');
+    expect(group).not.toContain('onNewChat');
   });
 
-  it('Settings uses global/sandboxReady, files/bytes, targetProjectIds, confirm, trifecta while enabling public (C-4 C-5 C-7 I-4)', () => {
-    expect(settings).toContain('adaptersRes.supported');
-    expect(settings).toContain('adaptersRes.unsupported');
+  it('Both SuperAgentsGroup and PrivateAssistantsGroup render through shared AgentInboxGroup', () => {
+    expect(superGroup).toContain('<AgentInboxGroup');
+    expect(group).toContain('<AgentInboxGroup');
+    expect(group).not.toContain('conversationsByProject');
+  });
+
+  it('Settings mirrors SuperAgentSettings cards (SelectDropdown, Timing, ConfirmDialog, typed trifecta modal)', () => {
+    expect(settings).toContain('SelectDropdown');
+    expect(settings).not.toContain('<select');
+    expect(settings).toContain('adaptersRes?.supported');
+    expect(settings).toContain('adaptersRes?.unsupported');
     expect(settings).toContain('putAssistantGrants');
     expect(settings).toContain('targetProjectIds');
-    expect(settings).toContain('confirm:');
+    expect(settings).toContain('pendingTrifecta');
+    expect(settings).toContain('ASSISTANT_TRIFECTA_CONFIRM');
     expect(settings).not.toContain('trifectaConfirm:');
     expect(settings).toContain('res.global');
     expect(settings).toContain('usage.files');
     expect(settings).toContain('usage.bytes');
     expect(settings).not.toContain('usage.fileCount');
     expect(settings).not.toContain('res.settings');
-    expect(settings).toContain('showTrifectaConfirm');
     expect(settings).toContain('grantableProjects');
     expect(settings).toContain('ConfirmDialog');
+    expect(settings).toContain('idleResetMinutes');
+    expect(settings).toContain('compactAtTokens');
   });
 
   it('LocalRulesEditor drafts locally and Tests with host/port (I-2, C-6)', () => {
@@ -66,6 +77,5 @@ describe('Phase 6 contract call sites', () => {
   it('Archive wipe uses archive { wipe: true } not DELETE (N-4)', () => {
     expect(group).toContain('archiveAssistant(archiveTarget.assistant.id, { wipe: true })');
     expect(group).toContain('usage.files');
-    expect(group).not.toContain('deleteAssistant(archiveTarget.assistant.id)');
   });
 });

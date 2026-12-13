@@ -8,11 +8,12 @@ import {
 } from './PrivateAssistantSettings.js';
 
 describe('PrivateAssistantSettings', () => {
-  it('renders empty state and Global Private Assistants Settings with zero assistants', () => {
+  it('renders empty state and Global Controls with zero assistants', () => {
     const html = renderToStaticMarkup(<PrivateAssistantSettings projects={[]} />);
-    expect(html).toContain('No Private Assistants yet. Create one from the sidebar.');
-    expect(html).toContain('Global Private Assistants Settings');
-    expect(html).toContain('Kill switch (block all Private Assistant launches)');
+    expect(html).toContain('No Private Assistants yet. Use the + button in the Assistants sidebar group to create one.');
+    expect(html).toContain('All Private Assistants');
+    expect(html).toContain('Global Controls');
+    expect(html).toContain('Global kill switch');
     expect(html).toContain('Allow bypass-only adapters');
   });
 
@@ -37,6 +38,8 @@ describe('PrivateAssistantSettings', () => {
     const dto = normalizeAssistantDto({ id: 'asst-1' });
     expect(dto.id).toBe('asst-1');
     expect(dto.name).toBe('asst-1');
+    expect(dto.conversationId).toBeNull();
+    expect(dto.enabled).toBe(true);
     expect(dto.grants).toEqual([]);
     expect(dto.isolation.network).toEqual({
       public: false,
@@ -44,5 +47,6 @@ describe('PrivateAssistantSettings', () => {
       localRules: [],
     });
     expect(dto.isolation.masks).toEqual([]);
+    expect(dto.isolation.idleResetMinutes).toBe(60);
   });
 });

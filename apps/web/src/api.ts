@@ -2495,8 +2495,9 @@ export function unarchiveAssistant(id: string): Promise<AssistantDto> {
   return postJson<AssistantDto>(`/assistants/${encodeURIComponent(id)}/unarchive`, {});
 }
 
-export function deleteAssistant(id: string): Promise<{ ok: boolean }> {
-  return delJson<{ ok: boolean }>(`/assistants/${encodeURIComponent(id)}`);
+export function deleteAssistant(id: string, opts?: { force?: boolean }): Promise<{ ok: boolean }> {
+  const qs = opts?.force ? '?force=1' : '';
+  return delJson<{ ok: boolean }>(`/assistants/${encodeURIComponent(id)}${qs}`);
 }
 
 export function getAssistantUsage(

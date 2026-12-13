@@ -155,15 +155,16 @@ describe('Phase 6 isolated-chat UI wiring', () => {
   const commandPalette = readFileSync(new URL('./commandPalette.ts', import.meta.url), 'utf8');
   const paletteUi = readFileSync(new URL('./components/CommandPalette.tsx', import.meta.url), 'utf8');
 
-  it('App computes isIsolated from project.kind or isAssistantProject and gates duplicate / fork / rewind', () => {
+  it('App computes isIsolated from project.kind or isAssistantProject and gates duplicate / rewind (forks allowed as hidden side threads)', () => {
     expect(app).toContain('isAssistantProject');
     expect(app).toMatch(/const isIsolated = project\?\.kind === 'isolated' \|\| isAssistantProject\(/);
     expect(app).toContain('if (!isIsolated) void handleDuplicateConversation()');
-    expect(app).toContain('onForkConversation={isIsolated ? undefined : handleForkConversation}');
+    expect(app).toContain('onForkConversation={handleForkConversation}');
     expect(app).toContain('!isIsolated && !!nativeAvailable');
     expect(app).toContain('allowDeleteTurn={!isIsolated}');
     expect(app).toContain('onRepeatQuestion={isIsolated ? undefined : handleRepeatQuestion}');
     expect(app).toContain('filterIsolatedChatProfiles');
+    expect(app).toContain('!isRemoteAgentsConv && !isIsolated && !!lastSessionProfileId');
   });
 
   it('command palette drops isolated-hidden actions and App guards the duplicate case', () => {
@@ -204,9 +205,9 @@ describe('Phase 6 isolated-chat UI wiring', () => {
     expect(sidebar).toContain('projects.filter((proj) => !isAssistantProject(proj.id, assistantProjectIds))');
   });
 
-  it('Sidebar loads assistant conversations into conversations map and opens via assistant project', () => {
-    expect(sidebar).toContain('refreshAssistantConversations');
-    expect(sidebar).toContain('assistantToProject(matchedAssistant)');
+  it('Sidebar opens assistant inbox directly via onOpenAssistantConversation without per-project conversation list', () => {
+    expect(sidebar).not.toContain('refreshAssistantConversations');
+    expect(sidebar).not.toContain('conversationsByProject');
     expect(sidebar).toContain('onOpenAssistantConversation?.(cid)');
   });
 

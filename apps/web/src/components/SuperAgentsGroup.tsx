@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import type {
   AgentProfile,
   AgentStatus,
@@ -20,20 +20,12 @@ import {
   superRowState,
   type SuperRowMenuItem,
 } from '../superAgentsGroup.js';
-import { ConvOverflowMenu, type OverflowPos } from './ConvOverflowMenu.js';
+import { AgentInboxGroup, type AgentInboxRow } from './AgentInboxGroup.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 import { Modal } from './Modal.js';
 import { ModelSelector } from './ModelSelector.js';
 
 const COLLAPSE_STORAGE_KEY = 'collapsedSuperAgentsGroup';
-
-function readCollapsed(): boolean {
-  try {
-    return localStorage.getItem(COLLAPSE_STORAGE_KEY) === 'true';
-  } catch {
-    return false;
-  }
-}
 
 export interface SuperAgentsGroupProps {
   agents: SuperAgentListItem[];
@@ -158,8 +150,6 @@ export function SuperAgentsGroup({
   onDeleted,
   onToast,
 }: SuperAgentsGroupProps) {
-  const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
-  const [overflowPos, setOverflowPos] = useState<OverflowPos | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [renameTarget, setRenameTarget] = useState<SuperAgentListItem | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -169,34 +159,6 @@ export function SuperAgentsGroup({
   const [deleteTarget, setDeleteTarget] = useState<SuperAgentListItem | null>(null);
   const [forceDeleteTarget, setForceDeleteTarget] = useState<{ agent: SuperAgentListItem; count: number } | null>(null);
   const [busyAction, setBusyAction] = useState(false);
-
-  const toggleCollapse = useCallback(() => {
-    setCollapsed((prev) => {
-      const next = !prev;
-      try { localStorage.setItem(COLLAPSE_STORAGE_KEY, String(next)); } catch { /* ignore */ }
-      return next;
-    });
-  }, []);
-
-  const toggleOverflow = useCallback((id: string, btn: HTMLElement) => {
-    setOverflowPos((prev) => {
-      if (prev?.id === id) return null;
-      const r = btn.getBoundingClientRect();
-      return {
-        id,
-        triggerRect: {
-          top: r.top,
-          bottom: r.bottom,
-          left: r.left,
-          right: r.right,
-          width: r.width,
-          height: r.height,
-        },
-      };
-    });
-  }, []);
-
-  const closeOverflow = useCallback(() => setOverflowPos(null), []);
 
   if (!shouldShowSuperAgentsGroup(agents, sandboxReady)) {
     return null;
@@ -269,7 +231,6 @@ export function SuperAgentsGroup({
   };
 
   const handleMenuAction = (agent: SuperAgentListItem, item: SuperRowMenuItem) => {
-    closeOverflow();
     switch (item.id) {
       case 'settings':
         onSettings(agent.id);
@@ -295,140 +256,60 @@ export function SuperAgentsGroup({
     }
   };
 
+  const rows: AgentInboxRow[] = visibleSuperAgents(agents).map((agent) => {
+    const convId = agent.conversationId;
+    const selected = Boolean(convId && activeConversationId === convId);
+    const liveStatus = convId ? statusFor(convId) : undefined;
+    const state = superRowState(agent, global, liveStatus);
+    const menuItems = superRowMenu(agent, global);
+    const profile = agent.profileId
+      ? profiles.find((p) => p.id === agent.profileId)
+      : undefined;
+    const modelLabel = profile
+      ? lockedSuperProfileLabel(profile)
+      : (agent.profileId ? `Super · ${agent.profileId}` : 'Super');
+
+    return {
+      id: agent.id,
+      name: agent.name,
+      conversationId: convId,
+      selected,
+      dot: state.dot,
+      dotClass: state.dotClass,
+      dotTitle: state.dotTitle,
+      badge: state.badge,
+      badgeTone: state.badgeTone,
+      needsYouCount: state.needsYouCount,
+      needsYouPill: state.needsYouPill,
+      subtitle: modelLabel,
+      rowTitle: `${agent.name} (${modelLabel})`,
+      dataAttrs: { 'data-super-id': agent.id },
+      menuItems,
+      onClick: () => {
+        if (convId) {
+          onOpen(convId);
+        } else {
+          onSettings(agent.id);
+        }
+      },
+      onMenuAction: (itemId) => {
+        const item = menuItems.find((m) => m.id === itemId);
+        if (item) handleMenuAction(agent, item);
+      },
+    };
+  });
+
   return (
-    <div className="project-group super-agents-group">
-      <div className="project-header super-agents-header">
-        <button
-          type="button"
-          className="project-header-toggle super-agents-header-toggle"
-          onClick={toggleCollapse}
-          aria-expanded={!collapsed}
-          title={collapsed ? 'Expand Super Agents' : 'Collapse Super Agents'}
-        >
-          <span
-            className={`pinned-group-chevron${collapsed ? ' pinned-group-chevron--collapsed' : ''}`}
-            aria-hidden="true"
-          >
-            ▾
-          </span>
-          <span className="project-name super-agents-header-name">Super Agents</span>
-          {global.killSwitch && (
-            <span className="super-agent-badge super-agent-badge--error" title="Global kill switch is active">
-              Killed
-            </span>
-          )}
-        </button>
-        <div className="project-actions super-agents-actions">
-          <button
-            type="button"
-            className="sidebar-add super-agents-add-btn"
-            aria-label="New Super Agent"
-            title="New Super Agent"
-            onClick={(e) => {
-              e.stopPropagation();
-              setShowCreate(true);
-            }}
-          >
-            +
-          </button>
-        </div>
-      </div>
-
-      {!collapsed && (
-        <div className="conversation-list super-agents-list">
-          {agents.length === 0 ? (
-            <div className="super-agents-empty">
-              No Super Agents yet. Click + to create one.
-            </div>
-          ) : (
-            visibleSuperAgents(agents).map((agent) => {
-              const convId = agent.conversationId;
-              const selected = Boolean(convId && activeConversationId === convId);
-              const liveStatus = convId ? statusFor(convId) : undefined;
-              const state = superRowState(agent, global, liveStatus);
-              const menuItems = superRowMenu(agent, global);
-              const profile = agent.profileId
-                ? profiles.find((p) => p.id === agent.profileId)
-                : undefined;
-              const modelLabel = profile
-                ? lockedSuperProfileLabel(profile)
-                : (agent.profileId ? `Super · ${agent.profileId}` : 'Super');
-
-              return (
-                <div
-                  key={agent.id}
-                  data-super-id={agent.id}
-                  className={`conversation-row super-agent-row${selected ? ' selected' : ''}${state.dot === 'waiting' ? ' conversation-row--waiting' : ''}${state.dot === 'error' ? ' conversation-row--error' : ''}`}
-                >
-                  <button
-                    type="button"
-                    className={`conversation-item${selected ? ' active' : ''}`}
-                    title={`${agent.name} (${modelLabel})`}
-                    onClick={() => {
-                      if (convId) {
-                        onOpen(convId);
-                      } else {
-                        onSettings(agent.id);
-                      }
-                    }}
-                  >
-                    <span className="conversation-item-line">
-                      <span
-                        className={state.dotClass}
-                        style={{ display: 'inline-block', flexShrink: 0 }}
-                        title={state.dotTitle}
-                      />
-                      <span className="conversation-title-text">{agent.name}</span>
-                      {state.needsYouPill && (
-                        <span
-                          className="needs-you-pill super-agent-needs-you-pill"
-                          title={`${state.needsYouCount} item(s) need you`}
-                        >
-                          {state.needsYouPill}
-                        </span>
-                      )}
-                      {state.badge && (
-                        <span
-                          className={`super-agent-badge super-agent-badge--${state.badgeTone}`}
-                        >
-                          {state.badge}
-                        </span>
-                      )}
-                    </span>
-                    <span className="conversation-desc super-agent-model-badge">
-                      {modelLabel}
-                    </span>
-                  </button>
-
-                  <ConvOverflowMenu
-                    convId={`super:${agent.id}`}
-                    pos={overflowPos}
-                    onToggle={toggleOverflow}
-                    onClose={closeOverflow}
-                  >
-                    {menuItems.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className={`dropdown-item${item.danger ? ' danger' : ''}`}
-                        role="menuitem"
-                        disabled={item.disabled}
-                        title={item.title}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleMenuAction(agent, item);
-                        }}
-                      >
-                        {item.label}
-                      </button>
-                    ))}
-                  </ConvOverflowMenu>
-                </div>
-              );
-            })
-          )}
-        </div>
-      )}
+    <AgentInboxGroup
+      title="Super Agents"
+      storageKey={COLLAPSE_STORAGE_KEY}
+      addLabel="New Super Agent"
+      emptyText="No Super Agents yet. Click + to create one."
+      headerBadge={global.killSwitch ? { label: 'Killed', tone: 'error', title: 'Global kill switch is active' } : null}
+      overflowPrefix="super"
+      rows={rows}
+      onAdd={() => setShowCreate(true)}
+    >
 
       {showCreate && (
         <NewSuperAgentModal
@@ -514,6 +395,6 @@ export function SuperAgentsGroup({
           onCancel={() => setForceDeleteTarget(null)}
         />
       )}
-    </div>
+    </AgentInboxGroup>
   );
 }

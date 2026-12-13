@@ -151,7 +151,7 @@ Like Super, isolated sessions **do not** follow the conversation → project →
 | Piece | Behaviour |
 |---|---|
 | **Space** | `<dataDir>/isolated/<projectId>/` (0700, `git init`), cwd, **rw**. Planted agent config (`ISOLATED_WORKSPACE_WIPE`) is wiped on every spawn. |
-| **Dummy home** | `<dataDir>/isolated-home/<projectId>/<conversationId>/<agentType>/`, outside the space. Host `~/.<agent>` is **not** bound. Only `ISOLATED_ADAPTERS` `credFiles` are copied 0600; native session dirs stay only on flowing turns (`preserveSession`). |
+| **Dummy home** | Inbox home `<dataDir>/isolated-home/<projectId>/<agentType>/` (outside the space); forks and spawn children use `<dataDir>/isolated-home/<projectId>/threads/<conversationId>/<agentType>/` (deleted with the assistant). Host `~/.<agent>` is **not** bound. Only `ISOLATED_ADAPTERS` `credFiles` are copied 0600; native session dirs stay only on flowing turns (`preserveSession`). |
 | **Network** | Always `--unshare-net`. Model API hosts always allowed. **Public** = any public IP on ports **80/443**. **Local** = private IPs matching `localRules` (CIDR / hostname / `private` keyword). Always blocked: loopback, link-local, cloud metadata, multicast, **every hub-host address** (`os.networkInterfaces()` at bridge start). Forwarder classifies the resolved IP and connects to that IP. `TIERWYN_OUTBOUND_ALLOW` does not widen assistants. |
 | **Grants** | Opt-in hub projects, read-only at `realpath`, Super-style glob masks (`collectMaskedPaths`). Grants cover files only — not memories or chat history. |
 | **Hub socket** | Path allowlist from the token + capability profile (`hubPathAllowFor`): help always; plugins / usage / memory / search / spawn only when granted. Cookies stripped. |

@@ -1,60 +1,40 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import type {
-  AgentProfile,
   AgentStatus,
   AssistantDto,
-  Conversation,
   PrivateAssistantsGlobal,
   Project,
 } from '@tierwyn/shared';
 import {
   archiveAssistant,
+  deleteAssistant,
   getAssistantUsage,
+  patchAssistant,
   unarchiveAssistant,
 } from '../api.js';
+import {
+  assistantRowMenu,
+  assistantRowState,
+  assistantRowSubtitle,
+  visibleAssistants,
+} from '../privateAssistantsGroup.js';
+import { AgentInboxGroup, type AgentInboxRow } from './AgentInboxGroup.js';
+import { ConfirmDialog } from './ConfirmDialog.js';
 import { Modal } from './Modal.js';
 import { NewPrivateAssistantModal } from './NewPrivateAssistantModal.js';
 
 const COLLAPSE_STORAGE_KEY = 'collapsedPrivateAssistantsGroup';
 
-function readCollapsed(): boolean {
-  try {
-    return localStorage.getItem(COLLAPSE_STORAGE_KEY) === 'true';
-  } catch {
-    return false;
-  }
-}
-
-function statusPill(status: AssistantDto['status']): { label: string; cls: string } {
-  switch (status) {
-    case 'running':
-      return { label: 'Running', cls: 'pa-status-pill--running' };
-    case 'killed':
-      return { label: 'Killed', cls: 'pa-status-pill--killed' };
-    case 'killed_global':
-      return { label: 'Killed (global)', cls: 'pa-status-pill--killed' };
-    case 'sandbox_unavailable':
-      return { label: 'Sandbox unavailable', cls: 'pa-status-pill--warn' };
-    case 'archived':
-      return { label: 'Archived', cls: 'pa-status-pill--archived' };
-    case 'ready':
-    default:
-      return { label: 'Ready', cls: 'pa-status-pill--ready' };
-  }
-}
-
 export interface PrivateAssistantsGroupProps {
   assistants: AssistantDto[];
   global: PrivateAssistantsGlobal;
-  profiles?: AgentProfile[];
   projects: Project[];
-  conversationsByProject: Record<string, Conversation[]>;
   activeConversationId: string | null;
   statusFor: (conversationId: string) => AgentStatus | undefined;
   onOpenConversation: (conversationId: string) => void;
-  onNewChat: (assistantId: string) => void;
   onOpenSettings: (assistantId: string) => void;
   onMutated: () => void;
+  onDeleted?: (assistantId: string, deletedIds: string[]) => void;
   onToast?: (message: string) => void;
   /** Bump to open the create modal (e.g. New Project footer link). */
   createRequestTick?: number;
@@ -64,48 +44,34 @@ export function PrivateAssistantsGroup({
   assistants,
   global,
   projects,
-  conversationsByProject,
   activeConversationId,
   statusFor,
   onOpenConversation,
-  onNewChat,
   onOpenSettings,
   onMutated,
+  onDeleted,
   onToast,
   createRequestTick = 0,
 }: PrivateAssistantsGroupProps) {
-  const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [showCreate, setShowCreate] = useState(false);
   useEffect(() => {
     if (createRequestTick > 0) setShowCreate(true);
   }, [createRequestTick]);
-  const [menuId, setMenuId] = useState<string | null>(null);
+
   const [archiveTarget, setArchiveTarget] = useState<{
     assistant: AssistantDto;
     files: number;
     bytes: number;
   } | null>(null);
-  const [archiveBusy, setArchiveBusy] = useState(false);
-
-  const toggleGroup = useCallback(() => {
-    setCollapsed((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(COLLAPSE_STORAGE_KEY, String(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  }, []);
-
-  const toggleRow = (id: string) => {
-    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
+  const [deleteTarget, setDeleteTarget] = useState<{
+    assistant: AssistantDto;
+    files: number;
+    bytes: number;
+  } | null>(null);
+  const [forceDeleteTarget, setForceDeleteTarget] = useState<AssistantDto | null>(null);
+  const [busyAction, setBusyAction] = useState(false);
 
   const openArchivePrompt = async (assistant: AssistantDto) => {
-    setMenuId(null);
     try {
       const usage = await getAssistantUsage(assistant.id);
       setArchiveTarget({ assistant, files: usage.files, bytes: usage.bytes });
@@ -114,9 +80,29 @@ export function PrivateAssistantsGroup({
     }
   };
 
+  const openDeletePrompt = async (assistant: AssistantDto) => {
+    try {
+      const usage = await getAssistantUsage(assistant.id);
+      setDeleteTarget({ assistant, files: usage.files, bytes: usage.bytes });
+    } catch {
+      setDeleteTarget({ assistant, files: 0, bytes: 0 });
+    }
+  };
+
+  const handleToggleEnabled = async (assistant: AssistantDto, nextEnabled: boolean) => {
+    try {
+      await patchAssistant(assistant.id, {
+        isolation: { ...assistant.isolation, enabled: nextEnabled },
+      });
+      onMutated();
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : 'Failed to update assistant');
+    }
+  };
+
   const handleKeepArchive = async () => {
     if (!archiveTarget) return;
-    setArchiveBusy(true);
+    setBusyAction(true);
     try {
       await archiveAssistant(archiveTarget.assistant.id);
       setArchiveTarget(null);
@@ -124,13 +110,13 @@ export function PrivateAssistantsGroup({
     } catch (err) {
       onToast?.(err instanceof Error ? err.message : 'Failed to archive assistant');
     } finally {
-      setArchiveBusy(false);
+      setBusyAction(false);
     }
   };
 
   const handleWipeArchive = async () => {
     if (!archiveTarget) return;
-    setArchiveBusy(true);
+    setBusyAction(true);
     try {
       await archiveAssistant(archiveTarget.assistant.id, { wipe: true });
       setArchiveTarget(null);
@@ -145,12 +131,11 @@ export function PrivateAssistantsGroup({
       setArchiveTarget(null);
       onMutated();
     } finally {
-      setArchiveBusy(false);
+      setBusyAction(false);
     }
   };
 
   const handleUnarchive = async (id: string) => {
-    setMenuId(null);
     try {
       await unarchiveAssistant(id);
       onMutated();
@@ -159,174 +144,103 @@ export function PrivateAssistantsGroup({
     }
   };
 
+  const executeDelete = async (assistant: AssistantDto, force: boolean) => {
+    setBusyAction(true);
+    try {
+      await deleteAssistant(assistant.id, { force });
+      setDeleteTarget(null);
+      setForceDeleteTarget(null);
+      onDeleted?.(assistant.id, assistant.conversationId ? [assistant.conversationId] : []);
+      onMutated();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to delete assistant';
+      if (!force && msg.includes('helpers_running')) {
+        setDeleteTarget(null);
+        setForceDeleteTarget(assistant);
+      } else {
+        setDeleteTarget(null);
+        setForceDeleteTarget(null);
+        onToast?.(
+          msg.includes('archive_failed')
+            ? 'Archive failed; assistant was left archived.'
+            : msg,
+        );
+        onMutated();
+      }
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const shown = visibleAssistants(assistants);
+  const rows: AgentInboxRow[] = shown.map((assistant) => {
+    const convId = assistant.conversationId;
+    const selected = Boolean(convId && activeConversationId === convId);
+    const liveStatus = convId ? statusFor(convId) : undefined;
+    const state = assistantRowState(assistant, global, liveStatus);
+    const subtitle = assistantRowSubtitle(assistant);
+    const menuItems = assistantRowMenu(assistant);
+
+    return {
+      id: assistant.id,
+      name: assistant.name,
+      conversationId: convId,
+      selected,
+      dot: state.dot,
+      dotClass: state.dotClass,
+      dotTitle: state.dotTitle,
+      badge: state.badge,
+      badgeTone: state.badgeTone,
+      subtitle,
+      rowTitle: `${assistant.name} (${subtitle})`,
+      dataAttrs: { 'data-assistant-id': assistant.id },
+      menuItems,
+      onClick: () => {
+        if (convId) {
+          onOpenConversation(convId);
+        } else {
+          onOpenSettings(assistant.id);
+        }
+      },
+      onMenuAction: (itemId) => {
+        switch (itemId) {
+          case 'settings':
+            onOpenSettings(assistant.id);
+            break;
+          case 'toggle_enabled':
+            void handleToggleEnabled(assistant, !assistant.enabled);
+            break;
+          case 'archive':
+            void openArchivePrompt(assistant);
+            break;
+          case 'unarchive':
+            void handleUnarchive(assistant.id);
+            break;
+          case 'delete':
+            void openDeletePrompt(assistant);
+            break;
+        }
+      },
+    };
+  });
+
+  const emptyText = assistants.length > 0 && shown.length === 0
+    ? 'All assistants are archived. Manage them in Settings.'
+    : 'No Assistants yet. Click + to create one.';
+
   return (
-    <div className="project-group pa-group">
-      <div className="project-header pa-group-header">
-        <button
-          type="button"
-          onClick={toggleGroup}
-          aria-expanded={!collapsed}
-          title="A general-purpose assistant in its own sealed folder. It sees nothing else unless you allow it."
-          className="project-header-toggle"
-        >
-          <span
-            className={`pinned-group-chevron${collapsed ? ' pinned-group-chevron--collapsed' : ''}`}
-            aria-hidden="true"
-          >
-            ▾
-          </span>
-          <span className="project-name">Private Assistants</span>
-        </button>
-        <div className="project-actions">
-          <button
-            type="button"
-            onClick={() => setShowCreate(true)}
-            title="New Private Assistant"
-            aria-label="New Private Assistant"
-            className="sidebar-add"
-          >
-            +
-          </button>
-        </div>
-      </div>
-
-      {!collapsed && (
-        <div className="conversation-list pa-list">
-          {assistants.map((a) => {
-            const convs = conversationsByProject[a.id] ?? [];
-            const isExpanded = !!expandedIds[a.id];
-            const pill = statusPill(a.status);
-            const hasActiveConv = convs.some((c) => c.id === activeConversationId);
-            const capId = a.isolation.defaultProfileId ?? 'minimal';
-            const hasPlugins = capId !== 'minimal';
-
-            return (
-              <div key={a.id} className="pa-item">
-                <div className={`pa-row${hasActiveConv ? ' is-active' : ''}`}>
-                  <button
-                    type="button"
-                    onClick={() => toggleRow(a.id)}
-                    className="pa-row-btn"
-                  >
-                    <span className="pa-row-chevron">{isExpanded ? '▾' : '▸'}</span>
-                    <span className="pa-row-name">{a.name}</span>
-                    <span className="pa-row-icons">
-                      {a.isolation.network.public && <span title="Public internet">🌐</span>}
-                      {a.isolation.network.private && <span title="Local network">🏠</span>}
-                      {hasPlugins && <span title="Plugins enabled">🧩</span>}
-                      {a.grants.length > 0 && (
-                        <span title={`${a.grants.length} readable project(s)`}>
-                          📁{a.grants.length}
-                        </span>
-                      )}
-                    </span>
-                  </button>
-
-                  <div className="pa-row-actions">
-                    <span className={`pa-status-pill ${pill.cls}`}>
-                      {pill.label}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setExpandedIds((prev) => ({ ...prev, [a.id]: true }));
-                        onNewChat(a.id);
-                      }}
-                      title="New chat"
-                      className="pa-row-action-btn"
-                    >
-                      +
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setMenuId((prev) => (prev === a.id ? null : a.id));
-                      }}
-                      title="Assistant options"
-                      className="pa-row-action-btn"
-                    >
-                      ⋯
-                    </button>
-                  </div>
-                </div>
-
-                {menuId === a.id && (
-                  <div className="pa-menu">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMenuId(null);
-                        setExpandedIds((prev) => ({ ...prev, [a.id]: true }));
-                        onNewChat(a.id);
-                      }}
-                      className="pa-menu-item"
-                    >
-                      New chat
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMenuId(null);
-                        onOpenSettings(a.id);
-                      }}
-                      className="pa-menu-item"
-                    >
-                      Settings…
-                    </button>
-                    {a.archived ? (
-                      <button
-                        type="button"
-                        onClick={() => void handleUnarchive(a.id)}
-                        className="pa-menu-item"
-                      >
-                        Unarchive
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => void openArchivePrompt(a)}
-                        className="pa-menu-item is-warn"
-                      >
-                        Archive…
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {isExpanded && (
-                  <div className="pa-conv-list">
-                    {convs.length === 0 ? (
-                      <div className="pa-conv-empty">
-                        No chats yet
-                      </div>
-                    ) : (
-                      convs.map((c) => {
-                        const st = statusFor(c.id);
-                        return (
-                          <button
-                            key={c.id}
-                            type="button"
-                            onClick={() => onOpenConversation(c.id)}
-                            className={`pa-conv-item${c.id === activeConversationId ? ' is-active' : ''}`}
-                          >
-                            <span className="pa-conv-title">{c.title || 'New chat'}</span>
-                            {st === 'running' && (
-                              <span className="pa-conv-dot" />
-                            )}
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
+    <AgentInboxGroup
+      title="Assistants"
+      headerTitle="A general-purpose assistant in its own sealed folder. It sees nothing else unless you allow it."
+      storageKey={COLLAPSE_STORAGE_KEY}
+      addLabel="New Private Assistant"
+      emptyText={emptyText}
+      groupClassName="pa-group"
+      headerBadge={global.killSwitch ? { label: 'Killed', tone: 'error', title: 'Global kill switch is active' } : null}
+      overflowPrefix="assistant"
+      rows={rows}
+      onAdd={() => setShowCreate(true)}
+    >
       {showCreate && (
         <NewPrivateAssistantModal
           projects={projects}
@@ -335,7 +249,11 @@ export function PrivateAssistantsGroup({
           onCreated={(created, opts) => {
             setShowCreate(false);
             onMutated();
-            onNewChat(created.id);
+            if (created.conversationId) {
+              onOpenConversation(created.conversationId);
+            } else {
+              onOpenSettings(created.id);
+            }
             if (opts?.grantError) onToast?.(opts.grantError);
           }}
           onOpenSettings={() => {
@@ -352,12 +270,12 @@ export function PrivateAssistantsGroup({
               {(archiveTarget.bytes / (1024 * 1024)).toFixed(1)} MB) and its memories?
             </p>
             <p className="modal-hint" style={{ margin: 0 }}>
-              Wiping and deleting is irreversible. If wiping fails, the assistant is left archived.
+              Wiping is irreversible. If wiping fails, the assistant is left archived.
             </p>
             <div className="modal-footer">
               <button
                 type="button"
-                disabled={archiveBusy}
+                disabled={busyAction}
                 onClick={() => void handleWipeArchive()}
                 className="modal-btn danger"
               >
@@ -365,7 +283,7 @@ export function PrivateAssistantsGroup({
               </button>
               <button
                 type="button"
-                disabled={archiveBusy}
+                disabled={busyAction}
                 onClick={() => void handleKeepArchive()}
                 className="modal-btn primary"
               >
@@ -375,6 +293,34 @@ export function PrivateAssistantsGroup({
           </div>
         </Modal>
       )}
-    </div>
+
+      {deleteTarget && (
+        <ConfirmDialog
+          title={`Delete ${deleteTarget.assistant.name}?`}
+          body={`Delete ${deleteTarget.assistant.name}? Its conversation is archived to data/archive/ (restorable from Settings → Retention). Its folder (${deleteTarget.files} files, ${(deleteTarget.bytes / (1024 * 1024)).toFixed(1)} MB), grants, and memories are permanently removed.`}
+          confirmLabel={busyAction ? 'Deleting…' : 'Delete'}
+          danger
+          busy={busyAction}
+          onConfirm={() => {
+            void executeDelete(deleteTarget.assistant, false);
+          }}
+          onCancel={() => setDeleteTarget(null)}
+        />
+      )}
+
+      {forceDeleteTarget && (
+        <ConfirmDialog
+          title={`${forceDeleteTarget.name} has running helpers`}
+          body={`${forceDeleteTarget.name} still has running helper sessions. Stop them and delete anyway?`}
+          confirmLabel={busyAction ? 'Deleting…' : 'Delete anyway'}
+          danger
+          busy={busyAction}
+          onConfirm={() => {
+            void executeDelete(forceDeleteTarget, true);
+          }}
+          onCancel={() => setForceDeleteTarget(null)}
+        />
+      )}
+    </AgentInboxGroup>
   );
 }

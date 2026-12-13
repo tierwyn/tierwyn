@@ -128,7 +128,7 @@ import { bulkCountLabel, canPin, summariseBulkResults, summariseScheduleBulkResu
 import { ShellAllowModal } from './ShellAllowModal.js';
 import { isGrokBotProject, isRemoteAgentsProject } from '../remoteAgentsProfile.js';
 import { isSuperProject } from '../superProfiles.js';
-import { assistantToProject, isAssistantProject } from '../isolatedChat.js';
+import { isAssistantProject } from '../isolatedChat.js';
 import { SuperAgentsGroup } from './SuperAgentsGroup.js';
 import { PrivateAssistantsGroup } from './PrivateAssistantsGroup.js';
 import { shouldNudgeRoster } from '../rosterNudge.js';
@@ -157,9 +157,9 @@ interface Props {
   superSandboxReady?: { ok: boolean; reason?: string };
   assistants?: import('@tierwyn/shared').AssistantDto[];
   assistantsGlobal?: import('@tierwyn/shared').PrivateAssistantsGlobal;
-  onNewAssistantChat?: (assistantId: string) => void;
   onOpenAssistantSettings?: (assistantId: string) => void;
   onAssistantsMutated?: () => void;
+  onAssistantDeleted?: (assistantId: string, deletedIds: string[]) => void;
   onOpenAssistantConversation?: (conversationId: string) => void;
   onOpenSuperConversation?: (conversationId: string) => void;
   onOpenSuperSettings?: (superId: string) => void;
@@ -510,9 +510,9 @@ export function Sidebar({
   superAgents = [],
   assistants = [],
   assistantsGlobal = { killSwitch: false, allowBypassOnly: true },
-  onNewAssistantChat,
   onOpenAssistantSettings,
   onAssistantsMutated,
+  onAssistantDeleted,
   onOpenAssistantConversation,
   superGlobal = SUPER_GLOBAL_DEFAULTS,
   superSandboxReady = { ok: false },
@@ -959,36 +959,23 @@ export function Sidebar({
     });
   }, [liveConversationMeta]);
 
-  const assistantsRef = useRef(assistants);
-  assistantsRef.current = assistants;
+  const onOpenAssistantConversationRef = useRef(onOpenAssistantConversation);
+  onOpenAssistantConversationRef.current = onOpenAssistantConversation;
 
-  const refreshAssistantConversations = useCallback((ids: readonly string[]) => {
-    for (const aid of ids) {
-      void api.listConversations(aid, { includeArchived: showArchivedRef.current })
-        .then((convs) => {
-          const mapped = convs.map((c) => ({
-            ...c,
-            isActive: c.isActive || activeConversationIdsRef.current.includes(c.id),
-          }));
-          setConversations((prev) => ({ ...prev, [aid]: mapped }));
-          if (!didInitialRestoreRef.current && !selectedConversationIdRef.current) {
-            try {
-              const savedConversationId = localStorage.getItem('lastProjectsConversationId')
-                ?? localStorage.getItem('lastConversationId');
-              const found = savedConversationId
-                ? mapped.find((c) => c.id === savedConversationId)
-                : undefined;
-              const asst = found ? assistantsRef.current.find((a) => a.id === aid) : undefined;
-              if (found && asst) {
-                didInitialRestoreRef.current = true;
-                onSelectConversationRef.current(assistantToProject(asst), found, undefined, { keepSidebarOpen: true });
-              }
-            } catch { /* ignore */ }
-          }
-        })
-        .catch(() => { /* ignore transient or deleted assistant */ });
-    }
-  }, []);
+  // Restore last-opened Private Assistant inbox on initial load.
+  useEffect(() => {
+    if (didInitialRestoreRef.current || selectedConversationIdRef.current || assistants.length === 0) return;
+    try {
+      const savedConversationId = localStorage.getItem('lastProjectsConversationId')
+        ?? localStorage.getItem('lastConversationId');
+      if (!savedConversationId) return;
+      const matched = assistants.find((a) => a.conversationId === savedConversationId);
+      if (matched && matched.conversationId) {
+        didInitialRestoreRef.current = true;
+        onOpenAssistantConversationRef.current?.(matched.conversationId);
+      }
+    } catch { /* ignore */ }
+  }, [assistants]);
 
   const refreshProjects = useCallback(async () => {
     const list = await api.listProjects();
@@ -1062,19 +1049,9 @@ export function Sidebar({
         });
       });
     });
-    refreshAssistantConversations(assistantsRef.current.map((a) => a.id));
-  }, [requestScheduleSelectionReveal, refreshAssistantConversations]);
+  }, [requestScheduleSelectionReveal]);
 
   useEffect(() => { refreshProjects(); }, [refreshProjects, refetchTrigger]);
-
-  const assistantIdsKey = useMemo(
-    () => assistants.map((a) => `${a.id}:${a.conversationCount}`).join(','),
-    [assistants],
-  );
-  useEffect(() => {
-    if (!assistantIdsKey) return;
-    refreshAssistantConversations(assistantsRef.current.map((a) => a.id));
-  }, [assistantIdsKey, refreshAssistantConversations]);
 
   // Locally clear lastStatus for a conversation when it becomes selected.
   // Subscribe is silent (no conversation_updated broadcast), so the cached
@@ -5165,32 +5142,19 @@ export function Sidebar({
               assistants={assistants}
               createRequestTick={assistantCreateTick}
               global={assistantsGlobal}
-              profiles={profiles}
               projects={projects}
-              conversationsByProject={conversations}
               activeConversationId={selectedConversationId}
               statusFor={(cid) => conversationStatuses[cid]}
               onOpenConversation={(cid) => {
-                const matchedAssistant = assistants.find((a) =>
-                  (conversations[a.id] ?? []).some((c) => c.id === cid),
-                );
-                const conv = matchedAssistant
-                  ? (conversations[matchedAssistant.id] ?? []).find((c) => c.id === cid)
-                  : undefined;
-                if (matchedAssistant && conv) {
-                  onSelectConversation(assistantToProject(matchedAssistant), conv);
-                  onClose?.();
-                } else {
-                  onOpenAssistantConversation?.(cid);
-                  onClose?.();
-                }
+                onOpenAssistantConversation?.(cid);
+                onClose?.();
               }}
-              onNewChat={(aid) => onNewAssistantChat?.(aid)}
               onOpenSettings={(aid) => {
                 onOpenAssistantSettings?.(aid);
                 onClose?.();
               }}
               onMutated={() => onAssistantsMutated?.()}
+              onDeleted={onAssistantDeleted}
               onToast={(msg) => showAlert(msg, 'Private Assistant')}
             />
             {groupBy === 'project' && (() => {

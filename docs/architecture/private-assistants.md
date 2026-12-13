@@ -25,10 +25,10 @@ Every surface uses the same three sentences:
 | Internet | Unrestricted (host network) | Model API only | Model API only by default; **Public** and/or **Local network** switches |
 | Plugins | Capability profile (default `all`) | None (usage telemetry only) | Capability profile (default **none** / `minimal`) |
 | Starts other agents | Yes (spawn, schedules) | Only via **cards you approve** | Yes, if you give it a delegation roster. Helpers stay **inside the same box**. |
-| Conversations | Many per project | **One** inbox per Super | Many per Private Assistant, sharing its folder |
+| Conversations | Many per project | **One** inbox per Super | **One** inbox per assistant (forks & `/btw` are hidden side threads) |
 | Sandbox | Optional (Settings → Sandbox) | Always on, own shape | Always on, own shape (same engine as Super) |
-| Agent CLIs | All | claude-code (codex opt-in) | any sandboxable CLI with an isolation row (`claude-code`, `codex`, `pi` first) |
-| Created from | Sidebar **+ Project** | Super Agents group **+** | Private Assistants group **+** |
+| Agent CLIs | All | claude-code (codex opt-in) | any sandboxable CLI with an isolation row (`claude-code`, `codex`, `pi` first); free composer picker |
+| Created from | Sidebar **+ Project** | Super Agents group **+** | Assistants group **+** |
 
 Rule of thumb: **Changing a repo → Project. Watching repos → Super Agent. Anything else → Private Assistant.**
 
@@ -119,7 +119,7 @@ Local in practice is **HTTP(S) to LAN services** (a NAS web UI, Home Assistant, 
 |---|---|
 | `<dataDir>/isolated/<projectId>/` (the space) | **rw**, cwd; `git init`’d at create (0700) |
 | `$HOME` | tmpfs. Toolchains bound read-only. |
-| Agent config (`~/.claude`, `~/.codex`, `~/.pi`, …) | **Not** bound. Dummy home `<dataDir>/isolated-home/<projectId>/<conversationId>/<agentType>/` (outside the space) holds **copied** credential files (0600). Native session dirs are kept only on flowing turns (`preserveSession`). |
+| Agent config (`~/.claude`, `~/.codex`, `~/.pi`, …) | **Not** bound. Inbox dummy home `<dataDir>/isolated-home/<projectId>/<agentType>/` (outside the space) holds **copied** credential files (0600); forks and spawn children get isolated thread homes at `<dataDir>/isolated-home/<projectId>/threads/<conversationId>/<agentType>/`. Thread homes live under the assistant's home directory and are deleted with the assistant. Native session dirs are kept only on flowing turns (`preserveSession`). |
 | Granted projects | ro at `realpath`, secret masks overlaid |
 | Operator home, other projects, hub data dir, `/etc/tierwyn` | not mounted |
 | Network | own netns; only the forwarder’s `proxy.sock` and `hub.sock` |
@@ -151,12 +151,13 @@ Hub-socket allowlist is built from that set (`hubPathAllowFor`): `/agent/help/` 
 
 | Action | What happens |
 |---|---|
-| **Create** | Sidebar Private Assistants **+**, or Settings → Private Assistants. Cookie `POST /assistants`. Server assigns the space under `<dataDir>/isolated/<id>/` (0700, `git init`). Defaults: both network switches off, profile `minimal`, no grants, no delegation template. Refused if the isolated sandbox is not ready. |
-| **Chat** | Many conversations per assistant, sharing the folder. Header chip **🔒 Private** (with net / tools / grants summary) opens the read-only **Sandbox access** modal. **Edit in Settings** jumps to Settings → Private Assistants. There is no sandbox pill on assistant chats. |
-| **Archive Keep** | Hides the assistant from the sidebar. Chats stay. Folder and memories stay. Default button. |
-| **Archive Wipe** | Same hide, plus deletes folder contents **and** every memory row for that project (pending suggestions included) in one transaction. Promoted rules / global presets stay (operator-owned). Restored assistant starts with empty memory if wiped. Archiving a *single chat* never wipes the folder. |
+| **Create** | Sidebar Assistants **+**, or Settings → Private Assistants. Cookie `POST /assistants`. Server assigns the space under `<dataDir>/isolated/<id>/` (0700, `git init`) and creates the single inbox conversation (`projects.assistant_conversation_id`) in the same transaction, returning `conversationId`. Defaults: enabled, both network switches off, profile `minimal`, 60-minute idle reset, no grants, no delegation template. Refused if the isolated sandbox is not ready. |
+| **Chat & context** | **One** inbox conversation per assistant (`POST /conversations` into an isolated project returns **409** `assistant_single_conversation`; inbox is exempt from idle retention archival). Context is self-managed via `decideInboxResume` (per-assistant `idleResetMinutes` + optional `compactAtTokens`). The composer model picker stays free: switching models inside the idle window carries context via summary (no handoff modal); after idle reset the turn starts fresh. `/btw` and rewind-forks create hidden archived side threads. Header chip **🔒 Private** opens the read-only **Sandbox access** modal; **Edit in Settings** jumps to Settings → Private Assistants. |
+| **Enable / Disable** | Per-assistant **Enable** toggle in Settings or row overflow. Disabling reaps live/parked sessions and rejects turns with `assistant_disabled`. |
+| **Archive Keep** | Hides the assistant from the sidebar. Inbox conversation, folder, and memories stay. Default button. |
+| **Archive Wipe** | Same hide, plus deletes folder contents **and** every memory row for that project (pending suggestions included) in one transaction. Promoted rules / global presets stay (operator-owned). Restored assistant starts with empty memory if wiped. |
 | **Unarchive** | Restores the sidebar row and re-ensures the space. |
-| **Delete** | `DELETE /assistants/:id`. **409** `helpers_running` unless `?force=1`. Disables, reaps sessions, archives chats to `data/archive/<id>.jsonl` (aborts **409** `archive_failed` with the row kept if a write fails), then removes DB rows, space, and dummy home. Confirm names folder size. |
+| **Delete** | `DELETE /assistants/:id`. **409** `helpers_running` unless `?force=1`. Archives, reaps sessions, archives the inbox conversation to `data/archive/<id>.jsonl` (aborts **409** `archive_failed` with the row kept if a write fails), then removes DB rows, space, and dummy home (including all `threads/` homes). Confirm names folder size. |
 
 `GET /projects` **omits** isolated projects. `POST /projects` rejects `kind: 'isolated'` (one create path). `PATCH rootPath` and `POST /projects/:id/move` return **409** for isolated.
 
@@ -168,9 +169,9 @@ Getting files out: the topbar File browser (`GET /files/list`) on the assistant 
 
 | Surface | What it is |
 |---|---|
-| Sidebar **Private Assistants** group | Between Super Agents and Projects. Collapse, **+** create, row overflow (New chat / Settings… / Archive…). Status pills: Ready, Running, Killed (global), Sandbox unavailable, Archived. Glyphs: 🌐 public, 🏠 local, 🧩 plugins, 📁 grants. |
-| **New Private Assistant** modal | Name, optional Public / Local / grants / profile. Trifecta confirm when Public + grants. Footer on New Project: “Not working on a repo? Create a Private Assistant.” |
-| **Settings → Private Assistants** | The only *editable* form. Selected-assistant zone (Reach, grants, masks, profile, delegation, folder usage, archive/delete) then **Global** (kill switch, allow bypass-only). Sidebar **Settings…** and Sandbox access **Edit in Settings** open this tab with that assistant selected. |
+| Sidebar **Assistants** group | Directly under Super Agents, rendered via the shared `AgentInboxGroup` component (identical header and **+** button). One row per non-archived assistant; clicking opens its single inbox conversation. Row overflow: Settings… / Enable or Disable / Archive… (Keep or Wipe) / Delete…. |
+| **New Private Assistant** modal | Name, optional Public / Local / grants / profile. Trifecta confirm when Public + grants. Opens the newly created inbox `conversationId`. Footer on New Project: “Not working on a repo? Create a Private Assistant.” |
+| **Settings → Private Assistants** | Mirrors Super Agent Settings card-for-card: **Header** (`SelectDropdown` switcher, status badge, Enable toggle, Display name, Capability profile), **Reach** (Public / Local rules + network test), **Access** (project grants table + hidden-file masks), **Timing** (idle reset minutes + compaction threshold), **Lifecycle** (workspace usage, Archive Keep/Wipe, Delete), and **Global Controls** (kill switch, allow bypass-only). Public + grants widening uses a Super-style typed confirm modal (`allow web with projects`). |
 | Header **🔒 Private** chip | Read-only Sandbox access: files (rw/ro/hidden + mask counts), network (Public, Local rules, model hosts, always-blocked), tools (profile, plugins, web-plugin warning, memory, delegation). |
 
 ---
@@ -188,8 +189,8 @@ Shipped rows: **`claude-code`**, **`codex`**, **`pi`**. Never supported: **`anti
 | Route | Role |
 |---|---|
 | `GET /assistants` | List + `sandboxReady` + global `{ killSwitch, allowBypassOnly }` |
-| `POST /assistants` | Create (`name`, isolation fields, optional `confirm`) |
-| `PATCH /assistants/:id` | Name / isolation / default profile / template; isolation change reaps parked sessions |
+| `POST /assistants` | Create (`name`, isolation fields, optional `confirm`); creates the inbox conversation and returns `conversationId` |
+| `PATCH /assistants/:id` | Name / isolation (`enabled`, `idleResetMinutes`, `compactAtTokens`, network, masks) / default profile / template; security/disable changes reap parked sessions |
 | `DELETE /assistants/:id` | Delete (`?force=1` while helpers run) |
 | `POST /assistants/:id/archive` | `{ wipe?: true }` |
 | `POST /assistants/:id/unarchive` | Restore |
@@ -232,11 +233,11 @@ Enable is refused when the isolated sandbox is not ready (`sandboxReady` on `GET
 | Net bridge / policy | `apps/server/src/sandbox/netBridge.ts`, `netPolicy.ts`, `isolatedLaunch.ts` |
 | bwrap isolated spec | `apps/server/src/sandbox/bwrap.ts` (`IsolatedBwrapSpec`) |
 | Settings UI | `apps/web/src/components/PrivateAssistantSettings.tsx` |
-| Sidebar group | `apps/web/src/components/PrivateAssistantsGroup.tsx` |
+| Sidebar group (shared) | `apps/web/src/components/AgentInboxGroup.tsx`, `PrivateAssistantsGroup.tsx`, `apps/web/src/privateAssistantsGroup.ts` |
 | Create modal | `apps/web/src/components/NewPrivateAssistantModal.tsx` |
 | Sandbox access modal | `apps/web/src/components/SandboxAccessModal.tsx` |
 
-Migration **8** (`008_isolated_projects.sql`): `projects.kind`, `projects.isolation` JSON, `isolated_grants`.
+Migration **8** (`008_isolated_projects.sql`): `projects.kind`, `projects.isolation` JSON, `projects.assistant_conversation_id` (unique, `ON DELETE SET NULL`), `isolated_grants`.
 
 ---
 

@@ -2244,9 +2244,8 @@ function Shell({ onDeauthenticate }: ShellProps) {
 
   const handleForkConversation = useCallback((eventId: string) => {
     if (!conversation || !project) return;
-    if (isAssistantProject(conversation.projectId, assistantProjectIds)) return;
     setPendingFork({ eventId, title: `Fork of ${conversation.title}` });
-  }, [conversation, project, assistantProjectIds]);
+  }, [conversation, project]);
 
   const refetchAfterRewind = useCallback(async () => {
     if (!conversation) return;
@@ -3066,7 +3065,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
     // switching e.g. Claude Sonnet → Claude Opus is still a handoff.
     // Remote Agents conversations are permanently bound 1:1 to their Grok Bot;
     // they can never be handed off to another adapter.
-    const isCrossProfileHandoff = !isRemoteAgentsConv && !!lastSessionProfileId && profileId !== lastSessionProfileId;
+    const isCrossProfileHandoff = !isRemoteAgentsConv && !isIsolated && !!lastSessionProfileId && profileId !== lastSessionProfileId;
     // A repeat-question that removed the conversation's only turn leaves no
     // prior content to carry over — treat the next send as a first send
     // (clean slate) even when the profile changed. Repeating a later turn
@@ -3106,7 +3105,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
       : dispatchPrompt(text, profileId, agent, model, attachments, override);
     if (ok !== false && ok !== undefined) patchSelectedPending(null);
     return ok;
-  }, [project, conversation, hasPriorTurn, handoffMode, activeAgentType, selectedProfileId, lastSessionProfileId, profiles, nativeAvailable, pendingSessionAction, profileLabels, justForkedConversationId, dispatchPrompt, dispatchCommand, askBtw, showAlert, stagedPromptOptionsError]);
+  }, [project, conversation, hasPriorTurn, handoffMode, activeAgentType, selectedProfileId, lastSessionProfileId, profiles, nativeAvailable, pendingSessionAction, profileLabels, justForkedConversationId, dispatchPrompt, dispatchCommand, askBtw, showAlert, stagedPromptOptionsError, isIsolated]);
 
   const handleHandoffChoose = useCallback((choice: 'continue' | HandoffOverride) => {
     const p = pendingHandoff;
@@ -4375,18 +4374,15 @@ function Shell({ onDeauthenticate }: ShellProps) {
         superSandboxReady={superSandboxReady}
         assistants={assistants}
         assistantsGlobal={assistantsGlobal}
-        onNewAssistantChat={(aid) => {
-          void api.createConversation(aid, 'New chat').then((c) => {
-            void selectConversationById(c.id);
-            void refreshAssistants();
-          }).catch(() => {});
-        }}
         onOpenAssistantSettings={(aid) => {
           setSettingsAssistantId(aid);
           setSettingsTab('assistants');
           setShowSettings(true);
         }}
         onAssistantsMutated={() => { void refreshAssistants(); }}
+        onAssistantDeleted={(_aid, deletedIds) => {
+          if (deletedIds.length > 0) onConversationDeleted(deletedIds);
+        }}
         onOpenAssistantConversation={(cid) => { void selectConversationById(cid); }}
         onOpenSuperConversation={(cid) => { void selectConversationById(cid); }}
         onOpenSuperSettings={(sid) => {
@@ -4781,7 +4777,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
               lastResolveIndexByRequestId={lastResolveIndexById}
               onRespond={handleInteractionResponse}
               hideToolCalls={hideToolCalls}
-              onForkConversation={isIsolated ? undefined : handleForkConversation}
+              onForkConversation={handleForkConversation}
               onRepeatQuestion={isIsolated ? undefined : handleRepeatQuestion}
               summaryByEventId={summaryByEventId}
               handoffByAnchorId={handoffByAnchorId}
