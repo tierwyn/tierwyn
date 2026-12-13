@@ -25,10 +25,9 @@ export interface NetBridge {
   proxySock: string;
   hubSock: string;
   runDir: string;
-  /** Hosts refused by the CONNECT allowlist (deduped). */
-  denied(): string[];
-  /** Hosts refused since the last resetTurnDenied() (per-turn, for error suffixes). */
+  /** Hosts refused (CONNECT, plain HTTP or DNS) since the last resetTurnDenied(); per-turn, for error suffixes. */
   turnDenied(): string[];
+  /** Start of a new turn (prompt, command, or adopted/steered follow-up). */
   resetTurnDenied(): void;
   close(): Promise<void>;
 }
@@ -397,7 +396,6 @@ export async function startNetBridge(
     proxySock,
     hubSock,
     runDir,
-    denied: () => [...deniedLogged],
     turnDenied: () => [...deniedTurn],
     resetTurnDenied: () => deniedTurn.clear(),
     async close() {

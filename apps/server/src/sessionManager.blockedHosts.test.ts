@@ -32,3 +32,49 @@ describe('blocked-host error suffix', () => {
     expect(decorate(rec({ turnDenied: () => [] }), e)).toBe(e);
   });
 });
+
+describe('turn-denied reset on steered/adopted turns', () => {
+  it('drainAndCombine on a queued follow-up resets the bridge', async () => {
+    const mgr = new SessionManager({ broadcast: () => {} });
+    const m = mgr as unknown as {
+      sessions: Map<string, unknown>;
+      persistAndBroadcast(): void;
+      mintTokenStub(): null;
+      pullNextSteer(id: string): Promise<unknown>;
+    };
+    let resets = 0;
+    m.persistAndBroadcast = () => {};
+    m.mintTokenStub = () => null;
+    m.sessions.set('s1', {
+      id: 's1', conversationId: 'c1', agentType: 'x', steerQueue: [
+        { id: 'q1', type: 'queue', text: 'next', ts: 1 },
+      ],
+      attachmentTempFiles: [],
+      superBridge: { turnDenied: () => ['a.example.com'], resetTurnDenied: () => { resets++; } },
+    });
+    await m.pullNextSteer('s1');
+    expect(resets).toBe(1);
+  });
+
+  it('mid-turn steer does not reset', async () => {
+    const mgr = new SessionManager({ broadcast: () => {} });
+    const m = mgr as unknown as {
+      sessions: Map<string, unknown>;
+      persistAndBroadcast(): void;
+      mintTokenStub(): null;
+      pullNextSteer(id: string): Promise<unknown>;
+    };
+    let resets = 0;
+    m.persistAndBroadcast = () => {};
+    m.mintTokenStub = () => null;
+    m.sessions.set('s1', {
+      id: 's1', conversationId: 'c1', agentType: 'x', steerQueue: [
+        { id: 'q1', type: 'steer', text: 'nudge', ts: 1 },
+      ],
+      attachmentTempFiles: [],
+      superBridge: { turnDenied: () => [], resetTurnDenied: () => { resets++; } },
+    });
+    await m.pullNextSteer('s1');
+    expect(resets).toBe(0);
+  });
+});

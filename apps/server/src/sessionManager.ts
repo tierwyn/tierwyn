@@ -3574,6 +3574,7 @@ export class SessionManager {
         // transcript turn. Persisting as `steer` nests under the prior turn
         // and leaves the operator looking at a false mid-turn inject.
         const isFollowUpTurn = msg.type === 'queue';
+        if (isFollowUpTurn) record.superBridge?.resetTurnDenied(); // new turn: drop prior-turn denials
         const src = msg.source; // local const so the check below narrows it (excludes 'force')
         const sourced = src === 'subagent_notify' || src === 'parent_message' || src === 'peer_message';
         this.persistAndBroadcast(record.conversationId, {
