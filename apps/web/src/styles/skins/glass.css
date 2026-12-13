@@ -527,6 +527,17 @@ html[data-skin="glass"] .effort-pill-trigger:hover:not(:disabled) {
     z-index: 1;
   }
 
+  html[data-skin="glass"] .mobile-input-sheet:has(> .sandbox-info-bar) {
+    border-top-color: color-mix(in srgb, var(--green) 28%, var(--skin-border-hi));
+  }
+
+  html[data-skin="glass"] .mobile-input-sheet > .sandbox-info-bar {
+    border-top: none;
+    border-bottom-color: color-mix(in srgb, var(--green) 22%, var(--skin-border));
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
   html[data-skin="glass"] .mobile-input-sheet .optC-textarea-card {
     border-color: var(--skin-border-hi);
     border-radius: var(--skin-radius-md);

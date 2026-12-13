@@ -2787,6 +2787,16 @@ function Shell({ onDeauthenticate }: ShellProps) {
     () => remoteProfileAvailability(chatProfiles, hostForCurrent),
     [chatProfiles, hostForCurrent],
   );
+  const sandboxInfoBar = conversation ? (
+    <SandboxInfoBar
+      isSuper={isSuper}
+      isIsolated={isIsolated}
+      sandboxState={sandboxState}
+      activeAssistant={isIsolated ? assistants.find((a) => a.id === project?.id) : undefined}
+      superGrantCount={activeSuperAgent?.grantCount}
+      onOpenAccess={isIsolated ? () => setShowSandboxAccess(true) : undefined}
+    />
+  ) : null;
 
   useEffect(() => {
     if (!grokChat || !grokBotEnabled) return;
@@ -4882,16 +4892,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
             />
             </>
           )}
-          {conversation && (
-            <SandboxInfoBar
-              isSuper={isSuper}
-              isIsolated={isIsolated}
-              sandboxState={sandboxState}
-              activeAssistant={isIsolated ? assistants.find((a) => a.id === project?.id) : undefined}
-              superGrantCount={activeSuperAgent?.grantCount}
-              onOpenAccess={isIsolated ? () => setShowSandboxAccess(true) : undefined}
-            />
-          )}
+          {sandboxInfoBar}
           <InputBar
             ref={inputBarRef}
             profiles={chatProfiles}
@@ -4965,6 +4966,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
             onMcpServersChange={isSuper || isIsolated ? undefined : handleMcpServersChange}
             onOpenRules={conversation && project && !project.system ? () => setRulesTarget({ kind: 'conversation', conversation, project }) : undefined}
             commandsRev={commandsRev}
+            sandboxInfoBar={sandboxInfoBar}
           />
           </>
         )}

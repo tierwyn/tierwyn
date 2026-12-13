@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, forwardRef, useImperativeHandle } from 'react';
+import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, forwardRef, useImperativeHandle, type ReactNode } from 'react';
 import type { AgentProfile, CommandRecord, ConversationTimer, DraftProcessing, DraftUpdatedFrame, EffortLevel, EffortPreference, EnhanceMode, HandoffOverride, InteractionMode, PromptAttachment, PutDraftRequest, QueuedMessage, PromptOptionDescriptor, PromptOptions, SandboxSetting } from '@tierwyn/shared';
 import { permissionModeCaveat, agentSupportsSlashCommands, isImageExtension, profileAcceptsImages, steerClass, REMOTE_AGENTS_PROJECT_ID } from '@tierwyn/shared';
 import type { SandboxControlState } from '../sandboxControl.js';
@@ -375,6 +375,8 @@ interface Props {
   onOpenRules?: () => void;
   /** Bumped on `commands_updated` for this conversation so the picker refetches. */
   commandsRev?: number;
+  /** Low-profile sandbox info bar kept attached to the top of the mobile sheet while editing. */
+  sandboxInfoBar?: ReactNode;
 }
 
 /** Imperative handle so the parent can push text into the draft (e.g. "repeat
@@ -396,7 +398,7 @@ export interface InputBarHandle {
   applyRemoteDraft: (frame: DraftUpdatedFrame) => void;
 }
 
-export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ resolvedProfile, profiles, profilesLoaded = false, unavailable, selectedProfileId, onProfileChange, onSend, disabled, isRunning, onSteer, onEditSteer, steerQueueLength = 0, steerQueue = [], onCancelSteer, onStop, stopDisabled, showStop, wrappingUp = false, conversationId, projectId, isScheduleHome = false, onBtw, btwDisabledReason, onBtwQuestion, onOpenFile, effort, effectiveEffort, effortLevels = [], effortSessionState = 'immediate', onEffortChange, permissionMode, permissionDefaultMode = 'bypass', permissionCapable = true, onPermissionModeChange, sandbox, sandboxState, onSandboxChange, roles, conversationTitle, isSidebarOpen = false, onCloseSidebar, promptOptionDescriptors = [], promptOptions = {}, promptOptionCount, promptOptionsError = null, promptOptionsSticky = false, onPromptOptionsApply, onPromptOptionsClear, lastSessionProfileId, pendingSessionAction = null, onSessionActionChange, sessionActionsDisabled = false, grokBotBanner, onGrokBotAction, grokBotInputDisabled = false, liveAgentType, hasLiveSession, onMcpServersChange, isSuper = false, isIsolated = false, lockedProfileLabel, onOpenRules, commandsRev = 0 }, ref) {
+export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ resolvedProfile, profiles, profilesLoaded = false, unavailable, selectedProfileId, onProfileChange, onSend, disabled, isRunning, onSteer, onEditSteer, steerQueueLength = 0, steerQueue = [], onCancelSteer, onStop, stopDisabled, showStop, wrappingUp = false, conversationId, projectId, isScheduleHome = false, onBtw, btwDisabledReason, onBtwQuestion, onOpenFile, effort, effectiveEffort, effortLevels = [], effortSessionState = 'immediate', onEffortChange, permissionMode, permissionDefaultMode = 'bypass', permissionCapable = true, onPermissionModeChange, sandbox, sandboxState, onSandboxChange, roles, conversationTitle, isSidebarOpen = false, onCloseSidebar, promptOptionDescriptors = [], promptOptions = {}, promptOptionCount, promptOptionsError = null, promptOptionsSticky = false, onPromptOptionsApply, onPromptOptionsClear, lastSessionProfileId, pendingSessionAction = null, onSessionActionChange, sessionActionsDisabled = false, grokBotBanner, onGrokBotAction, grokBotInputDisabled = false, liveAgentType, hasLiveSession, onMcpServersChange, isSuper = false, isIsolated = false, lockedProfileLabel, onOpenRules, commandsRev = 0, sandboxInfoBar }, ref) {
   const isRemoteAgents = projectId === REMOTE_AGENTS_PROJECT_ID;
   const isRemoteAgentsRef = useRef(isRemoteAgents);
   isRemoteAgentsRef.current = isRemoteAgents;
@@ -2780,6 +2782,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
             }}
             onClick={e => e.stopPropagation()}
           >
+            {sandboxInfoBar}
             {showResizeHandle && (
               <div
                 className={`input-resize-handle input-resize-handle-mobile is-enabled${resizeDragging ? ' is-dragging' : ''}`}
