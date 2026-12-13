@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream';
 import { join } from 'path';
 import { describe, expect, it, vi } from 'vitest';
 import type { AgentsLoginEvent } from '@tierwyn/shared';
-import { LoginRunner, loginSpawnEnv, normalizeLoginPasteCode } from './loginRunner.js';
+import { LOGIN_SPECS, LoginRunner, loginSpawnEnv, normalizeLoginPasteCode } from './loginRunner.js';
 import { RpcError } from './rpc.js';
 
 vi.mock('../discovery.js', async (importOriginal) => {
@@ -76,6 +76,20 @@ describe('loginSpawnEnv', () => {
 
   it('keeps extra env', () => {
     expect(loginSpawnEnv({ BROWSER: 'true' }).BROWSER).toBe('true');
+  });
+
+  it('antigravity login spec forces file token storage and strips DBUS_SESSION_BUS_ADDRESS', () => {
+    const prev = process.env.DBUS_SESSION_BUS_ADDRESS;
+    process.env.DBUS_SESSION_BUS_ADDRESS = 'unix:path=/run/user/1000/bus';
+    try {
+      const env = loginSpawnEnv(LOGIN_SPECS.antigravity.env);
+      expect(env.BROWSER).toBe('true');
+      expect(env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe('1');
+      expect('DBUS_SESSION_BUS_ADDRESS' in env).toBe(false);
+    } finally {
+      if (prev === undefined) delete process.env.DBUS_SESSION_BUS_ADDRESS;
+      else process.env.DBUS_SESSION_BUS_ADDRESS = prev;
+    }
   });
 });
 

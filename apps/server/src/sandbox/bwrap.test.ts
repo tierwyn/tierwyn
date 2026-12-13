@@ -707,6 +707,40 @@ describe('sandboxSpawnFor', () => {
     }));
   });
 
+  it('antigravity sandbox sets AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1, strips DBUS_SESSION_BUS_ADDRESS, and never binds /run/user', () => {
+    mockSpawnSync.mockReturnValue({ status: 0, error: undefined });
+    mockSpawn.mockReturnValue({ pid: 1, kill: vi.fn() });
+    sandboxSpawnFor('antigravity')('agy', ['acp'], {
+      cwd: '/tmp/w',
+      env: { X: '1', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus' },
+    });
+    expect(mockSpawn).toHaveBeenCalledTimes(1);
+    const bwrapArgs = mockSpawn.mock.calls[0][1] as string[];
+    const spawnOpts = mockSpawn.mock.calls[0][2] as { env: NodeJS.ProcessEnv };
+    expect(spawnOpts.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe('1');
+    expect('DBUS_SESSION_BUS_ADDRESS' in spawnOpts.env).toBe(false);
+    expect(bwrapArgs.some((a) => a.startsWith('/run/user'))).toBe(false);
+
+    // Profile binds both .gemini and .config/antigravity rw when present.
+    const argv = buildBwrapArgv({
+      cmd: 'agy',
+      args: ['acp'],
+      cwd: '/work/repo',
+      home: '/home/u',
+      profile: SANDBOX_PROFILES.antigravity,
+      tierwynRoot: '/opt/tierwyn',
+      exists: (p) => ['/usr', '/home/u/.gemini', '/home/u/.config/antigravity'].includes(p),
+      isFile: () => false,
+    });
+    expect(argv).toContain('/home/u/.gemini');
+    expect(argv).toContain('/home/u/.config/antigravity');
+    const gemIdx = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === '/home/u/.gemini' && argv[i + 2] === '/home/u/.gemini');
+    const cfgIdx = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === '/home/u/.config/antigravity' && argv[i + 2] === '/home/u/.config/antigravity');
+    expect(gemIdx).toBeGreaterThan(-1);
+    expect(cfgIdx).toBeGreaterThan(-1);
+    expect(argv.some((a) => a.startsWith('/run/user'))).toBe(false);
+  });
+
   it('undefined agent returns module spawn', () => {
     expect(sandboxSpawnFor(undefined)).toBe(spawn);
   });

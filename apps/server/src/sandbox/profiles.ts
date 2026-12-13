@@ -24,7 +24,7 @@ export const SANDBOX_PROFILES: Record<string, SandboxProfile> = {
   pi: { rw: ['.pi'] },
   deepseek: { rw: ['.dsh'] },
   'grok-build': { rw: ['.grok'] },
-  antigravity: { rw: ['.gemini'] },
+  antigravity: { rw: ['.gemini', '.config/antigravity'] },
   openclaw: { rw: ['.openclaw'] },
   copilot: { rw: ['.copilot'], ro: ['.agents/skills'] },
 };

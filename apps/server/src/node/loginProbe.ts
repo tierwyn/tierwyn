@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { NodeHello } from '@tierwyn/shared';
 import { openAgentSqliteReadonly } from '../adapters/agentSqlite.js';
+import { hasAgyFileToken } from '../adapters/antigravity/fileToken.js';
 
 type ProbeContents = 'codex' | 'claude' | 'grok';
 
@@ -185,9 +186,11 @@ function kiroLoggedIn(home: string, env: NodeJS.ProcessEnv): boolean {
   }
 }
 
-// ponytail: tokens live in the OS keyring; this marker file is the only fs signal,
-// and it is unverified after logout (upgrade path: `agy` auth-status subcommand if one ships).
+// File-backed OAuth tokens (`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, used by sandboxed
+// runs and Tierwyn's hub/remote login) live under `~/.gemini/antigravity-cli/`.
+// Fall back to the legacy keyring marker file for desktop keyring logins.
 function antigravityLoggedIn(home: string, env: NodeJS.ProcessEnv): boolean {
+  if (hasAgyFileToken(join(home, '.gemini', 'antigravity-cli'))) return true;
   const path = join(xdgConfigHome(home, env), 'antigravity', 'credential-user-scope');
   try {
     const s = statSync(path);

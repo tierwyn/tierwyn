@@ -249,7 +249,7 @@ describe('AGENT_LOGIN_HINTS', () => {
     expect(AGENT_LOGIN_HINTS.kimi?.cmd).toBe('kimi login');
     expect(AGENT_LOGIN_HINTS.copilot?.cmd).toBe('copilot login');
     expect(AGENT_LOGIN_HINTS.kiro?.cmd).toBe('kiro-cli login --use-device-flow');
-    expect(AGENT_LOGIN_HINTS.antigravity?.cmd).toBe('agy acp --login');
+    expect(AGENT_LOGIN_HINTS.antigravity?.cmd).toBe('AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp --login');
   });
 
   it('points at the vault env where one exists', () => {

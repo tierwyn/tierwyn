@@ -50,6 +50,14 @@ import { AcpStdioClient, type AcpSpawnFn } from '../acp/client.js';
 import { ACP_CLIENT_CAPABILITIES, AcpSubagentTracker } from '../acp/subagents.js';
 import { formatAcpPermissionChoices, pickAcpAutoAllow, type AcpPermissionOption } from '../acp/permissions.js';
 import { withImagePathRefs } from '../../imageHelper.js';
+import {
+  AGY_FILE_TOKEN_ENV_NAME,
+  AGY_SANDBOX_TOKEN_MISSING,
+  applyAgyFileTokenEnv,
+  hasAgyFileToken,
+} from './fileToken.js';
+
+export { AGY_SANDBOX_TOKEN_MISSING };
 
 const ACP_PROTOCOL_VERSION = 1;
 const permissionSelected = (optionId: string) => ({ outcome: { outcome: 'selected', optionId } });
@@ -243,6 +251,8 @@ export class AntigravityAdapter implements AgentAdapter {
   // ── ACP transport state ──
   private readonly _transport: 'acp' | 'print';
   private readonly _innerSpawn: SpawnFn | AcpSpawnFn;
+  private readonly _sandboxed: boolean;
+  private readonly _hasFileToken: () => boolean;
   private _acp: AcpStdioClient | null = null;
   private _acpSubagents: AcpSubagentTracker | null = null;
   private _accepting = false;
@@ -273,11 +283,19 @@ export class AntigravityAdapter implements AgentAdapter {
     subagentPollMs?: number;
     subagentMissingMs?: number;
     interactionMode?: InteractionMode;
+    sandboxed?: boolean;
+    /** Injectable for tests: whether a file-backed Antigravity OAuth token exists. */
+    hasFileToken?: () => boolean;
   } = {}) {
     const inner = opts.spawn ?? opts.spawnFn ?? nodeSpawn;
     this._innerSpawn = inner;
     this._transport = opts.transport ?? 'acp';
-    this._spawn = (cmd, args, o) => (inner as AcpSpawnFn)(cmd, args, { ...o, stdio: ['pipe', 'pipe', 'pipe'], env: buildChildEnv(undefined, undefined, 'antigravity') });
+    this._sandboxed = opts.sandboxed === true;
+    this._spawn = (cmd, args, o) => {
+      const baseEnv = buildChildEnv(undefined, o.cwd, 'antigravity');
+      const env = this._sandboxed ? applyAgyFileTokenEnv(baseEnv) : baseEnv;
+      return (inner as AcpSpawnFn)(cmd, args, { ...o, stdio: ['pipe', 'pipe', 'pipe'], env });
+    };
     this._spawnFn = this._spawn;
     this._bin = opts.bin ?? 'agy';
     this._conversationsDir = opts.conversationsDir ?? DEFAULT_CONVERSATIONS_DIR;
@@ -289,6 +307,14 @@ export class AntigravityAdapter implements AgentAdapter {
     this._interactionMode = opts.interactionMode ?? 'bypass';
     this._promptCliDirName = opts.promptCliDirName ?? DEFAULT_PROMPT_CLI_DIR_NAME;
     this._cliBase = opts.cliBase ?? DEFAULT_CLI_BASE;
+    this._hasFileToken = opts.hasFileToken ?? (() => hasAgyFileToken(this._cliBase));
+  }
+
+  private _hasSandboxAuth(): boolean {
+    if (!this._sandboxed) return true;
+    if (this._hasFileToken()) return true;
+    const env = buildChildEnv(undefined, undefined, 'antigravity');
+    return Boolean(env.GEMINI_API_KEY?.trim() || env.AGY_ADC_AUTH?.trim());
   }
 
   /** Captured native conversation id (empty until observed on stderr). */
@@ -479,6 +505,13 @@ export class AntigravityAdapter implements AgentAdapter {
 
     if (this._resumeId) args.push('--conversation', this._resumeId);
     args.push('--print=');
+
+    if (!this._hasSandboxAuth()) {
+      this._emit({ type: 'error', payload: { message: AGY_SANDBOX_TOKEN_MISSING } });
+      this._emit({ type: 'status', payload: { status: 'error' } });
+      this._emitter.emit('end');
+      return;
+    }
 
     const child = this._spawnFn(this._bin, args, { cwd: this._cwd || undefined });
     this._child = child;
@@ -950,6 +983,9 @@ export class AntigravityAdapter implements AgentAdapter {
   }
 
   private async _connectAcp(): Promise<void> {
+    if (!this._hasSandboxAuth()) {
+      throw new Error(AGY_SANDBOX_TOKEN_MISSING);
+    }
     // Same workspace-pollution protection as print mode (agy resolves cwd via this cache).
     await this._repairProjectsCache(this._cwd);
     this._acpExited = false;
@@ -1017,7 +1053,13 @@ export class AntigravityAdapter implements AgentAdapter {
       this._emitter.emit('end');
     });
 
-    acp.start({ cwd: this._cwd || undefined, args });
+    acp.start({
+      cwd: this._cwd || undefined,
+      args,
+      ...(this._sandboxed
+        ? { extraEnv: { [AGY_FILE_TOKEN_ENV_NAME]: '1', DBUS_SESSION_BUS_ADDRESS: undefined } }
+        : {}),
+    });
 
     const init = await acp.request<{
       agentCapabilities?: { loadSession?: boolean; sessionCapabilities?: { resume?: unknown } };

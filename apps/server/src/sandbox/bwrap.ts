@@ -11,6 +11,7 @@ import { wipeSpaceConfig } from './wipeSpace.js';
 import { checkCustomPath } from './customPaths.js';
 import { dbPathFromEnv } from '../config/env.js';
 import { escalateKill } from '../adapters/escalateKill.js';
+import { applyAgyFileTokenEnv } from '../adapters/antigravity/fileToken.js';
 
 export type SpawnLike = typeof spawn;
 
@@ -1150,6 +1151,9 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
 
     const opts = applySpawnPwd(rawOpts) ?? rawOpts ?? {};
     let env = opts.env;
+    if (agent === 'antigravity') {
+      env = applyAgyFileTokenEnv(env ?? process.env);
+    }
     if (isolated) {
       const adapterSpec = Object.hasOwn(ISOLATED_ADAPTERS, isolated.spec.agentType)
         ? ISOLATED_ADAPTERS[isolated.spec.agentType]

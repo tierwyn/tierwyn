@@ -6,7 +6,7 @@ import * as osNode from 'os';
 import * as fsNode from 'fs/promises';
 import * as pathNode from 'path';
 import type { NormalisedEvent } from '@tierwyn/shared';
-import { AntigravityAdapter, SpawnFn, modelNameBakesEffort, detectAgyFatalStderr } from './index.js';
+import { AntigravityAdapter, AGY_SANDBOX_TOKEN_MISSING, SpawnFn, modelNameBakesEffort, detectAgyFatalStderr } from './index.js';
 
 /**
  * Build a fake ChildProcess that mirrors the shape the adapter expects:
@@ -2153,5 +2153,103 @@ describe('AntigravityAdapter setPermissionMode spawn-bound prompt dir', () => {
     expect(afterFirstElevation.filter((id) => id === 'default').length).toBeGreaterThanOrEqual(2);
     expect(afterFirstElevation[afterFirstElevation.lastIndexOf('accept-edits') + 1]).toBe('default');
     await h.adapter.stop();
+  });
+});
+
+describe('AntigravityAdapter sandboxed file-token auth', () => {
+  it('ACP mode fails fast without spawning when sandboxed and file token is missing', async () => {
+    const prevKey = process.env.GEMINI_API_KEY;
+    const prevAdc = process.env.AGY_ADC_AUTH;
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.AGY_ADC_AUTH;
+    const tmpCli = mkdtempSync(pathNode.join(osNode.tmpdir(), 'agy-sb-miss-'));
+    try {
+      const spawnSpy = vi.fn();
+      const adapter = new AntigravityAdapter({
+        transport: 'acp',
+        sandboxed: true,
+        cliBase: tmpCli,
+        spawn: spawnSpy as never,
+        settingsPath: null,
+        projectsCachePath: pathNode.join(tmpCli, 'projects.json'),
+      });
+      const events: NormalisedEvent[] = [];
+      let ended = false;
+      adapter.streamEvents().on('event', (e: NormalisedEvent) => events.push(e));
+      adapter.streamEvents().on('end', () => { ended = true; });
+      await adapter.start({ sessionId: 's1', conversationId: 'c1', cwd: '/tmp', model: '' });
+      await adapter.sendPrompt('hello');
+      expect(spawnSpy).not.toHaveBeenCalled();
+      expect(ended).toBe(true);
+      expect(events.some((e) => e.type === 'error' && (e.payload as { message?: string }).message === AGY_SANDBOX_TOKEN_MISSING)).toBe(true);
+      expect(events.some((e) => e.type === 'status' && (e.payload as { status?: string }).status === 'error')).toBe(true);
+    } finally {
+      rmSync(tmpCli, { recursive: true, force: true });
+      if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+      if (prevAdc !== undefined) process.env.AGY_ADC_AUTH = prevAdc;
+    }
+  });
+
+  it('print mode fails fast without spawning when sandboxed and file token is missing', async () => {
+    const prevKey = process.env.GEMINI_API_KEY;
+    const prevAdc = process.env.AGY_ADC_AUTH;
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.AGY_ADC_AUTH;
+    const tmpCli = mkdtempSync(pathNode.join(osNode.tmpdir(), 'agy-sb-miss-p-'));
+    try {
+      const spawnSpy = vi.fn();
+      const adapter = new AntigravityAdapter({
+        transport: 'print',
+        sandboxed: true,
+        cliBase: tmpCli,
+        spawn: spawnSpy as never,
+        settingsPath: null,
+        projectsCachePath: pathNode.join(tmpCli, 'projects.json'),
+      });
+      const events: NormalisedEvent[] = [];
+      let ended = false;
+      adapter.streamEvents().on('event', (e: NormalisedEvent) => events.push(e));
+      adapter.streamEvents().on('end', () => { ended = true; });
+      await adapter.start({ sessionId: 's2', conversationId: 'c2', cwd: '/tmp', model: '' });
+      await adapter.sendPrompt('hello');
+      expect(spawnSpy).not.toHaveBeenCalled();
+      expect(ended).toBe(true);
+      expect(events.some((e) => e.type === 'error' && (e.payload as { message?: string }).message === AGY_SANDBOX_TOKEN_MISSING)).toBe(true);
+    } finally {
+      rmSync(tmpCli, { recursive: true, force: true });
+      if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+      if (prevAdc !== undefined) process.env.AGY_ADC_AUTH = prevAdc;
+    }
+  });
+
+  it('ACP mode spawns with AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 and no DBUS_SESSION_BUS_ADDRESS when file token exists', async () => {
+    const prevDbus = process.env.DBUS_SESSION_BUS_ADDRESS;
+    process.env.DBUS_SESSION_BUS_ADDRESS = 'unix:path=/run/user/1000/bus';
+    const tmpCli = mkdtempSync(pathNode.join(osNode.tmpdir(), 'agy-sb-ok-'));
+    writeFileSync(pathNode.join(tmpCli, 'antigravity-oauth-token'), '{"access_token":"tok"}');
+    try {
+      let capturedEnv: NodeJS.ProcessEnv | undefined;
+      const adapter = new AntigravityAdapter({
+        transport: 'acp',
+        sandboxed: true,
+        cliBase: tmpCli,
+        spawn: ((_cmd: string, _args: string[], opts: { env?: NodeJS.ProcessEnv }) => {
+          capturedEnv = opts.env;
+          const child = fakeChild();
+          queueMicrotask(() => child.emit('close', 1));
+          return child;
+        }) as never,
+        settingsPath: null,
+        projectsCachePath: pathNode.join(tmpCli, 'projects.json'),
+      });
+      await adapter.start({ sessionId: 's3', conversationId: 'c3', cwd: '/tmp', model: '' });
+      await adapter.sendPrompt('hello');
+      expect(capturedEnv?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe('1');
+      expect('DBUS_SESSION_BUS_ADDRESS' in (capturedEnv ?? {})).toBe(false);
+    } finally {
+      rmSync(tmpCli, { recursive: true, force: true });
+      if (prevDbus === undefined) delete process.env.DBUS_SESSION_BUS_ADDRESS;
+      else process.env.DBUS_SESSION_BUS_ADDRESS = prevDbus;
+    }
   });
 });

@@ -23,6 +23,7 @@ import {
   claudeLoginError, isClaudePasteCode, parseClaudeAuthUrl,
 } from './claudeAuth.js';
 import { AGY_LOGIN_ARGV, normalizeAgyPasteCode, parseAgyAuthUrl } from './pasteLogin.js';
+import { AGY_FILE_TOKEN_ENV_NAME } from '../adapters/antigravity/fileToken.js';
 
 export type LoginAgentType = 'codex' | 'claude-code' | 'copilot' | 'grok-build' | 'cursor' | 'kiro' | 'kimi' | 'antigravity';
 
@@ -38,7 +39,7 @@ function getNoOpenDir(): string {
   return dir;
 }
 
-export function loginSpawnEnv(extra?: Record<string, string>): NodeJS.ProcessEnv {
+export function loginSpawnEnv(extra?: Record<string, string | undefined>): NodeJS.ProcessEnv {
   const env = buildChildEnv(extra);
   const dir = getNoOpenDir();
   env.PATH = env.PATH ? `${dir}:${env.PATH}` : dir;
@@ -77,7 +78,7 @@ export function isLoginAgent(agentType: string): agentType is LoginAgentType {
 
 interface LoginSpec {
   argv: string[];
-  env?: Record<string, string>;
+  env?: Record<string, string | undefined>;
   stdin?: 'pipe' | 'ignore';
   parseMs: number;
   waitMs: number;
@@ -219,7 +220,11 @@ export const LOGIN_SPECS: Record<LoginAgentType, LoginSpec> = {
   antigravity: {
     argv: AGY_LOGIN_ARGV,
     stdin: 'pipe',
-    env: { BROWSER: 'true' },
+    env: {
+      BROWSER: 'true',
+      [AGY_FILE_TOKEN_ENV_NAME]: '1',
+      DBUS_SESSION_BUS_ADDRESS: undefined,
+    },
     parseMs: CLAUDE_URL_PARSE_MS,
     waitMs: CLAUDE_LOGIN_WAIT_MS,
     parse(buf) {

@@ -404,7 +404,7 @@ P3 finishes the remote filesystem and MCP story. Every new node capability is ad
 | `agents.login.cursor` | No Cursor button; the chip says to run `cursor-agent login` on the box; route 409. |
 | `agents.login.kiro` | No Kiro button; the chip says to run `kiro-cli login --use-device-flow` on the box; route 409. |
 | `agents.login.kimi` | No Kimi button; the chip says to run `kimi login` on the box; route 409. |
-| `agents.login.antigravity` | No Antigravity button; the chip says to run `agy acp --login` on the box; route 409. |
+| `agents.login.antigravity` | No Antigravity button; the chip says to run `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp --login` on the box; route 409. |
 | `agents.loginStatus` | Login chips stay at connect-time hello until the node reconnects or Refresh rebuilds hello. |
 | `files_grep` | Super Agent `GET /agent/super/files/grep` on that host's projects → 501 `node_update_required`. |
 

@@ -177,6 +177,11 @@ export function buildChildEnv(
   for (const name of slice.managedNames) delete base[name];
   if (agentType) Object.assign(base, slice.own);
   const env: NodeJS.ProcessEnv = extra ? { ...base, ...extra } : base;
+  if (extra) {
+    for (const [key, val] of Object.entries(extra)) {
+      if (val === undefined) delete env[key];
+    }
+  }
   for (const key of ALWAYS_SCRUB) delete env[key];
   for (const key of pluginScrubKeys) delete env[key];
   for (const key of Object.keys(env)) if (isMcpSecretEnv(key)) delete env[key];

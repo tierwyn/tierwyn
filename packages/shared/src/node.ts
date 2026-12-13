@@ -227,7 +227,7 @@ export const AGENT_LOGIN_HINTS: Record<string, { cmd: string; env?: string }> = 
   kimi: { cmd: 'kimi login', env: 'KIMI_API_KEY' },
   copilot: { cmd: 'copilot login', env: 'COPILOT_GITHUB_TOKEN' },
   kiro: { cmd: 'kiro-cli login --use-device-flow', env: 'KIRO_API_KEY' },
-  antigravity: { cmd: 'agy acp --login' },
+  antigravity: { cmd: 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp --login' },
 };
 
 /** Agents the hub can start an interactive remote login for. Feature ids must be in NODE_FEATURES. */

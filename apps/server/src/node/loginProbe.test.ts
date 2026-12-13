@@ -506,6 +506,30 @@ describe('probeLogin antigravity', () => {
     writeFileSync(join(dir, 'credential-user-scope'), 'user@example.com');
     expect(probeLogin('antigravity', home, { XDG_CONFIG_HOME: xdg }, 'linux')).toBe(true);
   });
+
+  it('true when file-backed antigravity-oauth-token is non-empty (no credential-user-scope)', () => {
+    const home = tmpHome();
+    const dir = join(home, '.gemini', 'antigravity-cli');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'antigravity-oauth-token'), '{"access_token":"tok"}');
+    expect(probeLogin('antigravity', home, {}, 'linux')).toBe(true);
+  });
+
+  it('true when file-backed antigravity-oauth-token-unified-session is non-empty', () => {
+    const home = tmpHome();
+    const dir = join(home, '.gemini', 'antigravity-cli');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'antigravity-oauth-token-unified-session'), '{"access_token":"tok"}');
+    expect(probeLogin('antigravity', home, {}, 'linux')).toBe(true);
+  });
+
+  it('false when file-backed token is empty and credential-user-scope is missing', () => {
+    const home = tmpHome();
+    const dir = join(home, '.gemini', 'antigravity-cli');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'antigravity-oauth-token'), '');
+    expect(probeLogin('antigravity', home, {}, 'linux')).toBe(false);
+  });
 });
 
 describe('probeAllLogins timing', () => {
