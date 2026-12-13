@@ -223,6 +223,24 @@ describe('startNetBridge Phase 3', () => {
     });
   });
 
+  it('denied() lists refused hosts once', async () => {
+    runRoot = mkdtempSync(join(tmpdir(), 'tierwyn-iso-denied-'));
+    tmpDirs.push(runRoot);
+    bridge = await startNetBridge(
+      {
+        sessionId: 'denied-list',
+        runRoot,
+        hubPort: 1,
+        egress: { network: { public: false, private: false, localRules: [] }, modelHosts: [] },
+        hubPathAllow: [],
+      },
+      { lookup: async () => '1.1.1.1', hubAddrs: new Set(['192.168.1.10']) },
+    );
+    await unixRequest(bridge.proxySock, 'GET', 'http://example.com/x');
+    await unixRequest(bridge.proxySock, 'GET', 'http://example.com/y');
+    expect(bridge.denied()).toEqual(['example.com']);
+  });
+
   it('CONNECT to mapped hub address is 403 blocked_class (C-1)', async () => {
     runRoot = mkdtempSync(join(tmpdir(), 'tierwyn-iso-map-'));
     tmpDirs.push(runRoot);

@@ -26,9 +26,18 @@ describe('ISOLATED_ADAPTERS / SUPER_ADAPTERS split', () => {
     expect(ISOLATED_ADAPTERS.pi?.superCapable).toBe(false);
   });
 
-  it('antigravity is not isolatable', () => {
-    expect(isolatedAgentAllowed('antigravity')).toBe(false);
-    expect(ISOLATED_UNSUPPORTED.antigravity).toMatch(/keyring/i);
+  it('antigravity is isolatable but not Super-capable', () => {
+    expect(isolatedAgentAllowed('antigravity')).toBe(true);
+    expect(ISOLATED_UNSUPPORTED.antigravity).toBeUndefined();
+    const row = ISOLATED_ADAPTERS.antigravity!;
+    expect(row.superCapable).toBe(false);
+    expect(row.providerToolsOff).toBe(false);
+    expect(superAgentAllowed('antigravity', { allowOtherAgents: true })).toBe(false);
+    expect(ISOLATED_WORKSPACE_WIPE).toContain('.antigravity');
+    for (const h of row.egressHosts) {
+      expect(h.startsWith('*')).toBe(false);
+      expect(h).not.toBe('storage.googleapis.com');
+    }
   });
 
   it('workspace wipe includes planted .pi', () => {

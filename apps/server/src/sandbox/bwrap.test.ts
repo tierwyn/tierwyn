@@ -1725,6 +1725,45 @@ describe('isolated spec', () => {
   });
 });
 
+describe('stageIsolatedHome(antigravity)', () => {
+  it('copies only the three cred files at 0600 and keeps conversations on preserveSession', () => {
+    const parent = mkdtempSync(join(tmpdir(), 'sb-iso-agy-'));
+    try {
+      const home = join(parent, 'home');
+      const dummy = join(parent, 'dummy-home');
+      const cli = join(home, '.gemini', 'antigravity-cli');
+      mkdirSync(join(cli, 'tierwyn-prompt'), { recursive: true });
+      mkdirSync(join(cli, 'conversations'), { recursive: true });
+      mkdirSync(join(home, '.gemini', 'skills'), { recursive: true });
+      writeFileSync(join(cli, 'antigravity-oauth-token'), 't1');
+      writeFileSync(join(cli, 'antigravity-oauth-token-unified-session'), 't2');
+      writeFileSync(join(cli, 'tierwyn-prompt', 'settings.json'), '{"toolPermission":"request-review"}');
+      writeFileSync(join(home, '.gemini', 'settings.json'), '{"x":1}');
+      writeFileSync(join(cli, 'conversations', 'x.db'), 'host');
+      writeFileSync(join(cli, 'mcp_config.json'), '{}');
+
+      stageIsolatedHome(dummy, home, 'antigravity');
+      const d = join(dummy, '.gemini', 'antigravity-cli');
+      expect(readFileSync(join(d, 'antigravity-oauth-token'), 'utf8')).toBe('t1');
+      expect(readFileSync(join(d, 'antigravity-oauth-token-unified-session'), 'utf8')).toBe('t2');
+      expect(existsSync(join(d, 'tierwyn-prompt', 'settings.json'))).toBe(true);
+      expect(statSync(join(d, 'antigravity-oauth-token')).mode & 0o777).toBe(0o600);
+      expect(existsSync(join(d, 'conversations'))).toBe(false);
+      expect(existsSync(join(d, 'mcp_config.json'))).toBe(false);
+      expect(existsSync(join(dummy, '.gemini', 'settings.json'))).toBe(false);
+      expect(existsSync(join(dummy, '.gemini', 'skills'))).toBe(false);
+
+      mkdirSync(join(d, 'conversations'), { recursive: true });
+      writeFileSync(join(d, 'conversations', 'keep.db'), 'dummy');
+      stageIsolatedHome(dummy, home, 'antigravity', { preserveSession: true });
+      expect(readFileSync(join(d, 'conversations', 'keep.db'), 'utf8')).toBe('dummy');
+      expect(existsSync(join(d, 'conversations', 'x.db'))).toBe(false);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('binaryExtraRo', () => {
   it('binds the symlink target dir for an absolute command (packaged node passes /home/u/.local/bin/claude)', async () => {
     const { mkdirSync, writeFileSync, symlinkSync, realpathSync } = await import('fs');

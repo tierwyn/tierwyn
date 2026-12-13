@@ -46,8 +46,8 @@ describe('prepareAssistantLaunch', () => {
 
   const skipReady = { isolatedSandboxReady: () => ({ ok: true as const }) };
 
-  it('antigravity → isolated_profile', async () => {
-    await expect(prepareAssistantLaunch(db, bag({ agentType: 'antigravity' }) as never, skipReady))
+  it('grok-bot → isolated_profile', async () => {
+    await expect(prepareAssistantLaunch(db, bag({ agentType: 'grok-bot' }) as never, skipReady))
       .rejects.toMatchObject({ code: 'isolated_profile' });
   });
 

@@ -22,6 +22,8 @@ export interface NetBridge {
   proxySock: string;
   hubSock: string;
   runDir: string;
+  /** Hosts refused by the CONNECT allowlist (deduped). */
+  denied(): string[];
   close(): Promise<void>;
 }
 
@@ -385,6 +387,7 @@ export async function startNetBridge(
     proxySock,
     hubSock,
     runDir,
+    denied: () => [...deniedLogged],
     async close() {
       if (closed) return;
       closed = true;

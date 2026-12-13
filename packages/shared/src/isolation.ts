@@ -50,6 +50,20 @@ export const ISOLATED_ADAPTERS: Readonly<Record<string, IsolatedAdapterSpec>> = 
     superCapable: false,
     label: 'Pi',
   },
+  antigravity: {
+    egressHosts: ['cloudcode-pa.googleapis.com', 'oauth2.googleapis.com', 'www.googleapis.com'],
+    homeDirs: ['.gemini'],
+    credFiles: [
+      '.gemini/antigravity-cli/antigravity-oauth-token',
+      '.gemini/antigravity-cli/antigravity-oauth-token-unified-session',
+      '.gemini/antigravity-cli/tierwyn-prompt/settings.json',
+    ],
+    sessionDirs: ['.gemini/antigravity-cli/conversations'],
+    env: { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1' },
+    providerToolsOff: false,
+    superCapable: false,
+    label: 'Antigravity',
+  },
 };
 
 export const ISOLATED_WORKSPACE_WIPE: readonly string[] = [
@@ -63,6 +77,7 @@ export const ISOLATED_WORKSPACE_WIPE: readonly string[] = [
   '.kilocode',
   '.gemini',
   '.pi',
+  '.antigravity',
   'AGENTS.md',
   'AGENTS.override.md',
   'CLAUDE.md',
@@ -70,7 +85,6 @@ export const ISOLATED_WORKSPACE_WIPE: readonly string[] = [
 ];
 
 export const ISOLATED_UNSUPPORTED: Readonly<Record<string, string>> = {
-  antigravity: "Keyring login can't run sandboxed",
   'grok-bot': 'Desktop app, not a spawned CLI',
 };
 

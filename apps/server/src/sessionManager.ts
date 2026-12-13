@@ -1098,6 +1098,18 @@ export class SessionManager {
         return { ...event, payload: { ...event.payload, status: 'done', cause: 'operator_interrupt' } };
       }
     }
+    if (event.type === 'error' && record.superBridge) {
+      const hosts = record.superBridge.denied().slice(0, 10);
+      if (hosts.length) {
+        return {
+          ...event,
+          payload: {
+            ...event.payload,
+            message: `${event.payload.message}\n(network: blocked ${hosts.join(', ')} — not in this assistant's allowlist)`,
+          },
+        };
+      }
+    }
     if (event.type === 'helper') {
       const set = (record.runningHelpers ??= new Set());
       if (event.payload.status === 'running') set.add(event.payload.taskId);

@@ -147,7 +147,7 @@ describe('describeSandboxAccess', () => {
 describe('templateIsolatable', () => {
   it('rejects a roster that names a non-isolatable agent', () => {
     const r = templateIsolatable(
-      { name: 't', roles: [{ role: 'ui', profileId: 'antigravity:flash', when: 'x' }] },
+      { name: 't', roles: [{ role: 'ui', profileId: 'cursor:composer', when: 'x' }] },
       (id) => id.split(':')[0],
     );
     expect(r.ok).toBe(false);

@@ -133,7 +133,7 @@ describe('filterIsolatedChatProfiles (I-5)', () => {
       profile('pi:default', 'pi'),
       profile('claude-opus', 'claude-code'),
       profile('cursor', 'cursor'),
-      profile('antigravity', 'antigravity'),
+      profile('grok-bot', 'grok-bot'),
     ];
     expect(filterIsolatedChatProfiles(rows, { allowBypassOnly: true }).map((p) => p.agentType))
       .toEqual(['pi', 'claude-code']);

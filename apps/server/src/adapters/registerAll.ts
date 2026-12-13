@@ -55,10 +55,19 @@ export function registerStdioAdapters(
     // In-box path after dummy `.pi` bind. dummyHome itself is not mounted.
     ...(isolatedOf(opts) ? { sessionDir: join(homedir(), '.pi', 'agent', 'sessions') } : {}),
   }), 'Pi');
-  reg.register('antigravity', (opts) => new AntigravityAdapter({
-    interactionMode: opts?.interactionMode ?? defaultMode(),
-    ...sb('antigravity', opts),
-  }), 'Antigravity');
+  reg.register('antigravity', (opts) => {
+    const iso = isolatedOf(opts);
+    const agyDir = iso ? join(iso.spec.dummyHome, '.gemini', 'antigravity-cli') : undefined;
+    return new AntigravityAdapter({
+      interactionMode: opts?.interactionMode ?? defaultMode(),
+      // cliBase stays on the host: token check + tierwyn-prompt are staged from there.
+      ...(agyDir ? {
+        conversationsDir: join(agyDir, 'conversations'),
+        projectsCachePath: join(agyDir, 'cache', 'projects.json'),
+      } : {}),
+      ...sb('antigravity', opts),
+    });
+  }, 'Antigravity');
   reg.register('opencode', (opts) => new OpenCodeAdapter({
     interactionMode: opts?.interactionMode ?? defaultMode(),
     ...sb('opencode', opts),

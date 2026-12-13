@@ -126,7 +126,7 @@ Local in practice is **HTTP(S) to LAN services** (a NAS web UI, Home Assistant, 
 | Hub API | only via `hub.sock`; cookies stripped; paths from the token + profile |
 | IPC / PIDs | `--unshare-ipc`, `--unshare-pid`, `--die-with-parent` |
 
-Before every spawn, planted agent config inside the space is wiped (`ISOLATED_WORKSPACE_WIPE`: `.mcp.json`, `.claude`, `.codex`, `.pi`, `CLAUDE.md`, `AGENTS.md`, …). The agent cannot keep those files; operator instructions go through project **rules**.
+Before every spawn, planted agent config inside the space is wiped (`ISOLATED_WORKSPACE_WIPE`: `.mcp.json`, `.claude`, `.codex`, `.pi`, `.antigravity`, `CLAUDE.md`, `AGENTS.md`, …). The agent cannot keep those files; operator instructions go through project **rules**.
 
 **Fail closed.** Missing `bwrap`, `bwrap --unshare-net`, or the forwarder refuses the turn (`isolated_sandbox_unavailable`). There is never a silent unsandboxed fallback. Settings → Sandbox does not apply.
 
@@ -180,7 +180,11 @@ Getting files out: the topbar File browser (`GET /files/list`) on the assistant 
 
 A CLI needs an `ISOLATED_ADAPTERS` row (`packages/shared/src/isolation.ts`): which files are credentials vs history, proxy env, and model API hosts. Without a row, the picker greys the agent out.
 
-Shipped rows: **`claude-code`**, **`codex`**, **`pi`**. Never supported: **`antigravity`** (keyring) and **`grok-bot`** (desktop app). Other CLIs land as later isolation rows; until then they stay greyed.
+Shipped rows: **`claude-code`**, **`codex`**, **`pi`**, **`antigravity`**. Never supported: **`grok-bot`** (desktop app). Other CLIs land as later isolation rows; until then they stay greyed.
+
+**Antigravity** needs the hub's **file-backed** login (Settings → Agents → Antigravity → Log in). One login serves every assistant: the token is copied one-way into each dummy home at launch. The token is a full Google OAuth token (`cloud-platform` scope), so use a dedicated Google account. Antigravity's web tools run on Google's servers over the model host, so the network toggle does not stop them (same class as Pi). The slash-command list shows hub skills the assistant cannot load.
+
+**Blocked hosts.** A failed turn's error lists hosts the network bridge refused; the fix is to add the host to the adapter's `egressHosts` row in `packages/shared/src/isolation.ts`.
 
 ---
 
