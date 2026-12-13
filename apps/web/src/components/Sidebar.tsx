@@ -5182,13 +5182,18 @@ export function Sidebar({
                   <div className="project-header super-agents-header">
                     <button
                       type="button"
-                      className="project-header-toggle"
+                      className="project-header-toggle super-agents-header-toggle"
                       onClick={toggleProjectsSection}
                       aria-expanded={!projectsSectionCollapsed}
                       title={projectsSectionCollapsed ? 'Expand Projects' : 'Collapse Projects'}
                     >
-                      <span className="project-chevron">{projectsSectionCollapsed ? '▸' : '▾'}</span>
-                      <span className="project-name">Projects</span>
+                      <span
+                        className={`pinned-group-chevron${projectsSectionCollapsed ? ' pinned-group-chevron--collapsed' : ''}`}
+                        aria-hidden="true"
+                      >
+                        ▾
+                      </span>
+                      <span className="project-name super-agents-header-name">Projects</span>
                     </button>
                   </div>
                   {!projectsSectionCollapsed && (
