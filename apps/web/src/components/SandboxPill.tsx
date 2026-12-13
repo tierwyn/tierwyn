@@ -35,6 +35,9 @@ export function SandboxPill({
 
   const isOn = state.on;
   const isLocked = state.locked;
+  const iconColor = !isLocked && state.warning
+    ? 'var(--amber, var(--c-amber-500))'
+    : isOn ? 'var(--emerald, var(--c-emerald-500))' : 'var(--text-3, var(--c-888888))';
   const badgeColor = isLocked
     ? 'var(--text-3, var(--c-888888))'
     : state.warning
@@ -85,7 +88,9 @@ export function SandboxPill({
           style={{ justifyContent: 'space-between' }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {lockIcon}
+            <span style={{ display: 'inline-flex', alignItems: 'center', color: iconColor }}>
+              {lockIcon}
+            </span>
             <span>Sandbox</span>
           </div>
           {badge}
@@ -101,7 +106,7 @@ export function SandboxPill({
             aria-label={state.label}
             style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 10px', height: 28, boxSizing: 'border-box' }}
           >
-            <span style={{ display: 'inline-flex', alignItems: 'center', color: badgeColor }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', color: iconColor }}>
               {lockIcon}
             </span>
             {badge}

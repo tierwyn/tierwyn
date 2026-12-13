@@ -50,7 +50,7 @@ describe('SandboxPill', () => {
     expect(html).toContain('Sandbox: off (this chat)');
   });
 
-  it('renders locked node require state as disabled and greyed out', () => {
+  it('renders locked node require state as disabled and greyed out with green lock', () => {
     const state = sandboxControlState({
       ...baseInput,
       remote: true,
@@ -63,11 +63,12 @@ describe('SandboxPill', () => {
     );
     expect(html).toContain('Sandbox: on (forced by host)');
     expect(html).toContain('sandbox-pill-locked');
-    expect(html).not.toContain('--emerald');
+    expect(html).toContain('color:var(--emerald, var(--c-emerald-500))');
+    expect(html).toContain('color:var(--text-3, var(--c-888888))');
     expect(html).toMatch(/<button[^>]*disabled/);
   });
 
-  it('renders locked Super Agent / Assistant pill matching project SandboxPill with custom tooltip', () => {
+  it('renders locked Super Agent / Assistant pill matching project SandboxPill with custom tooltip and green lock', () => {
     const html = renderToStaticMarkup(
       <SandboxPill
         state={{
@@ -86,7 +87,8 @@ describe('SandboxPill', () => {
     expect(html).toContain('effort-pill sandbox-pill sandbox-pill-locked');
     expect(html).toContain('Super sandbox — locked');
     expect(html).toContain('on');
-    expect(html).not.toContain('--emerald');
+    expect(html).toContain('color:var(--emerald, var(--c-emerald-500))');
+    expect(html).toContain('color:var(--text-3, var(--c-888888))');
     expect(html).toMatch(/<button[^>]*disabled/);
   });
 
