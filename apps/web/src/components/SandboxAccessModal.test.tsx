@@ -1,7 +1,12 @@
 import React from 'react';
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { SandboxAccessBody, type ConversationSandboxResponse } from './SandboxAccessModal.js';
+import type { Project } from '@tierwyn/shared';
+import {
+  SandboxAccessBody,
+  SandboxProjectGrantsSection,
+  type ConversationSandboxResponse,
+} from './SandboxAccessModal.js';
 
 const isolatedFixture: ConversationSandboxResponse = {
   resolved: { on: true, source: 'project', wanted: true },
@@ -57,5 +62,73 @@ describe('SandboxAccessBody (C-3)', () => {
     expect(html).toContain('Sandbox: On');
     expect(html).toContain('unrestricted');
     expect(html).not.toContain('Sandbox: Off');
+  });
+});
+
+const sampleProjects: Project[] = [
+  { id: 'p-hub-1', name: 'Alpha', rootPath: '/srv/alpha', createdAt: 1, kind: 'normal' },
+  { id: 'p-hub-2', name: 'Beta', rootPath: '/srv/beta', createdAt: 2, kind: 'normal' },
+  { id: 'p-iso', name: 'Secret Assistant', rootPath: '/data/isolated/1', createdAt: 3, kind: 'isolated' },
+  { id: 'p-sys', name: 'Super System', rootPath: '', createdAt: 4, system: true },
+  { id: 'p-rem', name: 'Remote App', rootPath: '/remote/app', createdAt: 5, remoteHostId: 'host-1' },
+];
+
+describe('SandboxProjectGrantsSection', () => {
+  it('renders only grantable hub projects with Read-only and None toggle states', () => {
+    const html = renderToStaticMarkup(
+      <SandboxProjectGrantsSection
+        projects={sampleProjects}
+        grantedIds={new Set(['p-hub-1'])}
+        onToggleGrant={() => {}}
+        onRequestRevokeAll={() => {}}
+      />,
+    );
+    expect(html).toContain('Project access (read-only)');
+    expect(html).toContain('Alpha');
+    expect(html).toContain('Beta');
+    expect(html).toContain('Read-only');
+    expect(html).toContain('None');
+    expect(html).toContain('exposure-level-observe');
+    expect(html).toContain('exposure-level-none');
+    expect(html).not.toContain('Secret Assistant');
+    expect(html).not.toContain('Super System');
+    expect(html).not.toContain('Remote App');
+  });
+
+  it('renders empty state and disables Revoke all when there are no grantable projects or grants', () => {
+    const html = renderToStaticMarkup(
+      <SandboxProjectGrantsSection
+        projects={[sampleProjects[2]!, sampleProjects[3]!, sampleProjects[4]!]}
+        grantedIds={new Set()}
+        onToggleGrant={() => {}}
+        onRequestRevokeAll={() => {}}
+      />,
+    );
+    expect(html).toContain('No hub projects available to grant.');
+    expect(html).toMatch(/disabled=""[^>]*>Revoke all</);
+  });
+
+  it('renders loading and error states cleanly', () => {
+    const loadingHtml = renderToStaticMarkup(
+      <SandboxProjectGrantsSection
+        projects={sampleProjects}
+        grantedIds={new Set()}
+        loading
+        onToggleGrant={() => {}}
+        onRequestRevokeAll={() => {}}
+      />,
+    );
+    expect(loadingHtml).toContain('Loading project grants');
+
+    const errorHtml = renderToStaticMarkup(
+      <SandboxProjectGrantsSection
+        projects={sampleProjects}
+        grantedIds={new Set()}
+        error="confirm_required"
+        onToggleGrant={() => {}}
+        onRequestRevokeAll={() => {}}
+      />,
+    );
+    expect(errorHtml).toContain('confirm_required');
   });
 });

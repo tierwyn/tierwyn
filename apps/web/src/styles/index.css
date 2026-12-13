@@ -25450,6 +25450,47 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
 .pa-sandbox-warn { color: #fcd34d; }
 .pa-sandbox-indent { padding-left: 12px; }
 
+.pa-sandbox-grants-section {
+  gap: 8px;
+}
+
+.pa-sandbox-grants-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pa-sandbox-revoke-btn {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+
+.pa-sandbox-grants-scroll {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.pa-sandbox-grants-table {
+  min-width: 0;
+  font-size: 12px;
+}
+
+.pa-sandbox-grants-table th:last-child,
+.pa-sandbox-grants-table td:last-child {
+  width: 1%;
+  text-align: right;
+}
+
+.pa-sandbox-grants-table .exposure-table-project {
+  max-width: none;
+}
+
+.pa-sandbox-grants-table .exposure-table-level .modal-btn {
+  padding: 3px 10px;
+  font-size: 11px;
+}
+
 
 
 

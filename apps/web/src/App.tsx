@@ -5067,6 +5067,10 @@ function Shell({ onDeauthenticate }: ShellProps) {
         <SandboxAccessModal
           conversationId={conversation.id}
           isIsolated={isIsolated}
+          assistantId={isIsolated ? project?.id : undefined}
+          assistantName={isIsolated ? project?.name : undefined}
+          projects={directoryRef.current.projects}
+          onGrantsChanged={() => { void refreshAssistants(); }}
           onClose={() => setShowSandboxAccess(false)}
           onEditInSettings={() => {
             if (project?.id) setSettingsAssistantId(project.id);
