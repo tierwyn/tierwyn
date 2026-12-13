@@ -864,6 +864,37 @@ describe('sandboxSpawnFor', () => {
     }
   });
 
+  it('isolated antigravity spawn forces file token storage and drops DBUS_SESSION_BUS_ADDRESS', () => {
+    mockSpawnSync.mockReturnValue({ status: 0, error: undefined });
+    mockSpawn.mockReturnValue({ pid: 1, kill: vi.fn() });
+    const parent = mkdtempSync(join(tmpdir(), 'sb-iso-agy-'));
+    const space = join(parent, 'space');
+    const dummyHome = join(parent, 'dummy-home');
+    mkdirSync(space);
+    mkdirSync(dummyHome);
+    const fwd = join(space, 'forwarder.mjs');
+    try {
+      writeFileSync(fwd, '');
+      sandboxSpawnFor('antigravity', {
+        isolated: {
+          spec: {
+            space, agentType: 'antigravity', dummyHome,
+            roProjects: [] as { root: string; maskedFiles: string[]; maskedDirs: string[] }[],
+            proxySock: join(parent, 'proxy.sock'), hubSock: join(parent, 'hub.sock'),
+          },
+          hubPort: 8788,
+          forwarderPath: fwd,
+        },
+      })('agy', ['acp'], { cwd: space, env: { X: '1', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus' } });
+      const o = mockSpawn.mock.calls[0][2] as { env: NodeJS.ProcessEnv };
+      expect(o.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe('1');
+      expect('DBUS_SESSION_BUS_ADDRESS' in o.env).toBe(false);
+      expect((mockSpawn.mock.calls[0][1] as string[]).some((a) => a.startsWith('/run/user'))).toBe(false);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
   it('wipes planted workspace config on Super spawn too (N-1)', () => {
     mockSpawnSync.mockReturnValue({ status: 0, error: undefined });
     mockSpawn.mockReturnValue({ pid: 1, kill: vi.fn() });

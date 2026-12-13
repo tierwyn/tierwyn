@@ -1099,13 +1099,13 @@ export class SessionManager {
       }
     }
     if (event.type === 'error' && record.superBridge) {
-      const hosts = record.superBridge.denied().slice(0, 10);
+      const hosts = record.superBridge.turnDenied().slice(0, 10);
       if (hosts.length) {
         return {
           ...event,
           payload: {
             ...event.payload,
-            message: `${event.payload.message}\n(network: blocked ${hosts.join(', ')} — not in this assistant's allowlist)`,
+            message: `${event.payload.message}\n(network: blocked ${hosts.join(', ')} — not in the sandbox allowlist)`,
           },
         };
       }
@@ -2926,6 +2926,7 @@ export class SessionManager {
           db, profile, sessionId, input.attachments, plan.primingAttachments,
         );
         tempFiles.push(...attachmentTempFiles);
+        record.superBridge?.resetTurnDenied();
         await adapter.sendPrompt(textToSend, adapterAttachments, input.model, input.effort, ...(promptOptions ? [promptOptions] : []));
       }
     } catch (err) {

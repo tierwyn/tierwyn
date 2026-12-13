@@ -51,6 +51,8 @@ export const ISOLATED_ADAPTERS: Readonly<Record<string, IsolatedAdapterSpec>> = 
     label: 'Pi',
   },
   antigravity: {
+    // Unmeasured candidate list (plan S3 spike pending). www.googleapis.com also serves the
+    // GCS JSON API, so it is effectively Google-API-wide egress for a holder of the staged token.
     egressHosts: ['cloudcode-pa.googleapis.com', 'oauth2.googleapis.com', 'www.googleapis.com'],
     homeDirs: ['.gemini'],
     credFiles: [

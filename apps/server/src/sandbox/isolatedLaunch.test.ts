@@ -15,7 +15,10 @@ describe('wipeSpaceConfig', () => {
       mkdirSync(join(space, '.claude'), { recursive: true });
       writeFileSync(join(space, '.claude', 'settings.json'), '{}');
       writeFileSync(join(space, 'notes.md'), 'keep me');
+      mkdirSync(join(space, '.antigravity'), { recursive: true });
+      writeFileSync(join(space, '.antigravity', 'mcp_config.json'), '{}');
       wipeSpaceConfig(space);
+      expect(() => readFileSync(join(space, '.antigravity', 'mcp_config.json'))).toThrow();
       expect(readFileSync(join(space, 'notes.md'), 'utf8')).toBe('keep me');
       expect(() => readFileSync(join(space, '.mcp.json'))).toThrow();
       expect(() => readFileSync(join(space, 'CLAUDE.md'))).toThrow();

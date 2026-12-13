@@ -1165,7 +1165,7 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
         }
       }
       env = {
-        ...(opts.env ?? process.env),
+        ...(agent === 'antigravity' ? applyAgyFileTokenEnv(opts.env ?? process.env) : (opts.env ?? process.env)),
         ...SUPER_CHILD_ENV,
         ...adapterEnv,
       };

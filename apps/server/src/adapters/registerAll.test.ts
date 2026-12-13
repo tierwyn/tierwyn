@@ -172,4 +172,23 @@ registerStdioAdapters({
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('antigravity: isolated redirects conversationsDir/projectsCachePath into the dummy home; non-isolated keeps hub defaults', () => {
+    const factories: Record<string, (opts?: AdapterFactoryOpts) => AgentAdapter> = {};
+    registerStdioAdapters({ register(t: string, f: (o?: AdapterFactoryOpts) => AgentAdapter) { factories[t] = f; } }, () => 'bypass');
+    const dummyHome = mkdtempSync(join(tmpdir(), 'agy-dummy-'));
+    try {
+      const iso = factories.antigravity({
+        isolated: { spec: { dummyHome, agentType: 'antigravity' } },
+      } as unknown as AdapterFactoryOpts) as unknown as Record<string, string>;
+      const agyDir = join(dummyHome, '.gemini', 'antigravity-cli');
+      expect(iso._conversationsDir).toBe(join(agyDir, 'conversations'));
+      expect(iso._projectsCachePath).toBe(join(agyDir, 'cache', 'projects.json'));
+      const plain = factories.antigravity() as unknown as Record<string, string>;
+      expect(plain._conversationsDir).not.toContain(dummyHome);
+      expect(plain._projectsCachePath).not.toContain(dummyHome);
+    } finally {
+      rmSync(dummyHome, { recursive: true, force: true });
+    }
+  });
 });

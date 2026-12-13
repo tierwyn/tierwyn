@@ -36,7 +36,6 @@ describe('ISOLATED_ADAPTERS / SUPER_ADAPTERS split', () => {
     expect(ISOLATED_WORKSPACE_WIPE).toContain('.antigravity');
     for (const h of row.egressHosts) {
       expect(h.startsWith('*')).toBe(false);
-      expect(h).not.toBe('storage.googleapis.com');
     }
   });
 

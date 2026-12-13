@@ -16,6 +16,9 @@ export type HubPathRule = {
   exact?: boolean;
 };
 
+const HOST_LIKE = /^(?:[a-z0-9.-]+|[0-9a-f:]+)$/;
+const DENIED_CAP = 256;
+
 export const SUPER_SANDBOX_PROXY_PORT = 3128;
 
 export interface NetBridge {
@@ -24,6 +27,9 @@ export interface NetBridge {
   runDir: string;
   /** Hosts refused by the CONNECT allowlist (deduped). */
   denied(): string[];
+  /** Hosts refused since the last resetTurnDenied() (per-turn, for error suffixes). */
+  turnDenied(): string[];
+  resetTurnDenied(): void;
   close(): Promise<void>;
 }
 
@@ -193,6 +199,7 @@ export async function startNetBridge(
   rmSync(hubSock, { force: true });
 
   const deniedLogged = new Set<string>();
+  const deniedTurn = new Set<string>();
   const open = new Set<net.Socket>();
   const upstreamReqs = new Set<http.ClientRequest>();
   const lookup = deps.lookup ?? defaultLookup;
@@ -214,7 +221,10 @@ export async function startNetBridge(
   };
 
   const noteDenied = (hostLc: string) => {
-    if (!deniedLogged.has(hostLc)) {
+    // Agent-controlled text: only record plausible hostnames/IPs, and cap growth.
+    if (hostLc.length > 253 || !HOST_LIKE.test(hostLc)) return;
+    if (deniedTurn.size < DENIED_CAP) deniedTurn.add(hostLc);
+    if (!deniedLogged.has(hostLc) && deniedLogged.size < DENIED_CAP) {
       deniedLogged.add(hostLc);
       console.log(`[net-bridge] denied ${hostLc}`);
     }
@@ -388,6 +398,8 @@ export async function startNetBridge(
     hubSock,
     runDir,
     denied: () => [...deniedLogged],
+    turnDenied: () => [...deniedTurn],
+    resetTurnDenied: () => deniedTurn.clear(),
     async close() {
       if (closed) return;
       closed = true;
