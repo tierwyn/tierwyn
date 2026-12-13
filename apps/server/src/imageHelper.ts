@@ -3,11 +3,11 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { randomUUID } from 'crypto';
 
-const TEMP_DIR = join(tmpdir(), 'tierwyn-attachments');
+export const TEMP_ATTACHMENTS_DIR = join(tmpdir(), 'tierwyn-attachments');
 
 function ensureTempDir(): void {
-  if (!existsSync(TEMP_DIR)) {
-    mkdirSync(TEMP_DIR, { recursive: true });
+  if (!existsSync(TEMP_ATTACHMENTS_DIR)) {
+    mkdirSync(TEMP_ATTACHMENTS_DIR, { recursive: true });
   }
 }
 
@@ -22,7 +22,7 @@ export function writeTempAttachment(base64: string, mediaType: string): TempFile
   const rawExt = mediaType.split('/')[1] ?? 'bin';
   const ext = rawExt.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10) || 'bin';
   const filename = `${randomUUID()}.${ext}`;
-  const filePath = join(TEMP_DIR, filename);
+  const filePath = join(TEMP_ATTACHMENTS_DIR, filename);
   const buffer = Buffer.from(base64, 'base64');
   writeFileSync(filePath, buffer);
 

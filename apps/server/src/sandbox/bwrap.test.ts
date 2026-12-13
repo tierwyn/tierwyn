@@ -23,6 +23,7 @@ import {
 } from './bwrap.js';
 import { collectMaskedPaths } from '../super/masks.js';
 import { SANDBOX_PROFILES } from './profiles.js';
+import { TEMP_ATTACHMENTS_DIR } from '../imageHelper.js';
 
 const mockSpawn = vi.fn();
 const mockSpawnSync = vi.fn();
@@ -1810,5 +1811,107 @@ describe('binaryExtraRo', () => {
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
+  });
+});
+
+describe('temp attachments ro-bind', () => {
+  beforeEach(() => {
+    _resetBwrapProbeForTests();
+    mockSpawn.mockReset();
+    mockSpawnSync.mockReset();
+    mockExecFileSync.mockReset();
+    mockExecFileSync.mockImplementation(() => {
+      throw new Error('no git');
+    });
+  });
+
+  function tmpfsTmpIndex(argv: string[]): number {
+    return argv.findIndex((v, i) => v === '--tmpfs' && argv[i + 1] === '/tmp');
+  }
+
+  function rwBindTripleIndex(argv: string[], path: string): number {
+    return argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === path && argv[i + 2] === path);
+  }
+
+  it('ro-binds TEMP_ATTACHMENTS_DIR after --tmpfs /tmp in project sandbox when it exists', () => {
+    const argv = buildBwrapArgv(baseInput({
+      exists: (p) => fixturePaths().has(p) || p === TEMP_ATTACHMENTS_DIR,
+    }));
+    const tmpIdx = tmpfsTmpIndex(argv);
+    const attIdx = roBindTripleIndex(argv, TEMP_ATTACHMENTS_DIR);
+    expect(tmpIdx).toBeGreaterThan(-1);
+    expect(attIdx).toBeGreaterThan(tmpIdx);
+    expect(rwBindTripleIndex(argv, TEMP_ATTACHMENTS_DIR)).toBe(-1);
+  });
+
+  it('omits TEMP_ATTACHMENTS_DIR bind when it does not exist', () => {
+    const argv = buildBwrapArgv(baseInput({
+      exists: (p) => p !== TEMP_ATTACHMENTS_DIR && fixturePaths().has(p),
+    }));
+    expect(roBindTripleIndex(argv, TEMP_ATTACHMENTS_DIR)).toBe(-1);
+    expect(rwBindTripleIndex(argv, TEMP_ATTACHMENTS_DIR)).toBe(-1);
+  });
+
+  it('ro-binds TEMP_ATTACHMENTS_DIR after --tmpfs /tmp in isolated (Private Assistant) sandbox', () => {
+    const space = '/tmp/iso-space';
+    const dummy = '/tmp/iso-home';
+    const proxy = '/tmp/iso-proxy.sock';
+    const hub = '/tmp/iso-hub.sock';
+    const argv = buildBwrapArgv(baseInput({
+      cwd: space,
+      exists: (p) => fixturePaths().has(p) || p === TEMP_ATTACHMENTS_DIR || p === space || p === dummy || p === `${dummy}/.gemini`,
+      isolated: {
+        space,
+        agentType: 'antigravity',
+        dummyHome: dummy,
+        roProjects: [],
+        proxySock: proxy,
+        hubSock: hub,
+      },
+    }));
+    const tmpIdx = tmpfsTmpIndex(argv);
+    const attIdx = roBindTripleIndex(argv, TEMP_ATTACHMENTS_DIR);
+    expect(tmpIdx).toBeGreaterThan(-1);
+    expect(attIdx).toBeGreaterThan(tmpIdx);
+    expect(rwBindTripleIndex(argv, TEMP_ATTACHMENTS_DIR)).toBe(-1);
+  });
+
+  it('ro-binds TEMP_ATTACHMENTS_DIR after --tmpfs /tmp in Super Agent sandbox', () => {
+    const ws = `${DATA}/super/s1`;
+    const dummy = `${DATA}/super-home/s1`;
+    const proxy = '/run/tierwyn-super/s1/proxy.sock';
+    const hub = '/run/tierwyn-super/s1/hub.sock';
+    const argv = buildBwrapArgv(baseInput({
+      cwd: ws,
+      exists: (p) => fixturePaths().has(p) || p === TEMP_ATTACHMENTS_DIR || p === ws || p === dummy || p === `${dummy}/.claude`,
+      superSandbox: {
+        workspace: ws,
+        agentType: 'claude-code',
+        dummyHome: dummy,
+        roProjects: [],
+        proxySock: proxy,
+        hubSock: hub,
+      },
+    }));
+    const tmpIdx = tmpfsTmpIndex(argv);
+    const attIdx = roBindTripleIndex(argv, TEMP_ATTACHMENTS_DIR);
+    expect(tmpIdx).toBeGreaterThan(-1);
+    expect(attIdx).toBeGreaterThan(tmpIdx);
+    expect(rwBindTripleIndex(argv, TEMP_ATTACHMENTS_DIR)).toBe(-1);
+    expect(argv).toContain(SUPER_SANDBOX_PROXY_SOCK);
+    expect(argv).toContain(SUPER_SANDBOX_HUB_SOCK);
+  });
+
+  it('sandboxSpawnFor ensures TEMP_ATTACHMENTS_DIR exists and ro-binds it', () => {
+    mockSpawnSync.mockReturnValue({ status: 0, error: undefined });
+    mockSpawn.mockReturnValue({ pid: 1, kill: vi.fn() });
+    sandboxSpawnFor('claude-code')('agent', [], { cwd: '/tmp/w' });
+    const argv = mockSpawn.mock.calls[0][1] as string[];
+    const tmpIdx = tmpfsTmpIndex(argv);
+    const attIdx = roBindTripleIndex(argv, TEMP_ATTACHMENTS_DIR);
+    expect(existsSync(TEMP_ATTACHMENTS_DIR)).toBe(true);
+    expect(tmpIdx).toBeGreaterThan(-1);
+    expect(attIdx).toBeGreaterThan(tmpIdx);
+    expect(rwBindTripleIndex(argv, TEMP_ATTACHMENTS_DIR)).toBe(-1);
   });
 });

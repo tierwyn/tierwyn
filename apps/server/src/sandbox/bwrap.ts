@@ -12,6 +12,7 @@ import { checkCustomPath } from './customPaths.js';
 import { dbPathFromEnv } from '../config/env.js';
 import { escalateKill } from '../adapters/escalateKill.js';
 import { applyAgyFileTokenEnv } from '../adapters/antigravity/fileToken.js';
+import { TEMP_ATTACHMENTS_DIR } from '../imageHelper.js';
 
 export type SpawnLike = typeof spawn;
 
@@ -590,6 +591,7 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
   argv.push('--die-with-parent', '--unshare-pid');
   if (superSpec) argv.push('--unshare-net', '--unshare-ipc');
   argv.push('--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp');
+  if (exists(TEMP_ATTACHMENTS_DIR)) pushRo(argv, boundSources, TEMP_ATTACHMENTS_DIR);
 
   for (const d of SYSTEM_RO) {
     if (exists(d)) pushRo(argv, boundSources, d);
@@ -1130,6 +1132,10 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
         ...args,
       ];
     }
+
+    try {
+      mkdirSync(TEMP_ATTACHMENTS_DIR, { recursive: true });
+    } catch { /* best-effort; buildBwrapArgv skips bind if absent */ }
 
     const bwrapArgv = buildBwrapArgv({
       cmd: spawnCmd,
