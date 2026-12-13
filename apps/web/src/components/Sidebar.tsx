@@ -5169,6 +5169,9 @@ export function Sidebar({
               }
               return (
                 <>
+                  <div className="project-header super-agents-header">
+                    <span className="project-name">Projects</span>
+                  </div>
                   {renderedPinned}
                   {renderedProjects}
                 </>
