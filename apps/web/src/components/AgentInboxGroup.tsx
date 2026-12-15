@@ -40,6 +40,8 @@ export interface AgentInboxGroupProps {
   overflowPrefix: string;
   rows: AgentInboxRow[];
   onAdd: () => void;
+  /** Rendered inside the collapsible list, after the rows. */
+  trailing?: ReactNode;
   children?: ReactNode;
 }
 
@@ -62,6 +64,7 @@ export function AgentInboxGroup({
   overflowPrefix,
   rows,
   onAdd,
+  trailing,
   children,
 }: AgentInboxGroupProps) {
   const [collapsed, setCollapsed] = useState<boolean>(() => readCollapsed(storageKey));
@@ -144,7 +147,7 @@ export function AgentInboxGroup({
       {!collapsed && (
         <div className="conversation-list super-agents-list">
           {rows.length === 0 ? (
-            <div className="super-agents-empty">{emptyText}</div>
+            !trailing && <div className="super-agents-empty">{emptyText}</div>
           ) : (
             rows.map((row) => (
               <div
@@ -213,6 +216,7 @@ export function AgentInboxGroup({
               </div>
             ))
           )}
+          {trailing}
         </div>
       )}
 

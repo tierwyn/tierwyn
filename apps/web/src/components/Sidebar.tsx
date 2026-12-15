@@ -3557,6 +3557,12 @@ export function Sidebar({
     });
   }, [displayedProjects, projectOrder, conversations, liveActivityAt]);
 
+  // Grok Bots system project renders as the last entry of the Assistants group
+  // (project + host views), not among regular projects.
+  const isGrokBotsProject = (p: Project) => p.id === REMOTE_AGENTS_PROJECT_ID || p.name === 'Grok Bots';
+  const grokBotsProject = orderedProjects.find(isGrokBotsProject);
+  const regularProjects = useMemo(() => orderedProjects.filter((p) => !isGrokBotsProject(p)), [orderedProjects]);
+
   const projectsWithPinned = useMemo(() => {
     if (pinnedConvs.length === 0) return orderedProjects;
     const grokIdx = orderedProjects.findIndex(
@@ -4721,7 +4727,7 @@ export function Sidebar({
         );
 
         const renderHostView = () => {
-          const hostGroups = groupProjectsByHost(orderedProjects, remoteHosts);
+          const hostGroups = groupProjectsByHost(regularProjects, remoteHosts);
           const hasActiveFilter = !!(searchQuery || activeTag || (statusFilter && statusFilter.size > 0));
           const renderedPinned = pinnedConvs.length > 0 ? renderProjectGroup(pinnedPseudoProject()) : null;
           const renderedGroups = hostGroups.map((group) => {
@@ -5238,11 +5244,14 @@ export function Sidebar({
               onMutated={() => onAssistantsMutated?.()}
               onDeleted={onAssistantDeleted}
               onToast={(msg) => showAlert(msg, 'Private Assistant')}
+              trailing={grokBotsProject && (groupBy === 'project' || groupBy === 'host')
+                ? renderProjectGroup(grokBotsProject)
+                : undefined}
             />
             {superAgentsGroupEl}
             {groupBy === 'project' && (() => {
               const renderedPinned = pinnedConvs.length > 0 ? renderProjectGroup(pinnedPseudoProject()) : null;
-              const renderedProjects = orderedProjects.map((p) => renderProjectGroup(p)).filter(Boolean);
+              const renderedProjects = regularProjects.map((p) => renderProjectGroup(p)).filter(Boolean);
               if (!renderedPinned && renderedProjects.length === 0 && (searchQuery || activeTag || (statusFilter && statusFilter.size > 0))) {
                 return (
                   <div className="sidebar-search-hint" style={{ padding: '16px 12px', textAlign: 'center' }}>

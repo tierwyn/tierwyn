@@ -25497,3 +25497,14 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
 
 
 
+
+/* Header chip for normal project chats waiting on the operator (sits beside the Super chip). */
+.waiting-needs-you-chip .super-needs-you-chip-text {
+  display: inline-block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 768px) {
+  .waiting-needs-you-chip .super-needs-you-chip-text { display: none; }
+}

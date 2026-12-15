@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 import type {
   AgentStatus,
   AssistantDto,
@@ -38,6 +38,8 @@ export interface PrivateAssistantsGroupProps {
   onToast?: (message: string) => void;
   /** Bump to open the create modal (e.g. New Project footer link). */
   createRequestTick?: number;
+  /** Rendered after the assistant rows (e.g. the Grok Bots system project). */
+  trailing?: ReactNode;
 }
 
 export function PrivateAssistantsGroup({
@@ -52,6 +54,7 @@ export function PrivateAssistantsGroup({
   onDeleted,
   onToast,
   createRequestTick = 0,
+  trailing,
 }: PrivateAssistantsGroupProps) {
   const [showCreate, setShowCreate] = useState(false);
   useEffect(() => {
@@ -239,6 +242,7 @@ export function PrivateAssistantsGroup({
       headerBadge={global.killSwitch ? { label: 'Killed', tone: 'error', title: 'Global kill switch is active' } : null}
       overflowPrefix="assistant"
       rows={rows}
+      trailing={trailing}
       onAdd={() => setShowCreate(true)}
     >
       {showCreate && (

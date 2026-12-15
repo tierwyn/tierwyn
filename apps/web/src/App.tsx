@@ -46,6 +46,7 @@ import { GlobalTasksModal } from './components/GlobalTasksModal.js';
 import { SuperNeedsYouModal } from './components/SuperNeedsYouModal.js';
 import { SuperCardsPanel } from './components/SuperCardsPanel.js';
 import { needsYouBadgeCount, needsYouChipLabel } from './superNeedsYou.js';
+import { waitingConversations } from './waitingConversations.js';
 import { MemoriesModal } from './components/MemoriesModal.js';
 import { memoryBadgeCount } from './memories.js';
 import type { MemoryCounts, MemoryDto } from '@tierwyn/shared';
@@ -663,6 +664,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
   const [superNeedsYouBySuper, setSuperNeedsYouBySuper] = useState<Record<string, NeedsYouItem[]>>({});
   const [superCardsRefreshKey, setSuperCardsRefreshKey] = useState(0);
   const [showSuperNeedsYou, setShowSuperNeedsYou] = useState(false);
+  const [showWaitingMenu, setShowWaitingMenu] = useState(false);
   const [settingsSuperId, setSettingsSuperId] = useState<string | null>(null);
   const [assistants, setAssistants] = useState<AssistantDto[]>([]);
   const assistantsRef = useRef<AssistantDto[]>([]);
@@ -4022,6 +4024,49 @@ function Shell({ onDeauthenticate }: ShellProps) {
                   {badge}
                 </span>
               </button>
+            );
+          })()}
+          {(() => {
+            const waiting = waitingConversations(directoryRef.current, conversationStatuses, wsObservedConversationIds);
+            void directoryVersion; // ponytail: re-derive when the sidebar directory changes
+            if (waiting.length === 0) return null;
+            const label = waiting.length === 1
+              ? `${waiting[0].title} · needs you`
+              : `${waiting.length} chats need you`;
+            const jump = (cid: string) => { setShowWaitingMenu(false); void selectConversationById(cid); };
+            return (
+              <span style={{ position: 'relative', display: 'inline-flex' }}>
+                <button
+                  type="button"
+                  className={`theme-toggle gt-header-btn super-needs-you-chip waiting-needs-you-chip${showWaitingMenu ? ' active' : ''}`}
+                  onClick={() => (waiting.length === 1 ? jump(waiting[0].id) : setShowWaitingMenu((v) => !v))}
+                  title={waiting.length === 1 ? `${waiting[0].projectName} · ${waiting[0].title} is waiting on you` : label}
+                  aria-label={label}
+                  aria-haspopup={waiting.length > 1 ? 'menu' : undefined}
+                  aria-expanded={waiting.length > 1 ? showWaitingMenu : undefined}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'block', flexShrink: 0 }} aria-hidden="true">
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                  </svg>
+                  <span className="super-needs-you-chip-text">{label}</span>
+                  <span className="gt-badge super-needs-you-badge" aria-hidden="true">
+                    {needsYouBadgeCount(waiting.length)}
+                  </span>
+                </button>
+                {showWaitingMenu && waiting.length > 1 && (
+                  <>
+                    <div className="dropdown-backdrop" onClick={() => setShowWaitingMenu(false)} />
+                    <div className="session-actions-dropdown" role="menu" style={{ minWidth: 240 }}>
+                      {waiting.map((w) => (
+                        <button key={w.id} type="button" role="menuitem" className="dropdown-item" onClick={() => jump(w.id)}>
+                          <span style={{ color: 'var(--amber)' }} aria-hidden="true">●</span>
+                          <span>{w.title}<span style={{ color: 'var(--text-3)' }}> · {w.projectName}</span></span>
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </span>
             );
           })()}
           {globalTasksEnabled && (
