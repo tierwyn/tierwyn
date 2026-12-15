@@ -49,6 +49,16 @@ describe('ensureProjectStateGitExclude (C18)', () => {
     expect(text).toContain('/.tierwyn/');
   });
 
+  it('excludes /.worktrees/ so a worktree checkout is not staged as an embedded repo', () => {
+    const dir = gitInit();
+    execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'i'], { cwd: dir, stdio: 'ignore' });
+    execFileSync('git', ['worktree', 'add', '-q', '.worktrees/a', '-b', 'a'], { cwd: dir, stdio: 'ignore' });
+    // Session started inside the linked worktree still writes the common dir's exclude.
+    ensureProjectStateGitExclude(join(dir, '.worktrees/a'));
+    execFileSync('git', ['add', '-A'], { cwd: dir, stdio: 'ignore' });
+    expect(execFileSync('git', ['status', '--porcelain'], { cwd: dir, encoding: 'utf8' })).toBe('');
+  });
+
   it('is a no-op outside a git repo', () => {
     const dir = mkdtempSync(join(tmpdir(), 'tierwyn-exclude-nongit-'));
     dirs.push(dir);

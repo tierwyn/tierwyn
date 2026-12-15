@@ -6,6 +6,7 @@ import { join } from 'path';
 import {
   binaryExtraRo,
   buildBwrapArgv,
+  workspaceContainer,
   sandboxSpawnFor,
   stageSuperHome,
   stageIsolatedHome,
@@ -1112,6 +1113,7 @@ describe('super shape', () => {
     '--tmpfs', DATA,
     '--tmpfs', '/etc/tierwyn',
     '--ro-bind', '/dev/null', `${K_ROOT}/.env`,
+    '--remount-ro', '/',
     '--chdir', CWD, '--', 'agent',
   ];
 
@@ -1164,6 +1166,21 @@ describe('super shape', () => {
       ...overrides,
     });
   }
+
+  it('workspace under ~/<dir>/ gets a tmpfs container remounted ro after every bind', () => {
+    const cwd = `${HOME}/Projects/repo`;
+    const argv = buildBwrapArgv(baseInput({ cwd, exists: (p) => p === cwd || fixturePaths().has(p) }));
+    const box = `${HOME}/Projects`;
+    const tmpfs = argv.findIndex((v, i) => v === '--tmpfs' && argv[i + 1] === box);
+    const cwdBind = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === cwd);
+    const ro = argv.findIndex((v, i) => v === '--remount-ro' && argv[i + 1] === box);
+    expect(tmpfs).toBeGreaterThan(argv.indexOf(HOME));
+    expect(cwdBind).toBeGreaterThan(tmpfs);
+    expect(ro).toBeGreaterThan(argv.lastIndexOf('--bind'));
+    expect(argv.slice(ro, ro + 4)).toEqual(['--remount-ro', box, '--remount-ro', '/']);
+    expect(workspaceContainer(HOME, `${HOME}/repo`)).toBeUndefined();
+    expect(workspaceContainer(HOME, '/work/repo')).toBeUndefined();
+  });
 
   it('without superSandbox argv is byte-identical to the pre-super snapshot', () => {
     expect(buildBwrapArgv(baseInput())).toEqual(WITHOUT_SUPER_SNAPSHOT);

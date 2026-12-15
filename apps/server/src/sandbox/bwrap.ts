@@ -599,6 +599,13 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
 
   pushTmpfs(argv, boundSources, home);
 
+  // Writes outside the workspace (e.g. `git worktree add ../x`) used to land on the ephemeral
+  // home tmpfs and vanish on exit while `.git/worktrees` kept a dangling entry. Give the
+  // workspace's top-level home dir (e.g. ~/Projects) its own tmpfs now so later binds can
+  // create mountpoints in it, then remount it and / read-only at the end: such writes fail loudly.
+  const container = superSpec ? undefined : workspaceContainer(home, cwd);
+  if (container) argv.push('--tmpfs', container);
+
   for (const rel of HOME_TOOLCHAINS) {
     const p = join(home, rel);
     if (exists(p)) pushRo(argv, boundSources, p);
@@ -817,8 +824,21 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
     boundSources.push(real);
   }
 
+  if (!superSpec) {
+    if (container) argv.push('--remount-ro', container);
+    argv.push('--remount-ro', '/');
+  }
   argv.push('--chdir', cwd, '--', i.cmd, ...i.args);
   return argv;
+}
+
+/** `~/<first>` holding cwd, or undefined when cwd is not at least two levels under home.
+ *  ponytail: cwd directly under home (e.g. ~/repo) stays uncovered; siblings land on the home tmpfs. */
+export function workspaceContainer(home: string, cwd: string): string | undefined {
+  if (!strictlyInside(cwd, home)) return undefined;
+  const first = cwd.slice(home.length).split('/').find(Boolean);
+  const p = join(home, first!);
+  return p === cwd ? undefined : p;
 }
 
 export function bwrapAvailable(): boolean {
