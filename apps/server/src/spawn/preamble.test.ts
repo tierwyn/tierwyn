@@ -35,6 +35,16 @@ describe('buildDelegationPreamble', () => {
     ],
   };
 
+  it('both full preambles teach in-repo .worktrees/ and the outside-path warning', () => {
+    for (const out of [
+      buildDelegationPreamble({ template, parentConversationId: 'C1', spawnToken: 'tok', port: 8787 }),
+      buildScheduleOnlyPreamble({ projectId: 'p', token: 't', port: 8787 }),
+    ]) {
+      expect(out).toContain('`.worktrees/<name>` inside the repo');
+      expect(out).toContain('proceed only on confirmation');
+    }
+  });
+
   it('omits the mesh awareness block when off, and names GET /agent/mesh/peers when subtree', () => {
     const off = buildDelegationPreamble({ template, parentConversationId: 'C1', spawnToken: 'tok', port: 8787 });
     expect(off).not.toContain('/agent/mesh/peers');

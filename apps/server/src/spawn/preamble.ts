@@ -329,6 +329,13 @@ function markupLines(mode?: MarkupHint): string[] {
     : `${base} Fine in chat and markdown files; not in commits or PRs (GitHub shows it as raw text).`) + alerts];
 }
 
+/** Sandbox (bwrap) binds only the workspace rw; a `../` worktree checkout lands on an
+ *  ephemeral tmpfs while its `.git/worktrees` entry persists, leaving a dangling registration. */
+export const WORKTREE_LINES = [
+  '',
+  'Create git worktrees only at `.worktrees/<name>` inside the repo; if asked to use another path, warn that sandboxed sessions can\'t reach it and it will break, and proceed only on confirmation.',
+];
+
 function selfTimerBlock(port: number, st?: { conversationId: string; isChild: boolean }): string[] {
   if (!st) return [];
   return [
@@ -515,6 +522,7 @@ export function buildDelegationPreamble(args: {
     ...globalTasksBlock(port, globalTasks),
     ...rosterBlock(port, plugins, usage),
     ...meshAwarenessBlock({ port, meshAwareness, meshMessaging }),
+    ...WORKTREE_LINES,
     ...helpIndexLine(port, helpTopics),
     ...rulesLines(operatorRules, 'full'),
     ...(memoryEnabled ? memoryLines('full', port, spawnToken) : []),
@@ -602,6 +610,7 @@ export function buildScheduleOnlyPreamble(args: {
     ...globalTasksBlock(port, globalTasks),
     ...rosterBlock(port, plugins, usage),
     ...meshAwarenessBlock({ port, meshAwareness, meshMessaging }),
+    ...WORKTREE_LINES,
     ...helpIndexLine(port, helpTopics),
     ...rulesLines(operatorRules, 'full'),
     ...(memoryEnabled ? memoryLines('full', port, token) : []),
