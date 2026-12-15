@@ -893,6 +893,13 @@ export function RemoteHostsSettings({ hosts, onHostsChange, profiles = [] }: Pro
     }
   }, [onHostsChange]);
 
+  const updateAgentSelection = (mode: 'later' | 'all' | 'selected', nextPicked: string[]) => {
+    setAgentMode(mode);
+    setPicked(nextPicked);
+    const nextFlags: AgentFlagMode = mode === 'selected' ? nextPicked : mode;
+    setEnroll((cur) => (cur ? { ...cur, agentFlags: nextFlags } : cur));
+  };
+
   const addHost = async (e: FormEvent) => {
     e.preventDefault();
     const trimmed = name.trim();
@@ -981,14 +988,14 @@ export function RemoteHostsSettings({ hosts, onHostsChange, profiles = [] }: Pro
         <button
           type="button"
           className={`modal-btn${agentMode === 'later' ? ' primary' : ''}`}
-          onClick={() => { setAgentMode('later'); setPicked([]); }}
+          onClick={() => updateAgentSelection('later', [])}
         >
           Choose later
         </button>
         <button
           type="button"
           className={`modal-btn${agentMode === 'all' ? ' primary' : ''}`}
-          onClick={() => { setAgentMode('all'); setPicked([]); }}
+          onClick={() => updateAgentSelection('all', [])}
         >
           All agents
         </button>
@@ -999,7 +1006,10 @@ export function RemoteHostsSettings({ hosts, onHostsChange, profiles = [] }: Pro
             options={selectable.map((t) => ({ value: t, label: t }))}
             value={agentMode === 'selected' ? picked : []}
             placeholder="Choose agents…"
-            onChange={(v) => { setPicked(v as string[]); setAgentMode((v as string[]).length ? 'selected' : 'later'); }}
+            onChange={(v) => {
+              const next = v as string[];
+              updateAgentSelection(next.length ? 'selected' : 'later', next);
+            }}
           />
         )}
       </div>
@@ -1014,8 +1024,7 @@ export function RemoteHostsSettings({ hosts, onHostsChange, profiles = [] }: Pro
                 aria-label={`Remove ${t}`}
                 onClick={() => {
                   const next = picked.filter((x) => x !== t);
-                  setPicked(next);
-                  if (!next.length) setAgentMode('later');
+                  updateAgentSelection(next.length ? 'selected' : 'later', next);
                 }}
               >×</button>
             </span>
