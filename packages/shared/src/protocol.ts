@@ -973,6 +973,10 @@ export interface AgentRecord {
   versionCheckedAt?: number;
   /** Hub-local login probe (fs + env + agent-env vault). Absent = no probe for this agent. */
   loggedIn?: boolean;
+  /** claude-code only: the CLI's own login (~/.claude/.credentials.json), ignoring
+   *  CLAUDE_CODE_OAUTH_TOKEN. Chats can run on the token, but the /usage
+   *  rate-limit probe needs this login. */
+  cliLoggedIn?: boolean;
   /** In-flight or failed hub-local interactive login (Settings → Agents). In-memory. */
   login?: RemoteHostLoginState;
 }

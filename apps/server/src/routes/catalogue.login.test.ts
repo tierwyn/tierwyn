@@ -224,6 +224,27 @@ describe('POST /agents/:type/login', () => {
     expect(busy.json.error).toMatch(/another login is running/i);
   });
 
+  it('claude-code: env token does not block a CLI login; a credentials-file login does', async () => {
+    // probe(type, home, env): logged in via env token only, never via the file.
+    vi.mocked(probeLogin).mockImplementation((_t, _h, env) => Boolean(env?.CLAUDE_CODE_OAUTH_TOKEN));
+    const prev = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = 'tok';
+    try {
+      const fake = fakeLoginChild();
+      const { app } = setup({ spawnLogin: () => fake.child });
+      const g = await call(app, 'GET', '/agents');
+      expect(agentOf(g.json, 'claude-code')).toMatchObject({ loggedIn: true, cliLoggedIn: false });
+      expect((await call(app, 'POST', '/agents/claude-code/login')).status).toBe(202);
+      disposeCatalogueLogin();
+
+      vi.mocked(probeLogin).mockReturnValue(true); // credentials file valid
+      const again = await call(setup({ spawnLogin: () => fakeLoginChild().child }).app, 'POST', '/agents/claude-code/login');
+      expect(again.status).toBe(409);
+    } finally {
+      if (prev === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN; else process.env.CLAUDE_CODE_OAUTH_TOKEN = prev;
+    }
+  });
+
   it('claude-code /login/code rejects malformed and writes a valid code to stdin', { timeout: 15_000 }, async () => {
     const fake = fakeLoginChild();
     const { app } = setup({ spawnLogin: () => fake.child });

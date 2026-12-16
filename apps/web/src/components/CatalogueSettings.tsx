@@ -1317,6 +1317,16 @@ export function CatalogueSettings({ onClose, onChanged, embedded = false, catalo
                         Log in
                       </button>
                     )}
+                    {a.installed && a.type === 'claude-code' && a.loggedIn === true && a.cliLoggedIn === false && !a.login?.running && (
+                      <button
+                        type="button"
+                        className="catalogue-pull-btn"
+                        title="Chats run on the stored CLAUDE_CODE_OAUTH_TOKEN, but usage limits (5h / 7d) need the CLI's own login."
+                        onClick={() => startLogin(a.type)}
+                      >
+                        Log in CLI
+                      </button>
+                    )}
                     {a.login?.running && (
                       <span className="rh-chip installing">
                         Waiting for {loginAgentLabel(a.type)} authorization…

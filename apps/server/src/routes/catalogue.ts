@@ -63,11 +63,18 @@ function localLoggedIn(db: Database, type: string): boolean | undefined {
   return probeLogin(type, homedir(), { ...process.env, ...vault });
 }
 
-function loginFields(db: Database, type: string, installed: boolean | undefined): Pick<AgentRecord, 'loggedIn' | 'login'> {
+/** claude-code CLI login from the credentials file alone (empty env), so a stored
+ *  CLAUDE_CODE_OAUTH_TOKEN doesn't mask an expired CLI login the usage probe needs. */
+function claudeCliLoggedIn(): boolean | undefined {
+  return probeLogin('claude-code', homedir(), {});
+}
+
+function loginFields(db: Database, type: string, installed: boolean | undefined): Pick<AgentRecord, 'loggedIn' | 'cliLoggedIn' | 'login'> {
   if (!installed) return {};
   const login = localLogins.get(type);
   return {
     loggedIn: localLoggedIn(db, type),
+    ...(type === 'claude-code' ? { cliLoggedIn: claudeCliLoggedIn() } : {}),
     ...(login ? { login } : {}),
   };
 }
@@ -603,7 +610,7 @@ export function registerCatalogueRoutes(
       return;
     }
     const loggedIn = localLoggedIn(getDb(), agentType);
-    if (agentType === 'claude-code' && loggedIn !== false) {
+    if (agentType === 'claude-code' && claudeCliLoggedIn() !== false) {
       res.status(409).json({ error: 'already logged in' });
       return;
     }
