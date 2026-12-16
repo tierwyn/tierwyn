@@ -31,9 +31,19 @@ export interface AssistantRowMenuItem extends AgentInboxRowMenuItem {
   nextEnabled?: boolean;
 }
 
-/** Rows rendered in the Assistants sidebar group: non-archived assistants. */
+/**
+ * Whether the Assistants section renders at all. Like Super Agents: zero assistants keeps it
+ * so the first one can be created; otherwise it shows only with an enabled assistant or the
+ * Grok Bots entry in its trailing slot.
+ */
+export function shouldShowAssistantsGroup(assistants: readonly AssistantDto[], hasTrailing: boolean): boolean {
+  if (assistants.length === 0) return true;
+  return hasTrailing || assistants.some((a) => a.enabled && !a.archived);
+}
+
+/** Rows rendered in the Assistants sidebar group: enabled, non-archived assistants (disabled ones are managed in Settings). */
 export function visibleAssistants(assistants: readonly AssistantDto[]): AssistantDto[] {
-  return assistants.filter((a) => !a.archived);
+  return assistants.filter((a) => a.enabled && !a.archived);
 }
 
 export function assistantRowState(

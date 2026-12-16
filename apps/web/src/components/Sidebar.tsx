@@ -131,6 +131,7 @@ import { isSuperProject } from '../superProfiles.js';
 import { isAssistantProject } from '../isolatedChat.js';
 import { SuperAgentsGroup } from './SuperAgentsGroup.js';
 import { shouldShowSuperAgentsGroup } from '../superAgentsGroup.js';
+import { shouldShowAssistantsGroup } from '../privateAssistantsGroup.js';
 import { PrivateAssistantsGroup } from './PrivateAssistantsGroup.js';
 import { shouldNudgeRoster } from '../rosterNudge.js';
 import { filterGrokBotProject, statusDotColor } from '../grokBotStatus.js';
@@ -5226,28 +5227,30 @@ export function Sidebar({
               try { sessionStorage.setItem('sidebarProjectsScrollTop', String(st)); } catch { /* ignore */ }
             }}
           >
-            <PrivateAssistantsGroup
-              assistants={assistants}
-              createRequestTick={assistantCreateTick}
-              global={assistantsGlobal}
-              projects={projects}
-              activeConversationId={selectedConversationId}
-              statusFor={(cid) => conversationStatuses[cid]}
-              onOpenConversation={(cid) => {
-                onOpenAssistantConversation?.(cid);
-                onClose?.();
-              }}
-              onOpenSettings={(aid) => {
-                onOpenAssistantSettings?.(aid);
-                onClose?.();
-              }}
-              onMutated={() => onAssistantsMutated?.()}
-              onDeleted={onAssistantDeleted}
-              onToast={(msg) => showAlert(msg, 'Private Assistant')}
-              trailing={grokBotsProject && (groupBy === 'project' || groupBy === 'host')
-                ? renderProjectGroup(grokBotsProject)
-                : undefined}
-            />
+            {shouldShowAssistantsGroup(assistants, Boolean(grokBotsProject && (groupBy === 'project' || groupBy === 'host'))) && (
+              <PrivateAssistantsGroup
+                assistants={assistants}
+                createRequestTick={assistantCreateTick}
+                global={assistantsGlobal}
+                projects={projects}
+                activeConversationId={selectedConversationId}
+                statusFor={(cid) => conversationStatuses[cid]}
+                onOpenConversation={(cid) => {
+                  onOpenAssistantConversation?.(cid);
+                  onClose?.();
+                }}
+                onOpenSettings={(aid) => {
+                  onOpenAssistantSettings?.(aid);
+                  onClose?.();
+                }}
+                onMutated={() => onAssistantsMutated?.()}
+                onDeleted={onAssistantDeleted}
+                onToast={(msg) => showAlert(msg, 'Private Assistant')}
+                trailing={grokBotsProject && (groupBy === 'project' || groupBy === 'host')
+                  ? renderProjectGroup(grokBotsProject)
+                  : undefined}
+              />
+            )}
             {superAgentsGroupEl}
             {groupBy === 'project' && (() => {
               const renderedPinned = pinnedConvs.length > 0 ? renderProjectGroup(pinnedPseudoProject()) : null;

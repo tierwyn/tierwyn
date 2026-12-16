@@ -5,6 +5,7 @@ import {
   assistantRowState,
   assistantRowSubtitle,
   visibleAssistants,
+  shouldShowAssistantsGroup,
 } from './privateAssistantsGroup.js';
 
 function makeAssistant(overrides: Partial<AssistantDto> = {}): AssistantDto {
@@ -32,10 +33,11 @@ function makeAssistant(overrides: Partial<AssistantDto> = {}): AssistantDto {
 const GLOBAL_OK: PrivateAssistantsGlobal = { killSwitch: false, allowBypassOnly: true };
 
 describe('privateAssistantsGroup helpers', () => {
-  it('visibleAssistants omits archived assistants', () => {
-    const a1 = makeAssistant({ id: 'a1', archived: false });
+  it('visibleAssistants omits archived and disabled assistants', () => {
+    const a1 = makeAssistant({ id: 'a1', archived: false, enabled: true });
     const a2 = makeAssistant({ id: 'a2', archived: true });
-    expect(visibleAssistants([a1, a2]).map((a) => a.id)).toEqual(['a1']);
+    const a3 = makeAssistant({ id: 'a3', enabled: false });
+    expect(visibleAssistants([a1, a2, a3]).map((a) => a.id)).toEqual(['a1']);
   });
 
   it('assistantRowState maps status, kill switch, disabled, and live dot', () => {
@@ -84,5 +86,18 @@ describe('privateAssistantsGroup helpers', () => {
 
     const archived = assistantRowMenu(makeAssistant({ enabled: true, archived: true }));
     expect(archived.map((i) => i.id)).toEqual(['settings', 'unarchive', 'delete']);
+  });
+});
+
+describe('shouldShowAssistantsGroup', () => {
+  it('keeps the section with zero assistants so the first can be created', () => {
+    expect(shouldShowAssistantsGroup([], false)).toBe(true);
+  });
+  it('hides the whole section when every assistant is disabled or archived', () => {
+    expect(shouldShowAssistantsGroup([makeAssistant({ enabled: false }), makeAssistant({ archived: true })], false)).toBe(false);
+  });
+  it('shows the section with an enabled assistant or a Grok Bots trailing entry', () => {
+    expect(shouldShowAssistantsGroup([makeAssistant({ enabled: true })], false)).toBe(true);
+    expect(shouldShowAssistantsGroup([makeAssistant({ enabled: false })], true)).toBe(true);
   });
 });

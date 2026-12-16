@@ -228,7 +228,7 @@ export function PrivateAssistantsGroup({
   });
 
   const emptyText = assistants.length > 0 && shown.length === 0
-    ? 'All assistants are archived. Manage them in Settings.'
+    ? 'All assistants are disabled or archived. Manage them in Settings.'
     : 'No Assistants yet. Click + to create one.';
 
   return (
