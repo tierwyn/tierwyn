@@ -32,10 +32,11 @@ function makeAssistant(overrides: Partial<AssistantDto> = {}): AssistantDto {
 const GLOBAL_OK: PrivateAssistantsGlobal = { killSwitch: false, allowBypassOnly: true };
 
 describe('privateAssistantsGroup helpers', () => {
-  it('visibleAssistants omits archived assistants', () => {
-    const a1 = makeAssistant({ id: 'a1', archived: false });
+  it('visibleAssistants omits archived and disabled assistants', () => {
+    const a1 = makeAssistant({ id: 'a1', archived: false, enabled: true });
     const a2 = makeAssistant({ id: 'a2', archived: true });
-    expect(visibleAssistants([a1, a2]).map((a) => a.id)).toEqual(['a1']);
+    const a3 = makeAssistant({ id: 'a3', enabled: false });
+    expect(visibleAssistants([a1, a2, a3]).map((a) => a.id)).toEqual(['a1']);
   });
 
   it('assistantRowState maps status, kill switch, disabled, and live dot', () => {

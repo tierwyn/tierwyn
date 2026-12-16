@@ -31,9 +31,9 @@ export interface AssistantRowMenuItem extends AgentInboxRowMenuItem {
   nextEnabled?: boolean;
 }
 
-/** Rows rendered in the Assistants sidebar group: non-archived assistants. */
+/** Rows rendered in the Assistants sidebar group: enabled, non-archived assistants (disabled ones are managed in Settings). */
 export function visibleAssistants(assistants: readonly AssistantDto[]): AssistantDto[] {
-  return assistants.filter((a) => !a.archived);
+  return assistants.filter((a) => a.enabled && !a.archived);
 }
 
 export function assistantRowState(
