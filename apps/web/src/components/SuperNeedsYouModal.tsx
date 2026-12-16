@@ -150,7 +150,13 @@ export function SuperNeedsYouModal({
                         return (
                           <li key={`${item.kind}:${item.refId}`} className="super-needs-you-item">
                             <div className="super-needs-you-item-row">
-                              <span className="super-needs-you-title">{item.title}</span>
+                              <span className="super-needs-you-title">
+                                <span className="super-needs-you-action">{item.action}</span>
+                                {item.title}
+                                {item.detail && (
+                                  <span className="super-needs-you-detail">{item.detail}</span>
+                                )}
+                              </span>
                               <div className="super-needs-you-actions">
                                 {item.kind === 'settled_while_disabled' && (
                                   <>

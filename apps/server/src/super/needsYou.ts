@@ -44,6 +44,12 @@ function filterDismissed(db: Database, items: NeedsYouItem[]): NeedsYouItem[] {
   });
 }
 
+const DETAIL_MAX = 200;
+
+function truncate(s: string, max: number): string {
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
 const ERRORED_WINDOW_MS = 24 * 3_600_000;
 const DEFAULT_DEBOUNCE_MS = 2000;
 const ERRORED_OUTCOMES = ['failed', 'degenerate', 'stalled'] as const;
@@ -119,9 +125,21 @@ function waitingInteractions(
   for (const row of rows) {
     if (!isLiveSession(row.sessionId)) continue;
     let requestId = '';
+    let kind = '';
+    let prompt = '';
     try {
-      const payload = JSON.parse(row.payload) as { requestId?: unknown };
+      const payload = JSON.parse(row.payload) as {
+        requestId?: unknown; kind?: unknown; prompt?: unknown; questions?: unknown;
+      };
       requestId = typeof payload.requestId === 'string' ? payload.requestId : '';
+      kind = typeof payload.kind === 'string' ? payload.kind : '';
+      prompt = typeof payload.prompt === 'string' ? payload.prompt.trim() : '';
+      // Multi-question requests may leave the umbrella prompt empty: show the first question.
+      if (!prompt && Array.isArray(payload.questions)) {
+        const q0 = (payload.questions[0] as { prompt?: unknown } | undefined)?.prompt;
+        if (typeof q0 === 'string') prompt = q0.trim();
+        if (prompt && payload.questions.length > 1) prompt += ` (+${payload.questions.length - 1} more)`;
+      }
     } catch {
       continue;
     }
@@ -135,6 +153,8 @@ function waitingInteractions(
       conversationId: row.conversationId,
       title: row.title,
       since: row.ts,
+      action: kind === 'question' ? 'Answer question' : 'Allow or deny',
+      detail: prompt ? truncate(prompt, DETAIL_MAX) : null,
     });
   }
   return items;
@@ -144,7 +164,7 @@ function erroredChildren(db: Database, projectIds: string[], now: number): Needs
   if (!projectIds.length) return [];
   const since = now - ERRORED_WINDOW_MS;
   return (db.prepare(
-    `SELECT e.child_conversation_id AS childId, e.resolved_at AS resolvedAt,
+    `SELECT e.child_conversation_id AS childId, e.resolved_at AS resolvedAt, e.outcome,
             c.project_id AS projectId, c.title
        FROM spawn_edges e
        JOIN conversations c ON c.id = e.child_conversation_id
@@ -153,7 +173,7 @@ function erroredChildren(db: Database, projectIds: string[], now: number): Needs
         AND e.resolved_at >= ?
         AND c.project_id IN (${placeholders(projectIds.length)})`,
   ).all(...ERRORED_OUTCOMES, since, ...projectIds) as Array<{
-    childId: string; resolvedAt: number; projectId: string; title: string;
+    childId: string; resolvedAt: number; outcome: string; projectId: string; title: string;
   }>).map((r) => ({
     kind: 'errored_child' as const,
     refId: r.childId,
@@ -161,6 +181,8 @@ function erroredChildren(db: Database, projectIds: string[], now: number): Needs
     conversationId: r.childId,
     title: r.title,
     since: r.resolvedAt,
+    action: 'Review error',
+    detail: `Child ${r.outcome}`,
   }));
 }
 
@@ -183,6 +205,8 @@ function staleTasks(db: Database, projectIds: string[], now: number): NeedsYouIt
         conversationId: t.conversationId ?? null,
         title: t.title,
         since: t.updatedAt,
+        action: 'Update or close task',
+        detail: `No update for ${Math.floor((now - t.updatedAt) / 3_600_000)}h`,
       });
     }
   }
@@ -195,10 +219,16 @@ function p4Items(db: Database, superId: string, _now: number): NeedsYouItem[] {
   const cards = db.prepare(
     `SELECT c.id, c.conversation_id, c.created_at,
             (SELECT r.project_id FROM super_work_requests r WHERE r.card_id = c.id ORDER BY r.created_at LIMIT 1) AS project_id,
-            (SELECT r.goal FROM super_work_requests r WHERE r.card_id = c.id ORDER BY r.created_at LIMIT 1) AS goal
+            (SELECT r.goal FROM super_work_requests r WHERE r.card_id = c.id ORDER BY r.created_at LIMIT 1) AS goal,
+            (SELECT r.profile_id FROM super_work_requests r WHERE r.card_id = c.id ORDER BY r.created_at LIMIT 1) AS profile_id,
+            (SELECT r.rationale FROM super_work_requests r WHERE r.card_id = c.id ORDER BY r.created_at LIMIT 1) AS rationale
        FROM super_cards c WHERE c.super_id = ? AND c.status = 'proposed'`,
-  ).all(superId) as { id: string; conversation_id: string; created_at: number; project_id: string | null; goal: string | null }[];
+  ).all(superId) as {
+    id: string; conversation_id: string; created_at: number; project_id: string | null; goal: string | null;
+    profile_id: string | null; rationale: string | null;
+  }[];
   for (const c of cards) {
+    const cardDetail = [c.profile_id, c.rationale?.trim()].filter(Boolean).join(' · ');
     items.push({
       kind: 'pending_card',
       refId: c.id,
@@ -206,6 +236,8 @@ function p4Items(db: Database, superId: string, _now: number): NeedsYouItem[] {
       conversationId: c.conversation_id,
       title: c.goal ?? 'Card awaiting approval',
       since: c.created_at,
+      action: 'Approve or reject card',
+      detail: cardDetail ? truncate(cardDetail, DETAIL_MAX) : null,
     });
   }
   const stuck = db.prepare(
@@ -220,13 +252,18 @@ function p4Items(db: Database, superId: string, _now: number): NeedsYouItem[] {
       conversationId: r.requesting_conversation_id,
       title: r.goal,
       since: r.decided_at ?? r.created_at,
+      action: 'Unblock or dismiss request',
+      detail: 'Stuck: no progress',
     });
   }
   const stored = db.prepare(
-    `SELECT id, project_id, requesting_conversation_id, goal, settled_at, created_at
+    `SELECT id, project_id, requesting_conversation_id, goal, settled_at, created_at, result_summary
        FROM super_work_requests
       WHERE super_id = ? AND status = 'settled' AND notified_at IS NULL AND acked_at IS NULL`,
-  ).all(superId) as { id: string; project_id: string; requesting_conversation_id: string; goal: string; settled_at: number | null; created_at: number }[];
+  ).all(superId) as {
+    id: string; project_id: string; requesting_conversation_id: string; goal: string;
+    settled_at: number | null; created_at: number; result_summary: string | null;
+  }[];
   for (const r of stored) {
     items.push({
       kind: 'settled_while_disabled',
@@ -235,6 +272,10 @@ function p4Items(db: Database, superId: string, _now: number): NeedsYouItem[] {
       conversationId: r.requesting_conversation_id,
       title: r.goal,
       since: r.settled_at ?? r.created_at,
+      action: 'Deliver or dismiss result',
+      detail: r.result_summary?.trim()
+        ? truncate(`Finished while Super was disabled: ${r.result_summary.trim()}`, DETAIL_MAX)
+        : 'Finished while Super was disabled',
     });
   }
   return items;

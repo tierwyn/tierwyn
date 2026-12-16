@@ -24974,6 +24974,23 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
   gap: 10px;
 }
 
+.super-needs-you-action {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--warn, #d89a3c);
+}
+
+.super-needs-you-detail {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
 .super-needs-you-title {
   flex: 1 1 auto;
   min-width: 0;

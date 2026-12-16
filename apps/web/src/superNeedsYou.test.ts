@@ -38,6 +38,8 @@ describe('groupNeedsYou', () => {
         conversationId: 'c1',
         title: 'Stale',
         since: 100,
+        action: 'Review',
+        detail: null,
       },
       {
         kind: 'pending_card',
@@ -46,6 +48,8 @@ describe('groupNeedsYou', () => {
         conversationId: 'c2',
         title: 'Approve',
         since: 200,
+        action: 'Review',
+        detail: null,
       },
       {
         kind: 'errored_child',
@@ -54,6 +58,8 @@ describe('groupNeedsYou', () => {
         conversationId: 'c3',
         title: 'Err',
         since: 300,
+        action: 'Review',
+        detail: null,
       },
     ];
 

@@ -153,6 +153,39 @@ describe('computeNeedsYou', () => {
     expect(computeNeedsYou(db, superId, NOW, () => false).counts.stale_task).toBe(0);
   });
 
+  it('fills action and detail per kind', () => {
+    appendEvent(db, {
+      sessionId: sessA, type: 'interaction_request',
+      payload: { requestId: 'p1', kind: 'permission', prompt: 'Run rm?', choices: [] },
+      sender: 'agent', ts: NOW, seq: 1,
+    });
+    appendEvent(db, {
+      sessionId: sessA, type: 'interaction_request',
+      payload: {
+        requestId: 'q1', kind: 'question', prompt: '', choices: [],
+        questions: [{ prompt: 'Which DB?' }, { prompt: 'Which port?' }],
+      },
+      sender: 'agent', ts: NOW, seq: 2,
+    });
+    const child = createConversation(db, { projectId: projectA, title: 'Child' });
+    const edge = createSpawnEdge(db, {
+      parentConversationId: convA, childConversationId: child.id, notifyParent: true,
+    });
+    resolveSpawnEdge(db, edge.id, 'resolved', 'stalled');
+    db.prepare(`UPDATE spawn_edges SET resolved_at = ? WHERE id = ?`).run(NOW, edge.id);
+    createGlobalTask(db, {
+      projectId: projectA, conversationId: convA, sessionId: sessA,
+      conversationTitle: 'Alpha', title: 'Stale', description: '', testing: '', progress: '',
+      now: NOW - 50 * 3_600_000,
+    });
+    const items = computeNeedsYou(db, superId, NOW, (sid) => sid === sessA).items;
+    const by = (refId: string) => items.find((i) => i.refId === refId);
+    expect(by('p1')).toMatchObject({ action: 'Allow or deny', detail: 'Run rm?' });
+    expect(by('q1')).toMatchObject({ action: 'Answer question', detail: 'Which DB? (+1 more)' });
+    expect(by(child.id)).toMatchObject({ action: 'Review error', detail: 'Child stalled' });
+    expect(items.find((i) => i.kind === 'stale_task')).toMatchObject({ detail: 'No update for 50h' });
+  });
+
   it('orders items by NEEDS_YOU_ORDER then since', () => {
     appendEvent(db, {
       sessionId: sessA, type: 'interaction_request',

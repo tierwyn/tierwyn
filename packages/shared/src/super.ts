@@ -368,6 +368,10 @@ export interface NeedsYouItem {
   conversationId: string | null;
   title: string;
   since: number;
+  /** Short label of what the operator must do (e.g. "Answer question"). */
+  action: string;
+  /** One-line context for the action (question text, error outcome, staleness). */
+  detail: string | null;
 }
 
 export interface NeedsYouDto {
