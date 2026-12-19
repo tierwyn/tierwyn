@@ -20,6 +20,7 @@ import { spawn } from 'child_process';
 import { claudeExecutableOpt } from './executable.js';
 import {
   ClaudeCodeAdapter as CCAdapter,
+  TEXT_ONLY_SUMMARISER_PROMPT,
   buildClaudeCodeSdkOptionOverrides,
   buildClaudeCodeSdkPermissionOptions,
   buildClaudeCliArgs,
@@ -735,6 +736,66 @@ describe('ClaudeCodeAdapter prompt options', () => {
     expect(capturedArgs).toEqual(expect.arrayContaining(['--tools', '', '--setting-sources', '']));
     expect(capturedArgs).toContain('--strict-mcp-config');
     expect(capturedArgs).toContain('--max-turns');
+    expect(capturedArgs[capturedArgs.indexOf('--max-turns') + 1]).toBe('1');
+  });
+
+  it('textOnlySystemPrompt reaches SDK options; summariser default and maxTurns:1 stay', async () => {
+    const queryFn = vi.fn((_args: unknown) => resultIterable({
+      type: 'result',
+      is_error: false,
+      result: 'ok',
+      usage: { output_tokens: 4 },
+    }));
+    const custom = 'You are the voice of a coding assistant.';
+    const adapter = new CCAdapter({ queryFn: queryFn as never });
+    await adapter.start({
+      sessionId: 's', conversationId: 'c-voice-front', cwd: '/tmp', model: 'claude-haiku-4-5',
+      textOnly: true,
+      textOnlySystemPrompt: custom,
+    });
+    await adapter.sendPrompt('hello');
+    const opts = (queryFn.mock.calls[0]![0] as { options: Record<string, unknown> }).options;
+    expect(opts.systemPrompt).toBe(custom);
+    expect(opts.maxTurns).toBe(1);
+    expect(opts.tools).toEqual([]);
+    expect(opts.persistSession).toBe(false);
+
+    const summariserFn = vi.fn((_args: unknown) => resultIterable({
+      type: 'result',
+      is_error: false,
+      result: 'ok',
+      usage: { output_tokens: 4 },
+    }));
+    const summariser = new CCAdapter({ queryFn: summariserFn as never });
+    await summariser.start({
+      sessionId: 's2', conversationId: 'c-summariser', cwd: '/tmp', model: 'claude-sonnet-4-6',
+      textOnly: true,
+    });
+    await summariser.sendPrompt('summarise');
+    const sumOpts = (summariserFn.mock.calls[0]![0] as { options: Record<string, unknown> }).options;
+    expect(sumOpts.systemPrompt).toBe(TEXT_ONLY_SUMMARISER_PROMPT);
+    expect(sumOpts.maxTurns).toBe(1);
+  });
+
+  it('textOnly CLI fallback passes --system-prompt when textOnlySystemPrompt is set', async () => {
+    const adapter = new CCAdapter();
+    await adapter.start({
+      sessionId: 's', conversationId: 'c-voice-cli', cwd: '/tmp', model: 'claude-haiku-4-5',
+      textOnly: true,
+      textOnlySystemPrompt: 'Voice front.',
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (adapter as any)._trySdk = async () => false;
+    let capturedArgs: string[] = [];
+    const actualSpawn = (await vi.importActual<typeof import('child_process')>('child_process')).spawn;
+    vi.mocked(spawn).mockImplementationOnce(((cmd: string, args: readonly string[]) => {
+      capturedArgs = [...args];
+      return fakeClaudeChild();
+    }) as typeof spawn);
+    await adapter.sendPrompt('hello');
+    vi.mocked(spawn).mockImplementation(actualSpawn);
+    expect(capturedArgs).toContain('--system-prompt');
+    expect(capturedArgs[capturedArgs.indexOf('--system-prompt') + 1]).toBe('Voice front.');
     expect(capturedArgs[capturedArgs.indexOf('--max-turns') + 1]).toBe('1');
   });
 

@@ -231,9 +231,15 @@ export function lastStderrLine(buf: string): string {
  * non-bypass conversations (it cannot gate tool permissions); `manual` is emitted there only
  * so the builder stays total.
  */
+/** Compaction summariser prompt. Voice-call held-open sessions override via
+ *  SessionConfig.textOnlySystemPrompt; this default must stay byte-stable. */
+export const TEXT_ONLY_SUMMARISER_PROMPT =
+  'You are a conversation summarizer. Output only the summary text. Never use tools or read files.';
+
 export function buildClaudeCliArgs(input: {
   interactionMode: InteractionMode;
   textOnly?: boolean;
+  textOnlySystemPrompt?: string;
   model?: string;
   effort?: string;
   options?: PromptOptions | null;
@@ -247,9 +253,13 @@ export function buildClaudeCliArgs(input: {
   const bypass = input.interactionMode === 'bypass' && !override && !restricted;
   if (bypass) args.push('--dangerously-skip-permissions');
   if (input.textOnly) {
-    // --max-turns is not in `claude --help` (2.1.286) but the CLI still accepts it
-    // and appendClaudePromptOptionArgs already uses it for this adapter.
+    // Probe 2026-12-19 SDK 0.3.340: maxTurns:1 caps one user-message agentic
+    // loop, not the whole streaming-input query — a second user turn still
+    // lands. Keep it on held-open call sessions (tools:[] already prevents a
+    // loop). --max-turns is not in `claude --help` (2.1.286) but the CLI still
+    // accepts it and appendClaudePromptOptionArgs already uses it for this adapter.
     args.push('--tools', '', '--setting-sources', '', '--strict-mcp-config', '--max-turns', '1');
+    if (input.textOnlySystemPrompt) args.push('--system-prompt', input.textOnlySystemPrompt);
   } else if (!input.trustRepoConfig) {
     args.push('--setting-sources', 'user');
   }
@@ -351,6 +361,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
 
   private _getNextSteer?: () => Promise<{ text: string; attachments?: Attachment[] } | null>;
   private _textOnly = false;
+  private _textOnlySystemPrompt: string | undefined;
   private _trustRepoConfig = false;
   /** Last options passed to sendPrompt. A conversation PATCH drops permissionMode (operator's latest word) but keeps restricted/safeMode (spawn-bound extraArgs). */
   private _turnOptions: PromptOptions | undefined;
@@ -398,6 +409,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     this._abortController = new AbortController();
     this._getNextSteer = config.getNextSteer;
     this._textOnly = config.textOnly === true;
+    this._textOnlySystemPrompt = config.textOnlySystemPrompt;
     this._trustRepoConfig = config.trustRepoConfig === true;
     this._disableNativeMcp = config.disableNativeMcp === true;
     this._superLockdown = config.superLockdown === true;
@@ -657,8 +669,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
                 strictMcpConfig: true,
                 mcpServers: {},
                 persistSession: false,
-                systemPrompt:
-                  'You are a conversation summarizer. Output only the summary text. Never use tools or read files.',
+                systemPrompt: this._textOnlySystemPrompt ?? TEXT_ONLY_SUMMARISER_PROMPT,
               }
             : {}),
         },
@@ -1186,6 +1197,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     const args = buildClaudeCliArgs({
       interactionMode: this._interactionMode,
       textOnly: this._textOnly,
+      ...(this._textOnlySystemPrompt ? { textOnlySystemPrompt: this._textOnlySystemPrompt } : {}),
       ...(model ? { model } : {}),
       ...(activeEffort ? { effort: activeEffort } : {}),
       options,

@@ -14,6 +14,9 @@ export interface SessionConfig {
   /** When true, the adapter must not use tools — used by the compaction summariser
    *  so it cannot explore the filesystem instead of the inline transcript. */
   textOnly?: boolean;
+  /** When `textOnly` is set, replace the summariser system prompt. The summariser
+   *  default is unchanged when this is omitted. Used by the voice-call front session. */
+  textOnlySystemPrompt?: string;
   /** Reasoning effort level for adapters whose CLI exposes one. Session-scoped
    *  for long-lived transports (claude SDK, codex); per-turn for
    *  spawn-per-turn adapters (claude fallback, antigravity). */
