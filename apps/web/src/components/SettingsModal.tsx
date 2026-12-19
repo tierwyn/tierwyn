@@ -8,7 +8,7 @@ import type {
   SidecarLlmSettings, SidecarSite, SidecarSiteRoute, SidecarBackend,
   SpawnTemplate,
   VoiceSettings, WhisperConfigResponse, WhisperDownloadProgress, WhisperModel,
-  VoiceCleanupProvider, TtsProvider,
+  VoiceCleanupProvider, TtsProvider, VoiceCallSensitivity,
   GrokBotLifecycleStatus, GrokBotAutoStart,
   GlobalTasksSettings as GlobalTasksSettingsRow,
   RemoteHostView,
@@ -38,6 +38,7 @@ import {
   SIDECAR_TIMEOUT_MIN,
   VOICE_PROVIDER_OPTIONS,
   USAGE_AUTO_RESUME_OPTIONS,
+  VOICE_CALL_DEFAULTS,
   voiceProviderValuesFor,
 } from '@tierwyn/shared';
 import { api, apiBase, UnauthorizedError, type BackupEntry, type DesignationCatalogue, type OneShotCapableAdapter, type PiperInstalledVoice } from '../api.js';
@@ -628,7 +629,11 @@ export function SettingsModal({
     return () => clearInterval(t);
   }, [download]);
 
-  const saveVoice = async (patch: { cleanup?: Partial<VoiceSettings['cleanup']>; tts?: Partial<VoiceSettings['tts']> }) => {
+  const saveVoice = async (patch: {
+    cleanup?: Partial<VoiceSettings['cleanup']>;
+    tts?: Partial<VoiceSettings['tts']>;
+    call?: Partial<VoiceSettings['call']>;
+  }) => {
     const updated = await api.updateVoiceSettings(patch);
     setVoice(updated);
     if (updated.tts) {
@@ -976,6 +981,27 @@ export function SettingsModal({
     if (voice && !opts.some((o) => o.value === voice.tts.piperVoice)) {
       // ponytail: don't drop a configured-but-missing voice from the list.
       opts.unshift({ value: voice.tts.piperVoice, label: `${voice.tts.piperVoice} (not installed)` });
+    }
+    return opts;
+  })();
+
+  const callSensitivityOptions: SelectDropdownOption<VoiceCallSensitivity>[] = [
+    { value: 'low', label: 'Low — less sensitive' },
+    { value: 'medium', label: 'Medium' },
+    { value: 'high', label: 'High — more sensitive' },
+  ];
+
+  const callSessionProfileOptions: SelectDropdownOption<string>[] = (() => {
+    const rows = profiles.filter(
+      (p) => p.agentType === 'claude-code' && /haiku/i.test(`${p.id} ${p.model} ${p.label}`),
+    );
+    const opts: SelectDropdownOption<string>[] = [
+      { value: '', label: 'Default (first Haiku)' },
+      ...rows.map((p) => ({ value: p.id, label: p.label })),
+    ];
+    const saved = voice?.call?.sessionProfileId;
+    if (saved && !opts.some((o) => o.value === saved)) {
+      opts.push({ value: saved, label: `${saved} (unavailable)` });
     }
     return opts;
   })();
@@ -2212,6 +2238,88 @@ export function SettingsModal({
                     </div>
                   </div>
                 )}
+
+                {voice && (() => {
+                  const call = voice.call ?? VOICE_CALL_DEFAULTS;
+                  return (
+                    <div className="settings-card active">
+                      <div className="settings-card-header">
+                        <div className="settings-card-title-group">
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ color: 'var(--accent)' }}>
+                            <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/>
+                          </svg>
+                          <span className="settings-card-title">Voice call</span>
+                        </div>
+                      </div>
+                      <div className="settings-card-body">
+                        <div className="modal-field">
+                          <span className="modal-label">End-of-turn silence (ms)</span>
+                          <input
+                            type="number"
+                            className="modal-input"
+                            min={400}
+                            max={2000}
+                            step={50}
+                            value={call.silenceMs}
+                            onChange={(e) => setVoice((v) => v ? { ...v, call: { ...call, silenceMs: Number(e.target.value) } } : v)}
+                            onBlur={(e) => {
+                              const n = Math.min(2000, Math.max(400, Number(e.target.value) || 700));
+                              saveVoice({ call: { silenceMs: n } });
+                            }}
+                          />
+                          <span className="modal-hint">How long to wait after you stop talking before sending the utterance (400–2000).</span>
+                        </div>
+                        <div className="modal-field">
+                          <span className="modal-label">Mic sensitivity</span>
+                          <SelectDropdown<VoiceCallSensitivity>
+                            options={callSensitivityOptions}
+                            value={call.sensitivity}
+                            onChange={(val) => saveVoice({ call: { sensitivity: val } })}
+                            placement="bottom"
+                          />
+                        </div>
+                        <div className="modal-field" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                          <div>
+                            <span className="modal-label">Barge-in</span>
+                            <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>
+                              Talking while the voice is speaking interrupts it. Off waits until playback ends.
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={call.bargeIn}
+                            className={`toggle-switch${call.bargeIn ? ' on' : ''}`}
+                            onClick={() => saveVoice({ call: { bargeIn: !call.bargeIn } })}
+                            aria-label="Toggle barge-in"
+                          >
+                            <span className="toggle-knob" />
+                          </button>
+                        </div>
+                        <div className="modal-field">
+                          <span className="modal-label">Whisper model</span>
+                          <SelectDropdown<WhisperModel>
+                            options={whisperModelOptions}
+                            value={call.whisperModel}
+                            onChange={(val) => saveVoice({ call: { whisperModel: val } })}
+                            placement="bottom"
+                          />
+                          <span className="modal-hint">Local whisper.cpp model used for call utterances. Download files in the Whisper card above.</span>
+                        </div>
+                        <div className="modal-field">
+                          <span className="modal-label">Session profile</span>
+                          <SelectDropdown<string>
+                            options={callSessionProfileOptions}
+                            value={call.sessionProfileId}
+                            onChange={(val) => saveVoice({ call: { sessionProfileId: val } })}
+                            placement="bottom"
+                          />
+                          <span className="modal-hint">Held-open Claude Code Haiku session that talks during the call. Uses your Claude plan allowance.</span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {piperModalOpen && voice && (
                   <PiperVoiceModal
