@@ -50,6 +50,10 @@ describe('vite HTTP_ROUTES', () => {
     expect(block).toMatch(/['"]\/assistants['"]/);
   });
 
+  it('proxies /voice-call so POST /voice-call/start and /:id/turn|/end reach the API', () => {
+    expect(block).toMatch(/['"]\/voice-call['"]/);
+  });
+
   it('does not proxy /agent (loopback-only schedule-help)', () => {
     expect(block).not.toMatch(/['"]\/agent['"]/);
   });

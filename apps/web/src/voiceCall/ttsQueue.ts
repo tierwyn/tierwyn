@@ -20,6 +20,8 @@ export interface TtsQueue {
 export interface TtsQueueOpts {
   provider: TtsProvider;
   synthesize?: (text: string, signal: AbortSignal) => Promise<Blob | null>;
+  /** Test seam: HTMLAudioElement constructor. Browser default is `Audio`. */
+  AudioCtor?: { new (src?: string): HTMLAudioElement };
 }
 
 interface Job {
@@ -38,6 +40,8 @@ export function createTtsQueue(opts: TtsQueueOpts): TtsQueue {
   let objectUrl: string | null = null;
   let utterance: SpeechSynthesisUtterance | null = null;
   let pumping = false;
+  let gen = 0;
+  let settlePlay: (() => void) | null = null;
 
   const queue: TtsQueue = {
     enqueue(text: string) {
@@ -54,6 +58,7 @@ export function createTtsQueue(opts: TtsQueueOpts): TtsQueue {
       void pump();
     },
     stop() {
+      gen += 1;
       jobs.length = 0;
       for (const c of fetchAbort) c.abort();
       fetchAbort.clear();
@@ -65,6 +70,11 @@ export function createTtsQueue(opts: TtsQueueOpts): TtsQueue {
         try { audio.pause(); audio.removeAttribute('src'); audio.load(); } catch { /* ignore */ }
       }
       revoke();
+      // load() with no src never fires ended/error — settle the in-flight playBlob
+      // so pump() can exit and a later enqueue can start a new loop.
+      settlePlay?.();
+      settlePlay = null;
+      pumping = false;
       setPlaying(false);
       queue.onIdle?.();
     },
@@ -139,27 +149,33 @@ export function createTtsQueue(opts: TtsQueueOpts): TtsQueue {
 
   async function pump(): Promise<void> {
     if (pumping) return;
+    const myGen = gen;
     pumping = true;
     try {
       while (jobs.length > 0) {
+        if (myGen !== gen) return;
         const job = jobs[0]!;
         if (!job.ready) {
           await fillAhead();
+          if (myGen !== gen) return;
           if (!job.ready) break;
         }
         setPlaying(true);
         if (job.browser || !job.blob) await playBrowser(job.text);
         else await playBlob(job.blob);
+        if (myGen !== gen) return;
         jobs.shift();
         void fillAhead();
       }
     } finally {
-      pumping = false;
-      if (jobs.length === 0) {
-        setPlaying(false);
-        queue.onIdle?.();
-      } else if (jobs[0] && !jobs[0].ready) {
-        // Waiting on synthesis; fillAhead will re-enter pump.
+      if (myGen === gen) {
+        pumping = false;
+        if (jobs.length === 0) {
+          setPlaying(false);
+          queue.onIdle?.();
+        } else if (jobs[0] && !jobs[0].ready) {
+          // Waiting on synthesis; fillAhead will re-enter pump.
+        }
       }
     }
   }
@@ -167,26 +183,37 @@ export function createTtsQueue(opts: TtsQueueOpts): TtsQueue {
   function playBrowser(text: string): Promise<void> {
     if (typeof speechSynthesis === 'undefined') return Promise.resolve();
     return new Promise((resolve) => {
+      const myGen = gen;
       const u = new SpeechSynthesisUtterance(text);
       utterance = u;
-      u.onend = u.onerror = () => { if (utterance === u) utterance = null; resolve(); };
+      const done = () => {
+        if (utterance === u) utterance = null;
+        if (settlePlay === done) settlePlay = null;
+        resolve();
+      };
+      settlePlay = done;
+      u.onend = u.onerror = done;
       speechSynthesis.speak(u);
+      if (myGen !== gen) done();
     });
   }
 
   function playBlob(blob: Blob): Promise<void> {
-    if (typeof Audio === 'undefined') return Promise.resolve();
+    const Ctor = opts.AudioCtor ?? (typeof Audio !== 'undefined' ? Audio : undefined);
+    if (!Ctor) return Promise.resolve();
     return new Promise((resolve) => {
       revoke();
       const url = URL.createObjectURL(blob);
       objectUrl = url;
-      if (!audio) audio = new Audio();
+      if (!audio) audio = new Ctor();
       const el = audio;
       const done = () => {
         el.onended = null;
         el.onerror = null;
+        if (settlePlay === done) settlePlay = null;
         resolve();
       };
+      settlePlay = done;
       el.onended = done;
       el.onerror = done;
       el.src = url;

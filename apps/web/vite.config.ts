@@ -34,6 +34,7 @@ const HTTP_ROUTES = [
   '/auth', '/profiles', '/projects', '/conversations', '/events',
   '/settings', '/agents', '/catalogue', '/models', '/files', '/spawn', '/proxy',
   '/transcribe',
+  '/voice-call',
   '/tts',
   '/enhance',
   '/schedule-packs',
