@@ -9,7 +9,7 @@ import { randomUUID } from 'crypto';
 import { rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { extname, join } from 'path';
-import type { WhisperModel } from '@tierwyn/shared';
+import type { AgentStatus, WhisperModel } from '@tierwyn/shared';
 import { catalogue } from '../catalogue.js';
 import { registry } from '../registry.js';
 import { rejectBearer } from '../auth/rejectBearer.js';
@@ -340,7 +340,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             const e = events[i]!;
             if (e.type === 'status') {
               agentStatus = agentStatusFromLive(
-                (e.payload as { status?: string }).status as FrontTurnInput['agentStatus'],
+                (e.payload as { status?: AgentStatus }).status,
               );
               agentAgeSec = Math.max(0, Math.round((now() - e.ts) / 1000));
               break;

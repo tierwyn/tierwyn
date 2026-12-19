@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentStatus, NormalisedEvent, TtsProvider, VoiceCallSettings } from '@tierwyn/shared';
 import { VOICE_CALL_DEFAULTS, VOICE_CALL_ONSET_RATIO } from '@tierwyn/shared';
 import { api } from './api.js';
-import { createVad, type Vad } from './voiceCall/vad.js';
+import { createVad, type Vad, type VadEvent } from './voiceCall/vad.js';
 import { SampleRing } from './voiceCall/ringBuffer.js';
 import { sliceAndEncodeWav } from './voiceCall/wav.js';
 import { createTtsQueue, type TtsQueue } from './voiceCall/ttsQueue.js';
@@ -94,7 +94,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const activeRef = useRef(false);
   const mutedRef = useRef(false);
   const thinkingRef = useRef(false);
-  const handleVadRef = useRef<(type: string, startT: number, endT?: number) => void>(() => {});
+  const handleVadRef = useRef<(e: VadEvent) => void>(() => {});
 
   const addCaption = useCallback((kind: VoiceCallCaptionKind, text: string) => {
     const id = ++captionSeq.current;
@@ -156,7 +156,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     }
   }, [abortTurn, teardownMedia]);
 
-  const postTurn = useCallback(async (init: RequestInit & { kind?: 'hello' | 'report' } | { audio: Blob; prefix?: string }) => {
+  const postTurn = useCallback(async (init: { kind: 'hello' | 'report' } | { audio: Blob; prefix?: string }) => {
     const callId = callIdRef.current;
     if (!callId) return;
     abortTurn();
@@ -231,8 +231,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     }
   }, [abortTurn, addCaption, speak]);
 
-  const handleVad = useCallback((type: string, startT: number, endT?: number) => {
-    if (type === 'utteranceStart') {
+  const handleVad = useCallback((e: VadEvent) => {
+    if (e.type === 'utteranceStart') {
       const playing = ttsRef.current?.playing;
       if (playing && !bargeInRef.current) return;
       if (playing) {
@@ -244,16 +244,16 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       setHearing(true);
       return;
     }
-    if (type === 'resumed') {
+    if (e.type === 'resumed') {
       abortTurn();
       setHearing(true);
       return;
     }
-    if (type === 'utteranceEnd' && endT !== undefined) {
+    if (e.type === 'utteranceEnd') {
       setHearing(false);
       const ring = ringRef.current;
       if (!ring) return;
-      const samples = ring.slice(startT, endT);
+      const samples = ring.slice(e.startT, e.endT);
       if (samples.length < 1600) return; // < ~100 ms at 16 kHz after downsample; VAD already gated
       const wav = sliceAndEncodeWav(samples, sampleRateRef.current);
       const prefix = pendingPrefixRef.current || undefined;
@@ -313,7 +313,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         setLevel(Math.min(1, rms / 0.08));
         if (!activeRef.current || mutedRef.current) return;
         for (const e of vad.push({ t, rms })) {
-          handleVadRef.current(e.type, e.startT, 'endT' in e ? e.endT : undefined);
+          handleVadRef.current(e);
         }
       };
       const source = ctx.createMediaStreamSource(stream);
