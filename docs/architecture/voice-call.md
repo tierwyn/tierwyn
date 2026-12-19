@@ -1,0 +1,95 @@
+# Voice call (hands-free)
+
+A **Call** button next to the composer starts a hands-free loop: you talk, a short front-tier reply is spoken, and instructions you meant for the conversation's agent are forwarded as a normal prompt or steer.
+
+Call talk is **not** dictation. Dictation still fills the composer; a call never writes into the box. See [Dictation](dictation.md).
+
+**Code:** `apps/server/src/voiceCall/`, `apps/server/src/routes/voiceCall.ts`, `apps/web/src/voiceCall/`, `apps/web/src/useVoiceCall.ts`, `apps/web/src/components/VoiceCallBar.tsx`, `packages/shared/src/voiceSentences.ts`
+
+---
+
+## How a turn runs
+
+1. The browser keeps the mic open. An AudioWorklet posts ~20 ms RMS frames; energy VAD (adaptive noise floor, 700 ms silence by default) decides when an utterance ends.
+2. The client encodes a 16 kHz mono WAV and `POST`s it to `/voice-call/:id/turn`.
+3. The server transcribes with local whisper.cpp, drops hallucinations, and streams a **front-tier** reply as NDJSON.
+4. The front model starts every reply with a tag:
+   - **F** — forward the operator's **verbatim** words to the back-tier agent (never the front model's text).
+   - **N** — speak only; nothing is sent to the agent.
+   - **W** — wait; keep listening and prepend this transcript to the next utterance.
+5. Spoken sentences go through the existing TTS path (`POST /tts/synthesize`, or browser speech as fallback).
+6. When the back-tier agent finishes a turn (voice-forwarded **or** typed during the call), the client posts `{kind:'report'}` so the front model can summarise.
+
+The Call button is hidden when `getUserMedia` or AudioWorklet is missing. It is disabled until a composer profile is selected.
+
+---
+
+## Front tier (Phase 1)
+
+Phase 1 uses a held-open **Claude Code** `textOnly` session (Haiku): `tools: []`, no MCP, no persisted native session, empty cwd under the data dir. No spawn token is minted. Settings → Voice → Voice call picks the session profile (first enabled Haiku by default).
+
+Cloud Direct-LLM backends (A/B) are not implemented yet. The settings row stores `backend: 'session'`. A later cloud backend must be refused on Private Assistant and Super inbox conversations.
+
+---
+
+## What is stored
+
+Call captions and front-tier chat are **ephemeral**. Only a forwarded prompt or steer is persisted, with `voiceCall: true` and a 📞 badge on the transcript card.
+
+---
+
+## Routes (cookie only)
+
+Bearer tokens are rejected (`403 { error: 'operator only' }`). Agents cannot start or drive a call.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| `POST` | `/voice-call/start` | `{ conversationId }` | `{ callId }` |
+| `POST` | `/voice-call/:id/turn` | JSON `{kind:'hello'\|'report'}` **or** multipart `audio` + optional `prefix` | NDJSON (`heard` → `decision` → `say*` → `done`, or `dropped` / `error`) |
+| `POST` | `/voice-call/:id/end` | — | `204` |
+
+After start, the client posts `{kind:'hello'}` so the front session can greet. One in-flight turn per call; a second device's Call ends the first. Idle teardown after 10 minutes. Audio ≤ 2 MB. The front session rotates after 12 exchanges.
+
+---
+
+## Send table (back tier)
+
+Forwarding reuses the composer send path (`intent: 'auto'`). Voice never force-steers and never answers approval cards.
+
+| Agent state | Action |
+|---|---|
+| No profile selected | Blocked |
+| Pending approval card | Blocked (front model speaks that it needs approval) |
+| Running + live-inject | Steer |
+| Running + queue / force-only | Steer queued |
+| Idle / done / waiting with no card | Prompt |
+
+---
+
+## Settings → Voice → Voice call
+
+Stored as `voice.call` in the existing `voice` settings row. No migration.
+
+| Field | Default |
+|---|---|
+| End-of-turn silence | 700 ms (400–2000) |
+| Sensitivity | medium (onset 4.0 / 2.8 / 2.0 × noise floor) |
+| Barge-in | on (speech during TTS interrupts; off waits) |
+| Whisper model | `base` (`small` / `medium` if downloaded) |
+| Session profile | first enabled Claude Code Haiku |
+
+TTS voice and provider inherit Settings → Voice → Read aloud.
+
+---
+
+## Limits and safety
+
+- Front session is tool-free; digest of agent activity is redacted (`redactAll`) and wrapped as untrusted.
+- Private Assistant / Super inbox conversations use the session backend only (Phase 1).
+- `getUserMedia` constraints request echoCancellation, noiseSuppression, and autoGainControl. While TTS plays, onset is raised ×1.8 and barge-in needs ≥ 250 ms of voiced audio.
+
+---
+
+## Not in Phase 1
+
+Speculative 300 ms start, semantic hold, push-to-talk, Headphones toggle, Direct-LLM streaming backends, and Silero VAD.

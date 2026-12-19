@@ -77,6 +77,7 @@ Last choice is remembered in `tierwyn.voice.slowEnhanceContext`: `'false'` (clea
 - **Browser STT**: no modal, no server cleanup/enhance.
 - **✨ Quick / Context / Enhance with the project**: manual rewrite of the current draft (also on the prompt-collection Enhance modal); not started from the mic strip.
 - A third slider stop: Fast/Slow stays two-way; the Slow modal holds the three enhance/cleanup choices.
+- **Voice call**: the Call button is a separate hands-free loop (front-tier spoken replies + optional forward to the agent). It does not fill the composer. See [Voice call](voice-call.md).
 
 ---
 

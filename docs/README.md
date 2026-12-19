@@ -75,6 +75,7 @@ Agents: same rule in [AGENTS.md](../AGENTS.md) and [CLAUDE.md](../CLAUDE.md).
 - **[Jev](architecture/jev.md)**: TypeSafe decision model: notification filter + conversation auto-tagging
 - **[Grok Bot inbound watcher](architecture/grok-bot-watcher.md)**: unsolicited Bot messages into pinned conversations
 - **[Dictation (STT/TTS)](architecture/dictation.md)**: Whisper dictation modes and TTS providers
+- **[Voice call](architecture/voice-call.md)**: hands-free Call button, front-tier Haiku session, NDJSON turns
 - **[Prompt Collection](architecture/prompt-collection.md)**: saved prompts library
 - **[Remote Hosts](architecture/remote-hosts.md)**: `tierwyn node` daemon, hub-package vs GitHub install, enrollment, Trust, `node.json`, Runs on, P3 streaming tunnel / remote edit / worktrees / checkpoints / self-update
 - **[Agent sandbox (bwrap)](architecture/sandbox.md)**: bubblewrap isolation for agent CLIs: settings precedence, capability fail-closed paths, monotonic spawn inheritance, timing
