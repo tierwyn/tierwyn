@@ -13,7 +13,10 @@ export async function* readNdjson<T>(res: Response): AsyncGenerator<T> {
   let buf = '';
   while (true) {
     const { done, value } = await reader.read();
-    if (done) break;
+    if (done) {
+      buf += dec.decode();
+      break;
+    }
     buf += dec.decode(value, { stream: true });
     let nl = buf.indexOf('\n');
     while (nl >= 0) {

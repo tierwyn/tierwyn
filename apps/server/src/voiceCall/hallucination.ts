@@ -1,15 +1,9 @@
 /** Whisper silence / outro hallucinations that must never reach the front model. */
 const BLOCKLIST = new Set([
-  'thank you.',
-  'thank you',
   'thanks for watching',
   'thanks for watching.',
   'thank you for watching',
   'thank you for watching.',
-  'you',
-  'bye.',
-  'bye',
-  'thanks',
   '[blank_audio]',
   '(music)',
   '*music*',

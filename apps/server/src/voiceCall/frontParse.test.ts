@@ -42,6 +42,34 @@ describe('createFrontParser', () => {
     expect(p.flush()).toMatchObject({ decision: 'wait', say: [], text: '' });
   });
 
+  it('accepts F: / F Okay / **F** and does not speak the tag', () => {
+    const colon = createFrontParser();
+    colon.push('F: On it, sending that along now.\n');
+    const a = colon.flush();
+    expect(a.decision).toBe('forward');
+    expect(a.text).toMatch(/^On it/);
+    expect(a.text).not.toMatch(/^F/);
+
+    const okay = createFrontParser();
+    okay.push('F Okay, sending it.\n');
+    const b = okay.flush();
+    expect(b.decision).toBe('forward');
+    expect(b.text).toMatch(/^Okay/);
+    expect(b.text).not.toMatch(/^F\b/);
+
+    const wrapped = createFrontParser();
+    wrapped.push('**F**\nOn it, sending that along now.\n');
+    expect(wrapped.flush().decision).toBe('forward');
+  });
+
+  it('does not treat For example as a tag', () => {
+    const p = createFrontParser();
+    p.push('For example the agent is still running tests right now.');
+    const out = p.flush();
+    expect(out.decision).toBe('none');
+    expect(out.text).toContain('For example');
+  });
+
   it('empty reply is N with no speech', () => {
     const p = createFrontParser();
     expect(p.flush()).toEqual({ decision: 'none', say: [], text: '' });

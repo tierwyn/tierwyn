@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decideCallSend } from './sendDecision.js';
+import { decideCallSend, lastPendingInteraction } from './sendDecision.js';
 
 describe('decideCallSend', () => {
   it('blocks when no profile is selected', () => {
@@ -29,6 +29,20 @@ describe('decideCallSend', () => {
         steerClass: 'live',
       })).toEqual({ action: 'prompt' });
     }
+  });
+
+  it('lastPendingInteraction is id-keyed, not a counter', () => {
+    const events = [
+      { type: 'interaction_request', payload: { requestId: 'a' } },
+      { type: 'interaction_resolved', payload: { requestId: 'a' } },
+      { type: 'interaction_request', payload: { requestId: 'b' } },
+      { type: 'interaction_resolved', payload: { requestId: 'missing' } },
+    ];
+    expect(lastPendingInteraction(events)?.payload?.requestId).toBe('b');
+    expect(lastPendingInteraction([
+      { type: 'interaction_request', payload: { requestId: 'a' } },
+      { type: 'interaction_resolved', payload: { requestId: 'a' } },
+    ])).toBeUndefined();
   });
 
   it('steers with intent auto when running and live', () => {

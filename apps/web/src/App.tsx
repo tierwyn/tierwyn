@@ -13,7 +13,7 @@ import { TranscriptErrorBoundary } from './components/TranscriptErrorBoundary.js
 import { InputBar, type InputBarHandle } from './components/InputBar.js';
 import { VoiceCallBar } from './components/VoiceCallBar.js';
 import { useVoiceCall } from './useVoiceCall.js';
-import { decideCallSend } from './voiceCall/sendDecision.js';
+import { decideCallSend, lastPendingInteraction } from './voiceCall/sendDecision.js';
 import { Sidebar } from './components/Sidebar.js';
 import { ScheduleBrowser } from './components/ScheduleBrowser.js';
 import { ScheduleCalendarPane } from './components/ScheduleCalendarPane.js';
@@ -3202,14 +3202,10 @@ function Shell({ onDeauthenticate }: ShellProps) {
     if (handoffOverride) patchSelectedPending(null);
   }, [conversation, currentSessionId, isRunning, sendSteer, notConnectedNotice, dispatchPrompt, dispatchCommand, composerProfile, patchSelectedPending]);
 
-  const pendingCallInteraction = useMemo(() => {
-    let n = 0;
-    for (const e of events) {
-      if (e.type === 'interaction_request') n++;
-      else if (e.type === 'interaction_resolved') n = Math.max(0, n - 1);
-    }
-    return n > 0;
-  }, [events]);
+  const pendingCallInteraction = useMemo(
+    () => Boolean(lastPendingInteraction(events)),
+    [events],
+  );
 
   const sendFromCall = useCallback((text: string) => {
     const profile = composerProfile;

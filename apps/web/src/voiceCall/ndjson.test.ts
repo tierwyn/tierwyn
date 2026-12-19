@@ -10,4 +10,16 @@ describe('readNdjson', () => {
     for await (const row of readNdjson<{ t: string }>(res)) rows.push(row);
     expect(rows).toEqual([{ t: 'heard', text: 'hi' }, { t: 'done' }]);
   });
+
+  it('flushes a final decoder chunk that has no trailing newline', async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new TextEncoder().encode('{"t":"done"}'));
+        c.close();
+      },
+    });
+    const rows = [];
+    for await (const row of readNdjson<{ t: string }>(new Response(stream))) rows.push(row);
+    expect(rows).toEqual([{ t: 'done' }]);
+  });
 });

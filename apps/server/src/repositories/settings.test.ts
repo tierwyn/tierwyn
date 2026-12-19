@@ -259,6 +259,14 @@ describe('voice settings tts', () => {
     updateVoiceSettings(db, { call: { silenceMs: 9000 } });
     expect(getVoiceSettings(db).call.silenceMs).toBe(2000);
   });
+
+  it('clamps maxUtteranceSec to 5–60 and coerces backend direct to session', () => {
+    const db = freshDb();
+    updateVoiceSettings(db, { call: { maxUtteranceSec: 120, backend: 'direct' } });
+    const s = getVoiceSettings(db).call;
+    expect(s.maxUtteranceSec).toBe(60);
+    expect(s.backend).toBe('session');
+  });
 });
 
 describe('timeout settings', () => {

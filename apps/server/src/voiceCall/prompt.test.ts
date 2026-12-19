@@ -17,6 +17,8 @@ describe('FRONT_SYSTEM_PROMPT', () => {
     expect(FRONT_SYSTEM_PROMPT).toMatch(/\bW\b/);
     expect(FRONT_SYSTEM_PROMPT).toMatch(/REPORT/);
     expect(FRONT_SYSTEM_PROMPT).toMatch(/HELLO/);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/PRIMING/);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/call_history/);
   });
 });
 
@@ -52,6 +54,20 @@ describe('assembleUserMessage', () => {
     });
     expect(hello).toContain('KIND: HELLO');
     expect(hello).not.toContain('OPERATOR SAID');
+  });
+
+  it('wraps rotation seed as trusted call_history on PRIMING', () => {
+    const msg = assembleUserMessage({
+      utterance: '',
+      kind: 'priming',
+      digest: 'You: hi\nVoice: hello',
+      agentStatus: 'none',
+    });
+    expect(msg).toContain('KIND: PRIMING');
+    expect(msg).toContain('<call_history>');
+    expect(msg).toContain('You: hi');
+    expect(msg).not.toContain('<agent_updates>');
+    expect(msg).not.toContain('OPERATOR SAID');
   });
 });
 

@@ -7,7 +7,7 @@ import { assembleUserMessage, FRONT_SYSTEM_PROMPT } from './prompt.js';
 
 export interface FrontTurnInput {
   utterance: string;
-  kind: 'utterance' | 'report' | 'hello';
+  kind: 'utterance' | 'report' | 'hello' | 'priming';
   digest: string;
   agentStatus: 'idle' | 'running' | 'waiting' | 'error' | 'none';
   /** Optional age of the current agent status, seconds. */

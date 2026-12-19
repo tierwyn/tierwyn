@@ -17,23 +17,32 @@ export function createFrontParser(): {
   let body = '';
   const splitter = createSentenceSplitter();
 
+  /** F / N / W, plus F: / F. / **F** / [F] / "F Okay". Not "For example". */
+  const TAG_LINE = /^\s*[*\[]*([FNW])(?:[\]*.]*)?(?:\s*[:.\-–]\s*|\s+|$)(.*)$/i;
+
+  function parseTagLine(line: string): { tag?: FrontDecision; rest: string } {
+    const m = line.match(TAG_LINE);
+    if (!m) return { rest: line };
+    const tag = TAG[m[1]!.toUpperCase()];
+    return { tag, rest: (m[2] ?? '').trimStart() };
+  }
+
   function takeTag(force: boolean): string {
     if (decided) return '';
     const nl = head.indexOf('\n');
     if (nl >= 0) {
       const line = head.slice(0, nl).trim();
       head = head.slice(nl + 1);
-      const tag = TAG[line];
-      decided = tag ?? 'none';
-      return tag ? '' : line;
+      const parsed = parseTagLine(line);
+      decided = parsed.tag ?? 'none';
+      return parsed.tag ? parsed.rest : line;
     }
     if (head.length >= 3 || force) {
       const raw = head;
       head = '';
-      const trimmed = raw.trim();
-      const tag = TAG[trimmed];
-      decided = tag ?? 'none';
-      return tag ? '' : raw;
+      const parsed = parseTagLine(raw.trim());
+      decided = parsed.tag ?? 'none';
+      return parsed.tag ? parsed.rest : raw;
     }
     return '';
   }

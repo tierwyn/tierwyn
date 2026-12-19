@@ -17,6 +17,10 @@ function clip(s: string, n: number): string {
   return `${t.slice(0, Math.max(0, n - 1)).trimEnd()}…`;
 }
 
+function stripDigestTags(s: string): string {
+  return s.replace(/<\/?(?:agent_updates|call_history)>/gi, '');
+}
+
 function toolTarget(input: Record<string, unknown>): string {
   const raw = input.command ?? input.file_path ?? input.path ?? input.filePath ?? input.target;
   if (typeof raw === 'string' && raw.trim()) {
@@ -109,10 +113,10 @@ export function digestEvents(
   if (files.length) {
     lines.push(`files: ${files.slice(-FILE_CAP).join(', ')}`);
   }
-  if (lastError) lines.push(`error: ${clip(lastError, 200)}`);
+  if (lastError) lines.push(`error: ${clip(redactAll(lastError), 200)}`);
   if (helpersRunning) lines.push(`helpers running: ${helpersRunning}`);
   const tail = kind === 'report' ? REPORT_TAIL : MSG_TAIL;
-  if (lastMessage.trim()) lines.push(`last message: ${clip(lastMessage, tail)}`);
+  if (lastMessage.trim()) lines.push(`last message: ${clip(redactAll(lastMessage), tail)}`);
 
-  return redactAll(clip(lines.join('\n'), CAP));
+  return clip(stripDigestTags(redactAll(lines.join('\n'))), CAP);
 }

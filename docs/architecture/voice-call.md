@@ -28,7 +28,9 @@ The Call button is hidden when `getUserMedia` or AudioWorklet is missing. It is 
 
 Phase 1 uses a held-open **Claude Code** `textOnly` session (Haiku): `tools: []`, no MCP, no persisted native session, empty cwd under the data dir. No spawn token is minted. Settings → Voice → Voice call picks the session profile (first enabled Haiku by default).
 
-Cloud Direct-LLM backends (A/B) are not implemented yet. The settings row stores `backend: 'session'`. A later cloud backend must be refused on Private Assistant and Super inbox conversations.
+Cloud Direct-LLM backends (A/B) are not implemented yet. Stored `backend: 'direct'` is coerced to `session`. A later cloud backend must be refused on Private Assistant and Super inbox conversations.
+
+If the conversation's agent is a non-Anthropic or local model, the redacted activity digest still goes to Anthropic through the Haiku front session.
 
 ---
 
@@ -45,10 +47,10 @@ Bearer tokens are rejected (`403 { error: 'operator only' }`). Agents cannot sta
 | Method | Path | Body | Response |
 |---|---|---|---|
 | `POST` | `/voice-call/start` | `{ conversationId }` | `{ callId }` |
-| `POST` | `/voice-call/:id/turn` | JSON `{kind:'hello'\|'report'}` **or** multipart `audio` + optional `prefix` | NDJSON (`heard` → `decision` → `say*` → `done`, or `dropped` / `error`) |
+| `POST` | `/voice-call/:id/turn` | JSON `{kind:'hello'\|'report'}` **or** multipart `audio` + optional `prefix` + optional `durationSec` | NDJSON (`heard` → `decision` → `say*` → `done`, or `dropped` / `error`) |
 | `POST` | `/voice-call/:id/end` | — | `204` |
 
-After start, the client posts `{kind:'hello'}` so the front session can greet. One in-flight turn per call; a second device's Call ends the first. Idle teardown after 10 minutes. Audio ≤ 2 MB. The front session rotates after 12 exchanges.
+After start, the client posts `{kind:'hello'}` so the front session can greet. One in-flight turn per call; a second device's Call ends the first (the first browser should hang up when a later turn returns 404). Idle teardown after 10 minutes of no turns **unless** the conversation's agent is still running or waiting. Audio ≤ 2 MB (about 60 s of 16 kHz PCM16). The front session rotates after 12 exchanges.
 
 ---
 
@@ -59,7 +61,7 @@ Forwarding reuses the composer send path (`intent: 'auto'`). Voice never force-s
 | Agent state | Action |
 |---|---|
 | No profile selected | Blocked |
-| Pending approval card | Blocked (front model speaks that it needs approval) |
+| Pending approval card | Blocked (the client speaks a local note that it needs approval) |
 | Running + live-inject | Steer |
 | Running + queue / force-only | Steer queued |
 | Idle / done / waiting with no card | Prompt |
@@ -77,8 +79,9 @@ Stored as `voice.call` in the existing `voice` settings row. No migration.
 | Barge-in | on (speech during TTS interrupts; off waits) |
 | Whisper model | `base` (`small` / `medium` if downloaded) |
 | Session profile | first enabled Claude Code Haiku |
+| Max utterance | 30 s (clamped 5–60; 2 MB upload ≈ 60 s of 16 kHz PCM16) |
 
-TTS voice and provider inherit Settings → Voice → Read aloud.
+TTS voice and provider inherit Settings → Voice → Read aloud. A stored `backend: 'direct'` is coerced to `session` until Phase 2.
 
 ---
 

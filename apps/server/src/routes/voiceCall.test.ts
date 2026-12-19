@@ -6,7 +6,8 @@ import { join } from 'path';
 import Database from 'better-sqlite3';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
-import { seedDefaultSettings } from '../db/seed.js';
+import { seedCatalogue, seedDefaultSettings, enableAllAgents } from '../db/seed.js';
+import { catalogue } from '../catalogue.js';
 import { createProject } from '../repositories/projects.js';
 import { createConversation } from '../repositories/conversations.js';
 import type { FrontBackend, FrontTurnInput } from '../voiceCall/backend.js';
@@ -72,7 +73,10 @@ describe('voice-call routes', () => {
   beforeEach(() => {
     db = new Database(':memory:');
     runMigrations(db, migrations);
+    seedCatalogue(db);
+    enableAllAgents(db);
     seedDefaultSettings(db);
+    catalogue.load(db);
     dataDir = mkdtempSync(join(tmpdir(), 'voice-call-rt-'));
     const project = createProject(db, { name: 'p', rootPath: '/tmp/p' });
     cid = createConversation(db, { projectId: project.id, title: 'c' }).id;
@@ -101,6 +105,26 @@ describe('voice-call routes', () => {
     });
     return app;
   }
+
+  it('start 400s when no enabled Haiku profile exists', async () => {
+    db.prepare("UPDATE agents SET enabled_flag = 0 WHERE id = 'claude-code'").run();
+    catalogue.load(db);
+    const backend = scriptedBackend(['N\nhi']);
+    const app = appWith(backend);
+    const { base, close } = await listen(app);
+    try {
+      const start = await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      });
+      expect(start.status).toBe(400);
+      const body = await start.json() as { error: string };
+      expect(body.error).toMatch(/Haiku/i);
+    } finally {
+      await close();
+    }
+  });
 
   it('start → hello NDJSON: decision then say then done', async () => {
     const backend = scriptedBackend(['N\nI am here and ready.\n']);
@@ -164,7 +188,7 @@ describe('voice-call routes', () => {
   it('dropped path skips the front backend', async () => {
     const backend = scriptedBackend(['N\nnope']);
     const app = appWith(backend, {
-      transcribe: async () => ({ text: 'thank you.' }),
+      transcribe: async () => ({ text: 'thanks for watching' }),
     });
     const { base, close } = await listen(app);
     try {
@@ -461,6 +485,7 @@ describe('voice-call routes', () => {
       });
       expect(h1.status).toBe(200);
       expect(first.closed).toBe(true);
+      expect(second.inputs[0]?.kind).toBe('priming');
       const h2 = await fetch(`${base}/voice-call/${callId}/turn`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },

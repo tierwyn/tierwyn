@@ -15,8 +15,6 @@ import { registry } from '../registry.js';
 import { rejectBearer } from '../auth/rejectBearer.js';
 import { getVoiceSettings } from '../repositories/settings.js';
 import { getConversation } from '../repositories/conversations.js';
-import { getProject } from '../repositories/projects.js';
-import { getSuperByConversationId } from '../repositories/super.js';
 import { listEventsForConversation } from '../repositories/events.js';
 import { transcribeBuffer } from './transcribe.js';
 import {
@@ -97,24 +95,19 @@ function isWhisperModel(v: unknown): v is WhisperModel {
   return v === 'base' || v === 'small' || v === 'medium';
 }
 
-function resolveSessionModel(db: Database): string {
+function resolveSessionModel(db: Database): { model: string } | { error: string } {
   const settings = getVoiceSettings(db).call;
   if (settings.sessionProfileId) {
     const named = catalogue.getProfile(settings.sessionProfileId);
-    if (named?.agentType === 'claude-code' && named.model) return named.model;
+    if (named?.enabled && named.agentType === 'claude-code' && named.model) {
+      return { model: named.model };
+    }
   }
-  const haiku = catalogue.listAllProfiles().find(
+  const haiku = catalogue.listProfiles().find(
     (p) => p.agentType === 'claude-code' && /haiku/i.test(`${p.id} ${p.model} ${p.label}`),
   );
-  return haiku?.model ?? 'claude-haiku-4-5';
-}
-
-function isolatedOrSuperInbox(db: Database, conversationId: string): boolean {
-  const conv = getConversation(db, conversationId);
-  if (!conv) return false;
-  const project = getProject(db, conv.projectId);
-  if (project?.kind === 'isolated') return true;
-  return Boolean(getSuperByConversationId(db, conversationId));
+  if (haiku?.model) return { model: haiku.model };
+  return { error: 'No enabled Claude Code Haiku profile. Enable one in Settings → Agents.' };
 }
 
 function writeNdjson(res: Response, line: NdjsonLine): void {
@@ -182,7 +175,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
       const ac = new AbortController();
       for await (const _ of next.streamReply({
         utterance: '',
-        kind: 'hello',
+        kind: 'priming',
         digest: seed,
         agentStatus: 'none',
       }, ac.signal)) {
@@ -218,18 +211,17 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
       res.status(404).json({ error: 'conversation not found' });
       return;
     }
-    const backendKind = getVoiceSettings(db).call.backend;
-    // Q5: cloud A is Phase 2. Guard so isolated / Super inbox never hit a cloud backend.
-    if (backendKind === 'direct' && isolatedOrSuperInbox(db, conversationId)) {
-      res.status(400).json({
-        error: 'cloud voice-call backend is not allowed on isolated or Super inbox conversations',
-      });
-      return;
-    }
+    // Phase 1 always uses the session backend (settings coerce `direct` away).
+    // Phase 2: refuse a cloud backend on isolated / Super inbox conversations (Q5).
 
     const runStart = async (): Promise<void> => {
       await endActive('replaced');
-      const model = resolveSessionModel(db);
+      const resolved = resolveSessionModel(db);
+      if ('error' in resolved) {
+        if (!res.headersSent) res.status(400).json({ error: resolved.error });
+        return;
+      }
+      const model = resolved.model;
       const cwd = join(deps.dataDir, 'voice-call-cwd');
       const backend = makeBackend(model, cwd);
       try {

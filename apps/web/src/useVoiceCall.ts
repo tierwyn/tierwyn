@@ -7,6 +7,7 @@ import { SampleRing } from './voiceCall/ringBuffer.js';
 import { sliceAndEncodeWav } from './voiceCall/wav.js';
 import { createTtsQueue, type TtsQueue } from './voiceCall/ttsQueue.js';
 import { readNdjson, type VoiceCallNdjson } from './voiceCall/ndjson.js';
+import { lastPendingInteraction } from './voiceCall/sendDecision.js';
 import { decideIncomingTurn, type VoiceTurnKind } from './voiceCall/turnGate.js';
 import { VOICE_CALL_WORKLET_NAME, VOICE_CALL_WORKLET_SOURCE, voiceCallSupported } from './voiceCall/captureWorklet.js';
 
@@ -101,7 +102,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const startingRef = useRef(false);
   const startAbortRef = useRef<AbortController | null>(null);
   const inFlightKindRef = useRef<VoiceTurnKind | null>(null);
-  const pendingAudioRef = useRef<Array<{ audio: Blob; prefix?: string }>>([]);
+  const pendingAudioRef = useRef<Array<{ audio: Blob; prefix?: string; durationSec?: number }>>([]);
   const pendingReportRef = useRef(false);
   const lastLevelRef = useRef(0);
   const lastLevelTsRef = useRef(0);
@@ -176,7 +177,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
 
   hangupRef.current = hangup;
 
-  const postTurn = useCallback(async (init: { kind: 'hello' | 'report' } | { audio: Blob; prefix?: string }) => {
+  const postTurn = useCallback(async (init: { kind: 'hello' | 'report' } | { audio: Blob; prefix?: string; durationSec?: number }) => {
     const callId = callIdRef.current;
     if (!callId) return;
     const kind: VoiceTurnKind = 'audio' in init ? 'utterance' : init.kind;
@@ -184,7 +185,13 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     if (action === 'skip') return;
     if (action === 'queue') {
       if (kind === 'report') pendingReportRef.current = true;
-      else if ('audio' in init) pendingAudioRef.current.push({ audio: init.audio, prefix: init.prefix });
+      else if ('audio' in init) {
+        pendingAudioRef.current.push({
+          audio: init.audio,
+          prefix: init.prefix,
+          durationSec: init.durationSec,
+        });
+      }
       return;
     }
     if (action === 'barge') abortTurn();
@@ -200,7 +207,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       setThinking(false);
       const nextAudio = pendingAudioRef.current.shift();
       if (nextAudio) {
-        void postTurn({ audio: nextAudio.audio, prefix: nextAudio.prefix });
+        void postTurn({ audio: nextAudio.audio, prefix: nextAudio.prefix, durationSec: nextAudio.durationSec });
         return;
       }
       if (pendingReportRef.current) {
@@ -214,6 +221,9 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         const fd = new FormData();
         fd.append('audio', init.audio, 'utterance.wav');
         if (init.prefix) fd.append('prefix', init.prefix);
+        if (init.durationSec != null && Number.isFinite(init.durationSec)) {
+          fd.append('durationSec', String(init.durationSec));
+        }
         res = await api.voiceCallTurn(callId, fd, ac.signal);
       } else {
         res = await api.voiceCallTurn(callId, { kind: init.kind }, ac.signal);
@@ -301,7 +311,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       if (samples.length < 1600) return; // < ~100 ms at 16 kHz after downsample; VAD already gated
       const wav = sliceAndEncodeWav(samples, sampleRateRef.current);
       const prefix = pendingPrefixRef.current || undefined;
-      void postTurn({ audio: wav, prefix });
+      const durationSec = samples.length / sampleRateRef.current;
+      void postTurn({ audio: wav, prefix, durationSec });
     }
   }, [abortTurn, postTurn]);
 
@@ -336,7 +347,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         minOnsetMs: 100,
         minVoicedMs: 400,
         preRollMs: 300,
-        maxUtteranceSec: call.maxUtteranceSec,
+        maxUtteranceSec: Math.min(60, call.maxUtteranceSec),
         playbackBoost: 1.8,
         bargeInMinMs: 250,
       });
@@ -465,19 +476,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
 
   useEffect(() => {
     if (!active) return;
-    let pending: NormalisedEvent | undefined;
-    const open = new Map<string, NormalisedEvent>();
-    for (const e of opts.events) {
-      if (e.type === 'interaction_request') {
-        const id = e.payload.requestId;
-        open.set(id, e);
-        pending = e;
-      } else if (e.type === 'interaction_resolved') {
-        open.delete(e.payload.requestId);
-        pending = undefined;
-      }
-    }
-    const last = [...open.values()].at(-1) ?? pending;
+    const last = lastPendingInteraction(opts.events);
     if (!last || last.type !== 'interaction_request') return;
     const id = last.payload.requestId;
     if (spokenInteractionRef.current === id) return;
