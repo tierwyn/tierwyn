@@ -28,9 +28,9 @@ describe('steerClass', () => {
 
   it('maps hard-stop adapters to force (Interrupt & Send via kill+reinject)', () => {
     // opencode/kilocode/antigravity/copilot are also soft-cancel (soft wins in forceMechanism).
-    for (const agent of ['cursor', 'opencode', 'kilocode', 'antigravity', 'openclaw', 'copilot']) {
+    for (const agent of ['opencode', 'kilocode', 'antigravity', 'openclaw', 'copilot']) {
       expect(HARD_STOP_ADAPTERS.has(agent)).toBe(true);
-      expect(forceMechanism(agent)).toBe(['cursor', 'openclaw'].includes(agent) ? 'hard' : 'soft');
+      expect(forceMechanism(agent)).toBe(agent === 'openclaw' ? 'hard' : 'soft');
       // Catalogue may advertise steer:false (no soft mid-turn inject) — still force.
       expect(steerClass(agent, true)).toBe('force');
       expect(steerClass(agent, false)).toBe('force');

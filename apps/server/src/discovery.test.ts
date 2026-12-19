@@ -78,8 +78,7 @@ describe('DYNAMIC_MODEL_DISCOVERY', () => {
     expect(DYNAMIC_MODEL_DISCOVERY['opencode']).toBe(true);
   });
 
-  it('marks cursor, codex, hermes as dynamic', () => {
-    expect(DYNAMIC_MODEL_DISCOVERY['cursor']).toBe(true);
+  it('marks codex, hermes as dynamic', () => {
     expect(DYNAMIC_MODEL_DISCOVERY['codex']).toBe(true);
     expect(DYNAMIC_MODEL_DISCOVERY['hermes']).toBe(true);
   });

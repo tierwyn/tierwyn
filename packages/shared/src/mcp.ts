@@ -47,7 +47,6 @@ const MCP_CAPABILITY_NOTES: Record<string, string> = {
   'grok-build': 'ACP: http/sse injection depends on the agent’s advertised capabilities.',
   hermes: 'ACP (hermes ≥ 0.22): http/sse injection depends on the agent’s advertised capabilities.',
   antigravity: 'Loads ~/.gemini/config/mcp_config.json itself; Tierwyn cannot filter it.',
-  cursor: 'Loads ~/.cursor/mcp.json itself; Tierwyn cannot filter it.',
   opencode: 'ACP: http/sse injection depends on the agent’s advertised capabilities.',
   kilocode: 'ACP: http/sse injection depends on the agent’s advertised capabilities.',
   copilot: 'Injected via --additional-mcp-config @<0600 file> (stdio, http, sse); built-in MCPs stay disabled.',
@@ -413,7 +412,7 @@ export type McpNativeWriteScope = 'user' | 'project';
 
 /** Agents whose native MCP config Tierwyn can merge-write (JSON files, plus codex via `config/batchWrite`). */
 export const MCP_NATIVE_WRITABLE_AGENTS: ReadonlySet<string> = new Set([
-  'claude-code', 'codex', 'antigravity', 'qwen', 'kiro', 'cursor', 'opencode', 'kilocode', 'kimi',
+  'claude-code', 'codex', 'antigravity', 'qwen', 'kiro', 'opencode', 'kilocode', 'kimi',
 ]);
 
 /** http/sse native writes are limited to agents with a well-known remote shape. */

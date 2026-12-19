@@ -114,9 +114,9 @@ describe('MCP routes', () => {
       ['POST', '/mcp/servers'],
       ['GET', `/conversations/${convId}/mcp`],
       ['PUT', '/mcp/servers/everything/secrets/env/PROBE_SECRET'],
-      ['GET', '/mcp/native?agentType=cursor'],
-      ['POST', '/mcp/native/cursor'],
-      ['DELETE', '/mcp/native/cursor/entry/x'],
+      ['GET', '/mcp/native?agentType=qwen'],
+      ['POST', '/mcp/native/qwen'],
+      ['DELETE', '/mcp/native/qwen/entry/x'],
     ] as const) {
       expect((await call(m, p, m === 'GET' || m === 'DELETE' ? undefined : {}, bearer)).status).toBe(401);
     }
@@ -269,14 +269,14 @@ describe('MCP routes', () => {
 
     // HTTP into qwen -> 400
     await call('POST', '/mcp/servers', { id: 'http-srv', transport: 'http', url: 'https://example.com' });
-    const qwenRes = await call('POST', '/mcp/native/qwen', { serverId: 'http-srv', scope: 'user' });
-    expect(qwenRes.status).toBe(400);
-    expect(qwenRes.body.error).toContain('transport http not supported for qwen');
+    const qwenSecretRes = await call('POST', '/mcp/native/qwen', { serverId: 'http-srv', scope: 'user' });
+    expect(qwenSecretRes.status).toBe(400);
+    expect(qwenSecretRes.body.error).toContain('transport http not supported for qwen');
 
-    // Secrets without copySecrets (cursor)
-    const cursorRes = await call('POST', '/mcp/native/cursor', { serverId: 'everything', scope: 'user' });
-    expect(cursorRes.status).toBe(400);
-    expect(cursorRes.body.error).toContain('copySecrets');
+    // Secrets without copySecrets (qwen)
+    const qwenCopyRes = await call('POST', '/mcp/native/qwen', { serverId: 'everything', scope: 'user' });
+    expect(qwenCopyRes.status).toBe(400);
+    expect(qwenCopyRes.body.error).toContain('copySecrets');
   });
 
   it('native routes refuse remote projects (config lives on the host)', async () => {

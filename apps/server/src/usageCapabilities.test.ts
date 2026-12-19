@@ -23,9 +23,6 @@ describe('usageCapabilitiesFor', () => {
     });
   });
 
-  it('cursor supports context window only', () => {
-    expect(usageCapabilitiesFor('cursor')).toEqual({ supportsContextWindow: true, supportsRateLimits: false });
-  });
 
   it('antigravity supports both context window and rate limits', () => {
     expect(usageCapabilitiesFor('antigravity')).toEqual({

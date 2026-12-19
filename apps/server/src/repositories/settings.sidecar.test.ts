@@ -484,10 +484,10 @@ describe('sidecar llm settings', () => {
     const allReadOnly = [
       { type: 'claude-code', supportsToolsOff: true, supportsReadOnly: true },
       { type: 'pi', supportsToolsOff: true, supportsReadOnly: true },
-      { type: 'cursor', supportsToolsOff: true, supportsReadOnly: true },
+      { type: 'opencode', supportsToolsOff: true, supportsReadOnly: true },
       { type: 'copilot', supportsToolsOff: true, supportsReadOnly: true },
     ];
-    for (const adapter of ['claude-code', 'pi', 'cursor', 'copilot']) {
+    for (const adapter of ['claude-code', 'pi', 'opencode', 'copilot']) {
       const next = updateSidecarLlmSettings(db, {
         commit: { backend: 'agent_readonly', adapter, model: 'm' },
       }, allReadOnly);

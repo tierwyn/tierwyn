@@ -28,7 +28,7 @@ export interface AgentProfile {
  *  - claude-code: SDK / stream-json image content blocks
  *  - pi: base64 image blocks via RPC
  *  - opencode/kilocode: --file flag
- *  - antigravity, grok-build, cursor, hermes, openclaw, kimi, kiro, qwen: no native image
+ *  - antigravity, grok-build, hermes, openclaw, kimi, kiro, qwen: no native image
  *    input flag, but the model can resolve `@<path>` references against
  *    the local fs, so we pass tempPaths as text mentions instead of base64.
  *  - copilot: --attachment flag; grok-bot: CDP file input
@@ -42,7 +42,6 @@ export const IMAGE_CAPABLE_ADAPTERS = new Set([
   'hermes',
   'codex',
   'grok-build',
-  'cursor',
   'openclaw',
   'kiro',
   'kimi',
@@ -68,7 +67,6 @@ export const SLASH_COMMAND_CAPABLE_ADAPTERS = new Set([
   'pi',
   'opencode',
   'kilocode', // OpenCodeAdapter with bin 'kilo'; runCommand → kilo run --command (command templates)
-  'cursor',
   'hermes',
   'codex',
   'grok-build', // ACP session/prompt treats /name as shell builtins + skills
@@ -129,7 +127,7 @@ export function slashCommandUnsupportedMessage(agentType: string, text?: string)
  *  - copilot: ACP `session/request_permission` (`copilot --acp`)
  *  - grok-bot: desktop Allow once / Deny / Always allow cards via CDP
  *
- *  All other adapters (pi, cursor, openclaw, deepseek)
+ *  All other adapters (pi, openclaw, deepseek)
  *  ignore `interactionMode` and run bypass-equivalent regardless of the global
  *  setting — so they MUST be hidden/disabled when the parent conversation is
  *  in full 'prompt' permission mode (not 'questions', which bypasses tool gates). */
@@ -176,12 +174,12 @@ export const BARE_PROMPT_ADAPTERS = new Set(['grok-bot']);
 
 /** Adapters whose native resume applies a *different* model (same-agent "Continue same session").
  *  Verified: claude-code, codex, grok-build, hermes, kiro, kimi, qwen,
- *  antigravity, cursor, opencode, pi, copilot.
+ *  antigravity, opencode, pi, copilot.
  *  Excluded: openclaw (gateway rejects model overrides), deepseek (in-memory RPC only,
  *  no cold resume), grok-bot (model is remote bot pin). */
 export const MODEL_SWITCH_RESUME_ADAPTERS = new Set([
   'claude-code', 'codex', 'grok-build', 'hermes', 'kiro', 'kimi', 'qwen',
-  'antigravity', 'cursor', 'opencode', 'pi', 'copilot',
+  'antigravity', 'opencode', 'pi', 'copilot',
 ]);
 
 export function agentTakesBarePrompt(agentType: string | undefined | null): boolean {
@@ -216,7 +214,6 @@ export const HOLD_OPEN_FOLLOWUP_ADAPTERS = new Set(['deepseek', 'antigravity']);
  *  reinject via the end-drain follow-up. Catalogue may advertise steer:false
  *  (no mid-turn inject); the UI still offers the Queue vs Interrupt & Send modal. */
 export const HARD_STOP_ADAPTERS = new Set([
-  'cursor',
   'opencode',
   'kilocode',
   'antigravity',

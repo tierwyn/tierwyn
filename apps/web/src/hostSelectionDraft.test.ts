@@ -55,7 +55,7 @@ const HELLO: RemoteHostView['hello'] = {
     'claude-code': { installed: true, methods: [], allowed: true, loggedIn: true },
     codex: { installed: true, methods: [], allowed: true, loggedIn: false },
     // Allowed but not on PATH.
-    cursor: { installed: false, methods: [], allowed: true },
+    qwen: { installed: false, methods: [], allowed: true },
     // Host owner ran `tierwyn node disallow hermes`.
     hermes: { installed: true, methods: [], allowed: false },
     'grok-bot': { installed: true, methods: [], allowed: true },
@@ -95,7 +95,7 @@ describe('draftFromHost', () => {
   it('marks not logged in and not installed from hello', () => {
     const draft = draftFromHost(host({ hello: HELLO, selection: null }), CATALOGUE);
     expect(draft.agents.find((a) => a.type === 'codex')?.status).toBe('not_logged_in');
-    expect(draft.agents.find((a) => a.type === 'cursor')?.status).toBe('not_installed');
+    expect(draft.agents.find((a) => a.type === 'qwen')?.status).toBe('not_installed');
   });
 
   it('tags models the host did not report', () => {
@@ -327,17 +327,17 @@ describe('regex search and bulk include/exclude helpers', () => {
   });
 
   it('matches profiles and agents across multi-term regex queries', () => {
-    const draft = draftFromHost(host({ hello: HELLO, selection: { agents: ['claude-code', 'codex', 'cursor'] } }), CATALOGUE);
+    const draft = draftFromHost(host({ hello: HELLO, selection: { agents: ['claude-code', 'codex', 'qwen'] } }), CATALOGUE);
     const claude = draft.agents.find((a) => a.type === 'claude-code')!;
     const codex = draft.agents.find((a) => a.type === 'codex')!;
-    const cursor = draft.agents.find((a) => a.type === 'cursor')!;
+    const qwen = draft.agents.find((a) => a.type === 'qwen')!;
 
     expect(profileMatchesQuery(claude.profiles[0], claude, 'claude sonnet')).toBe(true);
     expect(profileMatchesQuery(claude.profiles[1], claude, 'claude sonnet')).toBe(false);
     expect(agentMatchesQuery(claude, 'sonnet|gpt-5')).toBe(true);
     expect(agentMatchesQuery(codex, 'sonnet|gpt-5')).toBe(true);
-    expect(agentMatchesQuery(cursor, 'sonnet|gpt-5')).toBe(false);
-    expect(agentMatchesQuery(cursor, '^cur')).toBe(true);
+    expect(agentMatchesQuery(qwen, 'sonnet|gpt-5')).toBe(false);
+    expect(agentMatchesQuery(qwen, '^qw')).toBe(true);
   });
 
   it('counts matching models across allowed agents respecting all vs pick and hostOnly', () => {

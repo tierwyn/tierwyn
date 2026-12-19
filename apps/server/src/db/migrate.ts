@@ -3,6 +3,8 @@ import type { Database } from 'better-sqlite3';
 export interface Migration {
   version: number;
   sql: string;
+  /** Data migration that needs logic SQL cannot express; runs after `sql`, same transaction. */
+  up?: (db: Database) => void;
   /**
    * When true, run this migration with PRAGMA foreign_keys=OFF so a parent-table
    * rebuild (DROP + RENAME) does not CASCADE-delete child rows. Default false —
@@ -31,7 +33,8 @@ export function runMigrations(db: Database, migrations: Migration[]): void {
     if (fkOff) db.pragma('foreign_keys = OFF');
     try {
       const tx = db.transaction(() => {
-        db.exec(m.sql);
+        if (m.sql) db.exec(m.sql);
+        m.up?.(db);
         record.run(m.version, Date.now());
       });
       tx();

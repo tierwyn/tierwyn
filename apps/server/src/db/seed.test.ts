@@ -37,7 +37,7 @@ describe('seedCatalogue', () => {
     seedCatalogue(db); // second call must not duplicate
 
     const agents = db.prepare('SELECT id FROM agents ORDER BY id').all() as { id: string }[];
-    expect(agents.map((a) => a.id)).toEqual(['claude-code', 'codex', 'copilot', 'cursor', 'deepseek', 'grok-bot', 'grok-build', 'hermes', 'kimi', 'kiro', 'openclaw', 'qwen']);
+    expect(agents.map((a) => a.id)).toEqual(['claude-code', 'codex', 'copilot', 'deepseek', 'grok-bot', 'grok-build', 'hermes', 'kimi', 'kiro', 'openclaw', 'qwen']);
 
     const models = db.prepare('SELECT id FROM agent_models ORDER BY id').all() as { id: string }[];
     expect(models.map((m) => m.id)).toEqual([
@@ -49,8 +49,6 @@ describe('seedCatalogue', () => {
       'codex:gpt-5.4-mini',
       'codex:gpt-5.5',
       'copilot:fusion',
-      'cursor:claude-opus-4-8-thinking-high',
-      'cursor:composer-2.5',
       'deepseek:GLM-5.3',
       'deepseek:GLM-5.3-Flash',
       'deepseek:deepseek-chat',

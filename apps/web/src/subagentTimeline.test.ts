@@ -269,11 +269,10 @@ describe('agentDotToken', () => {
   it('maps known adapter types and hashes unknowns into the palette', () => {
     expect(agentDotToken('claude-code')).toBe('claude');
     expect(agentDotToken('grok-bot')).toBe('grok');
-    expect(agentDotToken('cursor')).toBe('cursor');
     const a = agentDotToken('kiro');
     const b = agentDotToken('kiro');
     expect(a).toBe(b);
-    expect(['claude', 'cursor', 'codex', 'antigravity', 'grok', 'pi', 'hermes', 'copilot']).toContain(a);
+    expect(['claude', 'codex', 'antigravity', 'grok', 'pi', 'hermes', 'copilot']).toContain(a);
   });
 });
 

@@ -814,7 +814,7 @@ describe('POST /spawn', () => {
     const db = getDb();
     updateCompactionSettings(db, { interactionMode: 'bypass' });
 
-    attachRoster(parentId, 'cursor:composer-2.5', 'cursor-role');
+    attachRoster(parentId, 'openclaw:glm-4.7-flash', 'bypass-role');
 
     // Set parent conversation permission_mode to 'prompt'
     setConversationPermissionMode(db, parentId, 'prompt');
@@ -822,7 +822,7 @@ describe('POST /spawn', () => {
     // Spawn bypass-only agent -> 400
     const res400 = await post({
       parentConversationId: parentId,
-      role: 'cursor-role',
+      role: 'bypass-role',
       prompt: 'do some work',
       wait: false,
     });
@@ -836,7 +836,7 @@ describe('POST /spawn', () => {
     // Spawn bypass-only agent -> 200
     const res200 = await post({
       parentConversationId: parentId,
-      role: 'cursor-role',
+      role: 'bypass-role',
       prompt: 'do some work',
       wait: false,
     });

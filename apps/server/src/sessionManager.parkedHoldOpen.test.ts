@@ -100,9 +100,9 @@ describe('parked hold-open session adoption & handoff', () => {
   it('stops parked session and does not adopt when switching to a different agent', async () => {
     const { projectId, conversationId } = boot();
     const deepseekAdapter = new HoldOpenFakeAdapter();
-    const cursorAdapter = new StandardFakeAdapter();
+    const hardAdapter = new StandardFakeAdapter();
     registry.register('deepseek', () => deepseekAdapter);
-    registry.register('cursor', () => cursorAdapter);
+    registry.register('openclaw', () => hardAdapter);
 
     const mgr = new SessionManager({ broadcast: () => {} });
 
@@ -115,8 +115,8 @@ describe('parked hold-open session adoption & handoff', () => {
 
     // Switch to a different agent
     const secondSessionId = await mgr.handlePrompt({
-      projectId, conversationId, agent: 'cursor',
-      model: 'composer-2.5', profileId: 'cursor:composer-2.5', text: 'turn 2',
+      projectId, conversationId, agent: 'openclaw',
+      model: 'glm-4.7-flash', profileId: 'openclaw:glm-4.7-flash', text: 'turn 2',
       handoffOverride: 'summary',
     });
 

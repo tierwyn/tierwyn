@@ -148,7 +148,6 @@ describe('P2c contract additions', () => {
   it('advertises agents.login.kiro and agents.login.kimi', () => {
     expect(NODE_FEATURES).toContain('agents.login.copilot');
     expect(NODE_FEATURES).toContain('agents.login.grok');
-    expect(NODE_FEATURES).toContain('agents.login.cursor');
     expect(NODE_FEATURES).toContain('agents.login.kiro');
     expect(NODE_FEATURES).toContain('agents.login.kimi');
     expect(NODE_FEATURES).not.toContain('agents.login.kilo');
@@ -194,7 +193,6 @@ describe('REMOTE_LOGIN_AGENTS', () => {
     expect(isRemoteLoginAgent('claude-code')).toBe(true);
     expect(isRemoteLoginAgent('copilot')).toBe(true);
     expect(isRemoteLoginAgent('grok-build')).toBe(true);
-    expect(isRemoteLoginAgent('cursor')).toBe(true);
     expect(isRemoteLoginAgent('kiro')).toBe(true);
     expect(isRemoteLoginAgent('kimi')).toBe(true);
     expect(isRemoteLoginAgent('pi')).toBe(false);
@@ -222,14 +220,6 @@ describe('REMOTE_LOGIN_AGENTS', () => {
     expect(NODE_FEATURES).toContain('agents.login.grok');
   });
 
-  it('Cursor is url-only with agents.login.cursor', () => {
-    expect(REMOTE_LOGIN_AGENTS.cursor).toEqual({
-      feature: 'agents.login.cursor',
-      label: 'Cursor',
-      flow: 'url',
-    });
-    expect(NODE_FEATURES).toContain('agents.login.cursor');
-  });
 
   it('Antigravity is authorize-flow with agents.login.antigravity', () => {
     expect(NODE_FEATURES).toContain('agents.login.antigravity');
@@ -245,7 +235,6 @@ describe('REMOTE_LOGIN_AGENTS', () => {
 describe('AGENT_LOGIN_HINTS', () => {
   it('names the real CLI login commands', () => {
     expect(AGENT_LOGIN_HINTS['grok-build']?.cmd).toBe('grok login');
-    expect(AGENT_LOGIN_HINTS.cursor?.cmd).toBe('cursor-agent login');
     expect(AGENT_LOGIN_HINTS.kimi?.cmd).toBe('kimi login');
     expect(AGENT_LOGIN_HINTS.copilot?.cmd).toBe('copilot login');
     expect(AGENT_LOGIN_HINTS.kiro?.cmd).toBe('kiro-cli login --use-device-flow');
@@ -254,7 +243,6 @@ describe('AGENT_LOGIN_HINTS', () => {
 
   it('points at the vault env where one exists', () => {
     expect(AGENT_LOGIN_HINTS.kiro?.env).toBe('KIRO_API_KEY');
-    expect(AGENT_LOGIN_HINTS.cursor?.env).toBe('CURSOR_API_KEY');
     expect(AGENT_LOGIN_HINTS.kimi?.env).toBe('KIMI_API_KEY');
     expect(AGENT_LOGIN_HINTS.copilot?.env).toBe('COPILOT_GITHUB_TOKEN');
     expect(AGENT_LOGIN_HINTS['grok-build']?.env).toBe('XAI_API_KEY');

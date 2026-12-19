@@ -14,7 +14,6 @@ export const AGENT_DISPLAY_NAMES: Record<string, string> = {
   'antigravity': 'Antigravity',
   'opencode': 'OpenCode',
   'kilocode': 'KiloCode',
-  'cursor': 'Cursor',
   'hermes': 'Hermes',
   'codex': 'Codex',
   'grok-build': 'Grok Build',

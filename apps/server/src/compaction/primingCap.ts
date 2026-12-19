@@ -7,7 +7,7 @@ export const MAX_ARGV_PROMPT_BYTES = 120_000;
 export const MAX_PRIMING_BYTES = 400_000;
 
 /** Adapters whose whole prompt (preamble + priming + user text) is one argv string. */
-export const ARGV_PROMPT_ADAPTERS = new Set(['cursor', 'copilot', 'opencode', 'kilocode', 'openclaw']);
+export const ARGV_PROMPT_ADAPTERS = new Set(['copilot', 'opencode', 'kilocode', 'openclaw']);
 
 // ponytail: fixed 40 KB reserve for preamble + user text. An oversized user message
 // still falls through to the adapter's tail cap, which drops the head of the prompt.

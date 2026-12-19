@@ -1183,11 +1183,11 @@ describe('mcp.native.read/write', () => {
     const home = tmp('rh-native-home-');
     const { hub } = harness({ nativeHome: home });
     await hub.request('mcp.native.write', {
-      op: 'install', agentType: 'cursor', scope: 'user', copySecrets: true,
+      op: 'install', agentType: 'qwen', scope: 'user', copySecrets: true,
       row: { ...row, env: [{ key: 'PROBE_SECRET', secret: true, value: undefined }] },
       secretValues: { env: { PROBE_SECRET: 'sk-live-value' }, headers: {} },
     });
-    const cfg = JSON.parse(readFileSync(join(home, '.cursor', 'mcp.json'), 'utf8')) as {
+    const cfg = JSON.parse(readFileSync(join(home, '.qwen', 'settings.json'), 'utf8')) as {
       mcpServers: Record<string, { env: Record<string, string> }>;
     };
     expect(cfg.mcpServers.mesh.env.PROBE_SECRET).toBe('sk-live-value');
@@ -1951,52 +1951,7 @@ describe('agents.login', () => {
     await hub.request('agents.login', { agentType: 'grok-build', op: 'cancel' });
   });
 
-  it('cursor start spawns login', async () => {
-    const fake = fakeLoginChild();
-    const spawnLogin = vi.fn(() => fake.child);
-    const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => {
-      const err = new Error('ESRCH') as NodeJS.ErrnoException;
-      err.code = 'ESRCH';
-      throw err;
-    });
-    try {
-      const { hub } = harness({ spawnLogin, allowedAgents: ['cursor'] });
-      await hub.request('agents.login', { agentType: 'cursor', op: 'start' });
-      expect(spawnLogin).toHaveBeenCalledWith(['login'], 'cursor');
-      await hub.request('agents.login', { agentType: 'cursor', op: 'cancel' });
-    } finally {
-      killSpy.mockRestore();
-    }
-  });
 
-  it('cursor stdout URL emits authorize with no userCode', async () => {
-    const fake = fakeLoginChild();
-    const events: AgentsLoginEvent[] = [];
-    const challenge = 'A'.repeat(43);
-    const uuid = '00000000-0000-4000-8000-000000000000';
-    const url = `https://cursor.com/loginDeepControl?challenge=${challenge}&uuid=${uuid}&mode=login&redirectTarget=cli&supportsSelectedTeamLogin=true`;
-    const { hub } = harness({
-      spawnLogin: () => fake.child,
-      emitLoginEvent: (ev) => { events.push(ev); },
-      allowedAgents: ['cursor'],
-    });
-    const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => {
-      const err = new Error('ESRCH') as NodeJS.ErrnoException;
-      err.code = 'ESRCH';
-      throw err;
-    });
-    try {
-      await hub.request('agents.login', { agentType: 'cursor', op: 'start' });
-      fake.writeStdout(`Starting login process...\nOpen a browser and navigate to this link: ${url}\n`);
-      await until(() => events.some((e) => e.phase === 'authorize'));
-      expect(events.filter((e) => e.phase === 'authorize')).toHaveLength(1);
-      expect(events[0]).toEqual({ agentType: 'cursor', phase: 'authorize', url });
-      expect(events[0]).not.toHaveProperty('userCode');
-      await hub.request('agents.login', { agentType: 'cursor', op: 'cancel' });
-    } finally {
-      killSpy.mockRestore();
-    }
-  });
 
   it('copilot stderr+stdout device blob emits one device event', async () => {
     const fake = fakeLoginChild();
@@ -2476,28 +2431,4 @@ describe('defaultSpawnLogin', () => {
     }
   });
 
-  it('cursor login sets NO_OPEN_BROWSER and BROWSER', async () => {
-    const dir = tmp('login-bin-');
-    const stub = join(dir, 'cursor-agent');
-    writeFileSync(stub, '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 });
-    const prev = process.env.PATH;
-    process.env.PATH = `${dir}:${prev}`;
-    let child: ChildProcess | undefined;
-    try {
-      child = defaultSpawnLogin(['login'], 'cursor');
-      expect(child.stdin).toBeNull();
-      const pid = child.pid;
-      // environ reads '' until the child has exec'd; under full-suite load that lags the spawn.
-      await vi.waitFor(() => {
-        const env = readFileSync(`/proc/${pid}/environ`).toString('utf8');
-        expect(env).toContain('NO_OPEN_BROWSER=1');
-        expect(env).toContain('BROWSER=true');
-      }, { timeout: 5000, interval: 20 });
-    } finally {
-      process.env.PATH = prev;
-      if (child?.pid) {
-        try { process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ }
-      }
-    }
-  });
 });

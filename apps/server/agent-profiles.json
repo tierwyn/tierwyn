@@ -49,28 +49,6 @@
       "contextWindow": 200000
     },
     {
-      "id": "cursor:composer-2.5",
-      "agentType": "cursor",
-      "model": "composer-2.5",
-      "label": "Cursor · Composer 2.5",
-      "description": "Cursor's default in-house coding model. Fast, strong tool use.",
-      "provider": "cursor",
-      "vision": true,
-      "steer": false,
-      "enabled": true
-    },
-    {
-      "id": "cursor:claude-opus-4-8-thinking-high",
-      "agentType": "cursor",
-      "model": "claude-opus-4-8-thinking-high",
-      "label": "Cursor · Opus 4.8 Thinking",
-      "description": "Anthropic Opus 4.8 with extended thinking, driven through Cursor.",
-      "provider": "cursor",
-      "vision": true,
-      "steer": false,
-      "enabled": true
-    },
-    {
       "id": "hermes:zai:glm-5.3-flash",
       "agentType": "hermes",
       "model": "zai:glm-5.3-flash",

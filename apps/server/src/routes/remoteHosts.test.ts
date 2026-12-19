@@ -2141,93 +2141,6 @@ describe('POST /remote-hosts/:id/agents/:type/login', () => {
     expect(await hostLogin(app, id)).toBeUndefined();
   });
 
-  const CURSOR_CHALLENGE = 'A'.repeat(43);
-  const CURSOR_UUID = '00000000-0000-4000-8000-000000000000';
-  const CURSOR_URL = `https://cursor.com/loginDeepControl?challenge=${CURSOR_CHALLENGE}&uuid=${CURSOR_UUID}&mode=login&redirectTarget=cli&supportsSelectedTeamLogin=true`;
-  const CURSOR_OK = {
-    hostname: 'node-a', os: 'linux', arch: 'x64',
-    features: ['agents.login.cursor'],
-    agents: { cursor: { installed: true, allowed: true, loggedIn: false, methods: [] } },
-  };
-  const CURSOR_AUTH = {
-    agentType: 'cursor' as const,
-    phase: 'authorize' as const,
-    url: CURSOR_URL,
-  };
-
-  it('202 for cursor when the node advertises agents.login.cursor', async () => {
-    const h = loginHub();
-    const { app } = boot({ hub: h.hub as never });
-    const id = await enrollHello(app, CURSOR_OK, 'cursor-login-ok');
-    const r = await call(app, 'POST', `/remote-hosts/${id}/agents/cursor/login`);
-    expect(r.status).toBe(202);
-    expect(await hostLogin(app, id)).toEqual({ agentType: 'cursor', running: true });
-  });
-
-  it('409 for cursor on an old node without agents.login.cursor', async () => {
-    const h = loginHub();
-    const { app } = boot({ hub: h.hub as never });
-    const id = await enrollHello(app, { ...CURSOR_OK, features: ['agents.login'] }, 'cursor-old-node');
-    const r = await call(app, 'POST', `/remote-hosts/${id}/agents/cursor/login`);
-    expect(r.status).toBe(409);
-    expect(String(r.json.error)).toContain('update the tierwyn node');
-    expect(h.hub.link).not.toHaveBeenCalled();
-  });
-
-  it('cursor authorize event sets url and no userCode', async () => {
-    const h = loginHub();
-    const { app, applyLoginEvent } = boot({ hub: h.hub as never });
-    const id = await enrollHello(app, CURSOR_OK, 'cursor-authorize');
-    await call(app, 'POST', `/remote-hosts/${id}/agents/cursor/login`);
-    applyLoginEvent!(id, CURSOR_AUTH);
-    const login = await hostLogin(app, id);
-    expect(login).toMatchObject({
-      agentType: 'cursor',
-      running: true,
-      url: CURSOR_URL,
-    });
-    expect(login).not.toHaveProperty('userCode');
-  });
-
-  it('cursor authorize with a wrong host errors and cancels', async () => {
-    const h = loginHub();
-    const { app, applyLoginEvent } = boot({ hub: h.hub as never });
-    const id = await enrollHello(app, CURSOR_OK, 'cursor-bad-url');
-    await call(app, 'POST', `/remote-hosts/${id}/agents/cursor/login`);
-    applyLoginEvent!(id, { ...CURSOR_AUTH, url: `https://evil.example/loginDeepControl?challenge=${CURSOR_CHALLENGE}&uuid=${CURSOR_UUID}` });
-    expect(await hostLogin(app, id)).toMatchObject({
-      running: false,
-      error: 'host returned an unexpected sign-in URL',
-    });
-    expect(h.request).toHaveBeenCalledWith('agents.login', { agentType: 'cursor', op: 'cancel' }, 10_000);
-  });
-
-  it('cursor authorize with a userCode is rejected and cancels', async () => {
-    const h = loginHub();
-    const { app, applyLoginEvent } = boot({ hub: h.hub as never });
-    const id = await enrollHello(app, CURSOR_OK, 'cursor-with-code');
-    await call(app, 'POST', `/remote-hosts/${id}/agents/cursor/login`);
-    applyLoginEvent!(id, { ...CURSOR_AUTH, userCode: 'XXXX-XXXX' });
-    expect(await hostLogin(app, id)).toMatchObject({
-      running: false,
-      error: 'host returned an unexpected sign-in URL',
-    });
-    expect(h.request).toHaveBeenCalledWith('agents.login', { agentType: 'cursor', op: 'cancel' }, 10_000);
-  });
-
-  it('late cursor authorize does not revive a settled login', async () => {
-    const h = loginHub();
-    const { app, applyLoginEvent } = boot({ hub: h.hub as never });
-    const id = await enrollHello(app, CURSOR_OK, 'cursor-late');
-    await call(app, 'POST', `/remote-hosts/${id}/agents/cursor/login`);
-    applyLoginEvent!(id, { agentType: 'cursor', phase: 'error', message: 'user denied' });
-    applyLoginEvent!(id, CURSOR_AUTH);
-    expect(await hostLogin(app, id)).toMatchObject({
-      running: false,
-      error: 'user denied',
-    });
-  });
-
   const KIRO_OK = {
     hostname: 'node-a', os: 'linux', arch: 'x64',
     features: ['agents.login.kiro'],
@@ -2330,14 +2243,14 @@ describe('POST /remote-hosts/:id/agents/:type/login', () => {
 });
 
 const SEL_LOOKUP = {
-  hasAgent: (t: string) => ['claude-code', 'codex', 'cursor', 'hermes', 'pi'].includes(t),
+  hasAgent: (t: string) => ['claude-code', 'codex', 'qwen', 'hermes', 'pi'].includes(t),
   profile: (id: string) => {
     const rows: Record<string, { agentType: string; model: string }> = {
       'claude-code:sonnet': { agentType: 'claude-code', model: 'sonnet' },
       'codex:gpt-5': { agentType: 'codex', model: 'gpt-5' },
       'codex:o3': { agentType: 'codex', model: 'o3' },
       'hermes:pro': { agentType: 'hermes', model: 'pro' },
-      'cursor:x': { agentType: 'cursor', model: 'x' },
+      'qwen:x': { agentType: 'qwen', model: 'x' },
       'pi:default': { agentType: 'pi', model: 'default' },
       'codex:gpt-5.1': { agentType: 'codex', model: 'gpt-5.1' },
     };
@@ -2352,7 +2265,7 @@ const SEL_HELLO = {
   agents: {
     'claude-code': { installed: true, methods: [], allowed: true, loggedIn: true },
     codex: { installed: true, methods: [], allowed: true, loggedIn: true },
-    cursor: { installed: false, methods: [], allowed: true },
+    qwen: { installed: false, methods: [], allowed: true },
     hermes: { installed: true, methods: [], allowed: false },
   },
   models: { codex: ['gpt-5', 'o3'] },
@@ -2479,15 +2392,15 @@ describe('PATCH /remote-hosts/:id agentSelection (D5)', () => {
     const { app } = selBoot();
     const id = await enrollReady(app, 'sel-not-installed');
     const res = await call(app, 'PATCH', `/remote-hosts/${id}`, {
-      agentSelection: { agents: ['cursor'] },
+      agentSelection: { agents: ['qwen'] },
     });
     expect(res.status).toBe(200);
     expect(res.json.ok).toBe(true);
     expect(res.json.warnings).toEqual([
-      expect.objectContaining({ code: 'agent_not_installed', agentType: 'cursor', hard: false }),
+      expect.objectContaining({ code: 'agent_not_installed', agentType: 'qwen', hard: false }),
     ]);
     const listed = await call(app, 'GET', '/remote-hosts');
-    expect(listed.json.hosts[0].selection).toEqual({ agents: ['cursor'] });
+    expect(listed.json.hosts[0].selection).toEqual({ agents: ['qwen'] });
   });
 
   it('200 with warnings when loggedIn is false (warning-only, Decision 3)', async () => {
@@ -2671,7 +2584,7 @@ const SEL_CATALOGUE: AgentProfile[] = [
   stubProfile('codex:o3', 'codex', 'o3'),
   stubProfile('codex:gpt-5.1', 'codex', 'gpt-5.1', false),
   stubProfile('hermes:pro', 'hermes', 'pro'),
-  stubProfile('cursor:x', 'cursor', 'x'),
+  stubProfile('qwen:x', 'qwen', 'x'),
   stubProfile('pi:default', 'pi', 'default'),
   stubProfile('grok-bot:default', 'grok-bot', 'default'),
 ];
@@ -2696,7 +2609,7 @@ describe('GET /remote-hosts/:id/profiles (Task 9)', () => {
     expect(res.status).toBe(200);
     const rows = res.json.profiles as AgentProfile[];
     const ids = rows.map((p) => p.id).sort();
-    expect(ids).toEqual(['claude-code:sonnet', 'codex:gpt-5', 'codex:gpt-5.1', 'codex:o3', 'cursor:x']);
+    expect(ids).toEqual(['claude-code:sonnet', 'codex:gpt-5', 'codex:gpt-5.1', 'codex:o3', 'qwen:x']);
     expect(rows.find((p) => p.id === 'codex:gpt-5.1')).toMatchObject({
       enabled: false,
       hostOnly: true,
@@ -2722,11 +2635,11 @@ describe('GET /remote-hosts/:id/profiles (Task 9)', () => {
       'codex:gpt-5', 'codex:gpt-5.1', 'codex:o3',
     ]);
 
-    const cursorHost = await enrollReady(app, 'sel-host-profiles-cursor');
-    await call(app, 'PATCH', `/remote-hosts/${cursorHost}`, { agentSelection: { agents: ['cursor'] } });
-    const cursorRows = await call(app, 'GET', `/remote-hosts/${cursorHost}/profiles`);
-    expect(cursorRows.json.profiles).toEqual([
-      expect.objectContaining({ id: 'cursor:x', unavailable: 'agent_not_installed' }),
+    const qwenHost = await enrollReady(app, 'sel-host-profiles-qwen');
+    await call(app, 'PATCH', `/remote-hosts/${qwenHost}`, { agentSelection: { agents: ['qwen'] } });
+    const qwenRows = await call(app, 'GET', `/remote-hosts/${qwenHost}/profiles`);
+    expect(qwenRows.json.profiles).toEqual([
+      expect.objectContaining({ id: 'qwen:x', unavailable: 'agent_not_installed' }),
     ]);
 
     const { app: offlineApp } = boot({ lookup: SEL_LOOKUP_WITH_LIST, hub: stubHub() as never });
@@ -2755,7 +2668,7 @@ describe('GET /remote-hosts/:id/profiles (Task 9)', () => {
     const editor = await call(app, 'GET', `/remote-hosts/${id}/profiles?includeUnselected=1`);
     expect(editor.status).toBe(200);
     const ids = editor.json.profiles.map((p: AgentProfile) => p.id).sort();
-    expect(ids).toEqual(['claude-code:sonnet', 'codex:gpt-5', 'codex:gpt-5.1', 'codex:o3', 'cursor:x']);
+    expect(ids).toEqual(['claude-code:sonnet', 'codex:gpt-5', 'codex:gpt-5.1', 'codex:o3', 'qwen:x']);
     expect(ids).not.toContain('hermes:pro');
     expect(ids).not.toContain('pi:default');
     expect(ids).not.toContain('grok-bot:default');

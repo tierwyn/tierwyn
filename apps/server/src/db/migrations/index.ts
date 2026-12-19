@@ -2,6 +2,7 @@ import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import type { Migration } from '../migrate.js';
+import { unifyCursorIntoGrokBuild } from './009_unify_cursor_into_grok_build.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -16,7 +17,8 @@ const here = dirname(fileURLToPath(import.meta.url));
  * 006 adds super_agents.conversation_id (one inbox conversation per Super).
  * 007 adds idx_events_agent_model on events(agent_model_id) for FK lookups during model discovery prune.
  * 008 adds projects.kind / projects.isolation and isolated_grants (Private Assistants).
- * The next new migration must be **9**.
+ * 009 folds the retired `cursor` agent into `grok-build` (unified CLI): remaps profile ids everywhere.
+ * The next new migration must be **10**.
  */
 export const migrations: Migration[] = [
   { version: 1, sql: readFileSync(join(here, '001_baseline.sql'), 'utf-8') },
@@ -27,4 +29,5 @@ export const migrations: Migration[] = [
   { version: 6, sql: readFileSync(join(here, '006_super_agent_inbox.sql'), 'utf-8') },
   { version: 7, sql: readFileSync(join(here, '007_events_agent_model_index.sql'), 'utf-8') },
   { version: 8, sql: readFileSync(join(here, '008_isolated_projects.sql'), 'utf-8') },
+  { version: 9, sql: '', up: unifyCursorIntoGrokBuild },
 ];

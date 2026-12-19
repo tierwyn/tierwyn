@@ -58,7 +58,7 @@ describe('collectAllHandoffAttachments', () => {
     const p = createProject(db, { name: 'P', rootPath: '/p' });
     const c = createConversation(db, { projectId: p.id, title: 'C' });
     createSession(db, { id: 's1', conversationId: c.id, agentId: 'claude-code', agentModelId: 'claude-code:opus-4.8' });
-    createSession(db, { id: 's2', conversationId: c.id, agentId: 'cursor', agentModelId: 'cursor:composer-2.5' });
+    createSession(db, { id: 's2', conversationId: c.id, agentId: 'grok-build', agentModelId: 'grok-build:grok-4.6' });
     const priorImg = { base64: 'cHJpb3I=', mediaType: 'image/png', name: 'prior.png' };
     const handoffImg = { base64: 'aGFuZA==', mediaType: 'image/png', name: 'handoff.png' };
     appendEvent(db, { sessionId: 's1', type: 'prompt', sender: 'user', ts: 1, payload: { text: 'before', attachments: [priorImg] } });

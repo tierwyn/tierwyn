@@ -123,9 +123,6 @@ describe('agents.login protocol', () => {
     expect(NODE_FEATURES).toContain('agents.login.copilot');
     expect(NODE_FEATURES).toContain('agents.login.grok');
   });
-  it('NODE_FEATURES contains agents.login.cursor', () => {
-    expect(NODE_FEATURES).toContain('agents.login.cursor');
-  });
   it('NODE_FEATURES contains agents.loginStatus', () => {
     expect(NODE_FEATURES).toContain('agents.loginStatus');
   });

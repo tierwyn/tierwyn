@@ -500,16 +500,16 @@ describe('command CRUD', () => {
         const d = deferredRunner();
         const { app, db } = setup({
           runUpgrade: d.runner,
-          getActiveSessions: () => [{ agentType: 'cursor' }],
+          getActiveSessions: () => [{ agentType: 'kimi' }],
         });
-        forceInstallState(db, ['pi', 'cursor']);
+        forceInstallState(db, ['pi', 'kimi']);
         seedBehind(db, 'opencode');
 
         const res = await call(app, 'POST', '/agents/install-all', { mode: 'missing+behind' });
         expect(res.status).toBe(200);
         expect(res.json.started).toBe(true);
         expect(res.json.targets).toEqual(['opencode', 'pi']);
-        expect(res.json.skipped).toEqual([{ type: 'cursor', reason: 'agent has live sessions' }]);
+        expect(res.json.skipped).toEqual([{ type: 'kimi', reason: 'agent has live sessions' }]);
 
         // First target is in flight and has already left the queue.
         let agents = (await call(app, 'GET', '/agents')).json;

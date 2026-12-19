@@ -90,7 +90,6 @@ export function PromptOptionsBadge({
         if (val === true) {
           if (desc.key === 'sandbox') list.push('sandbox');
           else if (desc.key === 'disableSlashCommands') list.push('no-slash');
-          else if (desc.key === 'autoReview') list.push('auto-review');
           else if (desc.key === 'assistedApproval') list.push('assisted');
           else list.push(desc.key);
         }

@@ -221,90 +221,14 @@ describe('probeLogin copilot', () => {
   });
 });
 
-describe('probeLogin cursor', () => {
-  function writeAuth(home: string, json: unknown, configRoot?: string) {
-    const dir = join(configRoot ?? join(home, '.config'), 'cursor');
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'auth.json'), typeof json === 'string' ? json : JSON.stringify(json));
-  }
-
-  it('false on darwin with no auth files', () => {
-    expect(probeLogin('cursor', tmpHome(), {}, 'darwin')).toBe(false);
-  });
-
-  it('true on darwin when CURSOR_API_KEY is set', () => {
-    expect(probeLogin('cursor', tmpHome(), { CURSOR_API_KEY: 'cur-x' }, 'darwin')).toBe(true);
-  });
-
-  it('true on darwin from Application Support auth.json', () => {
+describe('probeLogin grok-build (cursor.com session)', () => {
+  it('true when auth.json holds only a cursor::session entry', () => {
     const home = tmpHome();
-    const dir = join(home, 'Library', 'Application Support', 'Cursor');
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'auth.json'), JSON.stringify({ accessToken: 'at-mac' }));
-    expect(probeLogin('cursor', home, {}, 'darwin')).toBe(true);
-  });
-
-  it('false when auth.json is empty object', () => {
-    const home = tmpHome();
-    writeAuth(home, {});
-    expect(probeLogin('cursor', home, {}, 'linux')).toBe(false);
-  });
-
-  it('false when auth.json is malformed', () => {
-    const home = tmpHome();
-    writeAuth(home, '{not json');
-    expect(probeLogin('cursor', home, {}, 'linux')).toBe(false);
-  });
-
-  it('false when only non-token metadata remains', () => {
-    const home = tmpHome();
-    writeAuth(home, { email: 'a@b.c' });
-    expect(probeLogin('cursor', home, {}, 'linux')).toBe(false);
-  });
-
-  it('true when accessToken is present', () => {
-    const home = tmpHome();
-    writeAuth(home, { accessToken: 'at-x' });
-    expect(probeLogin('cursor', home, {}, 'linux')).toBe(true);
-  });
-
-  it('true when refreshToken is present', () => {
-    const home = tmpHome();
-    writeAuth(home, { refreshToken: 'rt-x' });
-    expect(probeLogin('cursor', home, {}, 'linux')).toBe(true);
-  });
-
-  it('true when CURSOR_API_KEY is set', () => {
-    expect(probeLogin('cursor', tmpHome(), { CURSOR_API_KEY: 'cur-x' }, 'linux')).toBe(true);
-  });
-
-  it('reads auth.json from XDG_CONFIG_HOME', () => {
-    const home = tmpHome();
-    const xdg = join(tmpHome(), 'xdg-config');
-    writeAuth(home, { email: 'a@b.c' });
-    writeAuth(home, { accessToken: 'at-x' }, xdg);
-    expect(probeLogin('cursor', home, { XDG_CONFIG_HOME: xdg }, 'linux')).toBe(true);
-  });
-
-  it('false on empty HOME', () => {
-    expect(probeLogin('cursor', tmpHome(), {}, 'linux')).toBe(false);
-  });
-
-  it('false when only ~/.cursor/cli-config.json is present', () => {
-    const home = tmpHome();
-    mkdirSync(join(home, '.cursor'), { recursive: true });
-    writeFileSync(join(home, '.cursor', 'cli-config.json'), JSON.stringify({
-      editor: { vimMode: false },
+    mkdirSync(join(home, '.grok'), { recursive: true });
+    writeFileSync(join(home, '.grok', 'auth.json'), JSON.stringify({
+      'cursor::session': { key: 'k-x', refresh_token: 'rt-x', auth_mode: 'cursor' },
     }));
-    writeFileSync(join(home, '.cursor', 'statsig-cache.json'), JSON.stringify({ data: {}, userID: '' }));
-    expect(probeLogin('cursor', home, {}, 'linux')).toBe(false);
-  });
-
-  it('true when ~/.cursor/auth.json holds tokens', () => {
-    const home = tmpHome();
-    mkdirSync(join(home, '.cursor'), { recursive: true });
-    writeFileSync(join(home, '.cursor', 'auth.json'), JSON.stringify({ accessToken: 'at-dot-cursor' }));
-    expect(probeLogin('cursor', home, {}, 'linux')).toBe(true);
+    expect(probeLogin('grok-build', home, {}, 'linux')).toBe(true);
   });
 });
 
@@ -611,7 +535,6 @@ describe('withDeliveredLogin', () => {
 
   it.each([
     ['copilot', 'COPILOT_GITHUB_TOKEN'],
-    ['cursor', 'CURSOR_API_KEY'],
     ['kimi', 'KIMI_API_KEY'],
     ['kiro', 'KIRO_API_KEY'],
   ] as const)('badges a delivered %s %s', (type, name) => {

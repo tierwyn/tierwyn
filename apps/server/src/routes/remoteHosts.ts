@@ -48,7 +48,7 @@ import { RpcError } from '../node/rpc.js';
 import { CODEX_DEVICE_URL, isCodexUserCode } from '../node/codexDeviceAuth.js';
 import { isPasteAuthUrl } from '../node/pasteLogin.js';
 import { normalizeLoginPasteCode } from '../node/loginRunner.js';
-import { isAcceptedDeviceEvent, isAcceptedUrlLoginEvent } from '../node/agentLogin.js';
+import { isAcceptedDeviceEvent } from '../node/agentLogin.js';
 import { withDeliveredLogin } from '../node/loginProbe.js';
 import { vaultAvailable } from '../plugins/vault.js';
 import { listAgentEnvVars } from '../secrets/agentEnv.js';
@@ -778,22 +778,6 @@ export function registerRemoteHostRoutes(
         pushHost(hostId);
         return;
       }
-      if (REMOTE_LOGIN_AGENTS[ev.agentType].flow !== 'url') return;
-      if (!isAcceptedUrlLoginEvent(ev.agentType, ev.url, ev.userCode)) {
-        putLogin(hostId, {
-          agentType: ev.agentType,
-          running: false,
-          error: 'host returned an unexpected sign-in URL',
-        });
-        pushHost(hostId);
-        if (hub.isConnected(hostId)) {
-          void Promise.resolve(hub.link(hostId).request('agents.login', { agentType: ev.agentType, op: 'cancel' }, 10_000))
-            .catch(() => {});
-        }
-        return;
-      }
-      putLogin(hostId, { agentType: ev.agentType, running: true, url: ev.url as string });
-      pushHost(hostId);
       return;
     }
     if (ev.phase === 'device') {

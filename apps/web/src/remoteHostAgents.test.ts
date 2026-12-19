@@ -208,7 +208,6 @@ describe('loginAgentLabel', () => {
     expect(loginAgentLabel('claude-code')).toBe('Claude');
     expect(loginAgentLabel('copilot')).toBe('Copilot');
     expect(loginAgentLabel('grok-build')).toBe('Grok');
-    expect(loginAgentLabel('cursor')).toBe('Cursor');
     expect(loginAgentLabel('kiro')).toBe('Kiro');
     expect(loginAgentLabel('kimi')).toBe('Kimi');
     expect(loginAgentLabel('antigravity')).toBe('Antigravity');
@@ -287,10 +286,6 @@ describe('agentLoginAvailable', () => {
     expect(agentLoginAvailable(host({ features: ['agents.login.copilot'], agents: { copilot: agent({ installed: true }) } }), 'copilot')).toBe(true);
     expect(agentLoginAvailable(host({ features: ['agents.login.copilot'], agents: { 'grok-build': agent({ installed: true }) } }), 'grok-build')).toBe(false);
     expect(agentLoginAvailable(host({ features: ['agents.login.grok'], agents: { 'grok-build': agent({ installed: true }) } }), 'grok-build')).toBe(true);
-  });
-  it('cursor needs agents.login.cursor', () => {
-    expect(agentLoginAvailable(host({ features: ['agents.login'], agents: { cursor: agent({ installed: true }) } }), 'cursor')).toBe(false);
-    expect(agentLoginAvailable(host({ features: ['agents.login.cursor'], agents: { cursor: agent({ installed: true }) } }), 'cursor')).toBe(true);
   });
   it('offers kiro, kimi, antigravity when the host advertises the matching feature and the agent is installed', () => {
     expect(agentLoginAvailable(host({ features: ['agents.login'], agents: { kiro: agent({ installed: true }) } }), 'kiro')).toBe(false);
@@ -400,11 +395,6 @@ describe('notLoggedInTitle', () => {
     expect(notLoggedInTitle('grok-build')).not.toContain('grok-build login');
     expect(notLoggedInTitle('grok-build')).toContain('XAI_API_KEY');
     expect(notLoggedInTitle('grok-build')).toContain('Settings → Agents');
-  });
-
-  it('uses cursor-agent login and CURSOR_API_KEY', () => {
-    expect(notLoggedInTitle('cursor')).toContain('"cursor-agent login"');
-    expect(notLoggedInTitle('cursor')).toContain('CURSOR_API_KEY');
   });
 
   it('uses kimi login and KIMI_API_KEY', () => {

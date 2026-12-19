@@ -379,13 +379,12 @@ describe('refreshAgentVersions', () => {
     await refreshAgentVersions(db, { now: () => 1, probe, npm, github, feed, force: true });
 
     // pkg → npm (deepseek from the previous round), releasesRepo → GitHub (antigravity),
-    // latestFeed → feed (kiro / grok-build / cursor) — exactly one source each.
+    // latestFeed → feed (kiro / grok-build) — exactly one source each.
     expect(npm).toHaveBeenCalledWith('@deepseek-ai/dsh');
     expect(github).toHaveBeenCalledWith('google-antigravity/antigravity-cli');
     expect(feed).toHaveBeenCalledWith(AGENT_BINARIES.kiro.latestFeed);
     expect(feed).toHaveBeenCalledWith(AGENT_BINARIES['grok-build'].latestFeed);
-    expect(feed).toHaveBeenCalledWith(AGENT_BINARIES.cursor.latestFeed);
-    expect(feed).toHaveBeenCalledTimes(3);
+    expect(feed).toHaveBeenCalledTimes(2);
     // Feed agents must not leak into the npm/GitHub sources and vice versa.
     expect(npm).not.toHaveBeenCalledWith('https://x.ai/cli/stable');
     expect(github).not.toHaveBeenCalledWith('google-antigravity/antigravity-cli', expect.anything());

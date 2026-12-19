@@ -13,7 +13,6 @@ import {
   copilotLoginAbort,
   deviceLoginError,
   parseCopilotDevice,
-  parseCursorLogin,
   parseGrokDevice,
   parseKimiDevice,
   parseKiroDevice,
@@ -25,7 +24,7 @@ import {
 import { AGY_LOGIN_ARGV, normalizeAgyPasteCode, parseAgyAuthUrl } from './pasteLogin.js';
 import { AGY_FILE_TOKEN_ENV_NAME } from '../adapters/antigravity/fileToken.js';
 
-export type LoginAgentType = 'codex' | 'claude-code' | 'copilot' | 'grok-build' | 'cursor' | 'kiro' | 'kimi' | 'antigravity';
+export type LoginAgentType = 'codex' | 'claude-code' | 'copilot' | 'grok-build' | 'kiro' | 'kimi' | 'antigravity';
 
 let noOpenDir: string | undefined;
 
@@ -162,24 +161,6 @@ export const LOGIN_SPECS: Record<LoginAgentType, LoginSpec> = {
     },
     parseTimeoutMessage: 'grok did not print a device code — update Grok on the host',
     timeoutMessage: 'grok login timed out',
-  },
-  cursor: {
-    argv: ['login'],
-    stdin: 'ignore',
-    env: { NO_OPEN_BROWSER: '1', BROWSER: 'true' },
-    parseMs: CODEX_DEVICE_PARSE_MS,
-    waitMs: CODEX_LOGIN_WAIT_MS,
-    parse(buf) {
-      const parsed = parseCursorLogin(buf);
-      if (!parsed) return null;
-      return { agentType: 'cursor', phase: 'authorize', url: parsed.url };
-    },
-    error(buf) {
-      const msg = deviceLoginError(buf);
-      return msg === 'login failed' ? 'cursor login failed' : msg;
-    },
-    parseTimeoutMessage: 'cursor-agent did not print a sign-in URL — update Cursor on the host',
-    timeoutMessage: 'cursor login timed out',
   },
   kiro: {
     argv: ['login', '--use-device-flow', '--license', 'free'],

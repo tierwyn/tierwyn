@@ -54,9 +54,6 @@ export const AGENT_BINARIES: Record<string, KnownAgent> = {
   kilocode:      { bin: 'kilo',       hint: 'Install KiloCode CLI — npm i -g @kilocode/cli',
                  install: 'npm i -g @kilocode/cli',
                  pkg: '@kilocode/cli' },
-  cursor:        { bin: 'cursor-agent', hint: 'Install Cursor CLI — https://cursor.com/cli',
-                 install: 'curl -fsSL https://cursor.com/install | bash',
-                 latestFeed: { url: 'https://cursor.com/install', kind: 'script' } },
   hermes:        { bin: 'hermes',       hint: 'Install Hermes Agent — https://hermes-agent.nousresearch.com',
                  install: 'curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash',
                  releasesRepo: 'NousResearch/hermes-agent' },
@@ -104,10 +101,9 @@ export const DYNAMIC_MODEL_DISCOVERY: Record<string, boolean> = {
   'antigravity': true,
   'opencode':    true,
   'kilocode':    true,
-  'cursor':      true,   // cursor-agent models
   'hermes':      true,   // ~/.hermes/models.json (fallback to seeded profiles)
   'codex':       true,   // ~/.codex/models_cache.json (fallback to seeded profiles)
-  'grok-build':  true,   // ~/.grok/models_cache.json (no spawn); seed is the cold-start fallback
+  'grok-build':  true,   // ACP session/new probe (cached 1 h) → ~/.grok/models_cache.json → seed
   'openclaw':    true,   // openclaw models list --json works
   'kiro':        true,   // kiro-cli chat --list-models --format json; cached at data/kiro-models.json
   'qwen':        true,   // ACP session/new → models.availableModels

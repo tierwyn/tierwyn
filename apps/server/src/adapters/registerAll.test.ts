@@ -16,7 +16,6 @@ const STDIO_TYPES = [
   'antigravity',
   'opencode',
   'kilocode',
-  'cursor',
   'hermes',
   'codex',
   'grok-build',

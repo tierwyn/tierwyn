@@ -9,7 +9,7 @@ import {
 } from './agentsCli.js';
 
 const dirs: string[] = [];
-function tmp(start: Record<string, unknown> | null = { hostId: 'h', hubUrl: 'https://hub.x', allowedAgents: ['cursor'], custom: 1 }): string {
+function tmp(start: Record<string, unknown> | null = { hostId: 'h', hubUrl: 'https://hub.x', allowedAgents: ['qwen'], custom: 1 }): string {
   const d = mkdtempSync(join(tmpdir(), 'rh-ac-'));
   dirs.push(d);
   if (start) writeFileSync(join(d, 'node.json'), JSON.stringify(start, null, 2) + '\n');
@@ -35,7 +35,7 @@ describe('names + validation', () => {
     registerStdioAdapters({ register: (x: string) => { t.push(x); } }, () => 'bypass');
     expect([...NODE_AGENT_TYPES]).toEqual([...new Set(t)].sort());
     expect(NODE_AGENT_TYPES).not.toContain('grok-bot');
-    expect(NODE_AGENT_TYPES.length).toBeGreaterThanOrEqual(15);
+    expect(NODE_AGENT_TYPES.length).toBeGreaterThanOrEqual(14);
   });
   it('NODE_AGENT_TYPES matches display names minus grok-bot', async () => {
     const { AGENT_DISPLAY_NAMES } = await import('@tierwyn/shared');
@@ -44,7 +44,7 @@ describe('names + validation', () => {
     );
   });
   it('parseAgentList', () => {
-    expect(parseAgentList(['claude-code,codex', ' Cursor ', 'a,,'])).toEqual(['a', 'claude-code', 'codex', 'cursor']);
+    expect(parseAgentList(['claude-code,codex', ' Qwen ', 'a,,'])).toEqual(['a', 'claude-code', 'codex', 'qwen']);
   });
   it('unknown name suggests + lists known', () => {
     const f = () => validateAgents(['codx'], 'allow');
@@ -78,28 +78,28 @@ describe('applyAgentChange', () => {
   it('allow unions, sorts, 0600, keeps unknown keys', () => {
     const d = tmp();
     const r = applyAgentChange({ dir: d, op: 'allow', names: ['codex', 'claude-code'] });
-    expect(r).toEqual({ changed: true, list: ['claude-code', 'codex', 'cursor'], added: ['codex', 'claude-code'], removed: [], unchanged: [] });
-    expect(read(d).allowedAgents).toEqual(['claude-code', 'codex', 'cursor']);
+    expect(r).toEqual({ changed: true, list: ['claude-code', 'codex', 'qwen'], added: ['codex', 'claude-code'], removed: [], unchanged: [] });
+    expect(read(d).allowedAgents).toEqual(['claude-code', 'codex', 'qwen']);
     expect(read(d).custom).toBe(1);
     expect(statSync(join(d, 'node.json')).mode & 0o777).toBe(0o600);
   });
   it('already allowed → unchanged; disallow absent → unchanged', () => {
     const d = tmp();
-    expect(applyAgentChange({ dir: d, op: 'allow', names: ['cursor'] }).unchanged).toEqual(['cursor']);
+    expect(applyAgentChange({ dir: d, op: 'allow', names: ['qwen'] }).unchanged).toEqual(['qwen']);
     const r = applyAgentChange({ dir: d, op: 'disallow', names: ['codex'] });
     expect(r.unchanged).toEqual(['codex']);
     expect(r.changed).toBe(false);
   });
   it('disallow removes; --all clears / fills keeping junk', () => {
-    const d = tmp({ hostId: 'h', allowedAgents: ['cursor', 'foo'] });
+    const d = tmp({ hostId: 'h', allowedAgents: ['qwen', 'foo'] });
     expect(applyAgentChange({ dir: d, op: 'allow', names: [], all: true }).list).toEqual([...new Set([...NODE_AGENT_TYPES, 'foo'])].sort());
     expect(applyAgentChange({ dir: d, op: 'disallow', names: [], all: true }).list).toEqual([]);
   });
   it('mixed-case hand-added entry is removable (M1)', () => {
-    const d = tmp({ hostId: 'h', allowedAgents: ['Foo', 'cursor'] });
+    const d = tmp({ hostId: 'h', allowedAgents: ['Foo', 'qwen'] });
     const r = applyAgentChange({ dir: d, op: 'disallow', names: ['foo'] });
-    expect(r.list).toEqual(['cursor']);
-    expect(read(d).allowedAgents).toEqual(['cursor']);
+    expect(r.list).toEqual(['qwen']);
+    expect(read(d).allowedAgents).toEqual(['qwen']);
   });
   it('allow adds exact-case name even if a case variant exists (N1)', () => {
     const d = tmp({ hostId: 'h', allowedAgents: ['Codex'] });
@@ -117,7 +117,7 @@ describe('applyAgentChange', () => {
     const p = join(d, 'node.json');
     utimesSync(p, 1000, 1000);
     const before = [readFileSync(p, 'utf8'), statSync(p).mtimeMs];
-    expect(applyAgentChange({ dir: d, op: 'allow', names: ['cursor'] }).changed).toBe(false);
+    expect(applyAgentChange({ dir: d, op: 'allow', names: ['qwen'] }).changed).toBe(false);
     expect([readFileSync(p, 'utf8'), statSync(p).mtimeMs]).toEqual(before);
   });
   it('not enrolled → 2', () => {

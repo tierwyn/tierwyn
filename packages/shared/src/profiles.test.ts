@@ -41,7 +41,7 @@ describe('IMAGE_CAPABLE_ADAPTERS / profileAcceptsImages', () => {
   it('includes adapters that deliver images inline or via local path reference', () => {
     for (const agent of [
       'claude-code', 'pi', 'opencode', 'kilocode',
-      'antigravity', 'hermes', 'codex', 'grok-build', 'cursor', 'openclaw', 'kiro', 'kimi', 'copilot', 'deepseek', 'grok-bot',
+      'antigravity', 'hermes', 'codex', 'grok-build', 'openclaw', 'kiro', 'kimi', 'copilot', 'deepseek', 'grok-bot',
     ]) {
       expect(IMAGE_CAPABLE_ADAPTERS.has(agent)).toBe(true);
       expect(profileAcceptsImages(visionProfile(agent))).toBe(true);
@@ -49,7 +49,7 @@ describe('IMAGE_CAPABLE_ADAPTERS / profileAcceptsImages', () => {
   });
 
   it('rejects non-vision profiles even when the adapter can deliver images', () => {
-    expect(profileAcceptsImages({ ...visionProfile('cursor'), vision: false })).toBe(false);
+    expect(profileAcceptsImages({ ...visionProfile('pi'), vision: false })).toBe(false);
   });
 });
 
@@ -69,9 +69,9 @@ describe('PERMISSION_CAPABLE_ADAPTERS', () => {
   });
 
   it('excludes the bypass-only adapters', () => {
-    // pi, cursor, openclaw, deepseek — no permission
+    // pi, openclaw, deepseek — no permission
     // round-trip; they ignore interactionMode and run bypass-equivalent.
-    for (const agent of ['pi', 'cursor', 'openclaw', 'deepseek']) {
+    for (const agent of ['pi', 'openclaw', 'deepseek']) {
       expect(PERMISSION_CAPABLE_ADAPTERS.has(agent)).toBe(false);
     }
   });

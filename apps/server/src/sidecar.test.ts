@@ -33,7 +33,6 @@ import {
 } from './repositories/settings.js';
 import { ClaudeCodeAdapter } from './adapters/claude-code/index.js';
 import { PiAdapter } from './adapters/pi/index.js';
-import { CursorAdapter } from './adapters/cursor/index.js';
 import { CopilotAdapter } from './adapters/copilot/index.js';
 
 const REPO = mkdtempSync(join(tmpdir(), 'sidecar-repo-'));
@@ -678,10 +677,9 @@ describe('sidecarSiteReady', () => {
   it('one-shot adapters declare oneShotModes with none and read_only', () => {
     const claude = new ClaudeCodeAdapter({ spawnFn: () => { throw new Error('stub'); } });
     const pi = new PiAdapter({ spawnFn: () => { throw new Error('stub'); } });
-    const cursor = new CursorAdapter({ spawnFn: () => { throw new Error('stub'); } });
     const copilot = new CopilotAdapter({ spawnFn: () => { throw new Error('stub'); } });
 
-    for (const [name, adapter] of Object.entries({ claude, pi, cursor, copilot })) {
+    for (const [name, adapter] of Object.entries({ claude, pi, copilot })) {
       expect(adapter.oneShotModes, `${name} must declare oneShotModes`).toEqual(['none', 'read_only']);
     }
   });

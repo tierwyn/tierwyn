@@ -7,7 +7,7 @@ describe('handoffChoiceOptions', () => {
   it('same resumable agent offers all four', () => {
     expect(handoffChoiceOptions(same)).toEqual({ continue: true, fresh: true, summary: true, transcript: true });
     expect(handoffChoiceOptions({ ...same, fromAgent: 'antigravity', toAgent: 'antigravity' }).continue).toBe(true);
-    expect(handoffChoiceOptions({ ...same, fromAgent: 'cursor', toAgent: 'cursor' }).continue).toBe(true);
+    expect(handoffChoiceOptions({ ...same, fromAgent: 'grok-build', toAgent: 'grok-build' }).continue).toBe(true);
     expect(handoffChoiceOptions({ ...same, fromAgent: 'opencode', toAgent: 'opencode' }).continue).toBe(true);
     expect(handoffChoiceOptions({ ...same, fromAgent: 'pi', toAgent: 'pi' }).continue).toBe(true);
     expect(handoffChoiceOptions({ ...same, fromAgent: 'copilot', toAgent: 'copilot' }).continue).toBe(true);

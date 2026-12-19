@@ -16,7 +16,6 @@ export const SANDBOX_PROFILES: Record<string, SandboxProfile> = {
     rw: ['.config/kilo', '.local/share/kilo', '.local/state/kilo', '.kilo'],
     ro: ['.agents/skills'],
   },
-  cursor: { rw: ['.cursor', '.config/cursor'] },
   qwen: { rw: ['.qwen'] },
   kimi: { rw: ['.kimi-code'] },
   kiro: { rw: ['.kiro', '.local/share/kiro-cli'] },

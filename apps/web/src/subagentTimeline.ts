@@ -14,7 +14,6 @@ export const TICK_LADDER_MS = [
 
 const AGENT_TOKEN_BY_TYPE: Record<string, string> = {
   'claude-code': 'claude',
-  cursor: 'cursor',
   codex: 'codex',
   antigravity: 'antigravity',
   'grok-build': 'grok',
@@ -24,7 +23,7 @@ const AGENT_TOKEN_BY_TYPE: Record<string, string> = {
   copilot: 'copilot',
 };
 
-const AGENT_PALETTE = ['claude', 'cursor', 'codex', 'antigravity', 'grok', 'pi', 'hermes', 'copilot'] as const;
+const AGENT_PALETTE = ['claude', 'codex', 'antigravity', 'grok', 'pi', 'hermes', 'copilot'] as const;
 
 export interface TimelineKpis {
   wallClockMs: number;

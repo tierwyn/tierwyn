@@ -101,20 +101,6 @@ describe('PromptOptionsBadge', () => {
     expect(html).toContain('prompt-options-unstage-btn');
   });
 
-  it('maps autoReview toggle to auto-review tag', () => {
-    const html = renderToStaticMarkup(
-      React.createElement(PromptOptionsBadge, {
-        descriptors: promptOptionsFor('cursor'),
-        options: { autoReview: true },
-        count: 1,
-        onOpenModal: () => {},
-        onClear: () => {},
-      })
-    );
-    expect(html).toContain('auto-review');
-    expect(html).not.toContain('autoReview');
-  });
-
   it('maps copilot toolsPolicy and assistedApproval to friendly tags', () => {
     const html = renderToStaticMarkup(
       React.createElement(PromptOptionsBadge, {

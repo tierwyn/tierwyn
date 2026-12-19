@@ -79,10 +79,6 @@ const SOURCES: Record<string, Source> = {
     { path: join(h, '.kiro', 'settings', 'mcp.json'), scope: 'user', pick: mcpKey },
     ...(root ? [{ path: join(root, '.kiro', 'settings', 'mcp.json'), scope: 'project' as Scope, pick: mcpKey }] : []),
   ] },
-  cursor: { kind: 'files', files: (h, root) => [
-    { path: join(h, '.cursor', 'mcp.json'), scope: 'user', pick: mcpKey },
-    ...(root ? [{ path: join(root, '.cursor', 'mcp.json'), scope: 'project' as Scope, pick: mcpKey }] : []),
-  ] },
   opencode: { kind: 'files', files: (h, root) => [
     { path: join(h, '.config', 'opencode', 'opencode.json'), scope: 'user', pick: (j: any) => j?.mcp, jsonc: true },
     ...(root ? [{ path: join(root, 'opencode.json'), scope: 'project' as Scope, pick: (j: any) => j?.mcp, jsonc: true }] : []),
@@ -593,10 +589,6 @@ export const WRITES: Record<
   kiro: {
     user: (h) => makeMcpServersTarget(join(h, '.kiro', 'settings', 'mcp.json')),
     project: (r) => makeMcpServersTarget(join(r, '.kiro', 'settings', 'mcp.json')),
-  },
-  cursor: {
-    user: (h) => makeMcpServersTarget(join(h, '.cursor', 'mcp.json')),
-    project: (r) => makeMcpServersTarget(join(r, '.cursor', 'mcp.json')),
   },
   opencode: {
     user: (h) => makeMcpTarget(join(h, '.config', 'opencode', 'opencode.json')),

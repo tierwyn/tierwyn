@@ -1324,7 +1324,7 @@ describe('SessionManager Force Steer (intent)', () => {
 });
 
 /** Hard-stop fake: no interruptTurn; stop() kills and emits EventEmitter 'end'
- *  (cursor / opencode / kilocode shape). */
+ *  (openclaw / opencode / kilocode shape). */
 class HardStopFakeAdapter extends PausedFakeAdapter {
   stopCalls = 0;
   async stop() {
@@ -1334,17 +1334,17 @@ class HardStopFakeAdapter extends PausedFakeAdapter {
   }
 }
 
-describe('SessionManager Force Steer hard-stop (cursor/opencode/kilocode)', () => {
+describe('SessionManager Force Steer hard-stop (openclaw/opencode/kilocode)', () => {
   const CURSOR_PROFILE = {
-    agent: 'cursor' as const,
+    agent: 'openclaw' as const,
     model: 'composer-2.5',
-    profileId: 'cursor:composer-2.5',
+    profileId: 'openclaw:glm-4.7-flash',
   };
 
   it("intent:'force' on hard-stop adapter → stop once, force_steered, drain reinjects text", async () => {
     const { db, projectId, conversationId } = boot();
     const made: HardStopFakeAdapter[] = [];
-    registry.register('cursor', () => { const a = new HardStopFakeAdapter(); made.push(a); return a; });
+    registry.register('openclaw', () => { const a = new HardStopFakeAdapter(); made.push(a); return a; });
     const mgr = new SessionManager({ broadcast: () => {} });
 
     const sid = await mgr.handlePrompt({
@@ -1393,7 +1393,7 @@ describe('SessionManager Force Steer hard-stop (cursor/opencode/kilocode)', () =
       async stop() { this.stopCalls++; /* no end — session stays until finish() */ }
     }
     const made: StopNoEndFake[] = [];
-    registry.register('cursor', () => { const a = new StopNoEndFake(); made.push(a); return a; });
+    registry.register('openclaw', () => { const a = new StopNoEndFake(); made.push(a); return a; });
     const mgr = new SessionManager({ broadcast: () => {} });
 
     const sid = await mgr.handlePrompt({
@@ -1410,7 +1410,7 @@ describe('SessionManager Force Steer hard-stop (cursor/opencode/kilocode)', () =
     await new Promise((r) => setTimeout(r, 30));
 
     expect(mgr.getSession(sid)).toBeUndefined();
-    // Only the original cursor turn — no drain reinject (compactor is claude-code, not in `made`).
+    // Only the original hard-stop turn — no drain reinject (compactor is claude-code, not in `made`).
     expect(made.length).toBe(1);
   });
 

@@ -48,7 +48,7 @@ describe('native MCP viewer', () => {
 
   it('missing files → empty; parse errors → errors[]; opencode JSONC + command array', async () => {
     const { h } = home();
-    expect(await readNativeMcp('cursor', undefined, { home: h })).toEqual({ entries: [] });
+    expect(await readNativeMcp('qwen', undefined, { home: h })).toEqual({ entries: [] });
     mkdirSync(join(h, '.config', 'opencode'), { recursive: true });
     writeFileSync(join(h, '.config', 'opencode', 'opencode.json'), '{ // c\n "mcp": { "o": { "type": "local", "command": ["npx", "x"], "environment": {"A":"b"}, "enabled": false, }, }, }');
     const v = await readNativeMcp('opencode', undefined, { home: h });
@@ -130,9 +130,9 @@ describe('native MCP viewer', () => {
 
     it('2. install into existing file: preserves unrelated keys, creates .bak, overwrote flag, mode 0600', async () => {
       const { h } = home();
-      const cursorDir = join(h, '.cursor');
-      mkdirSync(cursorDir, { recursive: true });
-      const targetPath = join(cursorDir, 'mcp.json');
+      const qwenDir = join(h, '.qwen');
+      mkdirSync(qwenDir, { recursive: true });
+      const targetPath = join(qwenDir, 'settings.json');
       const initialJson = {
         otherSetting: true,
         mcpServers: {
@@ -155,7 +155,7 @@ describe('native MCP viewer', () => {
         updatedAt: 1000,
       };
 
-      const res1 = await installNativeMcp('cursor', row, { env: {}, headers: {} }, { scope: 'user', home: h });
+      const res1 = await installNativeMcp('qwen', row, { env: {}, headers: {} }, { scope: 'user', home: h });
       expect(res1.overwrote).toBe(false);
       expect(res1.backup).toMatch(new RegExp(`${targetPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.bak-[0-9]+-[0-9a-f]+$`));
       expect(readFileSync(res1.backup!, 'utf8')).toContain('existingServer');
@@ -167,7 +167,7 @@ describe('native MCP viewer', () => {
       expect(statSync(targetPath).mode & 0o777).toBe(0o600);
 
       // Second install of same id -> overwrote: true
-      const res2 = await installNativeMcp('cursor', row, { env: {}, headers: {} }, { scope: 'user', home: h });
+      const res2 = await installNativeMcp('qwen', row, { env: {}, headers: {} }, { scope: 'user', home: h });
       expect(res2.overwrote).toBe(true);
       expect(statSync(targetPath).mode & 0o777).toBe(0o600);
     });
@@ -190,19 +190,19 @@ describe('native MCP viewer', () => {
 
       // Without copySecrets -> throws mentioning copySecrets
       await expect(
-        installNativeMcp('cursor', row, { env: { API_KEY: 'secret-xyz-999' }, headers: {} }, { scope: 'user', home: h }),
+        installNativeMcp('qwen', row, { env: { API_KEY: 'secret-xyz-999' }, headers: {} }, { scope: 'user', home: h }),
       ).rejects.toThrowError(/copySecrets/);
 
       // With copySecrets but missing value -> throws listing key, file unchanged
-      const targetPath = join(h, '.cursor', 'mcp.json');
+      const targetPath = join(h, '.qwen', 'settings.json');
       await expect(
-        installNativeMcp('cursor', row, { env: {}, headers: {} }, { scope: 'user', home: h, copySecrets: true }),
+        installNativeMcp('qwen', row, { env: {}, headers: {} }, { scope: 'user', home: h, copySecrets: true }),
       ).rejects.toThrowError(/missing secret value\(s\): env\/API_KEY/);
       expect(existsSync(targetPath)).toBe(false);
 
       // With copySecrets and value -> secret literal in file (0600), masked in result
       const res = await installNativeMcp(
-        'cursor',
+        'qwen',
         row,
         { env: { API_KEY: 'secret-xyz-999' }, headers: {} },
         { scope: 'user', home: h, copySecrets: true },
@@ -426,7 +426,7 @@ describe('native MCP viewer', () => {
       const { h, root } = home();
       const outside = join(h, 'outside-cursor');
       mkdirSync(outside);
-      symlinkSync(outside, join(root, '.cursor'));
+      symlinkSync(outside, join(root, '.qwen'));
       const row = {
         id: 'x',
         transport: 'stdio' as const,
@@ -441,7 +441,7 @@ describe('native MCP viewer', () => {
         updatedAt: 1000,
       };
       await expect(
-        installNativeMcp('cursor', row, { env: {}, headers: {} }, { scope: 'project', root, home: h }),
+        installNativeMcp('qwen', row, { env: {}, headers: {} }, { scope: 'project', root, home: h }),
       ).rejects.toBeInstanceOf(NativeWriteError);
     });
 

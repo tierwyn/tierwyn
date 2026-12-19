@@ -27,8 +27,6 @@ export interface LoginUrlRule {
 const B64URL_RE = /^[A-Za-z0-9_-]+$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UUID_RE_G = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
-const CURSOR_CHALLENGE_LEN = 43;
-const CURSOR_URL_RE = /https:\/\/cursor\.com\/loginDeepControl\?\S+(?=\s)/;
 const only = (want: string) => (values: string[]) => values.length === 1 && values[0] === want;
 
 export const LOGIN_URL_RULES: Record<string, LoginUrlRule> = {
@@ -38,20 +36,6 @@ export const LOGIN_URL_RULES: Record<string, LoginUrlRule> = {
     pathname: '/oauth2/device',
     query: {
       user_code: (values) => values.length === 1 && DEVICE_USER_CODE_RE.test(values[0]!),
-    },
-  },
-  cursor: {
-    hosts: ['cursor.com'],
-    pathname: '/loginDeepControl',
-    query: {
-      challenge: (values) => values.length === 1 && values[0]!.length === CURSOR_CHALLENGE_LEN && B64URL_RE.test(values[0]!),
-      uuid: (values) => values.length === 1 && UUID_RE.test(values[0]!),
-    },
-    // Values pinned to the S0 capture: a node-chosen redirectTarget must not pass the hub.
-    optionalQuery: {
-      mode: only('login'),
-      redirectTarget: only('cli'),
-      supportsSelectedTeamLogin: only('true'),
     },
   },
   kimi: {
@@ -171,15 +155,6 @@ export function parseGrokDevice(buf: string): { url: string; userCode: string } 
   return { url, userCode };
 }
 
-export function parseCursorLogin(buf: string): { url: string } | null {
-  const clean = stripVTControlCharacters(buf);
-  const m = clean.match(CURSOR_URL_RE);
-  if (!m) return null;
-  const url = m[0];
-  if (!isAgentLoginUrl('cursor', url)) return null;
-  return { url };
-}
-
 export function parseKiroDevice(buf: string): { url: string; userCode: string } | null {
   const clean = stripVTControlCharacters(buf);
   const m = KIRO_URL_RE.exec(clean);
@@ -195,13 +170,6 @@ export function parseKimiDevice(buf: string): { url: string; userCode: string } 
   const userCode = m[1]!;
   if (!isAgentLoginUrl('kimi', url)) return null;
   return { url, userCode };
-}
-
-/** Hub-side check for a URL-only login event (Cursor). A userCode is always rejected. */
-export function isAcceptedUrlLoginEvent(agentType: string, url: unknown, userCode: unknown): boolean {
-  if (userCode !== undefined) return false;
-  if (typeof url !== 'string') return false;
-  return isAgentLoginUrl(agentType, url);
 }
 
 /** Hub-side check for a generic device event (not Codex, which stays exact-URL). */

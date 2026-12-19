@@ -15,11 +15,6 @@ describe('promptOptionsFor', () => {
     expect(descs.map((d) => d.key)).toEqual(['mode', 'sandbox', 'jsonSchema', 'disableSlashCommands']);
   });
 
-  it('returns descriptors for cursor', () => {
-    const descs = promptOptionsFor('cursor');
-    expect(descs.map((d) => d.key)).toEqual(['mode', 'sandbox', 'autoReview', 'effort', 'pluginDir']);
-  });
-
   it('returns descriptors for copilot', () => {
     const descs = promptOptionsFor('copilot');
     expect(descs.map((d) => d.key)).toEqual(['mode', 'effort', 'toolsPolicy', 'assistedApproval']);
@@ -225,7 +220,6 @@ describe('promptOptionsFor', () => {
 describe('promptOptionsFootnote', () => {
   it('returns adapter-specific footnotes', () => {
     expect(promptOptionsFootnote('antigravity')).toContain('agy');
-    expect(promptOptionsFootnote('cursor')).toContain('fresh process');
     expect(promptOptionsFootnote('copilot')).toContain('fresh process');
     expect(promptOptionsFootnote('opencode')).toBe(promptOptionsFootnote('kilocode'));
     expect(promptOptionsFootnote('opencode')).toContain('fresh process');
@@ -349,31 +343,6 @@ describe('sanitisePromptOptions', () => {
   it('throws on text exceeding maxLength', () => {
     const huge = 'a'.repeat(9000);
     expect(() => sanitisePromptOptions('antigravity', { jsonSchema: huge })).toThrow(PromptOptionError);
-  });
-
-  it('sanitises cursor mode and sandbox selects', () => {
-    expect(sanitisePromptOptions('cursor', { mode: 'ask' })).toEqual({ mode: 'ask' });
-    expect(sanitisePromptOptions('cursor', { sandbox: 'enabled' })).toEqual({ sandbox: 'enabled' });
-    expect(sanitisePromptOptions('cursor', { mode: 'default', sandbox: 'default' })).toBeUndefined();
-  });
-
-  it('sanitises cursor autoReview toggle', () => {
-    expect(sanitisePromptOptions('cursor', { autoReview: true })).toEqual({ autoReview: true });
-    expect(sanitisePromptOptions('cursor', { autoReview: false })).toBeUndefined();
-  });
-
-  it('sanitises the cursor effort select', () => {
-    expect(sanitisePromptOptions('cursor', { effort: 'xhigh' })).toEqual({ effort: 'xhigh' });
-    expect(sanitisePromptOptions('cursor', { effort: 'default' })).toBeUndefined();
-    expect(sanitisePromptOptions('cursor', { effort: 'ultra' })).toBeUndefined();
-  });
-
-  it('sanitises the cursor pluginDir text option', () => {
-    // sanitise keeps the raw string (the adapter trims); blank and oversized values never reach it
-    expect(sanitisePromptOptions('cursor', { pluginDir: ' /tmp/plugins/p ' })).toEqual({ pluginDir: ' /tmp/plugins/p ' });
-    expect(sanitisePromptOptions('cursor', { pluginDir: '   ' })).toBeUndefined();
-    expect(() => sanitisePromptOptions('cursor', { pluginDir: '-rf' })).toThrow(PromptOptionError);
-    expect(() => sanitisePromptOptions('cursor', { pluginDir: 'a'.repeat(4097) })).toThrow(PromptOptionError);
   });
 
   it('sanitises copilot mode, effort, toolsPolicy, and assistedApproval', () => {

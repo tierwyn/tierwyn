@@ -143,7 +143,7 @@ describe('compact', () => {
     const { db, conversationId } = boot();
     forceSummaryPath(db);
     const priorLastId = listEventsForConversation(db, conversationId).at(-1)!.id;
-    createSession(db, { id: 's2', conversationId, agentId: 'cursor', agentModelId: 'cursor:composer-2.5' });
+    createSession(db, { id: 's2', conversationId, agentId: 'grok-build', agentModelId: 'grok-build:grok-4.6' });
     appendEvent(db, { sessionId: 's2', type: 'prompt', payload: { text: 'continue' }, sender: 'user', ts: 100 });
     const newPromptId = listEventsForConversation(db, conversationId).at(-1)!.id;
     expect(newPromptId).not.toBe(priorLastId);
@@ -210,7 +210,7 @@ describe('buildResumePlan', () => {
   it('frames /btw priming the same way (inflightId path still goes through buildPrimingPrompt)', async () => {
     const { db, conversationId } = boot();
     forceSummaryPath(db);
-    createSession(db, { id: 's2', conversationId, agentId: 'cursor', agentModelId: 'cursor:composer-2.5' });
+    createSession(db, { id: 's2', conversationId, agentId: 'grok-build', agentModelId: 'grok-build:grok-4.6' });
     const plan = await buildResumePlan(db, conversationId, {
       runner: async () => 'btw digest',
       isNativeAvailable: async () => false,
@@ -243,7 +243,7 @@ describe('buildResumePlan', () => {
     const { db, conversationId } = boot();
     db.prepare('UPDATE sessions SET native_session_id = ? WHERE id = ?').run('nat-1', 's1');
     // Freshly-created empty row for adapter B (hermes).
-    createSession(db, { id: 's2', conversationId, agentId: 'cursor', agentModelId: 'cursor:composer-2.5' });
+    createSession(db, { id: 's2', conversationId, agentId: 'grok-build', agentModelId: 'grok-build:grok-4.6' });
     forceSummaryPath(db);
     const plan = await buildResumePlan(db, conversationId, {
       runner: async () => 'summary of A',
@@ -263,7 +263,7 @@ describe('buildResumePlan', () => {
       payload: { text: 'what is this?', attachments: [priorImg] },
     });
     db.prepare('UPDATE sessions SET native_session_id = ? WHERE id = ?').run('nat-1', 's1');
-    createSession(db, { id: 's2', conversationId, agentId: 'cursor', agentModelId: 'cursor:composer-2.5' });
+    createSession(db, { id: 's2', conversationId, agentId: 'grok-build', agentModelId: 'grok-build:grok-4.6' });
     const handoffImg = { base64: 'aGFuZA==', mediaType: 'image/png', name: 'handoff.png' };
     appendEvent(db, {
       sessionId: 's2', type: 'prompt', sender: 'user', ts: 4,
@@ -284,7 +284,7 @@ describe('buildResumePlan', () => {
     // summarisation round-trip — the tiny transcript fits, so pass it verbatim.
     const { db, conversationId } = boot();
     db.prepare('UPDATE sessions SET native_session_id = ? WHERE id = ?').run('nat-1', 's1');
-    createSession(db, { id: 's2', conversationId, agentId: 'cursor', agentModelId: 'cursor:composer-2.5' });
+    createSession(db, { id: 's2', conversationId, agentId: 'grok-build', agentModelId: 'grok-build:grok-4.6' });
     let runnerCalled = false;
     const plan = await buildResumePlan(db, conversationId, {
       runner: async () => { runnerCalled = true; return 'should not be used'; },
@@ -302,7 +302,7 @@ describe('buildResumePlan', () => {
     // fits-under-cap shortcut applies only to the silent default path.
     const { db, conversationId } = boot();
     db.prepare('UPDATE sessions SET native_session_id = ? WHERE id = ?').run('nat-1', 's1');
-    createSession(db, { id: 's2', conversationId, agentId: 'cursor', agentModelId: 'cursor:composer-2.5' });
+    createSession(db, { id: 's2', conversationId, agentId: 'grok-build', agentModelId: 'grok-build:grok-4.6' });
     let runnerCalled = false;
     const plan = await buildResumePlan(db, conversationId, {
       runner: async () => { runnerCalled = true; return 'real summary'; },
@@ -325,7 +325,7 @@ describe('buildResumePlan', () => {
     // s1 = first A session (claude-code), native id nat-A.
     db.prepare('UPDATE sessions SET native_session_id = ? WHERE id = ?').run('nat-A', 's1');
     // s2 = intervening B session (hermes), more recent than s1.
-    createSession(db, { id: 's2', conversationId, agentId: 'cursor', agentModelId: 'cursor:composer-2.5' });
+    createSession(db, { id: 's2', conversationId, agentId: 'grok-build', agentModelId: 'grok-build:grok-4.6' });
     db.prepare('UPDATE sessions SET native_session_id = ? WHERE id = ?').run('nat-B', 's2');
     appendEvent(db, { sessionId: 's2', type: 'prompt', payload: { text: 'work done under B' }, sender: 'user', ts: 3 });
     appendEvent(db, { sessionId: 's2', type: 'message', payload: { chunk: 'B did this', final: true }, sender: 'agent', ts: 4 });
@@ -368,7 +368,7 @@ describe('buildResumePlan — compaction toggle + transcript mode', () => {
     const { db, conversationId } = boot();
     const { updateCompactionSettings } = await import('../repositories/settings.js');
     updateCompactionSettings(db, { compactionEnabled: false });
-    createSession(db, { id: 's2', conversationId, agentId: 'cursor', agentModelId: 'cursor:composer-2.5' });
+    createSession(db, { id: 's2', conversationId, agentId: 'grok-build', agentModelId: 'grok-build:grok-4.6' });
     const runner = vi.fn(async () => 'should-not-run');
     const plan = await buildResumePlan(db, conversationId, {
       runner,
@@ -384,7 +384,7 @@ describe('buildResumePlan — compaction toggle + transcript mode', () => {
     const { db, conversationId } = boot();
     const { updateCompactionSettings } = await import('../repositories/settings.js');
     updateCompactionSettings(db, { handoffMode: 'transcript' });
-    createSession(db, { id: 's2', conversationId, agentId: 'cursor', agentModelId: 'cursor:composer-2.5' });
+    createSession(db, { id: 's2', conversationId, agentId: 'grok-build', agentModelId: 'grok-build:grok-4.6' });
     const runner = vi.fn(async () => 'should-not-run');
     const plan = await buildResumePlan(db, conversationId, {
       runner,
@@ -411,7 +411,7 @@ describe('buildResumePlan — compaction toggle + transcript mode', () => {
       maxTranscriptHandoffTokens: 5,
       transcriptContextSafetyFactor: 0.1,
     });
-    createSession(db, { id: 's2', conversationId, agentId: 'cursor', agentModelId: 'cursor:composer-2.5' });
+    createSession(db, { id: 's2', conversationId, agentId: 'grok-build', agentModelId: 'grok-build:grok-4.6' });
     const runner = vi.fn(async () => 'fallback summary');
     const plan = await buildResumePlan(db, conversationId, {
       runner,
@@ -428,7 +428,7 @@ describe('buildResumePlan — compaction toggle + transcript mode', () => {
   it("deps.override 'transcript' beats global handoffMode 'summary'", async () => {
     const { db, conversationId } = boot();
     // Global mode is the default 'summary'; per-prompt override forces transcript.
-    createSession(db, { id: 's2', conversationId, agentId: 'cursor', agentModelId: 'cursor:composer-2.5' });
+    createSession(db, { id: 's2', conversationId, agentId: 'grok-build', agentModelId: 'grok-build:grok-4.6' });
     const runner = vi.fn(async () => 'should-not-run');
     const plan = await buildResumePlan(db, conversationId, {
       runner,
@@ -520,7 +520,7 @@ describe('buildResumePlan — compaction toggle + transcript mode', () => {
   it('falls back to transcript when the summariser throws (timeout, etc.)', async () => {
     const { db, conversationId } = boot();
     forceSummaryPath(db);
-    createSession(db, { id: 's2', conversationId, agentId: 'cursor', agentModelId: 'cursor:composer-2.5' });
+    createSession(db, { id: 's2', conversationId, agentId: 'grok-build', agentModelId: 'grok-build:grok-4.6' });
     const runner = vi.fn(async () => {
       throw new Error('compaction summariser timed out after 120s');
     });
@@ -554,7 +554,7 @@ describe('compact inflightId (/btw mid-turn context)', () => {
 
   it('includes the in-flight session up to the last tool_result, drops trailing streaming chunks', async () => {
     const { db, conversationId } = boot();
-    createSession(db, { id: 's2', conversationId, agentId: 'cursor', agentModelId: 'cursor:composer-2.5' });
+    createSession(db, { id: 's2', conversationId, agentId: 'grok-build', agentModelId: 'grok-build:grok-4.6' });
     appendEvent(db, { sessionId: 's2', type: 'prompt', payload: { text: 'edit the parser' }, sender: 'user', ts: 10 });
     appendEvent(db, { sessionId: 's2', type: 'message', payload: { chunk: 'streaming partial' }, sender: 'agent', ts: 11 });
     appendEvent(db, { sessionId: 's2', type: 'tool_call', sender: 'agent', ts: 12,
@@ -586,7 +586,7 @@ describe('compact inflightId (/btw mid-turn context)', () => {
 
   it('falls back to prior-turn-only when the in-flight session has no completed boundary yet', async () => {
     const { db, conversationId } = boot();
-    createSession(db, { id: 's2', conversationId, agentId: 'cursor', agentModelId: 'cursor:composer-2.5' });
+    createSession(db, { id: 's2', conversationId, agentId: 'grok-build', agentModelId: 'grok-build:grok-4.6' });
     // Only a prompt + non-final streaming chunk — no tool_result, no final message, no file_change.
     appendEvent(db, { sessionId: 's2', type: 'prompt', payload: { text: 'just started' }, sender: 'user', ts: 10 });
     appendEvent(db, { sessionId: 's2', type: 'message', payload: { chunk: 'partial...' }, sender: 'agent', ts: 11 });
@@ -603,7 +603,7 @@ describe('compact inflightId (/btw mid-turn context)', () => {
 
   it('includes a final message as a completed boundary', async () => {
     const { db, conversationId } = boot();
-    createSession(db, { id: 's2', conversationId, agentId: 'cursor', agentModelId: 'cursor:composer-2.5' });
+    createSession(db, { id: 's2', conversationId, agentId: 'grok-build', agentModelId: 'grok-build:grok-4.6' });
     appendEvent(db, { sessionId: 's2', type: 'prompt', payload: { text: 'quick question' }, sender: 'user', ts: 10 });
     appendEvent(db, { sessionId: 's2', type: 'message', payload: { chunk: 'final answer text', final: true }, sender: 'agent', ts: 11 });
     // Trailing non-final chunk after the final — must be dropped (cut = index of the final message).
@@ -619,7 +619,7 @@ describe('compact inflightId (/btw mid-turn context)', () => {
 
   it('does not persist a summary row (skipPersist honoured, even with inflightId)', async () => {
     const { db, conversationId } = boot();
-    createSession(db, { id: 's2', conversationId, agentId: 'cursor', agentModelId: 'cursor:composer-2.5' });
+    createSession(db, { id: 's2', conversationId, agentId: 'grok-build', agentModelId: 'grok-build:grok-4.6' });
     appendEvent(db, { sessionId: 's2', type: 'tool_call', sender: 'agent', ts: 10,
       payload: { toolUseId: 't1', name: 'Read', input: { file_path: '/a.ts' } } });
     appendEvent(db, { sessionId: 's2', type: 'tool_result', sender: 'agent', ts: 11,

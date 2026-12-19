@@ -3,12 +3,10 @@ import {
   copilotLoginAbort,
   deviceLoginError,
   isAcceptedDeviceEvent,
-  isAcceptedUrlLoginEvent,
   isAgentLoginUrl,
   isDeviceUserCode,
   isHttpsLoginUrl,
   parseCopilotDevice,
-  parseCursorLogin,
   parseGrokDevice,
   parseKimiDevice,
   parseKiroDevice,
@@ -288,82 +286,6 @@ describe('isAcceptedDeviceEvent', () => {
     expect(isAcceptedDeviceEvent('grok-build', 'https://accounts.x.ai/oauth2\\device?user_code=XXXX-XXXX', CODE)).toBe(false);
     expect(isAcceptedDeviceEvent('grok-build', 'https://accounts.x.ai\t/oauth2/device?user_code=XXXX-XXXX', CODE)).toBe(false);
     expect(isAcceptedDeviceEvent('grok-build', 'https://accounts.\uFF58.ai/oauth2/device?user_code=XXXX-XXXX', CODE)).toBe(false);
-  });
-});
-
-describe('Cursor URL parser (S0 shape)', () => {
-  it('extracts the loginDeepControl URL and omits userCode', () => {
-    const buf = [
-      'Starting login process...',
-      'Authenticating with Cursor...',
-      'Waiting for browser authentication...',
-      `Open a browser and navigate to this link: ${CURSOR_FULL}`,
-      '',
-    ].join('\n');
-    expect(parseCursorLogin(buf)).toEqual({ url: CURSOR_FULL });
-    expect(parseCursorLogin(buf)).not.toHaveProperty('userCode');
-  });
-
-  it('accepts the URL with and without the three optional extras', () => {
-    expect(parseCursorLogin(`link: ${CURSOR_BARE}\n`)).toEqual({ url: CURSOR_BARE });
-    expect(parseCursorLogin(`link: ${CURSOR_FULL}\n`)).toEqual({ url: CURSOR_FULL });
-  });
-
-  it('does not accept a URL cut off at a chunk boundary', () => {
-    expect(parseCursorLogin(`link: ${CURSOR_BARE}`)).toBeNull();
-    expect(parseCursorLogin(`link: ${CURSOR_BARE}&mode=login`)).toBeNull();
-  });
-});
-
-describe('Cursor URL allowlist', () => {
-  it('accepts cursor.com /loginDeepControl with required challenge+uuid', () => {
-    expect(isAgentLoginUrl('cursor', CURSOR_BARE)).toBe(true);
-    expect(isAgentLoginUrl('cursor', CURSOR_FULL)).toBe(true);
-  });
-
-  it('rejects userinfo, port, http, wrong host, and wrong path', () => {
-    expect(isAgentLoginUrl('cursor', `https://user:pass@cursor.com/loginDeepControl?${CURSOR_QS}`)).toBe(false);
-    expect(isAgentLoginUrl('cursor', `https://cursor.com:8443/loginDeepControl?${CURSOR_QS}`)).toBe(false);
-    expect(isAgentLoginUrl('cursor', `http://cursor.com/loginDeepControl?${CURSOR_QS}`)).toBe(false);
-    expect(isAgentLoginUrl('cursor', `https://evil.example/loginDeepControl?${CURSOR_QS}`)).toBe(false);
-    expect(isAgentLoginUrl('cursor', `https://cursor.com/login?${CURSOR_QS}`)).toBe(false);
-  });
-
-  it('rejects missing challenge/uuid, duplicate params, and unknown query keys', () => {
-    expect(isAgentLoginUrl('cursor', 'https://cursor.com/loginDeepControl?uuid=' + CURSOR_UUID)).toBe(false);
-    expect(isAgentLoginUrl('cursor', 'https://cursor.com/loginDeepControl?challenge=' + CURSOR_CHALLENGE)).toBe(false);
-    expect(isAgentLoginUrl('cursor', `${CURSOR_BARE}&uuid=11111111-1111-4111-8111-111111111111`)).toBe(false);
-    expect(isAgentLoginUrl('cursor', `${CURSOR_BARE}&evil=1`)).toBe(false);
-  });
-
-  it('rejects node-chosen values for the optional params', () => {
-    expect(isAgentLoginUrl('cursor', `${CURSOR_BARE}&redirectTarget=https://evil.example/x`)).toBe(false);
-    expect(isAgentLoginUrl('cursor', `${CURSOR_BARE}&redirectTarget=https%3A%2F%2Fevil.example`)).toBe(false);
-    expect(isAgentLoginUrl('cursor', `${CURSOR_BARE}&redirectTarget=`)).toBe(false);
-    expect(isAgentLoginUrl('cursor', `${CURSOR_BARE}&mode=log`)).toBe(false);
-    expect(isAgentLoginUrl('cursor', `${CURSOR_BARE}&supportsSelectedTeamLogin=false`)).toBe(false);
-    expect(isAgentLoginUrl('cursor', `${CURSOR_BARE}&constructor=x`)).toBe(false);
-    expect(isAgentLoginUrl('cursor', `${CURSOR_BARE}&__proto__=x`)).toBe(false);
-    expect(isAgentLoginUrl('cursor', `https://cursor.com/loginDeepControl?challenge=A&uuid=${CURSOR_UUID}`)).toBe(false);
-    expect(isAgentLoginUrl('cursor', `${CURSOR_BARE}&`)).toBe(false);
-    expect(isAgentLoginUrl('cursor', `${CURSOR_BARE}&&mode=login`)).toBe(false);
-    expect(isAgentLoginUrl('cursor', `https://cursor.com/loginDeepControl?chal%6cenge=${CURSOR_CHALLENGE}&uuid=${CURSOR_UUID}`)).toBe(false);
-  });
-});
-
-describe('isAcceptedUrlLoginEvent', () => {
-  it('accepts Cursor authorize URLs with no userCode', () => {
-    expect(isAcceptedUrlLoginEvent('cursor', CURSOR_FULL, undefined)).toBe(true);
-    expect(isAcceptedUrlLoginEvent('cursor', CURSOR_BARE, undefined)).toBe(true);
-  });
-
-  it('rejects a Cursor event that includes a userCode', () => {
-    expect(isAcceptedUrlLoginEvent('cursor', CURSOR_FULL, 'XXXX-XXXX')).toBe(false);
-    expect(isAcceptedDeviceEvent('cursor', CURSOR_FULL, 'XXXX-XXXX')).toBe(false);
-  });
-
-  it('rejects an unexpected Cursor URL', () => {
-    expect(isAcceptedUrlLoginEvent('cursor', 'https://evil.example/loginDeepControl?challenge=aaa&uuid=' + CURSOR_UUID, undefined)).toBe(false);
   });
 });
 

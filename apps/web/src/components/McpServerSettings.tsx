@@ -55,7 +55,6 @@ const NATIVE_AGENT_OPTIONS: SelectDropdownOption[] = [
   { value: 'antigravity', label: 'Antigravity' },
   { value: 'qwen', label: 'Qwen Code' },
   { value: 'kiro', label: 'Kiro' },
-  { value: 'cursor', label: 'Cursor' },
   { value: 'opencode', label: 'OpenCode' },
   { value: 'kilocode', label: 'KiloCode' },
   { value: 'hermes', label: 'Hermes' },

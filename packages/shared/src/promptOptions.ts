@@ -241,62 +241,6 @@ export const PROMPT_OPTIONS_BY_ADAPTER: Record<string, readonly PromptOptionDesc
       caveat: 'Only applies on the legacy print transport; ignored on default ACP.',
     },
   ],
-  cursor: [
-    {
-      kind: 'select',
-      key: 'mode',
-      label: 'Execution mode',
-      description: 'Maps to cursor-agent --mode.',
-      caveat: 'plan and ask are read-only — no file edits or shell writes. Default agent mode (no flag) allows full tool use.',
-      choices: [
-        { value: 'default', label: 'Agent (default)' },
-        { value: 'plan', label: 'Plan first' },
-        { value: 'ask', label: 'Ask / Q&A' },
-      ],
-    },
-    {
-      kind: 'select',
-      key: 'sandbox',
-      label: 'Sandbox',
-      description: 'Override cursor-agent sandbox mode (--sandbox).',
-      choices: [
-        { value: 'default', label: 'CLI default' },
-        { value: 'enabled', label: 'Enabled' },
-        { value: 'disabled', label: 'Disabled' },
-      ],
-    },
-    {
-      kind: 'toggle',
-      key: 'autoReview',
-      label: 'Auto-review (Smart Auto)',
-      description: 'Server classifier auto-runs safe tool calls; prompts for the rest (--auto-review).',
-      caveat: 'Tierwyn normally omits this flag because unanswered approval prompts hang non-interactive runs. Enabling may stall the turn.',
-    },
-    {
-      kind: 'select',
-      key: 'effort',
-      label: 'Reasoning effort',
-      description: 'Runs this turn on the sibling model variant (gpt-5.3-codex-high → gpt-5.3-codex-xhigh).',
-      caveat: 'Only for models whose name ends in an effort level (-low … -max). Cursor rejects partial bracket overrides such as [effort=high], so Tierwyn switches to the listed variant slug instead.',
-      choices: [
-        { value: 'default', label: 'Profile default' },
-        { value: 'low', label: 'Low' },
-        { value: 'medium', label: 'Medium' },
-        { value: 'high', label: 'High' },
-        { value: 'xhigh', label: 'Extra high' },
-        { value: 'max', label: 'Max' },
-      ],
-    },
-    {
-      kind: 'text',
-      key: 'pluginDir',
-      label: 'Local plugin directory',
-      description: 'Load a local plugin for this turn (--plugin-dir). Its skills join this turn.',
-      placeholder: '/home/you/plugins/my-plugin',
-      maxLength: 4096,
-      caveat: 'Absolute path to a directory with .cursor-plugin/plugin.json. Tierwyn runs Cursor with --approve-mcps, so the plugin’s MCP servers and hooks run unchallenged — only load plugins you trust.',
-    },
-  ],
   copilot: [
     {
       kind: 'select',
@@ -566,9 +510,6 @@ export const PROMPT_OPTIONS_BY_ADAPTER: Record<string, readonly PromptOptionDesc
 export function promptOptionsFootnote(agentType: string | undefined | null): string {
   if (agentType === 'antigravity') {
     return 'Changing options starts a new agy process; conversation context is preserved. JSON schema and disable slash commands only apply on the legacy print transport (ignored on default ACP).';
-  }
-  if (agentType === 'cursor') {
-    return 'Cursor spawns a fresh process per message; options apply to this turn only.';
   }
   if (agentType === 'copilot') {
     return 'On the legacy jsonl transport, Copilot spawns a fresh process per message and options apply to this turn only. On default ACP, only tool policy applies (mode, effort, and assisted approval are ignored).';

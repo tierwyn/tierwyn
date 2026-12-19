@@ -281,7 +281,7 @@ export function AgentUsageSettings({ embedded, asModal, onClose }: AgentUsageSet
             Insights & Activity
           </button>
         )}
-        {(snap.agentType === 'cursor' || snap.agentType === 'cursor-usage') && (snap.installed || snap.kind === 'provider') && (
+        {snap.agentType === 'cursor-usage' && (snap.installed || snap.kind === 'provider') && (
           <button
             type="button"
             className="modal-btn accent"

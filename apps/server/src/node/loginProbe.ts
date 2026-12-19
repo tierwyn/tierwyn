@@ -22,7 +22,6 @@ const PROBES: Record<string, ProbeEntry> = {
   codex: { files: ['.codex/auth.json'], env: ['OPENAI_API_KEY'], contents: 'codex' },
   'grok-build': { files: ['.grok/auth.json'], env: ['XAI_API_KEY', 'GROK_CODE_XAI_API_KEY'], contents: 'grok' },
   copilot: { env: ['COPILOT_GITHUB_TOKEN'], check: copilotLoggedIn },
-  cursor: { env: ['CURSOR_API_KEY'], check: cursorLoggedIn },
   kimi: { env: ['KIMI_API_KEY'], check: kimiLoggedIn },
   kiro: { env: ['KIRO_API_KEY'], check: kiroLoggedIn },
   antigravity: { check: antigravityLoggedIn },
@@ -97,17 +96,6 @@ function copilotLoggedIn(home: string, env: NodeJS.ProcessEnv): boolean {
     return true;
   }
   return Array.isArray(data.loggedInUsers) && data.loggedInUsers.length > 0;
-}
-
-function cursorAuthTokens(path: string): boolean {
-  const data = readJson(path);
-  return !!data && (nonEmpty(data.accessToken) || nonEmpty(data.refreshToken));
-}
-
-function cursorLoggedIn(home: string, env: NodeJS.ProcessEnv): boolean {
-  if (cursorAuthTokens(join(xdgConfigHome(home, env), 'cursor', 'auth.json'))) return true;
-  if (cursorAuthTokens(join(home, '.cursor', 'auth.json'))) return true;
-  return cursorAuthTokens(join(home, 'Library', 'Application Support', 'Cursor', 'auth.json'));
 }
 
 function kimiTomlHasApiKey(raw: string): boolean {

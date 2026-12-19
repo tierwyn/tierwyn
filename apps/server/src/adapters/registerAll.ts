@@ -8,7 +8,6 @@ import { ClaudeCodeAdapter } from './claude-code/index.js';
 import { PiAdapter } from './pi/index.js';
 import { AntigravityAdapter } from './antigravity/index.js';
 import { OpenCodeAdapter } from './opencode/index.js';
-import { CursorAdapter } from './cursor/index.js';
 import { HermesAdapter } from './hermes/index.js';
 import { CodexAdapter } from './codex/index.js';
 import { GrokBuildAdapter } from './grok-build/index.js';
@@ -88,7 +87,6 @@ export function registerStdioAdapters(
     }),
     'KiloCode',
   );
-  reg.register('cursor', (opts) => new CursorAdapter({ ...sb('cursor', opts) }), 'Cursor');
   reg.register('hermes', (opts) => new HermesAdapter({
     interactionMode: opts?.interactionMode ?? defaultMode(),
     ...sb('hermes', opts),

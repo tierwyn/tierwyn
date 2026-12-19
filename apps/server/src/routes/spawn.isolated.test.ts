@@ -48,7 +48,7 @@ beforeEach(async () => {
   projectId = asst.id;
   saveTemplate(db, { name: 'iso-roster', roles: [
     { role: 'impl', profileId: 'claude-code:sonnet-4.6', when: 'x' },
-    { role: 'ui', profileId: 'cursor:composer-2.5', when: 'x' },
+    { role: 'ui', profileId: 'grok-build:grok-4.6', when: 'x' },
   ] });
   parentId = createConversation(db, { projectId: asst.id, title: 'root', templateName: 'iso-roster' }).id;
   mgr = new SessionManager({ broadcast: () => {} });
@@ -89,7 +89,7 @@ describe('spawn from an isolated parent', () => {
   it('non-isolatable child profile → 400 isolated_profile', async () => {
     const res = await post({
       parentConversationId: parentId,
-      profileId: 'cursor:composer-2.5',
+      profileId: 'grok-build:grok-4.6',
       prompt: 'go',
       wait: false,
     });
