@@ -428,7 +428,7 @@ export function getVoiceSettings(db: Database): VoiceSettings {
 }
 
 function normaliseVoiceCall(call: VoiceCallSettings): VoiceCallSettings {
-  const silenceMs = Math.min(2000, Math.max(400, Math.round(Number(call.silenceMs) || 700)));
+  const silenceMs = Math.min(2000, Math.max(400, Math.round(Number(call.silenceMs) || 1400)));
   const maxUtteranceSec = Math.min(60, Math.max(5, Math.round(Number(call.maxUtteranceSec) || 30)));
   const sensitivity = call.sensitivity === 'low' || call.sensitivity === 'high' ? call.sensitivity : 'medium';
   const backend = 'session';

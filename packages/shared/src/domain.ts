@@ -793,7 +793,7 @@ export const VOICE_CALL_DEFAULTS: VoiceCallSettings = {
   sessionProfileId: '',
   directProfileId: '',
   whisperModel: 'base',
-  silenceMs: 700,
+  silenceMs: 1400,
   speculative: true,
   sensitivity: 'medium',
   bargeIn: true,

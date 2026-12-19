@@ -10,7 +10,7 @@ Call talk is **not** dictation. Dictation still fills the composer; a call never
 
 ## How a turn runs
 
-1. The browser keeps the mic open. An AudioWorklet posts ~20 ms RMS frames; energy VAD (adaptive noise floor, 700 ms silence by default) decides when an utterance ends.
+1. The browser keeps the mic open. An AudioWorklet posts ~20 ms RMS frames; energy VAD (adaptive noise floor, 1400 ms silence by default) decides when an utterance ends.
 2. The client encodes a 16 kHz mono WAV and `POST`s it to `/voice-call/:id/turn`.
 3. The server transcribes with local whisper.cpp, drops hallucinations, and streams a **front-tier** reply as NDJSON.
 4. The front model starts every reply with a tag:
@@ -74,7 +74,7 @@ Stored as `voice.call` in the existing `voice` settings row. No migration.
 
 | Field | Default |
 |---|---|
-| End-of-turn silence | 700 ms (400–2000) |
+| End-of-turn silence | 1400 ms (400–2000) |
 | Sensitivity | medium (onset 4.0 / 2.8 / 2.0 × noise floor) |
 | Barge-in | on (speech during TTS interrupts; off waits) |
 | Whisper model | `base` (`small` / `medium` if downloaded) |
