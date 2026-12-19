@@ -72,7 +72,10 @@ export function createVad(cfg: VadConfig): Vad {
   let pauseSince = 0;
   let voicedMs = 0;
   let tentativeEmitted = false;
+  let calibSum = 0;
+  let calibN = 0;
   const calibrateMs = 400;
+  const calibrateMaxMs = 1000;
 
   function activeFloor(): number {
     if (playback || state !== 'idle') return Math.max(FLOOR_MIN, frozenFloor);
@@ -87,6 +90,8 @@ export function createVad(cfg: VadConfig): Vad {
     lastT = 0;
     firstT = null;
     calibrated = false;
+    calibSum = 0;
+    calibN = 0;
   }
 
   function push(frame: VadFrame): VadEvent[] {
@@ -96,21 +101,26 @@ export function createVad(cfg: VadConfig): Vad {
     const dt = lastT === 0 ? 20 : Math.max(0, frame.t - lastT);
     lastT = frame.t;
 
-    if (firstT === null) {
-      firstT = frame.t;
-      noiseFloor = Math.max(FLOOR_MIN, frame.rms);
-      frozenFloor = noiseFloor;
-    }
+    if (firstT === null) firstT = frame.t;
 
-    if (state === 'idle' && !playback) {
+    if (!calibrated) {
+      if (frame.rms >= FLOOR_MIN) {
+        calibSum += frame.rms;
+        calibN += 1;
+      }
+      const elapsed = frame.t - firstT;
+      if (elapsed < calibrateMs || (calibN === 0 && elapsed < calibrateMaxMs)) {
+        return events;
+      }
+      noiseFloor = calibN > 0
+        ? Math.max(FLOOR_MIN, calibSum / calibN)
+        : 0.01;
+      frozenFloor = noiseFloor;
+      calibrated = true;
+    } else if (state === 'idle' && !playback) {
       const alpha = 1 - Math.exp(-dt / floorTauMs);
       noiseFloor = Math.max(FLOOR_MIN, noiseFloor + alpha * (frame.rms - noiseFloor));
       frozenFloor = noiseFloor;
-    }
-
-    if (!calibrated) {
-      if (frame.t - firstT >= calibrateMs) calibrated = true;
-      else return events;
     }
 
     const floor = activeFloor();

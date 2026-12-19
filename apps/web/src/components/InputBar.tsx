@@ -282,6 +282,7 @@ interface Props {
   /** Hands-free voice call (📞 next to the mic). Hidden when unsupported. */
   callSupported?: boolean;
   callActive?: boolean;
+  callStarting?: boolean;
   callDisabledReason?: string;
   onCallClick?: () => void;
   /** Number of messages already queued behind the running turn (for the button label). */
@@ -403,7 +404,7 @@ export interface InputBarHandle {
   applyRemoteDraft: (frame: DraftUpdatedFrame) => void;
 }
 
-export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ resolvedProfile, profiles, profilesLoaded = false, unavailable, selectedProfileId, onProfileChange, onSend, disabled, isRunning, onSteer, onEditSteer, steerQueueLength = 0, steerQueue = [], onCancelSteer, onStop, stopDisabled, showStop, wrappingUp = false, conversationId, projectId, isScheduleHome = false, onBtw, btwDisabledReason, onBtwQuestion, onOpenFile, effort, effectiveEffort, effortLevels = [], effortSessionState = 'immediate', onEffortChange, permissionMode, permissionDefaultMode = 'bypass', permissionCapable = true, onPermissionModeChange, sandbox, sandboxState, onSandboxChange, roles, conversationTitle, isSidebarOpen = false, onCloseSidebar, promptOptionDescriptors = [], promptOptions = {}, promptOptionCount, promptOptionsError = null, promptOptionsSticky = false, onPromptOptionsApply, onPromptOptionsClear, lastSessionProfileId, pendingSessionAction = null, onSessionActionChange, sessionActionsDisabled = false, grokBotBanner, onGrokBotAction, grokBotInputDisabled = false, liveAgentType, hasLiveSession, onMcpServersChange, isSuper = false, isIsolated = false, lockedProfileLabel, onOpenRules, commandsRev = 0, sandboxInfoBar, callSupported = false, callActive = false, callDisabledReason, onCallClick }, ref) {
+export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ resolvedProfile, profiles, profilesLoaded = false, unavailable, selectedProfileId, onProfileChange, onSend, disabled, isRunning, onSteer, onEditSteer, steerQueueLength = 0, steerQueue = [], onCancelSteer, onStop, stopDisabled, showStop, wrappingUp = false, conversationId, projectId, isScheduleHome = false, onBtw, btwDisabledReason, onBtwQuestion, onOpenFile, effort, effectiveEffort, effortLevels = [], effortSessionState = 'immediate', onEffortChange, permissionMode, permissionDefaultMode = 'bypass', permissionCapable = true, onPermissionModeChange, sandbox, sandboxState, onSandboxChange, roles, conversationTitle, isSidebarOpen = false, onCloseSidebar, promptOptionDescriptors = [], promptOptions = {}, promptOptionCount, promptOptionsError = null, promptOptionsSticky = false, onPromptOptionsApply, onPromptOptionsClear, lastSessionProfileId, pendingSessionAction = null, onSessionActionChange, sessionActionsDisabled = false, grokBotBanner, onGrokBotAction, grokBotInputDisabled = false, liveAgentType, hasLiveSession, onMcpServersChange, isSuper = false, isIsolated = false, lockedProfileLabel, onOpenRules, commandsRev = 0, sandboxInfoBar, callSupported = false, callActive = false, callStarting = false, callDisabledReason, onCallClick }, ref) {
   const isRemoteAgents = projectId === REMOTE_AGENTS_PROJECT_ID;
   const isRemoteAgentsRef = useRef(isRemoteAgents);
   isRemoteAgentsRef.current = isRemoteAgents;
@@ -1248,16 +1249,17 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
 
   const callTitle = callDisabledReason
     ? callDisabledReason
-    : (callActive ? 'Hang up' : 'Voice call');
+    : (callActive ? 'Hang up' : callStarting ? 'Starting…' : 'Voice call');
   const renderCallButton = (opts: { className: string; label?: string }) => {
     if (!callSupported || !onCallClick) return null;
     return (
       <button
         type="button"
         className={opts.className}
-        disabled={Boolean(callDisabledReason) && !callActive}
+        disabled={Boolean(callDisabledReason) && !callActive && !callStarting}
         title={callTitle}
         aria-pressed={callActive}
+        aria-busy={callStarting}
         aria-label={callTitle}
         onClick={() => { setMenuOpen(false); onCallClick(); }}
         style={callActive ? { color: 'var(--red, var(--c-red-500))' } : undefined}

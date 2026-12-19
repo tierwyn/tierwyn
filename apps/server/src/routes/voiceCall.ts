@@ -30,7 +30,7 @@ import { createFrontParser } from '../voiceCall/frontParse.js';
 import { digestEvents } from '../voiceCall/digest.js';
 import { isHallucination } from '../voiceCall/hallucination.js';
 import {
-  shouldRotateSession,
+  SESSION_ROTATE_AFTER,
   rotationSeed,
   type HistoryTurn,
 } from '../voiceCall/prompt.js';
@@ -65,6 +65,8 @@ export interface VoiceCallRouteDeps {
   idleMs?: number;
   now?: () => number;
   getLiveStatus?: (conversationId: string) => VoiceCallLiveStatus | undefined;
+  /** Test seam. Default SESSION_ROTATE_AFTER (12). */
+  rotateAfter?: number;
 }
 
 type NdjsonLine =
@@ -132,10 +134,16 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
   };
 
   let active: CallState | null = null;
+  let startChain: Promise<void> = Promise.resolve();
 
   function armIdle(call: CallState): void {
     if (call.idleTimer) clearTimeout(call.idleTimer);
     call.idleTimer = setTimeout(() => {
+      const live = deps.getLiveStatus?.(call.conversationId);
+      if (live?.status === 'running' || live?.status === 'waiting') {
+        armIdle(call);
+        return;
+      }
       void endActive('idle');
     }, idleMs);
     call.idleTimer.unref?.();
@@ -160,12 +168,17 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
   }
 
   async function rotateIfNeeded(call: CallState): Promise<void> {
-    if (call.rotating || !shouldRotateSession(call.exchangeCount)) return;
+    const limit = deps.rotateAfter ?? SESSION_ROTATE_AFTER;
+    if (call.rotating || call.exchangeCount < limit) return;
     call.rotating = true;
     const seed = rotationSeed(call.history);
     const next = makeBackend(call.model, call.cwd);
     try {
       await next.prepare?.();
+      if (active !== call) {
+        try { await next.close(); } catch { /* */ }
+        return;
+      }
       const ac = new AbortController();
       for await (const _ of next.streamReply({
         utterance: '',
@@ -174,6 +187,10 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         agentStatus: 'none',
       }, ac.signal)) {
         /* discard priming reply */
+      }
+      if (active !== call) {
+        try { await next.close(); } catch { /* */ }
+        return;
       }
       const old = call.backend;
       call.backend = next;
@@ -209,35 +226,49 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
       });
       return;
     }
-    await endActive('replaced');
-    const model = resolveSessionModel(db);
-    const cwd = join(deps.dataDir, 'voice-call-cwd');
-    const backend = makeBackend(model, cwd);
-    try {
-      await backend.prepare?.();
-    } catch (err) {
-      try { await backend.close(); } catch { /* */ }
-      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
-      return;
-    }
-    const call: CallState = {
-      callId: randomUUID(),
-      conversationId,
-      backend,
-      history: [],
-      exchangeCount: 0,
-      lastReportTs: null,
-      lastActivity: now(),
-      turnChain: Promise.resolve(),
-      turnAbort: null,
-      idleTimer: undefined,
-      model,
-      cwd,
-      rotating: false,
+
+    const runStart = async (): Promise<void> => {
+      await endActive('replaced');
+      const model = resolveSessionModel(db);
+      const cwd = join(deps.dataDir, 'voice-call-cwd');
+      const backend = makeBackend(model, cwd);
+      try {
+        await backend.prepare?.();
+      } catch (err) {
+        try { await backend.close(); } catch { /* */ }
+        if (!res.headersSent) {
+          res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+      if (req.aborted || res.destroyed) {
+        try { await backend.close(); } catch { /* */ }
+        return;
+      }
+      if (active) await endActive('replaced');
+      const call: CallState = {
+        callId: randomUUID(),
+        conversationId,
+        backend,
+        history: [],
+        exchangeCount: 0,
+        lastReportTs: null,
+        lastActivity: now(),
+        turnChain: Promise.resolve(),
+        turnAbort: null,
+        idleTimer: undefined,
+        model,
+        cwd,
+        rotating: false,
+      };
+      active = call;
+      armIdle(call);
+      res.json({ callId: call.callId });
     };
-    active = call;
-    armIdle(call);
-    res.json({ callId: call.callId });
+
+    const queued = startChain.then(runStart, runStart);
+    startChain = queued.then(() => undefined, () => undefined);
+    await queued;
   });
 
   const maybeMultipart = (req: Request, res: Response, next: NextFunction): void => {
@@ -265,7 +296,13 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
     const call = requireCall(req, res);
     if (!call) return;
 
+    let disconnected = false;
+    const markDisconnected = () => { disconnected = true; };
+    res.on('close', markDisconnected);
+    req.on('aborted', markDisconnected);
+
     const run = async (): Promise<void> => {
+      if (disconnected || res.destroyed || req.aborted || active !== call) return;
       const ac = new AbortController();
       call.turnAbort = ac;
       const onDisconnect = () => { if (!res.writableEnded) ac.abort(); };
@@ -409,10 +446,12 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           const last = events[events.length - 1];
           call.lastReportTs = last?.ts ?? now();
         }
-        void rotateIfNeeded(call);
+        await rotateIfNeeded(call);
       } finally {
         res.off('close', onDisconnect);
         req.off('aborted', onDisconnect);
+        res.off('close', markDisconnected);
+        req.off('aborted', markDisconnected);
         if (call.turnAbort === ac) call.turnAbort = null;
         if (file?.path) {
           try { rmSync(file.path, { force: true }); } catch { /* best-effort */ }

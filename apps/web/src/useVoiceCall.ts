@@ -7,6 +7,7 @@ import { SampleRing } from './voiceCall/ringBuffer.js';
 import { sliceAndEncodeWav } from './voiceCall/wav.js';
 import { createTtsQueue, type TtsQueue } from './voiceCall/ttsQueue.js';
 import { readNdjson, type VoiceCallNdjson } from './voiceCall/ndjson.js';
+import { decideIncomingTurn, type VoiceTurnKind } from './voiceCall/turnGate.js';
 import { VOICE_CALL_WORKLET_NAME, VOICE_CALL_WORKLET_SOURCE, voiceCallSupported } from './voiceCall/captureWorklet.js';
 
 export type VoiceCallChip =
@@ -42,6 +43,7 @@ export interface UseVoiceCallOpts {
 export interface UseVoiceCallResult {
   supported: boolean;
   active: boolean;
+  starting: boolean;
   chip: VoiceCallChip;
   level: number;
   muted: boolean;
@@ -59,6 +61,7 @@ const MAX_CAPTIONS = 6;
 export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const supported = voiceCallSupported();
   const [active, setActive] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [chip, setChip] = useState<VoiceCallChip>('listening');
   const [level, setLevel] = useState(0);
   const [muted, setMuted] = useState(false);
@@ -95,6 +98,14 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const mutedRef = useRef(false);
   const thinkingRef = useRef(false);
   const handleVadRef = useRef<(e: VadEvent) => void>(() => {});
+  const startingRef = useRef(false);
+  const startAbortRef = useRef<AbortController | null>(null);
+  const inFlightKindRef = useRef<VoiceTurnKind | null>(null);
+  const pendingAudioRef = useRef<Array<{ audio: Blob; prefix?: string }>>([]);
+  const pendingReportRef = useRef(false);
+  const lastLevelRef = useRef(0);
+  const lastLevelTsRef = useRef(0);
+  const hangupRef = useRef<() => void>(() => {});
 
   const addCaption = useCallback((kind: VoiceCallCaptionKind, text: string) => {
     const id = ++captionSeq.current;
@@ -131,9 +142,16 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   }, []);
 
   const hangup = useCallback(() => {
+    startAbortRef.current?.abort();
+    startAbortRef.current = null;
+    startingRef.current = false;
+    setStarting(false);
     const id = callIdRef.current;
     callIdRef.current = null;
     activeRef.current = false;
+    pendingAudioRef.current = [];
+    pendingReportRef.current = false;
+    inFlightKindRef.current = null;
     abortTurn();
     ttsRef.current?.stop();
     teardownMedia();
@@ -156,14 +174,40 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     }
   }, [abortTurn, teardownMedia]);
 
+  hangupRef.current = hangup;
+
   const postTurn = useCallback(async (init: { kind: 'hello' | 'report' } | { audio: Blob; prefix?: string }) => {
     const callId = callIdRef.current;
     if (!callId) return;
-    abortTurn();
+    const kind: VoiceTurnKind = 'audio' in init ? 'utterance' : init.kind;
+    const action = decideIncomingTurn(kind, inFlightKindRef.current, Boolean(ttsRef.current?.playing));
+    if (action === 'skip') return;
+    if (action === 'queue') {
+      if (kind === 'report') pendingReportRef.current = true;
+      else if ('audio' in init) pendingAudioRef.current.push({ audio: init.audio, prefix: init.prefix });
+      return;
+    }
+    if (action === 'barge') abortTurn();
+
     const ac = new AbortController();
     turnAbortRef.current = ac;
+    inFlightKindRef.current = kind;
     thinkingRef.current = true;
     setThinking(true);
+    const drainQueue = () => {
+      inFlightKindRef.current = null;
+      thinkingRef.current = false;
+      setThinking(false);
+      const nextAudio = pendingAudioRef.current.shift();
+      if (nextAudio) {
+        void postTurn({ audio: nextAudio.audio, prefix: nextAudio.prefix });
+        return;
+      }
+      if (pendingReportRef.current) {
+        pendingReportRef.current = false;
+        void postTurn({ kind: 'report' });
+      }
+    };
     try {
       let res: Response;
       if ('audio' in init) {
@@ -173,6 +217,10 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         res = await api.voiceCallTurn(callId, fd, ac.signal);
       } else {
         res = await api.voiceCallTurn(callId, { kind: init.kind }, ac.signal);
+      }
+      if (res.status === 404) {
+        hangupRef.current();
+        return;
       }
       if (!res.ok) {
         const msg = await res.text().catch(() => res.statusText);
@@ -225,8 +273,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     } finally {
       if (turnAbortRef.current === ac) {
         turnAbortRef.current = null;
-        thinkingRef.current = false;
-        setThinking(false);
+        drainQueue();
       }
     }
   }, [abortTurn, addCaption, speak]);
@@ -238,14 +285,11 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       if (playing) {
         ttsRef.current?.stop();
         abortTurn();
-      } else if (thinkingRef.current) {
-        abortTurn();
       }
       setHearing(true);
       return;
     }
     if (e.type === 'resumed') {
-      abortTurn();
       setHearing(true);
       return;
     }
@@ -268,11 +312,16 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       setError('Voice call needs a microphone and AudioWorklet.');
       return;
     }
+    if (startingRef.current || activeRef.current) return;
     const conversationId = convRef.current;
     if (!conversationId) {
       setError('Open a conversation first.');
       return;
     }
+    startingRef.current = true;
+    setStarting(true);
+    const startAc = new AbortController();
+    startAbortRef.current = startAc;
     setError(null);
     ttsRef.current?.unlock();
     try {
@@ -310,7 +359,12 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       node.port.onmessage = (ev: MessageEvent<{ t: number; samples: Float32Array; rms: number }>) => {
         const { t, samples, rms } = ev.data;
         ringRef.current?.push(t, samples);
-        setLevel(Math.min(1, rms / 0.08));
+        const nextLevel = Math.min(1, rms / 0.08);
+        if (t - lastLevelTsRef.current >= 100 || Math.abs(nextLevel - lastLevelRef.current) >= 0.08) {
+          lastLevelTsRef.current = t;
+          lastLevelRef.current = nextLevel;
+          setLevel(nextLevel);
+        }
         if (!activeRef.current || mutedRef.current) return;
         for (const e of vad.push({ t, rms })) {
           handleVadRef.current(e);
@@ -335,6 +389,13 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       ttsRef.current = tts;
 
       const { callId } = await api.startVoiceCall(conversationId);
+      if (startAc.signal.aborted) {
+        void api.endVoiceCall(callId).catch(() => {});
+        teardownMedia();
+        ttsRef.current?.stop();
+        ttsRef.current = null;
+        return;
+      }
       callIdRef.current = callId;
       callConvRef.current = conversationId;
       activeRef.current = true;
@@ -345,9 +406,17 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       void postTurn({ kind: 'hello' });
     } catch (err) {
       teardownMedia();
-      setError(err instanceof Error ? err.message : String(err));
+      ttsRef.current?.stop();
+      ttsRef.current = null;
+      if (!startAc.signal.aborted) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
       setActive(false);
       activeRef.current = false;
+    } finally {
+      if (startAbortRef.current === startAc) startAbortRef.current = null;
+      startingRef.current = false;
+      setStarting(false);
     }
   }, [supported, postTurn, teardownMedia]);
 
@@ -441,6 +510,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   return {
     supported,
     active,
+    starting,
     chip,
     level,
     muted,

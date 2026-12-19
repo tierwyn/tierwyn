@@ -98,6 +98,63 @@ describe('SessionBackend', () => {
     }
   });
 
+  it('does not wedge the next turn after a front-model error + end', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'voice-call-wedge-'));
+    const emitter = new EventEmitter();
+    const adapter: AgentAdapter = {
+      streamEvents: () => emitter,
+      start: async () => {},
+      sendPrompt: async () => {
+        setTimeout(() => {
+          emitter.emit('event', {
+            type: 'error', sessionId: 's', seq: 1, ts: 1, sender: 'agent',
+            payload: { message: 'overloaded' },
+          });
+          emitter.emit('event', {
+            type: 'status', sessionId: 's', seq: 2, ts: 2, sender: 'agent',
+            payload: { status: 'error' },
+          });
+          emitter.emit('end');
+        }, 10);
+      },
+      stop: async () => { emitter.emit('end'); },
+      listSessions: async () => [],
+      loadSession: async () => {},
+      listModels: async () => [],
+    };
+    const backend = new SessionBackend({
+      createAdapter: () => adapter,
+      model: 'claude-haiku-4-5',
+      cwd,
+    });
+    const run = async (label: string): Promise<string[]> => {
+      const ac = new AbortController();
+      const out: string[] = [];
+      const timeout = new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error(`${label} still pending after 2s`)), 2000);
+      });
+      const body = (async () => {
+        for await (const c of backend.streamReply({
+          utterance: 'hi',
+          kind: 'utterance',
+          digest: '',
+          agentStatus: 'none',
+        }, ac.signal)) out.push(c);
+        return out;
+      })();
+      return Promise.race([body, timeout]);
+    };
+    try {
+      const turn1 = await run('turn1');
+      expect(Array.isArray(turn1)).toBe(true);
+      const turn2 = await run('turn2');
+      expect(Array.isArray(turn2)).toBe(true);
+    } finally {
+      await backend.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('stops yielding on abort and drains the rest', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'voice-call-ab-'));
     const emitter = new EventEmitter();

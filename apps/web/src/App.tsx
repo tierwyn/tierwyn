@@ -5005,10 +5005,11 @@ function Shell({ onDeauthenticate }: ShellProps) {
             onSteer={handleSteer}
             callSupported={voiceCall.supported}
             callActive={voiceCall.active}
+            callStarting={voiceCall.starting}
             callDisabledReason={!composerProfile ? 'Select an agent first' : undefined}
             onCallClick={() => {
               ensureUnlockedAudio();
-              if (voiceCall.active) voiceCall.hangup();
+              if (voiceCall.active || voiceCall.starting) voiceCall.hangup();
               else void voiceCall.start();
             }}
             onEditSteer={handleEditSteer}

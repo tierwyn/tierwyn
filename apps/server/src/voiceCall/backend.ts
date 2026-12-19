@@ -32,6 +32,8 @@ export class SessionBackend implements FrontBackend {
   private started = false;
   private queryStarted = false;
   private closed = false;
+  /** SDK query ended (error/end). Next streamReply recreates the adapter. */
+  private dead = false;
   private waiters: Array<(v: { text: string } | null) => void> = [];
   private queue: Array<{ text: string } | null> = [];
   private turnWait: Array<() => void> = [];
@@ -73,7 +75,22 @@ export class SessionBackend implements FrontBackend {
     else this.queue.push(msg);
   }
 
+  private async resetAdapter(): Promise<void> {
+    try { await this.adapter.stop(); } catch { /* already gone */ }
+    this.adapter = this.opts.createAdapter('claude-code', { interactionMode: 'bypass' });
+    this.started = false;
+    this.queryStarted = false;
+    this.dead = false;
+    this.waiters = [];
+    this.queue = [];
+    await this.prepare();
+  }
+
   async *streamReply(input: FrontTurnInput, signal: AbortSignal): AsyncIterable<string> {
+    if (this.closed) return;
+    if (this.dead) {
+      await this.resetAdapter();
+    }
     await this.prepare();
     while (this.turnBusy) {
       if (signal.aborted) return;
@@ -92,12 +109,20 @@ export class SessionBackend implements FrontBackend {
         const chunk = String(e.payload.chunk ?? '');
         if (chunk) pending.push(chunk);
         wake();
-      } else if (e.type === 'status' && (e.payload.status === 'done' || e.payload.status === 'error' || e.payload.status === 'idle')) {
+      } else if (e.type === 'status' && e.payload.status === 'error') {
+        this.dead = true;
+        finished = true;
+        wake();
+      } else if (e.type === 'status' && (e.payload.status === 'done' || e.payload.status === 'idle')) {
         finished = true;
         wake();
       }
     };
-    const onEnd = () => { finished = true; wake(); };
+    const onEnd = () => {
+      this.dead = true;
+      finished = true;
+      wake();
+    };
     const emitter = this.adapter.streamEvents();
     emitter.on('event', onEvent);
     emitter.on('end', onEnd);
@@ -137,6 +162,7 @@ export class SessionBackend implements FrontBackend {
 
   async close(): Promise<void> {
     this.closed = true;
+    this.dead = true;
     this.pushSteer(null);
     this.turnBusy = false;
     while (this.turnWait.length) this.turnWait.shift()?.();

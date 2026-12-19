@@ -1,0 +1,28 @@
+import { describe, expect, it } from 'vitest';
+import { decideIncomingTurn } from './turnGate.js';
+
+describe('decideIncomingTurn', () => {
+  it('does not let a report abort an in-flight utterance', () => {
+    expect(decideIncomingTurn('report', 'utterance', false)).toBe('queue');
+  });
+
+  it('queues a second utterance instead of cancelling the first', () => {
+    expect(decideIncomingTurn('utterance', 'utterance', false)).toBe('queue');
+  });
+
+  it('barges in when TTS is playing', () => {
+    expect(decideIncomingTurn('utterance', 'hello', true)).toBe('barge');
+    expect(decideIncomingTurn('utterance', null, true)).toBe('barge');
+  });
+
+  it('sends when idle', () => {
+    expect(decideIncomingTurn('utterance', null, false)).toBe('send');
+    expect(decideIncomingTurn('report', null, false)).toBe('send');
+    expect(decideIncomingTurn('hello', null, false)).toBe('send');
+  });
+
+  it('skips a stacked report or hello', () => {
+    expect(decideIncomingTurn('report', 'report', false)).toBe('skip');
+    expect(decideIncomingTurn('hello', 'hello', false)).toBe('skip');
+  });
+});

@@ -14,13 +14,19 @@ import { registerVoiceCallRoutes } from './voiceCall.js';
 
 function scriptedBackend(
   script: string[] | ((input: FrontTurnInput) => string[] | Promise<string[]>),
-  opts: { gate?: Promise<void>; onAbort?: () => void } = {},
-): FrontBackend & { inputs: FrontTurnInput[]; closed: boolean } {
+  opts: { gate?: Promise<void>; onAbort?: () => void; prepareGate?: Promise<void> } = {},
+): FrontBackend & { inputs: FrontTurnInput[]; closed: boolean; prepared: boolean } {
   const inputs: FrontTurnInput[] = [];
   let closed = false;
-  const backend: FrontBackend & { inputs: FrontTurnInput[]; closed: boolean } = {
+  let prepared = false;
+  const backend: FrontBackend & { inputs: FrontTurnInput[]; closed: boolean; prepared: boolean } = {
     inputs,
     get closed() { return closed; },
+    get prepared() { return prepared; },
+    async prepare() {
+      if (opts.prepareGate) await opts.prepareGate;
+      prepared = true;
+    },
     async *streamReply(input, signal) {
       inputs.push(input);
       if (opts.gate) await opts.gate;
@@ -346,6 +352,161 @@ describe('voice-call routes', () => {
       await close();
     }
   });
+
+  it('overlapping starts close the losing backend', async () => {
+    let releaseA!: () => void;
+    const gateA = new Promise<void>((r) => { releaseA = r; });
+    const first = scriptedBackend(['N\none'], { prepareGate: gateA });
+    const second = scriptedBackend(['N\ntwo']);
+    const app = express();
+    app.use(express.json());
+    let n = 0;
+    registerVoiceCallRoutes(app, {
+      getDb: () => db,
+      dataDir,
+      createBackend: () => (n++ === 0 ? first : second),
+    });
+    const { base, close } = await listen(app);
+    try {
+      const startA = fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      });
+      await new Promise((r) => setTimeout(r, 30));
+      const startB = fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      });
+      releaseA();
+      const [ra, rb] = await Promise.all([startA, startB]);
+      expect(ra.status).toBe(200);
+      expect(rb.status).toBe(200);
+      const a = await ra.json() as { callId: string };
+      const b = await rb.json() as { callId: string };
+      expect(a.callId).not.toBe(b.callId);
+      expect(first.closed).toBe(true);
+      expect(second.closed).toBe(false);
+      const stale = await fetch(`${base}/voice-call/${a.callId}/end`, { method: 'POST' });
+      expect(stale.status).toBe(404);
+    } finally {
+      await close();
+    }
+  });
+
+  it('end during rotation closes the new backend', async () => {
+    let releasePrime!: () => void;
+    const primeGate = new Promise<void>((r) => { releasePrime = r; });
+    const first = scriptedBackend(['N\none']);
+    const second = scriptedBackend(['N\nprime'], { prepareGate: primeGate });
+    const app = express();
+    app.use(express.json());
+    let n = 0;
+    registerVoiceCallRoutes(app, {
+      getDb: () => db,
+      dataDir,
+      createBackend: () => (n++ === 0 ? first : second),
+      rotateAfter: 1,
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+
+      const hello = fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'hello' }),
+      });
+      await viWait(() => n >= 2);
+      const ended = await fetch(`${base}/voice-call/${callId}/end`, { method: 'POST' });
+      expect(ended.status).toBe(204);
+      releasePrime();
+      await hello;
+      await viWait(() => second.closed);
+      expect(first.closed).toBe(true);
+      expect(second.closed).toBe(true);
+    } finally {
+      await close();
+    }
+  });
+
+  it('a turn queued behind rotation runs on the new backend', async () => {
+    const first = scriptedBackend(['N\none']);
+    const second = scriptedBackend(['N\ntwo']);
+    const app = express();
+    app.use(express.json());
+    let n = 0;
+    registerVoiceCallRoutes(app, {
+      getDb: () => db,
+      dataDir,
+      createBackend: () => (n++ === 0 ? first : second),
+      rotateAfter: 1,
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const h1 = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'hello' }),
+      });
+      expect(h1.status).toBe(200);
+      expect(first.closed).toBe(true);
+      const h2 = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'report' }),
+      });
+      expect(h2.status).toBe(200);
+      expect(second.inputs.some((i) => i.kind === 'report')).toBe(true);
+    } finally {
+      await close();
+    }
+  });
+
+  it('idle teardown is deferred while the agent is running', async () => {
+    const backend = scriptedBackend(['N\nhi']);
+    let live: { status: 'running' | 'idle' } | undefined = { status: 'running' };
+    const app = appWith(backend, {
+      idleMs: 40,
+      getLiveStatus: () => (live ? { status: live.status } : undefined),
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      await new Promise((r) => setTimeout(r, 80));
+      const still = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'hello' }),
+      });
+      expect(still.status).toBe(200);
+      live = undefined;
+      await new Promise((r) => setTimeout(r, 80));
+      const gone = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'hello' }),
+      });
+      expect(gone.status).toBe(404);
+    } finally {
+      await close();
+    }
+  });
+
 });
 
 async function viWait(pred: () => boolean, timeoutMs = 1000): Promise<void> {

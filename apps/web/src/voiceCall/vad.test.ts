@@ -113,6 +113,19 @@ describe('createVad', () => {
     expect(vad.getFloor()).toBeCloseTo(floor, 5);
   });
 
+  it('does not treat ambient noise as speech after a silent first frame', () => {
+    const vad = createVad(cfg);
+    const evs: VadEvent[] = [];
+    for (let i = 0; i < 3000; i++) {
+      const t = i * 20;
+      const rms = i < 1 ? 0 : 0.01 * (0.9 + 0.2 * Math.random());
+      for (const e of vad.push({ t, rms })) {
+        if (e.type !== 'tentativeEnd') evs.push(e);
+      }
+    }
+    expect(evs.some((e) => e.type === 'utteranceStart')).toBe(false);
+  });
+
   it('emits tentativeEnd at speculativeMs', () => {
     const vad = createVad(cfg);
     const idle = settleThen(0.01, 0.1, 25);
