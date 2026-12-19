@@ -7,7 +7,7 @@ import { SampleRing } from './voiceCall/ringBuffer.js';
 import { sliceAndEncodeWav } from './voiceCall/wav.js';
 import { createTtsQueue, type TtsQueue } from './voiceCall/ttsQueue.js';
 import { readNdjson, type VoiceCallNdjson } from './voiceCall/ndjson.js';
-import { lastPendingInteraction } from './voiceCall/sendDecision.js';
+import { interactionRequestId, interactionToolName, lastPendingInteraction } from './voiceCall/sendDecision.js';
 import { decideIncomingTurn, type VoiceTurnKind } from './voiceCall/turnGate.js';
 import { VOICE_CALL_WORKLET_NAME, VOICE_CALL_WORKLET_SOURCE, voiceCallSupported } from './voiceCall/captureWorklet.js';
 
@@ -478,11 +478,10 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     if (!active) return;
     const last = lastPendingInteraction(opts.events);
     if (!last || last.type !== 'interaction_request') return;
-    const id = last.payload.requestId;
-    if (spokenInteractionRef.current === id) return;
+    const id = interactionRequestId(last.payload);
+    if (!id || spokenInteractionRef.current === id) return;
     spokenInteractionRef.current = id;
-    const tool = last.payload.toolName?.trim() || 'a tool';
-    speak(`It needs your approval for ${tool}.`);
+    speak(`It needs your approval for ${interactionToolName(last.payload)}.`);
   }, [opts.events, active, speak]);
 
   useEffect(() => {
