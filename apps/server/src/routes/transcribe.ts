@@ -20,7 +20,7 @@ import type { Database } from 'better-sqlite3';
 import multer from 'multer';
 import { randomUUID } from 'crypto';
 import { spawn } from 'child_process';
-import { mkdirSync, rmSync, mkdtempSync } from 'fs';
+import { existsSync, mkdirSync, rmSync, mkdtempSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, extname } from 'path';
 import type { WhisperModel, WhisperDownloadProgress, ServerFrame, DraftProcessing } from '@tierwyn/shared';
@@ -183,7 +183,7 @@ function eventToProgress(e: DownloadEvent): WhisperDownloadProgress {
  * the format whisper.cpp's miniaudio decoder handles reliably (mirrors
  * 16 kHz mono WAV). Returns a promise that rejects on non-zero exit.
  */
-function transcodeToWav(input: string, output: string, signal?: AbortSignal): Promise<void> {
+export function transcodeToWav(input: string, output: string, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn('ffmpeg', [
       '-y', '-i', input,
@@ -212,6 +212,38 @@ function transcodeToWav(input: string, output: string, signal?: AbortSignal): Pr
       resolve();
     });
   });
+}
+
+/**
+ * Transcode `inputPath` to 16 kHz mono WAV and run whisper-cli.
+ * Owns its own scratch dir (deleted in `finally`). Does not run cleanup LLM.
+ * Voice-call turns use this instead of posting `/transcribe`.
+ */
+export async function transcribeBuffer(opts: {
+  inputPath: string;
+  model: WhisperModel;
+  language?: string;
+  signal?: AbortSignal;
+}): Promise<{ text: string }> {
+  const bin = findBin();
+  if (!bin.ok) throw new Error(`whisper-cli binary not available: ${bin.error}`);
+  const modelFile = modelPath(opts.model);
+  if (!existsSync(modelFile)) throw new Error(`model not available: ${opts.model}`);
+  const scratch = mkdtempSync(join(tmpdir(), 'tierwyn-transcribe-'));
+  const wav = join(scratch, 'out.wav');
+  try {
+    await transcodeToWav(opts.inputPath, wav, opts.signal);
+    const { text } = await transcribe({
+      bin: bin.path,
+      model: modelFile,
+      wav,
+      language: opts.language,
+      signal: opts.signal,
+    });
+    return { text };
+  } finally {
+    try { rmSync(scratch, { recursive: true, force: true }); } catch { /* best-effort */ }
+  }
 }
 
 export function registerTranscribeRoutes(

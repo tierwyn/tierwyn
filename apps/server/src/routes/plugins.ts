@@ -22,6 +22,7 @@ import type { Database } from 'better-sqlite3';
 import type { PluginCaller, PluginErrorCode, PluginsResponse, ResolvedCapabilityProfile, UnifiedUsageBody } from '@tierwyn/shared';
 import { isCredentialKeyAllowed, profileAllowsCapability, profileAllowsUsage } from '@tierwyn/shared';
 import { peekSpawnToken } from '../spawn/tokens.js';
+import { rejectBearer } from '../auth/rejectBearer.js';
 import { filterAgentPlugins } from '../spawn/preamble.js';
 import { PluginHost, MinuteBucket, PLUGIN_ERROR_HTTP_STATUS, PLUGIN_ERROR_RETRYABLE, MIN_SECRET_LEN } from '../plugins/host.js';
 import type { UsageTargetResult } from './agentUsage.js';
@@ -80,15 +81,6 @@ export const TAR_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
 export const ACTIVATE_TIMEOUT_MS = 30_000;
 
 let pluginMutationBusy = false;
-
-function rejectBearer(req: Request, res: Response): boolean {
-  const auth = req.headers.authorization;
-  if (auth && /^bearer\s+/i.test(auth)) {
-    res.status(403).json({ error: 'operator only' });
-    return true;
-  }
-  return false;
-}
 
 interface AgentDeps {
   host: PluginHost;

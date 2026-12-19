@@ -537,6 +537,8 @@ interface PromptInput {
   superRequest?: { workRequestId: string; superId: string; superName: string };
   /** Opt out of keyword recall for this turn (follow-up drains, slash, notify). */
   skipRecall?: boolean;
+  /** Set when the composer send was a voice-call forward. */
+  voiceCall?: true;
 }
 
 /** Resolve handoff + turn attachments for adapter delivery. Reads the just-
@@ -1387,6 +1389,7 @@ export class SessionManager {
         ...(parked && adopt === parked ? { intent: 'queue' as const } : {}),
         ...(adapterPrefix ? { adapterPrefix } : {}),
         recall: !noRecall && isEligibleRecallSource(input.source),
+        ...(input.voiceCall ? { voiceCall: true as const } : {}),
       });
       adoptedId = adopt.id;
       return;
@@ -1569,6 +1572,7 @@ export class SessionManager {
         ...(record.sandbox ? { sandboxed: true as const } : {}),
         ...(input.schedule ? { schedule: input.schedule } : {}),
         ...(input.superRequest ? { superRequest: input.superRequest } : {}),
+        ...(input.voiceCall ? { voiceCall: true as const } : {}),
       },
     });
     if (!superState) {
@@ -2990,6 +2994,7 @@ export class SessionManager {
                 ...(firstNotify
                   ? { source: firstNotify.source as 'subagent_notify' | 'parent_message', subagent: firstNotify.subagent }
                   : {}),
+                ...(item.voiceCall ? { voiceCall: true as const } : {}),
               });
             }
             // ignoreDrain: this wait is inside the drain whose counter
@@ -3240,6 +3245,7 @@ export class SessionManager {
       handoffOverride?: HandoffOverride;
       adapterPrefix?: string;
       recall?: boolean;
+      voiceCall?: true;
     },
   ): Promise<SteerSessionResult> {
     const record = this.sessions.get(sessionId);
@@ -3255,6 +3261,7 @@ export class SessionManager {
       ...(meta?.commandName ? { commandName: meta.commandName } : {}),
       ...(meta?.commandArgs !== undefined ? { commandArgs: meta.commandArgs } : {}),
       ...(meta?.recall ? { recall: true } : {}),
+      ...(meta?.voiceCall ? { voiceCall: true as const } : {}),
     };
 
     // intent:'queue' — always park as a post-turn follow-up (never inject).
@@ -3589,6 +3596,7 @@ export class SessionManager {
             attachments: msg.attachments?.map((a) => ({ base64: a.base64, mediaType: a.mediaType, name: a.name })),
             ...(sourced ? { source: src, ...(msg.subagent ? { subagent: msg.subagent } : {}) } : {}),
             ...(isFollowUpTurn && record.sandbox ? { sandboxed: true as const } : {}),
+            ...(msg.voiceCall ? { voiceCall: true as const } : {}),
           },
         });
       }

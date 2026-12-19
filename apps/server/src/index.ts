@@ -81,6 +81,8 @@ import { bindEnsureGrokBot } from './schedules/grokBotEnsure.js';
 import { createConversationTimerSweep } from './schedules/conversationTimerSweep.js';
 import { createUsageLimitWatcher, findUsageProvider, findBuiltinUsageCard, type UsageWatcherNotification } from './schedules/usageLimitWatcher.js';
 import { registerTranscribeRoutes } from './routes/transcribe.js';
+import { registerVoiceCallRoutes } from './routes/voiceCall.js';
+import { agentStatusFromLive } from './voiceCall/backend.js';
 import { registerTtsRoutes } from './routes/tts.js';
 import { registerEnhanceRoutes, enhanceConfigPayload } from './routes/enhance.js';
 import { registerDirectLlmRoutes } from './routes/directLlm.js';
@@ -1214,6 +1216,19 @@ registerTranscribeRoutes(
   (conversationId, frame) => sessionHub.broadcast(conversationId, frame),
   sessionManager,
 );
+registerVoiceCallRoutes(app, {
+  getDb: () => db,
+  dataDir,
+  createAdapter: (type, opts) => registry.create(type, opts),
+  getLiveStatus: (conversationId) => {
+    const s = sessionManager.activeSessionForConversation(conversationId);
+    if (!s) return undefined;
+    return {
+      status: agentStatusFromLive(s.lastStatus),
+      ageSec: Math.max(0, (Date.now() - s.lastActivityAt) / 1000),
+    };
+  },
+});
 registerTtsRoutes(app, () => db);
 registerEnhanceRoutes(
   app,
@@ -2062,6 +2077,7 @@ socketServer.on('connection', (ws: WebSocket) => {
           ...(frame.handoffOverride === 'fresh' || frame.handoffOverride === 'summary' || frame.handoffOverride === 'transcript'
             ? { handoffOverride: frame.handoffOverride } : {}),
           recall: !frame.commandName,
+          ...(frame.voiceCall ? { voiceCall: true as const } : {}),
         },
       );
       send(ws, {

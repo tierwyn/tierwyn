@@ -320,6 +320,8 @@ export interface QueuedMessage {
   adapterPrefix?: string;
   /** Opt-in: run keyword recall when this item is delivered. */
   recall?: boolean;
+  /** Set when the queued item was a voice-call forward. */
+  voiceCall?: true;
 }
 
 export interface SteerQueueFrame {

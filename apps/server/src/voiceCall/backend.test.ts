@@ -1,0 +1,157 @@
+import { describe, it, expect } from 'vitest';
+import { EventEmitter } from 'events';
+import { mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import type { AgentAdapter, SessionConfig } from '@tierwyn/shared';
+import { SessionBackend, agentStatusFromLive } from './backend.js';
+import { FRONT_SYSTEM_PROMPT } from './prompt.js';
+
+function holdOpenAdapter(): {
+  adapter: AgentAdapter;
+  prompts: string[];
+  box: { config: SessionConfig | undefined };
+} {
+  const emitter = new EventEmitter();
+  const prompts: string[] = [];
+  const box: { config: SessionConfig | undefined } = { config: undefined };
+  const adapter: AgentAdapter = {
+    streamEvents: () => emitter,
+    start: async (cfg) => { box.config = cfg; },
+    sendPrompt: async (text: string) => {
+      prompts.push(text);
+      emitter.emit('event', {
+        type: 'message', sessionId: 's', seq: 1, ts: 1, sender: 'agent',
+        payload: { chunk: 'N\nI am here and ready.', final: true },
+      });
+      emitter.emit('event', {
+        type: 'status', sessionId: 's', seq: 2, ts: 2, sender: 'agent',
+        payload: { status: 'done' },
+      });
+      while (box.config?.getNextSteer) {
+        const next = await box.config.getNextSteer();
+        if (!next) break;
+        prompts.push(next.text);
+        emitter.emit('event', {
+          type: 'message', sessionId: 's', seq: 3, ts: 3, sender: 'agent',
+          payload: { chunk: 'N\nGot it, forwarding that now.', final: true },
+        });
+        emitter.emit('event', {
+          type: 'status', sessionId: 's', seq: 4, ts: 4, sender: 'agent',
+          payload: { status: 'done' },
+        });
+      }
+    },
+    stop: async () => { emitter.emit('end'); },
+    listSessions: async () => [],
+    loadSession: async () => {},
+    listModels: async () => [],
+  };
+  return { adapter, prompts, box };
+}
+
+describe('agentStatusFromLive', () => {
+  it('maps done to idle and unknown to none', () => {
+    expect(agentStatusFromLive('done')).toBe('idle');
+    expect(agentStatusFromLive('running')).toBe('running');
+    expect(agentStatusFromLive(undefined)).toBe('none');
+  });
+});
+
+describe('SessionBackend', () => {
+  it('starts textOnly with the front system prompt and streams two turns', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'voice-call-be-'));
+    const fake = holdOpenAdapter();
+    const backend = new SessionBackend({
+      createAdapter: () => fake.adapter,
+      model: 'claude-haiku-4-5',
+      cwd,
+    });
+    try {
+      await backend.prepare();
+      expect(fake.box.config?.textOnly).toBe(true);
+      expect(fake.box.config?.textOnlySystemPrompt).toBe(FRONT_SYSTEM_PROMPT);
+
+      const ac = new AbortController();
+      const first: string[] = [];
+      for await (const c of backend.streamReply({
+        utterance: '',
+        kind: 'hello',
+        digest: '(none)',
+        agentStatus: 'none',
+      }, ac.signal)) first.push(c);
+      expect(first.join('')).toContain('I am here');
+      expect(fake.prompts[0]).toContain('KIND: HELLO');
+
+      const second: string[] = [];
+      for await (const c of backend.streamReply({
+        utterance: 'run the tests',
+        kind: 'utterance',
+        digest: 'status: idle',
+        agentStatus: 'idle',
+      }, ac.signal)) second.push(c);
+      expect(second.join('')).toContain('Got it');
+      expect(fake.prompts[1]).toContain('OPERATOR SAID: "run the tests"');
+    } finally {
+      await backend.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('stops yielding on abort and drains the rest', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'voice-call-ab-'));
+    const emitter = new EventEmitter();
+    let continued = false;
+    const adapter: AgentAdapter = {
+      streamEvents: () => emitter,
+      start: async () => {},
+      sendPrompt: async () => {
+        emitter.emit('event', {
+          type: 'message', sessionId: 's', seq: 1, ts: 1, sender: 'agent',
+          payload: { chunk: 'N\nFirst sentence here.', final: false },
+        });
+        await new Promise((r) => setTimeout(r, 20));
+        continued = true;
+        emitter.emit('event', {
+          type: 'message', sessionId: 's', seq: 2, ts: 2, sender: 'agent',
+          payload: { chunk: ' leftover', final: true },
+        });
+        emitter.emit('event', {
+          type: 'status', sessionId: 's', seq: 3, ts: 3, sender: 'agent',
+          payload: { status: 'done' },
+        });
+      },
+      stop: async () => { emitter.emit('end'); },
+      listSessions: async () => [],
+      loadSession: async () => {},
+      listModels: async () => [],
+    };
+    const backend = new SessionBackend({
+      createAdapter: () => adapter,
+      model: 'claude-haiku-4-5',
+      cwd,
+    });
+    try {
+      const ac = new AbortController();
+      const got: string[] = [];
+      const iter = backend.streamReply({
+        utterance: 'hi',
+        kind: 'utterance',
+        digest: '',
+        agentStatus: 'none',
+      }, ac.signal);
+      const first = await iter.next();
+      expect(first.value).toContain('First sentence');
+      ac.abort();
+      const rest: string[] = [];
+      for await (const c of iter) rest.push(c);
+      expect(rest.join('')).not.toContain('leftover');
+      expect(got.join('')).not.toContain('leftover');
+      await new Promise((r) => setTimeout(r, 40));
+      expect(continued).toBe(true);
+    } finally {
+      await backend.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+});

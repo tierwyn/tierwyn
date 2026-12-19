@@ -1,0 +1,118 @@
+import { basename } from 'path';
+import type { TranscriptEvent } from '@tierwyn/shared';
+import { redactAll } from '../secrets/redactAll.js';
+
+const CAP = 1600;
+const TOOL_CAP = 8;
+const FILE_CAP = 10;
+const TOOL_TARGET = 60;
+const MSG_TAIL = 400;
+const REPORT_TAIL = 1500;
+
+export type DigestKind = 'utterance' | 'report' | 'hello';
+
+function clip(s: string, n: number): string {
+  const t = s.replace(/\s+/g, ' ').trim();
+  if (t.length <= n) return t;
+  return `${t.slice(0, Math.max(0, n - 1)).trimEnd()}…`;
+}
+
+function toolTarget(input: Record<string, unknown>): string {
+  const raw = input.command ?? input.file_path ?? input.path ?? input.filePath ?? input.target;
+  if (typeof raw === 'string' && raw.trim()) {
+    const cmd = raw.trim().split(/\s+/)[0] ?? raw;
+    const looksPath = raw.includes('/') || raw.includes('\\');
+    return clip(looksPath ? basename(raw) : raw, TOOL_TARGET) || clip(cmd, TOOL_TARGET);
+  }
+  try {
+    return clip(JSON.stringify(input), TOOL_TARGET);
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Compact untrusted agent activity for the front-tier user message.
+ * Everything is redacted before return.
+ */
+export function digestEvents(
+  events: TranscriptEvent[],
+  kind: DigestKind,
+  now = Date.now(),
+): string {
+  const lines: string[] = [];
+  let status = '';
+  let statusTs = 0;
+  let pending: { id?: string; toolName?: string; prompt?: string; input?: Record<string, unknown> } | undefined;
+  const tools: string[] = [];
+  const files: string[] = [];
+  let lastError = '';
+  let lastMessage = '';
+  let currentMsg = '';
+  const helpers = new Map<string, string>();
+
+  for (const e of events) {
+    if (e.type === 'status') {
+      const st = String((e.payload as { status?: string }).status ?? '');
+      status = st;
+      statusTs = e.ts;
+    } else if (e.type === 'interaction_resolved') {
+      const id = String((e.payload as { requestId?: string }).requestId ?? '');
+      if (id && pending?.id === id) pending = undefined;
+    } else if (e.type === 'interaction_request') {
+      const p = e.payload as { requestId?: string; toolName?: string; prompt?: string; toolInput?: Record<string, unknown> };
+      pending = { id: p.requestId, toolName: p.toolName, prompt: p.prompt, input: p.toolInput };
+    } else if (e.type === 'tool_call') {
+      const p = e.payload as { name?: string; input?: Record<string, unknown> };
+      const name = String(p.name ?? 'tool');
+      const target = p.input && typeof p.input === 'object' ? toolTarget(p.input) : '';
+      tools.push(target ? `${name} ${target}` : name);
+    } else if (e.type === 'file_change') {
+      const path = String((e.payload as { path?: string }).path ?? '');
+      if (path) {
+        const name = basename(path);
+        const i = files.indexOf(name);
+        if (i >= 0) files.splice(i, 1);
+        files.push(name);
+      }
+    } else if (e.type === 'error') {
+      lastError = String((e.payload as { message?: string }).message ?? '');
+    } else if (e.type === 'message') {
+      const chunk = String((e.payload as { chunk?: string }).chunk ?? '');
+      currentMsg += chunk;
+      if ((e.payload as { final?: boolean }).final !== false) {
+        lastMessage = currentMsg;
+        currentMsg = '';
+      }
+    } else if (e.type === 'helper') {
+      const p = e.payload as { taskId?: string; status?: string };
+      if (p.taskId) helpers.set(p.taskId, String(p.status ?? ''));
+    }
+  }
+  if (currentMsg) lastMessage = currentMsg;
+  const helpersRunning = [...helpers.values()].filter((s) => s === 'running').length;
+
+  if (pending) {
+    const tool = pending.toolName || 'tool';
+    const cmd = pending.input ? toolTarget(pending.input) : '';
+    const detail = cmd ? `${tool} \`${clip(cmd, 40)}\`` : tool;
+    lines.push(`waiting for operator approval: ${detail}`);
+  }
+  if (status) {
+    const age = statusTs ? Math.max(0, Math.round((now - statusTs) / 1000)) : 0;
+    lines.push(`status: ${status}${age ? ` (${age} s ago)` : ''}`);
+  }
+  if (tools.length) {
+    const last = tools.slice(-TOOL_CAP);
+    lines.push(`tools: ${last.join(', ')}`);
+  }
+  if (files.length) {
+    lines.push(`files: ${files.slice(-FILE_CAP).join(', ')}`);
+  }
+  if (lastError) lines.push(`error: ${clip(lastError, 200)}`);
+  if (helpersRunning) lines.push(`helpers running: ${helpersRunning}`);
+  const tail = kind === 'report' ? REPORT_TAIL : MSG_TAIL;
+  if (lastMessage.trim()) lines.push(`last message: ${clip(lastMessage, tail)}`);
+
+  return redactAll(clip(lines.join('\n'), CAP));
+}

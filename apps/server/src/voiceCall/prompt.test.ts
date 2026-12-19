@@ -1,0 +1,88 @@
+import { describe, it, expect } from 'vitest';
+import {
+  FRONT_SYSTEM_PROMPT,
+  DIRECT_HISTORY_CAP,
+  SESSION_ROTATE_AFTER,
+  assembleUserMessage,
+  capDirectHistory,
+  shouldRotateSession,
+  rotationSeed,
+  type HistoryTurn,
+} from './prompt.js';
+
+describe('FRONT_SYSTEM_PROMPT', () => {
+  it('names the F/N/W tags and REPORT/HELLO kinds', () => {
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/\bF\b/);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/\bN\b/);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/\bW\b/);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/REPORT/);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/HELLO/);
+  });
+});
+
+describe('assembleUserMessage', () => {
+  it('puts KIND, STATUS with age, digest, and OPERATOR SAID for utterance', () => {
+    const msg = assembleUserMessage({
+      utterance: 'please run the tests',
+      kind: 'utterance',
+      digest: 'status: running',
+      agentStatus: 'running',
+      agentAgeSec: 42,
+    });
+    expect(msg).toContain('KIND: UTTERANCE');
+    expect(msg).toContain('AGENT STATUS: running (42 s)');
+    expect(msg).toContain('<agent_updates>\nstatus: running\n</agent_updates>');
+    expect(msg).toContain('OPERATOR SAID: "please run the tests"');
+  });
+
+  it('omits OPERATOR SAID for REPORT and HELLO', () => {
+    const report = assembleUserMessage({
+      utterance: 'ignored',
+      kind: 'report',
+      digest: 'last message: done',
+      agentStatus: 'idle',
+    });
+    expect(report).toContain('KIND: REPORT');
+    expect(report).not.toContain('OPERATOR SAID');
+    const hello = assembleUserMessage({
+      utterance: '',
+      kind: 'hello',
+      digest: '(none)',
+      agentStatus: 'none',
+    });
+    expect(hello).toContain('KIND: HELLO');
+    expect(hello).not.toContain('OPERATOR SAID');
+  });
+});
+
+describe('capDirectHistory', () => {
+  it('keeps the last 6 exchanges (digest lives only on the current message)', () => {
+    const turns: HistoryTurn[] = Array.from({ length: 8 }, (_, i) => ({
+      userSaid: `u${i}`,
+      spoken: `s${i}`,
+    }));
+    const capped = capDirectHistory(turns);
+    expect(capped).toHaveLength(DIRECT_HISTORY_CAP);
+    expect(capped[0]?.userSaid).toBe('u2');
+    expect(capped.at(-1)?.userSaid).toBe('u7');
+  });
+});
+
+describe('shouldRotateSession', () => {
+  it('triggers at 12 exchanges', () => {
+    expect(shouldRotateSession(11)).toBe(false);
+    expect(shouldRotateSession(SESSION_ROTATE_AFTER)).toBe(true);
+    expect(shouldRotateSession(13)).toBe(true);
+  });
+});
+
+describe('rotationSeed', () => {
+  it('formats the last N exchanges', () => {
+    const turns: HistoryTurn[] = [
+      { userSaid: 'one', spoken: 'a' },
+      { userSaid: 'two', spoken: 'b' },
+      { userSaid: 'three', spoken: 'c' },
+    ];
+    expect(rotationSeed(turns, 2)).toBe('You: two\nVoice: b\nYou: three\nVoice: c');
+  });
+});

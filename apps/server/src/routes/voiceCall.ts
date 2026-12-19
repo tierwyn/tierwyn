@@ -1,0 +1,435 @@
+/**
+ * Voice-call REST: cookie-only start / turn / end.
+ * One in-memory call per process. NDJSON per turn. No DB rows.
+ */
+import type { Express, Request, Response, NextFunction } from 'express';
+import type { Database } from 'better-sqlite3';
+import multer from 'multer';
+import { randomUUID } from 'crypto';
+import { rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { extname, join } from 'path';
+import type { WhisperModel } from '@tierwyn/shared';
+import { catalogue } from '../catalogue.js';
+import { registry } from '../registry.js';
+import { rejectBearer } from '../auth/rejectBearer.js';
+import { getVoiceSettings } from '../repositories/settings.js';
+import { getConversation } from '../repositories/conversations.js';
+import { getProject } from '../repositories/projects.js';
+import { getSuperByConversationId } from '../repositories/super.js';
+import { listEventsForConversation } from '../repositories/events.js';
+import { transcribeBuffer } from './transcribe.js';
+import {
+  SessionBackend,
+  agentStatusFromLive,
+  type CreateAdapter,
+  type FrontBackend,
+  type FrontTurnInput,
+} from '../voiceCall/backend.js';
+import { createFrontParser } from '../voiceCall/frontParse.js';
+import { digestEvents } from '../voiceCall/digest.js';
+import { isHallucination } from '../voiceCall/hallucination.js';
+import {
+  shouldRotateSession,
+  rotationSeed,
+  type HistoryTurn,
+} from '../voiceCall/prompt.js';
+
+const MAX_AUDIO_BYTES = 2 * 1024 * 1024;
+export const VOICE_CALL_IDLE_MS = 10 * 60_000;
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: tmpdir(),
+    filename: (_req, file, cb) => cb(null, `${randomUUID()}${extname(file.originalname) || '.wav'}`),
+  }),
+  limits: { fileSize: MAX_AUDIO_BYTES, files: 1 },
+});
+
+export interface VoiceCallLiveStatus {
+  status: FrontTurnInput['agentStatus'];
+  ageSec?: number;
+}
+
+export interface VoiceCallRouteDeps {
+  getDb: () => Database;
+  dataDir: string;
+  createAdapter?: CreateAdapter;
+  createBackend?: (opts: { model: string; cwd: string; createAdapter: CreateAdapter }) => FrontBackend;
+  transcribe?: (opts: {
+    inputPath: string;
+    model: WhisperModel;
+    language?: string;
+    signal?: AbortSignal;
+  }) => Promise<{ text: string }>;
+  idleMs?: number;
+  now?: () => number;
+  getLiveStatus?: (conversationId: string) => VoiceCallLiveStatus | undefined;
+}
+
+type NdjsonLine =
+  | { t: 'heard'; text: string }
+  | { t: 'decision'; forward: boolean; text: string; wait?: true }
+  | { t: 'say'; text: string }
+  | { t: 'done' }
+  | { t: 'dropped' }
+  | { t: 'error'; message: string };
+
+interface CallState {
+  callId: string;
+  conversationId: string;
+  backend: FrontBackend;
+  history: HistoryTurn[];
+  exchangeCount: number;
+  lastReportTs: number | null;
+  lastActivity: number;
+  turnChain: Promise<void>;
+  turnAbort: AbortController | null;
+  idleTimer: ReturnType<typeof setTimeout> | undefined;
+  model: string;
+  cwd: string;
+  rotating: boolean;
+}
+
+function isWhisperModel(v: unknown): v is WhisperModel {
+  return v === 'base' || v === 'small' || v === 'medium';
+}
+
+function resolveSessionModel(db: Database): string {
+  const settings = getVoiceSettings(db).call;
+  if (settings.sessionProfileId) {
+    const named = catalogue.getProfile(settings.sessionProfileId);
+    if (named?.agentType === 'claude-code' && named.model) return named.model;
+  }
+  const haiku = catalogue.listAllProfiles().find(
+    (p) => p.agentType === 'claude-code' && /haiku/i.test(`${p.id} ${p.model} ${p.label}`),
+  );
+  return haiku?.model ?? 'claude-haiku-4-5';
+}
+
+function isolatedOrSuperInbox(db: Database, conversationId: string): boolean {
+  const conv = getConversation(db, conversationId);
+  if (!conv) return false;
+  const project = getProject(db, conv.projectId);
+  if (project?.kind === 'isolated') return true;
+  return Boolean(getSuperByConversationId(db, conversationId));
+}
+
+function writeNdjson(res: Response, line: NdjsonLine): void {
+  if (res.writableEnded) return;
+  res.write(`${JSON.stringify(line)}\n`);
+}
+
+export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps): void {
+  const idleMs = deps.idleMs ?? VOICE_CALL_IDLE_MS;
+  const now = deps.now ?? Date.now;
+  const createAdapter: CreateAdapter = deps.createAdapter
+    ?? ((type, opts) => registry.create(type, opts));
+  const transcribeFn = deps.transcribe ?? transcribeBuffer;
+  const makeBackend = (model: string, cwd: string): FrontBackend => {
+    if (deps.createBackend) return deps.createBackend({ model, cwd, createAdapter });
+    return new SessionBackend({ createAdapter, model, cwd });
+  };
+
+  let active: CallState | null = null;
+
+  function armIdle(call: CallState): void {
+    if (call.idleTimer) clearTimeout(call.idleTimer);
+    call.idleTimer = setTimeout(() => {
+      void endActive('idle');
+    }, idleMs);
+    call.idleTimer.unref?.();
+  }
+
+  async function endActive(_reason?: string): Promise<void> {
+    const call = active;
+    active = null;
+    if (!call) return;
+    if (call.idleTimer) clearTimeout(call.idleTimer);
+    call.turnAbort?.abort();
+    try { await call.backend.close(); } catch { /* already gone */ }
+  }
+
+  function requireCall(req: Request, res: Response): CallState | undefined {
+    const callId = String(req.params.callId ?? '');
+    if (!active || active.callId !== callId) {
+      res.status(404).json({ error: 'no active call' });
+      return undefined;
+    }
+    return active;
+  }
+
+  async function rotateIfNeeded(call: CallState): Promise<void> {
+    if (call.rotating || !shouldRotateSession(call.exchangeCount)) return;
+    call.rotating = true;
+    const seed = rotationSeed(call.history);
+    const next = makeBackend(call.model, call.cwd);
+    try {
+      await next.prepare?.();
+      const ac = new AbortController();
+      for await (const _ of next.streamReply({
+        utterance: '',
+        kind: 'hello',
+        digest: seed,
+        agentStatus: 'none',
+      }, ac.signal)) {
+        /* discard priming reply */
+      }
+      const old = call.backend;
+      call.backend = next;
+      call.exchangeCount = 0;
+      try { await old.close(); } catch { /* */ }
+    } catch {
+      try { await next.close(); } catch { /* keep old backend */ }
+    } finally {
+      call.rotating = false;
+    }
+  }
+
+  app.post('/voice-call/start', async (req: Request, res: Response) => {
+    if (rejectBearer(req, res)) return;
+    const conversationId = typeof req.body?.conversationId === 'string'
+      ? req.body.conversationId.trim()
+      : '';
+    if (!conversationId) {
+      res.status(400).json({ error: 'conversationId required' });
+      return;
+    }
+    const db = deps.getDb();
+    const conv = getConversation(db, conversationId);
+    if (!conv) {
+      res.status(404).json({ error: 'conversation not found' });
+      return;
+    }
+    const backendKind = getVoiceSettings(db).call.backend;
+    // Q5: cloud A is Phase 2. Guard so isolated / Super inbox never hit a cloud backend.
+    if (backendKind === 'direct' && isolatedOrSuperInbox(db, conversationId)) {
+      res.status(400).json({
+        error: 'cloud voice-call backend is not allowed on isolated or Super inbox conversations',
+      });
+      return;
+    }
+    await endActive('replaced');
+    const model = resolveSessionModel(db);
+    const cwd = join(deps.dataDir, 'voice-call-cwd');
+    const backend = makeBackend(model, cwd);
+    try {
+      await backend.prepare?.();
+    } catch (err) {
+      try { await backend.close(); } catch { /* */ }
+      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      return;
+    }
+    const call: CallState = {
+      callId: randomUUID(),
+      conversationId,
+      backend,
+      history: [],
+      exchangeCount: 0,
+      lastReportTs: null,
+      lastActivity: now(),
+      turnChain: Promise.resolve(),
+      turnAbort: null,
+      idleTimer: undefined,
+      model,
+      cwd,
+      rotating: false,
+    };
+    active = call;
+    armIdle(call);
+    res.json({ callId: call.callId });
+  });
+
+  const maybeMultipart = (req: Request, res: Response, next: NextFunction): void => {
+    const ct = String(req.headers['content-type'] ?? '');
+    if (!ct.includes('multipart/form-data')) {
+      next();
+      return;
+    }
+    upload.single('audio')(req, res, (err: unknown) => {
+      if (err) {
+        const code = (err as { code?: string }).code;
+        if (code === 'LIMIT_FILE_SIZE') {
+          res.status(400).json({ error: 'audio too large (max 2 MB)' });
+          return;
+        }
+        res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+        return;
+      }
+      next();
+    });
+  };
+
+  app.post('/voice-call/:callId/turn', maybeMultipart, async (req: Request, res: Response) => {
+    if (rejectBearer(req, res)) return;
+    const call = requireCall(req, res);
+    if (!call) return;
+
+    const run = async (): Promise<void> => {
+      const ac = new AbortController();
+      call.turnAbort = ac;
+      const onDisconnect = () => { if (!res.writableEnded) ac.abort(); };
+      res.on('close', onDisconnect);
+      req.on('aborted', onDisconnect);
+      const file = (req as Request & { file?: Express.Multer.File }).file;
+      try {
+        call.lastActivity = now();
+        armIdle(call);
+
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const kindRaw = typeof body.kind === 'string' ? body.kind.trim().toLowerCase() : '';
+        const kind: FrontTurnInput['kind'] =
+          kindRaw === 'report' ? 'report' : kindRaw === 'hello' ? 'hello' : 'utterance';
+        const prefix = typeof body.prefix === 'string' ? body.prefix : '';
+
+        let heard = '';
+        if (kind === 'utterance') {
+          if (!file) {
+            res.status(400).json({ error: 'audio upload required' });
+            return;
+          }
+          const settings = getVoiceSettings(deps.getDb()).call;
+          const model: WhisperModel = isWhisperModel(body.model)
+            ? body.model
+            : settings.whisperModel;
+          try {
+            const result = await transcribeFn({
+              inputPath: file.path,
+              model,
+              signal: ac.signal,
+            });
+            heard = result.text.trim();
+          } catch (err) {
+            if (ac.signal.aborted) return;
+            res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+            return;
+          }
+          const durationSec = typeof body.durationSec === 'number'
+            ? body.durationSec
+            : typeof body.durationSec === 'string'
+              ? Number(body.durationSec)
+              : undefined;
+          if (isHallucination(heard, Number.isFinite(durationSec) ? durationSec : undefined)) {
+            res.setHeader('Content-Type', 'application/x-ndjson');
+            writeNdjson(res, { t: 'dropped' });
+            res.end();
+            return;
+          }
+          heard = `${prefix}${heard}`.trim();
+        }
+
+        if (ac.signal.aborted) return;
+
+        res.setHeader('Content-Type', 'application/x-ndjson');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.flushHeaders?.();
+
+        if (kind === 'utterance') writeNdjson(res, { t: 'heard', text: heard });
+
+        const db = deps.getDb();
+        const events = listEventsForConversation(db, call.conversationId);
+        const since = call.lastReportTs == null
+          ? events.slice(-60)
+          : events.filter((e) => e.ts > call.lastReportTs!);
+        const digest = digestEvents(since, kind, now());
+        const live = deps.getLiveStatus?.(call.conversationId);
+        let agentStatus: FrontTurnInput['agentStatus'] = live?.status ?? 'none';
+        let agentAgeSec = live?.ageSec;
+        if (!live) {
+          for (let i = events.length - 1; i >= 0; i--) {
+            const e = events[i]!;
+            if (e.type === 'status') {
+              agentStatus = agentStatusFromLive(
+                (e.payload as { status?: string }).status as FrontTurnInput['agentStatus'],
+              );
+              agentAgeSec = Math.max(0, Math.round((now() - e.ts) / 1000));
+              break;
+            }
+          }
+        }
+
+        const input: FrontTurnInput = {
+          utterance: heard,
+          kind,
+          digest,
+          agentStatus,
+          ...(agentAgeSec != null ? { agentAgeSec } : {}),
+        };
+
+        const parser = createFrontParser();
+        let spoken = '';
+        let decisionSent = false;
+        const emitDecision = (decision: 'forward' | 'none' | 'wait'): void => {
+          if (decisionSent) return;
+          decisionSent = true;
+          const wait = decision === 'wait';
+          const forward = decision === 'forward' && Boolean(heard);
+          writeNdjson(res, {
+            t: 'decision',
+            forward,
+            text: forward ? heard : '',
+            ...(wait ? { wait: true as const } : {}),
+          });
+        };
+        try {
+          for await (const chunk of call.backend.streamReply(input, ac.signal)) {
+            if (ac.signal.aborted) break;
+            const { decision, say } = parser.push(chunk);
+            if (decision) emitDecision(decision);
+            if (decision === 'wait') continue;
+            for (const sentence of say) {
+              spoken += (spoken ? ' ' : '') + sentence;
+              writeNdjson(res, { t: 'say', text: sentence });
+            }
+          }
+        } catch (err) {
+          if (!ac.signal.aborted) {
+            writeNdjson(res, { t: 'error', message: err instanceof Error ? err.message : String(err) });
+            res.end();
+            return;
+          }
+        }
+        if (ac.signal.aborted) {
+          if (!res.writableEnded) res.end();
+          return;
+        }
+        const flushed = parser.flush();
+        emitDecision(flushed.decision);
+        for (const sentence of flushed.say) {
+          spoken += (spoken ? ' ' : '') + sentence;
+          writeNdjson(res, { t: 'say', text: sentence });
+        }
+        writeNdjson(res, { t: 'done' });
+        res.end();
+
+        const wait = flushed.decision === 'wait';
+        call.history.push({ userSaid: heard || kind, spoken: wait ? '' : (flushed.text || spoken) });
+        call.exchangeCount += 1;
+        if (kind === 'report') {
+          const last = events[events.length - 1];
+          call.lastReportTs = last?.ts ?? now();
+        }
+        void rotateIfNeeded(call);
+      } finally {
+        res.off('close', onDisconnect);
+        req.off('aborted', onDisconnect);
+        if (call.turnAbort === ac) call.turnAbort = null;
+        if (file?.path) {
+          try { rmSync(file.path, { force: true }); } catch { /* best-effort */ }
+        }
+      }
+    };
+
+    const queued = call.turnChain.then(run, run);
+    call.turnChain = queued.then(() => undefined, () => undefined);
+    await queued;
+  });
+
+  app.post('/voice-call/:callId/end', async (req: Request, res: Response) => {
+    if (rejectBearer(req, res)) return;
+    const call = requireCall(req, res);
+    if (!call) return;
+    await endActive('end');
+    res.status(204).end();
+  });
+}
