@@ -3,8 +3,12 @@ import { mkdtempSync, writeFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { GrokBuildAdapter } from './index.js';
+import { resetGrokModelsProbeCache } from './modelsProbe.js';
+
+const failingProbe = () => { throw new Error('no grok'); };
 
 describe('GrokBuildAdapter.listModels', () => {
+  beforeEach(() => resetGrokModelsProbeCache());
   let grokHome: string;
 
   beforeEach(() => {
@@ -28,7 +32,7 @@ describe('GrokBuildAdapter.listModels', () => {
         info: { id: 'grok-4.5', name: 'Grok 4.5', context_window: 500_000, hidden: false },
       },
     });
-    const adapter = new GrokBuildAdapter({ grokHome });
+    const adapter = new GrokBuildAdapter({ grokHome, probeSpawn: failingProbe });
     const models = await adapter.listModels();
     const names = models.map((m) => m.name);
     expect(names).toContain('grok-4.6');
@@ -42,7 +46,7 @@ describe('GrokBuildAdapter.listModels', () => {
   });
 
   it('listModels falls back to the catalogue seed when the cache is absent', async () => {
-    const adapter = new GrokBuildAdapter({ grokHome });
+    const adapter = new GrokBuildAdapter({ grokHome, probeSpawn: failingProbe });
     const models = await adapter.listModels();
     const names = models.map((m) => m.name);
     expect(names).toContain('grok-4.5');
@@ -57,7 +61,7 @@ describe('GrokBuildAdapter.listModels', () => {
         info: { id: 'grok-test-only', name: 'Test Only', context_window: 1000, hidden: false },
       },
     });
-    const adapter = new GrokBuildAdapter({ grokHome });
+    const adapter = new GrokBuildAdapter({ grokHome, probeSpawn: failingProbe });
     const models = await adapter.listModels();
     expect(models.map((m) => m.name)).toEqual(['grok-test-only']);
   });

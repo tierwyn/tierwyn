@@ -1,0 +1,100 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import { EventEmitter } from 'events';
+import { PassThrough } from 'stream';
+import type { ChildProcess } from 'child_process';
+import {
+  parseAvailableModels, providerForModel, probeGrokModels, discoverGrokModels, resetGrokModelsProbeCache,
+} from './modelsProbe.js';
+import { GrokBuildAdapter } from './index.js';
+
+const SESSION_NEW = {
+  sessionId: 's1',
+  models: {
+    currentModelId: 'grok-4.7',
+    availableModels: [
+      { modelId: 'default', name: 'Auto', _meta: { totalContextTokens: 256000 } },
+      { modelId: 'grok-4.7', name: 'Grok 4.7', _meta: { totalContextTokens: 256000, supportsReasoningEffort: true } },
+      { modelId: 'composer-2.5', name: 'Composer 2.5', _meta: { totalContextTokens: 200000 } },
+      { modelId: 'claude-opus-5-5', name: 'Claude Opus 5.5', _meta: { totalContextTokens: 1000000 } },
+      { modelId: 'mystery-1', name: 'Mystery' },
+      { name: 'no id' },
+    ],
+  },
+};
+
+/** Fake `grok agent stdio`: answers initialize + session/new, records kill. */
+function fakeGrok(opts: { result?: unknown; silent?: boolean } = {}) {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const proc = new EventEmitter() as EventEmitter & { stdin: PassThrough; stdout: PassThrough; pid: number; killed: boolean; kill: () => boolean };
+  proc.stdin = stdin; proc.stdout = stdout; proc.pid = 0; proc.killed = false;
+  proc.kill = () => { proc.killed = true; return true; };
+  let buf = '';
+  stdin.on('data', (d) => {
+    buf += String(d);
+    let i: number;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 1);
+      if (opts.silent || !line.trim()) continue;
+      const msg = JSON.parse(line) as { id: number; method: string };
+      const result = msg.method === 'initialize'
+        ? { protocolVersion: 1, agentCapabilities: {} }
+        : (opts.result ?? SESSION_NEW);
+      stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }) + '\n');
+    }
+  });
+  return proc;
+}
+
+describe('grok model probe', () => {
+  beforeEach(() => resetGrokModelsProbeCache());
+
+  it('maps ids to providers', () => {
+    expect(providerForModel('grok-4.7')).toBe('xai');
+    expect(providerForModel('claude-opus-5-5')).toBe('anthropic');
+    expect(providerForModel('gemini-4-neon')).toBe('google');
+    expect(providerForModel('gpt-6.1')).toBe('openai');
+    expect(providerForModel('composer-2.5')).toBe('cursor');
+    expect(providerForModel('muse-1')).toBe('meta');
+    expect(providerForModel('zzz')).toBe('unknown');
+  });
+
+  it('parseAvailableModels skips default/malformed and reads context window', () => {
+    const m = parseAvailableModels(SESSION_NEW);
+    expect(m.map((x) => x.name)).toEqual(['grok-4.7', 'composer-2.5', 'claude-opus-5-5', 'mystery-1']);
+    const opus = m.find((x) => x.name === 'claude-opus-5-5')!;
+    expect(opus).toMatchObject({ label: 'Grok Build · Claude Opus 5.5', provider: 'anthropic', contextWindow: 1_000_000, steer: true });
+    expect(m.find((x) => x.name === 'mystery-1')?.contextWindow).toBeUndefined();
+    expect(parseAvailableModels(null)).toEqual([]);
+  });
+
+  it('probes a fake ACP child and kills it', async () => {
+    const proc = fakeGrok();
+    const models = await probeGrokModels('grok', { spawnFn: () => proc as unknown as ChildProcess });
+    expect(models).toHaveLength(4);
+    expect(proc.killed).toBe(true);
+  });
+
+  it('times out on a silent child, still kills it', async () => {
+    const proc = fakeGrok({ silent: true });
+    await expect(probeGrokModels('grok', { spawnFn: () => proc as unknown as ChildProcess, timeoutMs: 50 })).rejects.toThrow(/timed out/);
+    expect(proc.killed).toBe(true);
+  });
+
+  it('discover caches (one spawn) and returns [] on failure', async () => {
+    let spawns = 0;
+    const spawnFn = () => { spawns++; return fakeGrok() as unknown as ChildProcess; };
+    await discoverGrokModels('grok', { spawnFn });
+    await discoverGrokModels('grok', { spawnFn });
+    expect(spawns).toBe(1);
+    resetGrokModelsProbeCache();
+    expect(await discoverGrokModels('grok', { spawnFn: () => fakeGrok({ result: {} }) as unknown as ChildProcess })).toEqual([]);
+  });
+
+  it('adapter.listModels returns the probed unified list', async () => {
+    const a = new GrokBuildAdapter({ grokHome: '/nonexistent', probeSpawn: () => fakeGrok() as unknown as ChildProcess });
+    const names = (await a.listModels()).map((m) => m.name);
+    expect(names).toContain('claude-opus-5-5');
+    expect(names).toContain('composer-2.5');
+  });
+});

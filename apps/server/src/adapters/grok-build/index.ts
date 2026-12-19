@@ -54,6 +54,7 @@ import { readProfiles } from '../../profiles.js';
 import { adapterContextWindow } from '../../contextWindow.js';
 import { scanSkillDirs, walkPluginSkillCache } from '../skillScan.js';
 import { GrokRpc, humanizeGrokError } from './protocol.js';
+import { discoverGrokModels, peekGrokModels, type ProbeSpawn } from './modelsProbe.js';
 import type { RequestId, GrokPromptResult, GrokSessionNewResult } from './protocol.js';
 import { mapAcpUpdate } from './mapping.js';
 import { GrokHelperTracker } from './helpers.js';
@@ -86,6 +87,7 @@ export const GROK_BUILTIN_COMMANDS: CommandDescriptor[] = [
 
 export class GrokBuildAdapter implements AgentAdapter {
   private readonly _bin = 'grok';
+  private readonly _probeSpawn?: ProbeSpawn;
   private _interactionMode: InteractionMode;
   /** Overridable for listCommands tests (default ~/.grok). */
   private readonly _grokHome: string;
@@ -162,7 +164,10 @@ export class GrokBuildAdapter implements AgentAdapter {
     spawnFn?: (cmd: string, args: string[], opts: { cwd?: string; detached?: boolean }) => ChildProcess;
     /** Test isolation for cold listCommands skill scan (default ~/.grok). */
     grokHome?: string;
+    /** Test seam for the listModels ACP probe (default: real `grok`). */
+    probeSpawn?: ProbeSpawn;
   } = {}) {
+    this._probeSpawn = opts.probeSpawn;
     this._interactionMode = opts.interactionMode ?? 'bypass';
     this._grokHome = opts.grokHome ?? join(homedir(), '.grok');
     // Default spawn: detached into a new process group so we control teardown
@@ -227,7 +232,7 @@ export class GrokBuildAdapter implements AgentAdapter {
     // Best-effort; undefined → pct omitted (mirrors claude-code).
     // Awaited so the first turn never races a late listModels resolution.
     try {
-      this._contextWindowSize = adapterContextWindow('grok-build', await this.listModels(), this._model);
+      this._contextWindowSize = adapterContextWindow('grok-build', this._offlineModels(), this._model);
     } catch {
       this._contextWindowSize = adapterContextWindow('grok-build', [], this._model);
     }
@@ -827,10 +832,18 @@ export class GrokBuildAdapter implements AgentAdapter {
   }
 
   async listModels(): Promise<ModelDescriptor[]> {
-    // Grok writes its authoritative model list to ~/.grok/models_cache.json on
-    // every catalogue refresh (id, name, context_window, reasoning menu). Read it
-    // — no spawn, no network. `grok models` also works but is plain text with no
-    // --json, so the cache is strictly better.
+    // The unified CLI exposes Cursor + Grok models together, but only over ACP
+    // (session/new → models.availableModels); ~/.grok/models_cache.json holds the
+    // xAI subset only. Probe (cached 1 h, deduped), then cache file, then seed.
+    const probed = await discoverGrokModels(this._bin, this._probeSpawn ? { spawnFn: this._probeSpawn } : {});
+    if (probed.length > 0) return probed;
+    return this._offlineModels();
+  }
+
+  /** Non-spawning model list: last probe result → models_cache.json → catalogue seed. */
+  private _offlineModels(): ModelDescriptor[] {
+    const peeked = peekGrokModels(this._bin);
+    if (peeked.length > 0) return peeked;
     const cached = readGrokModelsCache(this._grokHome);
     if (cached.length > 0) return cached;
     // ponytail: cold start / grok never launched → catalogue seed is the fallback.
