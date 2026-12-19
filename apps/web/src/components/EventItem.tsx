@@ -757,6 +757,9 @@ export function EventItem({
       <div className="event-steer">
         <div className="event-steer-header">
           <span className="event-steer-user">Steer / Injection:</span>
+          {event.payload.voiceCall && (
+            <span className="effort-audit-pill" title="Sent from a voice call">📞</span>
+          )}
           <span className="event-timestamp">{formatEventTimestamp(event.ts)}</span>
         </div>
         <MarkdownBody className="event-steer-text event-message" onOpenFile={onOpenFile} conversationId={conversationId} projectId={projectId}>{event.payload.text}</MarkdownBody>

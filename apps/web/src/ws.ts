@@ -67,6 +67,8 @@ export interface UseWsResult {
     effort?: EffortLevel;
     /** One-shot per-turn adapter options (client-sanitised; server re-sanitises). */
     options?: PromptOptions;
+    /** Voice-call forward — transcript 📞 badge. */
+    voiceCall?: true;
   }) => boolean;
   sendCommand: (params: {
     projectId: string; conversationId: string; profileId: string;
@@ -88,6 +90,8 @@ export interface UseWsResult {
     commandName?: string;
     commandArgs?: string;
     handoffOverride?: HandoffOverride;
+    /** Voice-call forward — transcript 📞 badge. */
+    voiceCall?: true;
   }) => boolean;
   /** Prompt event ids of turns that received Interrupt & Send this page
    *  session — drives the live "Interrupted by operator" divider
@@ -991,6 +995,7 @@ export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtw
       handoffOverride: params.handoffOverride,
       ...(params.effort ? { effort: params.effort } : {}),
       ...(params.options ? { options: params.options } : {}),
+      ...(params.voiceCall ? { voiceCall: true as const } : {}),
     });
   }, [sendFrame, isSocketOpen]);
 
@@ -1050,6 +1055,7 @@ export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtw
       ...(params.commandName ? { commandName: params.commandName } : {}),
       ...(params.commandArgs !== undefined ? { commandArgs: params.commandArgs } : {}),
       ...(params.handoffOverride ? { handoffOverride: params.handoffOverride } : {}),
+      ...(params.voiceCall ? { voiceCall: true as const } : {}),
     });
   }, [sendFrame, isSocketOpen]);
 

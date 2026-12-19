@@ -25525,3 +25525,75 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
 @media (max-width: 768px) {
   .waiting-needs-you-chip .super-needs-you-chip-text { display: none; }
 }
+
+/* Voice call bar — docked above the composer while a call is live. */
+.voice-call-bar {
+  flex-shrink: 0;
+  margin: 0 12px 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-2, var(--surface));
+  outline: none;
+}
+.voice-call-bar:focus {
+  border-color: var(--accent-focus, var(--accent));
+}
+.voice-call-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.voice-call-chip {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-1);
+  white-space: nowrap;
+}
+.voice-call-chip-hearing,
+.voice-call-chip-thinking,
+.voice-call-chip-speaking { color: var(--accent); }
+.voice-call-chip-muted { color: var(--text-3); }
+.voice-call-meter {
+  flex: 1;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--border);
+  overflow: hidden;
+  min-width: 40px;
+}
+.voice-call-meter-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 99px;
+  transition: width 80ms linear;
+}
+.voice-call-btn {
+  font-size: 12px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-1);
+  cursor: pointer;
+}
+.voice-call-btn:hover { border-color: var(--border-hi); color: var(--accent); }
+.voice-call-btn.is-on { color: var(--red, var(--c-red-500)); border-color: var(--red, var(--c-red-500)); }
+.voice-call-hangup { color: var(--red, var(--c-red-500)); }
+.voice-call-error {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--red, var(--c-red-500));
+}
+.voice-call-captions {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.voice-call-caption { margin: 2px 0; }
+.voice-call-caption-sent,
+.voice-call-caption-queued { color: var(--accent); }
+.call-btn.is-active { color: var(--red, var(--c-red-500)); }

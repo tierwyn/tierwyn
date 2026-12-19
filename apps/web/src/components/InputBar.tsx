@@ -279,6 +279,11 @@ interface Props {
     command?: { name: string; args?: string },
     handoffOverride?: HandoffOverride,
   ) => boolean | void;
+  /** Hands-free voice call (📞 next to the mic). Hidden when unsupported. */
+  callSupported?: boolean;
+  callActive?: boolean;
+  callDisabledReason?: string;
+  onCallClick?: () => void;
   /** Number of messages already queued behind the running turn (for the button label). */
   steerQueueLength?: number;
   steerQueue?: QueuedMessage[];
@@ -398,7 +403,7 @@ export interface InputBarHandle {
   applyRemoteDraft: (frame: DraftUpdatedFrame) => void;
 }
 
-export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ resolvedProfile, profiles, profilesLoaded = false, unavailable, selectedProfileId, onProfileChange, onSend, disabled, isRunning, onSteer, onEditSteer, steerQueueLength = 0, steerQueue = [], onCancelSteer, onStop, stopDisabled, showStop, wrappingUp = false, conversationId, projectId, isScheduleHome = false, onBtw, btwDisabledReason, onBtwQuestion, onOpenFile, effort, effectiveEffort, effortLevels = [], effortSessionState = 'immediate', onEffortChange, permissionMode, permissionDefaultMode = 'bypass', permissionCapable = true, onPermissionModeChange, sandbox, sandboxState, onSandboxChange, roles, conversationTitle, isSidebarOpen = false, onCloseSidebar, promptOptionDescriptors = [], promptOptions = {}, promptOptionCount, promptOptionsError = null, promptOptionsSticky = false, onPromptOptionsApply, onPromptOptionsClear, lastSessionProfileId, pendingSessionAction = null, onSessionActionChange, sessionActionsDisabled = false, grokBotBanner, onGrokBotAction, grokBotInputDisabled = false, liveAgentType, hasLiveSession, onMcpServersChange, isSuper = false, isIsolated = false, lockedProfileLabel, onOpenRules, commandsRev = 0, sandboxInfoBar }, ref) {
+export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ resolvedProfile, profiles, profilesLoaded = false, unavailable, selectedProfileId, onProfileChange, onSend, disabled, isRunning, onSteer, onEditSteer, steerQueueLength = 0, steerQueue = [], onCancelSteer, onStop, stopDisabled, showStop, wrappingUp = false, conversationId, projectId, isScheduleHome = false, onBtw, btwDisabledReason, onBtwQuestion, onOpenFile, effort, effectiveEffort, effortLevels = [], effortSessionState = 'immediate', onEffortChange, permissionMode, permissionDefaultMode = 'bypass', permissionCapable = true, onPermissionModeChange, sandbox, sandboxState, onSandboxChange, roles, conversationTitle, isSidebarOpen = false, onCloseSidebar, promptOptionDescriptors = [], promptOptions = {}, promptOptionCount, promptOptionsError = null, promptOptionsSticky = false, onPromptOptionsApply, onPromptOptionsClear, lastSessionProfileId, pendingSessionAction = null, onSessionActionChange, sessionActionsDisabled = false, grokBotBanner, onGrokBotAction, grokBotInputDisabled = false, liveAgentType, hasLiveSession, onMcpServersChange, isSuper = false, isIsolated = false, lockedProfileLabel, onOpenRules, commandsRev = 0, sandboxInfoBar, callSupported = false, callActive = false, callDisabledReason, onCallClick }, ref) {
   const isRemoteAgents = projectId === REMOTE_AGENTS_PROJECT_ID;
   const isRemoteAgentsRef = useRef(isRemoteAgents);
   isRemoteAgentsRef.current = isRemoteAgents;
@@ -1240,6 +1245,30 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
     if (sttEngine === 'whisper') { setDictationPopupOpen(true); return; }
     browserMic.toggle();
   }, [listening, sttEngine, activeMic, browserMic]);
+
+  const callTitle = callDisabledReason
+    ? callDisabledReason
+    : (callActive ? 'Hang up' : 'Voice call');
+  const renderCallButton = (opts: { className: string; label?: string }) => {
+    if (!callSupported || !onCallClick) return null;
+    return (
+      <button
+        type="button"
+        className={opts.className}
+        disabled={Boolean(callDisabledReason) && !callActive}
+        title={callTitle}
+        aria-pressed={callActive}
+        aria-label={callTitle}
+        onClick={() => { setMenuOpen(false); onCallClick(); }}
+        style={callActive ? { color: 'var(--red, var(--c-red-500))' } : undefined}
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/>
+        </svg>
+        {opts.label ? <span>{opts.label}</span> : null}
+      </button>
+    );
+  };
 
   // Swipe-up on the attach (+) button → trigger the microphone directly,
   // skipping the add-menu. Tap or horizontal movement still opens the menu.
@@ -2282,6 +2311,20 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
           {listening ? 'Stop dictation' : 'Microphone'}
         </button>
       )}
+      {callSupported && onCallClick && (
+        <button
+          className="attach-menu-item"
+          disabled={Boolean(callDisabledReason) && !callActive}
+          title={callTitle}
+          onClick={() => { setMenuOpen(false); onCallClick(); }}
+          style={callActive ? { color: 'var(--red, var(--c-red-500))' } : undefined}
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/>
+          </svg>
+          {callActive ? 'Hang up' : 'Call'}
+        </button>
+      )}
       {micError && (
         <div className="attach-menu-item" style={{ color: 'var(--amber, var(--c-amber-500))', cursor: 'default' }}>
           {micError}
@@ -2705,6 +2748,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
             </button>
             {renderAttachMenu(false)}
           </div>
+          {renderCallButton({ className: `attach-btn call-btn${callActive ? ' is-active' : ''}` })}
           <button
             className={`send-btn${armable && armed ? ' auto-send-armed' : ''}`}
             onClick={armable ? toggleArm : handleSend}
@@ -3065,6 +3109,22 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
                     <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
                   </svg>
                   <span>Timer</span>
+                </button>
+                )}
+
+                {callSupported && onCallClick && (
+                <button
+                  type="button"
+                  className={`optC-action-btn${callActive ? ' is-active' : ''}`}
+                  title={callTitle}
+                  disabled={Boolean(callDisabledReason) && !callActive}
+                  onClick={onCallClick}
+                  style={callActive ? { color: 'var(--red, var(--c-red-500))' } : undefined}
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/>
+                  </svg>
+                  <span>{callActive ? 'Hang up' : 'Call'}</span>
                 </button>
                 )}
 

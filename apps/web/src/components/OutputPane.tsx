@@ -2394,6 +2394,12 @@ const TurnBlock = memo(function TurnBlock({
                         ⏰ {(turn.prompt.event.payload as { schedule: { jobName: string } }).schedule.jobName}
                       </span>
                     )}
+                    {turn.prompt.event.type === 'prompt'
+                      && (turn.prompt.event.payload as { voiceCall?: true }).voiceCall && (
+                      <span className="effort-audit-pill" title="Sent from a voice call">
+                        📞
+                      </span>
+                    )}
                     {turn.prompt.event.type === 'prompt' && (() => {
                       const originLabel = promptOriginLabel(turn.prompt.event.payload);
                       return originLabel ? (

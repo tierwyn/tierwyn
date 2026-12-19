@@ -1,0 +1,190 @@
+/**
+ * Energy VAD with an adaptive noise floor.
+ * Pure: feed `{ t, rms }` frames, receive onset / end events.
+ * Times are milliseconds on a monotonic clock shared with the ring buffer.
+ */
+
+export type VadState = 'idle' | 'speaking' | 'pause';
+
+export type VadEvent =
+  | { type: 'utteranceStart'; startT: number }
+  | { type: 'resumed' }
+  | { type: 'tentativeEnd'; startT: number; endT: number }
+  | { type: 'utteranceEnd'; startT: number; endT: number };
+
+export interface VadConfig {
+  /** RMS must exceed floor × this to start speech. */
+  onsetRatio: number;
+  /** RMS must drop below floor × this to leave speaking. Default 0.7 × onset. */
+  offsetRatio?: number;
+  silenceMs: number;
+  /** Pause length that emits `tentativeEnd` (Phase 2 speculation). Default 300. */
+  speculativeMs?: number;
+  minOnsetMs: number;
+  minVoicedMs: number;
+  preRollMs: number;
+  maxUtteranceSec: number;
+  /** Multiply onset while TTS plays. Default 1.8. */
+  playbackBoost?: number;
+  /** Min voiced ms to barge in during playback. Default 250. */
+  bargeInMinMs?: number;
+  /** EMA time constant for the idle noise floor, ms. Default 2000. */
+  floorTauMs?: number;
+}
+
+export interface VadFrame {
+  t: number;
+  rms: number;
+}
+
+const DEFAULT_SPECULATIVE_MS = 300;
+const DEFAULT_PLAYBACK_BOOST = 1.8;
+const DEFAULT_BARGE_IN_MS = 250;
+const DEFAULT_FLOOR_TAU_MS = 2000;
+const FLOOR_MIN = 1e-5;
+
+export interface Vad {
+  push(frame: VadFrame): VadEvent[];
+  setPlayback(on: boolean): void;
+  setMuted(on: boolean): void;
+  reset(): void;
+  getState(): VadState;
+  getFloor(): number;
+}
+
+export function createVad(cfg: VadConfig): Vad {
+  const offsetRatio = cfg.offsetRatio ?? cfg.onsetRatio * 0.7;
+  const speculativeMs = cfg.speculativeMs ?? DEFAULT_SPECULATIVE_MS;
+  const playbackBoost = cfg.playbackBoost ?? DEFAULT_PLAYBACK_BOOST;
+  const bargeInMinMs = cfg.bargeInMinMs ?? DEFAULT_BARGE_IN_MS;
+  const floorTauMs = cfg.floorTauMs ?? DEFAULT_FLOOR_TAU_MS;
+
+  let state: VadState = 'idle';
+  let noiseFloor = FLOOR_MIN;
+  let frozenFloor = FLOOR_MIN;
+  let playback = false;
+  let muted = false;
+  let lastT = 0;
+  let firstT: number | null = null;
+  let calibrated = false;
+  let onsetCandidateSince: number | null = null;
+  let startT = 0;
+  let pauseSince = 0;
+  let voicedMs = 0;
+  let tentativeEmitted = false;
+  const calibrateMs = 400;
+
+  function activeFloor(): number {
+    if (playback || state !== 'idle') return Math.max(FLOOR_MIN, frozenFloor);
+    return Math.max(FLOOR_MIN, noiseFloor);
+  }
+
+  function reset(): void {
+    state = 'idle';
+    onsetCandidateSince = null;
+    voicedMs = 0;
+    tentativeEmitted = false;
+    lastT = 0;
+    firstT = null;
+    calibrated = false;
+  }
+
+  function push(frame: VadFrame): VadEvent[] {
+    const events: VadEvent[] = [];
+    if (muted) return events;
+
+    const dt = lastT === 0 ? 20 : Math.max(0, frame.t - lastT);
+    lastT = frame.t;
+
+    if (firstT === null) {
+      firstT = frame.t;
+      noiseFloor = Math.max(FLOOR_MIN, frame.rms);
+      frozenFloor = noiseFloor;
+    }
+
+    if (state === 'idle' && !playback) {
+      const alpha = 1 - Math.exp(-dt / floorTauMs);
+      noiseFloor = Math.max(FLOOR_MIN, noiseFloor + alpha * (frame.rms - noiseFloor));
+      frozenFloor = noiseFloor;
+    }
+
+    if (!calibrated) {
+      if (frame.t - firstT >= calibrateMs) calibrated = true;
+      else return events;
+    }
+
+    const floor = activeFloor();
+    const onset = floor * cfg.onsetRatio * (playback ? playbackBoost : 1);
+    const offset = floor * offsetRatio;
+    const minOnset = playback ? bargeInMinMs : cfg.minOnsetMs;
+
+    switch (state) {
+      case 'idle': {
+        if (frame.rms > onset) {
+          if (onsetCandidateSince === null) onsetCandidateSince = frame.t;
+          if (frame.t - onsetCandidateSince >= minOnset) {
+            startT = onsetCandidateSince - cfg.preRollMs;
+            voicedMs = minOnset;
+            state = 'speaking';
+            onsetCandidateSince = null;
+            tentativeEmitted = false;
+            events.push({ type: 'utteranceStart', startT });
+          }
+        } else {
+          onsetCandidateSince = null;
+        }
+        break;
+      }
+      case 'speaking': {
+        voicedMs += dt;
+        if (frame.t - startT >= cfg.maxUtteranceSec * 1000) {
+          if (voicedMs >= cfg.minVoicedMs) {
+            events.push({ type: 'utteranceEnd', startT, endT: frame.t });
+          }
+          state = 'idle';
+          voicedMs = 0;
+          onsetCandidateSince = null;
+          break;
+        }
+        if (frame.rms < offset) {
+          state = 'pause';
+          pauseSince = frame.t;
+          tentativeEmitted = false;
+        }
+        break;
+      }
+      case 'pause': {
+        if (frame.rms > onset) {
+          events.push({ type: 'resumed' });
+          state = 'speaking';
+          tentativeEmitted = false;
+          break;
+        }
+        const pauseMs = frame.t - pauseSince;
+        if (!tentativeEmitted && pauseMs >= speculativeMs) {
+          tentativeEmitted = true;
+          events.push({ type: 'tentativeEnd', startT, endT: pauseSince });
+        }
+        if (pauseMs >= cfg.silenceMs) {
+          if (voicedMs >= cfg.minVoicedMs) {
+            events.push({ type: 'utteranceEnd', startT, endT: pauseSince });
+          }
+          state = 'idle';
+          voicedMs = 0;
+          onsetCandidateSince = null;
+        }
+        break;
+      }
+    }
+    return events;
+  }
+
+  return {
+    push,
+    setPlayback(on: boolean) { playback = on; },
+    setMuted(on: boolean) { muted = on; if (on) reset(); },
+    reset,
+    getState: () => state,
+    getFloor: () => activeFloor(),
+  };
+}

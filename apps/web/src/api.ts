@@ -1097,8 +1097,31 @@ export const api = {
   // ── Voice / STT ──────────────────────────────────────────────────────────
   getVoiceSettings: () =>
     getJson<{ settings: VoiceSettings }>('/settings/voice').then((r) => r.settings),
-  updateVoiceSettings: (patch: { cleanup?: Partial<VoiceSettings['cleanup']>; tts?: Partial<VoiceSettings['tts']> }) =>
+  updateVoiceSettings: (patch: { cleanup?: Partial<VoiceSettings['cleanup']>; tts?: Partial<VoiceSettings['tts']>; call?: Partial<VoiceSettings['call']> }) =>
     postJson<{ settings: VoiceSettings }>('/settings/voice', patch).then((r) => r.settings),
+  startVoiceCall: (conversationId: string) =>
+    postJson<{ callId: string }>('/voice-call/start', { conversationId }),
+  voiceCallTurn: (callId: string, body: FormData | { kind: 'hello' | 'report' }, signal?: AbortSignal) => {
+    const path = `/voice-call/${encodeURIComponent(callId)}/turn`;
+    const init: RequestInit = { method: 'POST', credentials: 'include', signal };
+    if (body instanceof FormData) {
+      init.body = body;
+    } else {
+      init.headers = { 'content-type': 'application/json' };
+      init.body = JSON.stringify(body);
+    }
+    return fetch(`${base}${path}`, init);
+  },
+  endVoiceCall: async (callId: string): Promise<void> => {
+    const r = await fetch(`${base}/voice-call/${encodeURIComponent(callId)}/end`, {
+      method: 'POST',
+      credentials: 'include',
+    });
+    if (r.status === 401) throw new UnauthorizedError(`/voice-call/${callId}/end`);
+    if (!r.ok && r.status !== 204) {
+      throw new Error(`POST /voice-call/${callId}/end -> ${r.status}`);
+    }
+  },
   getTtsConfig: () =>
     getJson<{ tts: VoiceTtsSettings; piperUp: boolean; kokoroUp: boolean; summarizeConfigured: boolean }>('/tts/config'),
   summarizeForTts: (text: string, opts?: { kind?: 'prose' | 'code'; filename?: string; lang?: string }) =>

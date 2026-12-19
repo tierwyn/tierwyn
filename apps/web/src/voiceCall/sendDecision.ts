@@ -1,0 +1,39 @@
+/**
+ * Client-side voice-call forward routing (§5.2).
+ * Voice never force-steers and never answers approval cards.
+ */
+
+export type CallSendAction = 'prompt' | 'steer' | 'blocked';
+
+export type CallSteerClass = 'live' | 'force' | 'queue';
+
+export interface CallSendInput {
+  agentStatus: string;
+  hasProfile: boolean;
+  pendingInteraction: boolean;
+  steerClass: CallSteerClass;
+}
+
+export interface CallSendDecision {
+  action: CallSendAction;
+  /** Client-authored spoken note. Absent when the front model's own ack is enough. */
+  note?: string;
+}
+
+const BLOCKED_NO_PROFILE = 'Pick an agent in the app first.';
+const BLOCKED_APPROVAL = "It's waiting for your approval on screen.";
+const QUEUED_NOTE = "I'll pass it on when it finishes.";
+
+export function decideCallSend(opts: CallSendInput): CallSendDecision {
+  if (!opts.hasProfile) {
+    return { action: 'blocked', note: BLOCKED_NO_PROFILE };
+  }
+  if (opts.pendingInteraction) {
+    return { action: 'blocked', note: BLOCKED_APPROVAL };
+  }
+  if (opts.agentStatus === 'running') {
+    if (opts.steerClass === 'live') return { action: 'steer' };
+    return { action: 'steer', note: QUEUED_NOTE };
+  }
+  return { action: 'prompt' };
+}

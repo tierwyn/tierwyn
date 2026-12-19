@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'vitest';
+import { createVad, type VadConfig, type VadEvent, type VadFrame } from './vad.js';
+
+const cfg: VadConfig = {
+  onsetRatio: 2.8,
+  silenceMs: 700,
+  minOnsetMs: 100,
+  minVoicedMs: 400,
+  preRollMs: 300,
+  maxUtteranceSec: 30,
+};
+
+function frames(rms: number[], start = 0, dt = 20): VadFrame[] {
+  return rms.map((value, i) => ({ t: start + i * dt, rms: value }));
+}
+
+function collect(vad: ReturnType<typeof createVad>, seq: VadFrame[]): VadEvent[] {
+  const out: VadEvent[] = [];
+  for (const f of seq) out.push(...vad.push(f));
+  return out;
+}
+
+/** Idle RMS that settles the floor near `idle`, then `n` voiced frames. */
+function settleThen(idle: number, voiced: number, voicedCount: number, start = 0): VadFrame[] {
+  const settle = frames(Array(120).fill(idle), start); // 2.4 s
+  const last = settle[settle.length - 1]!.t + 20;
+  const voice = frames(Array(voicedCount).fill(voiced), last);
+  return [...settle, ...voice];
+}
+
+describe('createVad', () => {
+  it('stamps onset with pre-roll after minOnsetMs', () => {
+    const vad = createVad(cfg);
+    const seq = settleThen(0.01, 0.1, 8); // 160 ms voiced
+    const ev = collect(vad, seq);
+    const start = ev.find((e) => e.type === 'utteranceStart');
+    expect(start).toBeDefined();
+    if (start?.type !== 'utteranceStart') return;
+    const firstVoice = seq.find((f) => f.rms > 0.05)!;
+    expect(start.startT).toBe(firstVoice.t - 300);
+  });
+
+  it('drops a short blip below minOnsetMs', () => {
+    const vad = createVad(cfg);
+    const seq = [
+      ...settleThen(0.01, 0.1, 2), // 40 ms
+      ...frames(Array(20).fill(0.01), 10_000),
+    ];
+    expect(collect(vad, seq).some((e) => e.type === 'utteranceStart')).toBe(false);
+  });
+
+  it('merges a pause/resume before silenceMs', () => {
+    const vad = createVad(cfg);
+    const idle = settleThen(0.01, 0.1, 25); // 500 ms voiced after settle
+    const afterVoice = idle[idle.length - 1]!.t + 20;
+    const pause = frames(Array(10).fill(0.005), afterVoice); // 200 ms
+    const resume = frames(Array(10).fill(0.1), pause[pause.length - 1]!.t + 20);
+    const ev = collect(vad, [...idle, ...pause, ...resume]);
+    expect(ev.some((e) => e.type === 'resumed')).toBe(true);
+    expect(ev.some((e) => e.type === 'utteranceEnd')).toBe(false);
+  });
+
+  it('emits utteranceEnd after silenceMs of pause', () => {
+    const vad = createVad(cfg);
+    const idle = settleThen(0.01, 0.1, 25);
+    const afterVoice = idle[idle.length - 1]!.t + 20;
+    const pause = frames(Array(40).fill(0.005), afterVoice); // 800 ms
+    const ev = collect(vad, [...idle, ...pause]);
+    const end = ev.find((e) => e.type === 'utteranceEnd');
+    expect(end).toBeDefined();
+    if (end?.type !== 'utteranceEnd') return;
+    expect(end.endT).toBeGreaterThan(end.startT);
+  });
+
+  it('drops an utterance shorter than minVoicedMs', () => {
+    const vad = createVad(cfg);
+    const idle = settleThen(0.01, 0.1, 8); // ~160 ms voiced
+    const afterVoice = idle[idle.length - 1]!.t + 20;
+    const pause = frames(Array(40).fill(0.005), afterVoice);
+    const ev = collect(vad, [...idle, ...pause]);
+    expect(ev.some((e) => e.type === 'utteranceStart')).toBe(true);
+    expect(ev.some((e) => e.type === 'utteranceEnd')).toBe(false);
+  });
+
+  it('cuts at maxUtteranceSec', () => {
+    const vad = createVad({ ...cfg, maxUtteranceSec: 1 });
+    const idle = settleThen(0.01, 0.1, 5);
+    const startT = idle[idle.length - 1]!.t + 20;
+    const long = frames(Array(60).fill(0.1), startT); // 1.2 s more
+    const ev = collect(vad, [...idle, ...long]);
+    expect(ev.some((e) => e.type === 'utteranceEnd')).toBe(true);
+  });
+
+  it('raises onset and requires 250 ms during playback barge-in', () => {
+    const vad = createVad(cfg);
+    const settle = settleThen(0.01, 0.01, 1);
+    collect(vad, settle);
+    vad.setPlayback(true);
+    const t0 = settle[settle.length - 1]!.t + 20;
+    const short = frames(Array(8).fill(0.1), t0); // 160 ms — enough off-playback, not during
+    expect(collect(vad, short).some((e) => e.type === 'utteranceStart')).toBe(false);
+    const long = frames(Array(20).fill(0.2), short[short.length - 1]!.t + 20); // 400 ms
+    expect(collect(vad, long).some((e) => e.type === 'utteranceStart')).toBe(true);
+  });
+
+  it('freezes the noise floor while speaking', () => {
+    const vad = createVad(cfg);
+    const idle = settleThen(0.01, 0.1, 20);
+    collect(vad, idle);
+    expect(vad.getState()).toBe('speaking');
+    const floor = vad.getFloor();
+    collect(vad, frames(Array(50).fill(0.9), idle[idle.length - 1]!.t + 20));
+    expect(vad.getFloor()).toBeCloseTo(floor, 5);
+  });
+
+  it('emits tentativeEnd at speculativeMs', () => {
+    const vad = createVad(cfg);
+    const idle = settleThen(0.01, 0.1, 25);
+    const afterVoice = idle[idle.length - 1]!.t + 20;
+    const pause = frames(Array(20).fill(0.005), afterVoice); // 400 ms
+    const ev = collect(vad, [...idle, ...pause]);
+    const tent = ev.find((e) => e.type === 'tentativeEnd');
+    expect(tent).toBeDefined();
+  });
+});

@@ -11,6 +11,9 @@ import { LoadingScreen } from './components/LoadingScreen.js';
 import { OutputPane } from './components/OutputPane.js';
 import { TranscriptErrorBoundary } from './components/TranscriptErrorBoundary.js';
 import { InputBar, type InputBarHandle } from './components/InputBar.js';
+import { VoiceCallBar } from './components/VoiceCallBar.js';
+import { useVoiceCall } from './useVoiceCall.js';
+import { decideCallSend } from './voiceCall/sendDecision.js';
 import { Sidebar } from './components/Sidebar.js';
 import { ScheduleBrowser } from './components/ScheduleBrowser.js';
 import { ScheduleCalendarPane } from './components/ScheduleCalendarPane.js';
@@ -30,6 +33,7 @@ import { MarkdownListModal } from './components/MarkdownListModal.js';
 import { TtsRecordingsModal } from './components/TtsRecordingsModal.js';
 import { collectMarkdownPaths } from './markdownPaths.js';
 import { TtsParkBar } from './components/TtsParkBar.js';
+import { ensureUnlockedAudio } from './ttsParkPlayer.js';
 import { CheckpointListModal } from './components/CheckpointListModal.js';
 import { RestoreChoiceModal } from './components/RestoreChoiceModal.js';
 import { AddSubagentModal } from './components/AddSubagentModal.js';
@@ -62,7 +66,7 @@ import { FileModal } from './components/FileModal.js';
 import { Modal } from './components/Modal.js';
 import { ConfirmDialog } from './components/ConfirmDialog.js';
 import { collectHelpers, helpersSignature, latestTodos, runningHelperCount } from './subagents';
-import { BARE_PROMPT_ADAPTERS, slashCommandUnsupportedMessage, ttsSummarizeConfigured, DEFAULT_EFFORT, resolveEffortForModel, REMOTE_AGENTS_PROJECT_ID, promptOptionsFor, sanitisePromptOptions, sessionBoundOptions, stripCommandIncompatibleOptions, agentSupportsPermissionMode, type InteractionMode, type PromptOptions, type AgentStatus, type AgentProfile, type Project, type Conversation, type NormalisedEvent, type HandoffMode, type HandoffOverride, type PendingHandoffMode, type Handoff, type SpawnTemplate, type Summary, type TtsRecording, type VoiceTtsSettings, type TtsProvider, type BtwQuery, type BtwUpdatedFrame, type SpawnRequestRow, type SpawnRequestUpdatedFrame, type Checkpoint, type CheckpointsUpdatedFrame, type GitCommitDraftUpdatedFrame, type ScheduleUpdatedFrame, type ConversationsChangedFrame, type Workdir, type EffortLevel, type EffortPreference, type GrokBotLifecycleStatus, type GlobalTasksSettings, type GlobalTaskCounts, type GlobalTaskUpdatedFrame, type RemoteHostView, type SandboxSetting, type SandboxSettings, SANDBOX_SETTINGS_DEFAULTS, type NeedsYouItem, type SuperAgentListItem, type SuperGlobalSettings, SUPER_GLOBAL_DEFAULTS, type SuperUpdatedFrame, type AssistantDto, type PrivateAssistantsGlobal, PRIVATE_ASSISTANTS_GLOBAL_DEFAULTS } from '@tierwyn/shared';
+import { BARE_PROMPT_ADAPTERS, slashCommandUnsupportedMessage, ttsSummarizeConfigured, DEFAULT_EFFORT, resolveEffortForModel, REMOTE_AGENTS_PROJECT_ID, promptOptionsFor, sanitisePromptOptions, sessionBoundOptions, stripCommandIncompatibleOptions, agentSupportsPermissionMode, steerClass, type InteractionMode, type PromptOptions, type AgentStatus, type AgentProfile, type Project, type Conversation, type NormalisedEvent, type HandoffMode, type HandoffOverride, type PendingHandoffMode, type Handoff, type SpawnTemplate, type Summary, type TtsRecording, type VoiceTtsSettings, type TtsProvider, type BtwQuery, type BtwUpdatedFrame, type SpawnRequestRow, type SpawnRequestUpdatedFrame, type Checkpoint, type CheckpointsUpdatedFrame, type GitCommitDraftUpdatedFrame, type ScheduleUpdatedFrame, type ConversationsChangedFrame, type Workdir, type EffortLevel, type EffortPreference, type GrokBotLifecycleStatus, type GlobalTasksSettings, type GlobalTaskCounts, type GlobalTaskUpdatedFrame, type RemoteHostView, type SandboxSetting, type SandboxSettings, SANDBOX_SETTINGS_DEFAULTS, type NeedsYouItem, type SuperAgentListItem, type SuperGlobalSettings, SUPER_GLOBAL_DEFAULTS, type SuperUpdatedFrame, type AssistantDto, type PrivateAssistantsGlobal, PRIVATE_ASSISTANTS_GLOBAL_DEFAULTS } from '@tierwyn/shared';
 import { sandboxControlState } from './sandboxControl.js';
 import { loadSticky, saveSticky, clearSticky } from './promptOptionsSticky.js';
 import { pickSeedProfile } from './profileSeed.js';
@@ -2439,6 +2443,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
     text: string, profileId: string, agent: string, model: string,
     attachments: { base64: string; mediaType: string; name?: string }[],
     handoffOverride?: HandoffOverride,
+    voiceCall?: true,
   ) => {
     if (!project || !conversation) { showAlert('Select a conversation first', 'Notice'); return false; }
     if (!isSocketOpen()) { notConnectedNotice(); return false; }
@@ -2474,6 +2479,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
       projectId: project.id, conversationId: conversation.id, profileId, agent, model, text, attachments, handoffOverride,
       ...(sentEffort ? { effort: sentEffort } : {}),
       ...(sentOptions ? { options: sentOptions } : {}),
+      ...(voiceCall ? { voiceCall: true as const } : {}),
     })) {
       notConnectedNotice();
       return false;
@@ -3146,6 +3152,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
     intent?: 'auto' | 'queue' | 'force',
     command?: { name: string; args?: string },
     handoffOverride?: HandoffOverride,
+    voiceCall?: true,
   ): boolean | void => {
     if (!conversation) return;
     // Parked hold-open after done: isRunning is false while currentSessionId may
@@ -3161,7 +3168,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
       deferredSteerRef.current = null;
       const ok = command
         ? dispatchCommand(command.name, command.args, composerProfile?.id ?? '', composerProfile?.agentType ?? '', composerProfile?.model ?? '', handoffOverride, attachments)
-        : dispatchPrompt(text, composerProfile?.id ?? '', composerProfile?.agentType ?? '', composerProfile?.model ?? '', attachments, handoffOverride);
+        : dispatchPrompt(text, composerProfile?.id ?? '', composerProfile?.agentType ?? '', composerProfile?.model ?? '', attachments, handoffOverride, voiceCall);
       if (ok !== false && handoffOverride) patchSelectedPending(null);
       return ok;
     }
@@ -3186,6 +3193,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
       intent,
       ...(command ? { commandName: command.name, commandArgs: command.args } : {}),
       ...(handoffOverride ? { handoffOverride } : {}),
+      ...(voiceCall ? { voiceCall: true as const } : {}),
     });
     if (!ok) {
       notConnectedNotice();
@@ -3193,6 +3201,41 @@ function Shell({ onDeauthenticate }: ShellProps) {
     }
     if (handoffOverride) patchSelectedPending(null);
   }, [conversation, currentSessionId, isRunning, sendSteer, notConnectedNotice, dispatchPrompt, dispatchCommand, composerProfile, patchSelectedPending]);
+
+  const pendingCallInteraction = useMemo(() => {
+    let n = 0;
+    for (const e of events) {
+      if (e.type === 'interaction_request') n++;
+      else if (e.type === 'interaction_resolved') n = Math.max(0, n - 1);
+    }
+    return n > 0;
+  }, [events]);
+
+  const sendFromCall = useCallback((text: string) => {
+    const profile = composerProfile;
+    const cls = profile ? steerClass(profile.agentType, !!profile.steer) : 'queue';
+    const d = decideCallSend({
+      agentStatus: effectiveStatus,
+      hasProfile: Boolean(profile),
+      pendingInteraction: pendingCallInteraction,
+      steerClass: cls,
+    });
+    if (d.action === 'blocked' || !profile) return { forwarded: false, note: d.note };
+    if (d.action === 'prompt') {
+      dispatchPrompt(text, profile.id, profile.agentType, profile.model, [], undefined, true);
+    } else {
+      handleSteer(text, [], 'auto', undefined, undefined, true);
+    }
+    return { forwarded: true, queued: Boolean(d.note), note: d.note };
+  }, [composerProfile, effectiveStatus, pendingCallInteraction, dispatchPrompt, handleSteer]);
+
+  const voiceCall = useVoiceCall({
+    conversationId: conversation?.id,
+    agentStatus: effectiveStatus,
+    events,
+    sendFromCall,
+    ttsProvider: tts?.provider ?? 'browser',
+  });
 
   // Git LLM ops: same dispatch the composer uses — queue while running, plain
   // send when idle. Cross-conversation dispatch is disabled (a prompt frame to a
@@ -4938,6 +4981,18 @@ function Shell({ onDeauthenticate }: ShellProps) {
             </>
           )}
           {sandboxInfoBar}
+          {voiceCall.active && (
+            <VoiceCallBar
+              chip={voiceCall.chip}
+              level={voiceCall.level}
+              muted={voiceCall.muted}
+              captions={voiceCall.captions}
+              error={voiceCall.error}
+              agentElapsedSec={voiceCall.agentElapsedSec}
+              onMute={voiceCall.toggleMute}
+              onHangup={voiceCall.hangup}
+            />
+          )}
           <InputBar
             ref={inputBarRef}
             profiles={chatProfiles}
@@ -4948,6 +5003,14 @@ function Shell({ onDeauthenticate }: ShellProps) {
             onProfileChange={handleProfileChange}
             onSend={handleSend}
             onSteer={handleSteer}
+            callSupported={voiceCall.supported}
+            callActive={voiceCall.active}
+            callDisabledReason={!composerProfile ? 'Select an agent first' : undefined}
+            onCallClick={() => {
+              ensureUnlockedAudio();
+              if (voiceCall.active) voiceCall.hangup();
+              else void voiceCall.start();
+            }}
             onEditSteer={handleEditSteer}
             isRunning={isRunning}
             wrappingUp={wrappingUp}
