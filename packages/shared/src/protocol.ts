@@ -30,6 +30,8 @@ export interface PromptMessage {
    *  the server re-sanitises. Absent ⇒ no options, i.e. today's behaviour exactly.
    *  NOT persisted and NOT carried into any later turn. */
   options?: PromptOptions;
+  /** Set when the composer send was a voice-call forward. */
+  voiceCall?: true;
 }
 
 export interface SubscribeMessage {
@@ -61,6 +63,8 @@ export interface SteerMessage {
   /** Only honoured with intent 'queue': drain re-dispatches this item as a new
    *  turn with this resume override (e.g. 'fresh' = clean session). */
   handoffOverride?: HandoffOverride;
+  /** Set when the composer send was a voice-call forward. */
+  voiceCall?: true;
 }
 
 export interface CommandMessage {

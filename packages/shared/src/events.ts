@@ -52,6 +52,8 @@ export interface PromptEvent extends BaseEvent {
     schedule?: { jobId: string; jobName: string; runId: string };
     /** Set when a Super work request dispatched this prompt (source stays `'user'`). */
     superRequest?: { workRequestId: string; superId: string; superName: string };
+    /** Set when a voice-call forward authored this prompt (source stays `'user'`). */
+    voiceCall?: true;
   };
 }
 
@@ -181,6 +183,8 @@ export interface SteerEvent extends BaseEvent {
   payload: {
     text: string;
     attachments?: PromptAttachment[];
+    /** Set when a voice-call forward authored this steer. */
+    voiceCall?: true;
   };
 }
 

@@ -767,9 +767,50 @@ export interface TtsRecordingsListResponse {
   conversations?: { id: string; title: string }[];
 }
 
+export type VoiceCallBackend = 'session' | 'direct';
+export type VoiceCallSensitivity = 'low' | 'medium' | 'high';
+
+/** Hands-free voice-call settings, stored as `voice.call` in the voice row. */
+export interface VoiceCallSettings {
+  /** Phase 1 only implements `session` (held-open Haiku). `direct` is Phase 2. */
+  backend: VoiceCallBackend;
+  /** Catalogue id of a TEXT_ONLY_SESSION_ADAPTERS (claude-code) Haiku profile. Empty = first enabled Haiku. */
+  sessionProfileId: string;
+  /** Direct LLM profile id for Phase 2 backends A/B. Unused in Phase 1. */
+  directProfileId: string;
+  whisperModel: WhisperModel;
+  /** End-of-turn silence in ms (400–2000). */
+  silenceMs: number;
+  /** Phase 2 speculative start. Stored now, ignored in Phase 1. */
+  speculative: boolean;
+  sensitivity: VoiceCallSensitivity;
+  bargeIn: boolean;
+  maxUtteranceSec: number;
+}
+
+export const VOICE_CALL_DEFAULTS: VoiceCallSettings = {
+  backend: 'session',
+  sessionProfileId: '',
+  directProfileId: '',
+  whisperModel: 'base',
+  silenceMs: 700,
+  speculative: true,
+  sensitivity: 'medium',
+  bargeIn: true,
+  maxUtteranceSec: 30,
+};
+
+/** Energy-VAD onset ratio for `voice.call.sensitivity`. Offset is 0.7 × onset. */
+export const VOICE_CALL_ONSET_RATIO: Record<VoiceCallSensitivity, number> = {
+  low: 4.0,
+  medium: 2.8,
+  high: 2.0,
+};
+
 export interface VoiceSettings {
   cleanup: VoiceCleanupSettings;
   tts: VoiceTtsSettings;
+  call: VoiceCallSettings;
 }
 
 /** Default cleanup, English-only. Removes common EN filler words. First builtin ('builtin-1'). */

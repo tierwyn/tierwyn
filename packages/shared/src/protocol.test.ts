@@ -36,6 +36,22 @@ describe('protocol frames', () => {
     });
   });
 
+  it('accepts voiceCall on prompt and steer client frames', () => {
+    const prompt: ClientFrame = {
+      type: 'prompt',
+      projectId: 'p1', conversationId: 'c1',
+      agent: 'claude-code', model: 'haiku', profileId: 'claude-code:haiku-4.5',
+      text: 'stop',
+      voiceCall: true,
+    };
+    const steer: ClientFrame = {
+      type: 'steer', conversationId: 'c1', sessionId: 's1', text: 'stop',
+      voiceCall: true,
+    };
+    expect(prompt.type === 'prompt' && prompt.voiceCall).toBe(true);
+    expect(steer.type === 'steer' && steer.voiceCall).toBe(true);
+  });
+
   it('accepts SteerMessage in ClientFrame union and steer frames in ServerFrame union', () => {
     const steer: ClientFrame = {
       type: 'steer', conversationId: 'c1', sessionId: 's1', text: 'also check the tests',

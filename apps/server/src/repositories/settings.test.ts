@@ -240,6 +240,25 @@ describe('voice settings tts', () => {
     updateVoiceSettings(db, { tts: { saveRecordings: false } });
     expect(getVoiceSettings(db).tts.saveRecordings).toBe(false);
   });
+
+  it('returns voice.call defaults and deep-merges a partial patch', () => {
+    const db = freshDb();
+    expect(getVoiceSettings(db).call).toEqual(VOICE_DEFAULTS.call);
+    updateVoiceSettings(db, { call: { silenceMs: 900, bargeIn: false } });
+    const s = getVoiceSettings(db);
+    expect(s.call.silenceMs).toBe(900);
+    expect(s.call.bargeIn).toBe(false);
+    expect(s.call.backend).toBe('session');
+    expect(s.call.sensitivity).toBe('medium');
+  });
+
+  it('clamps silenceMs to 400–2000', () => {
+    const db = freshDb();
+    updateVoiceSettings(db, { call: { silenceMs: 50 } });
+    expect(getVoiceSettings(db).call.silenceMs).toBe(400);
+    updateVoiceSettings(db, { call: { silenceMs: 9000 } });
+    expect(getVoiceSettings(db).call.silenceMs).toBe(2000);
+  });
 });
 
 describe('timeout settings', () => {

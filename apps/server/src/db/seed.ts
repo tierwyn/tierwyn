@@ -287,7 +287,7 @@ export const COMPACTION_DEFAULTS: CompactionSettings = {
 // Prompt constants now live in @tierwyn/shared so the web picker can render
 // them. Re-export here to keep existing importers (settings repo, tests) working.
 export { DEFAULT_VOICE_CLEANUP_PROMPT, STRUCTURED_VOICE_CLEANUP_PROMPT, BUILTIN_VOICE_PROMPTS } from '@tierwyn/shared';
-import { DEFAULT_VOICE_CLEANUP_PROMPT, defaultVoiceProviderValues } from '@tierwyn/shared';
+import { DEFAULT_VOICE_CLEANUP_PROMPT, VOICE_CALL_DEFAULTS, defaultVoiceProviderValues } from '@tierwyn/shared';
 
 const VOICE_PROVIDER_VALUES = defaultVoiceProviderValues();
 
@@ -319,6 +319,7 @@ export const VOICE_DEFAULTS: VoiceSettings = {
     prompts: [],
     saveRecordings: true,
   },
+  call: { ...VOICE_CALL_DEFAULTS },
 };
 
 export function seedDefaultSettings(db: Database): void {

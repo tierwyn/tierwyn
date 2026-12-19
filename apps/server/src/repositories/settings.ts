@@ -6,12 +6,13 @@ import type {
   GlobalTasksSettings,
   PrivateAssistantsGlobal,
   SuperGlobalSettings,
-  VoiceCleanupProvider, VoiceCleanupProviderValues, VoiceCleanupSettings, VoiceSettings,
+  VoiceCleanupProvider, VoiceCleanupProviderValues, VoiceCleanupSettings, VoiceCallSettings, VoiceSettings,
   VoiceTtsSettings, SidecarBackend, SidecarLlmSettings, SidecarPrompt, SidecarSite, SidecarSiteRoute,
 } from '@tierwyn/shared';
 import {
   validateMcpIdList,
   DECISION_DEFAULTS, defaultVoiceProviderValues, DIRECT_LLM_DEFAULT_LABELS, DIRECT_LLM_PROFILE_IDS,
+  VOICE_CALL_DEFAULTS,
   directConnectionConfigured,
   ENHANCE_DEFAULTS, isSidecarAgentBackend, NOTIFICATION_DEFAULTS,
   voiceProviderValuesFor, VOICE_PROVIDER_PRESETS, SIDECAR_LLM_DEFAULTS, SIDECAR_SITES,
@@ -417,9 +418,31 @@ export function getVoiceSettings(db: Database): VoiceSettings {
   // ponytail: pre-recordings rows omit saveRecordings — default true via VOICE_DEFAULTS merge,
   // but re-assert when the field was explicitly missing (spread already handled).
   if (rawTts.saveRecordings === undefined) tts.saveRecordings = true;
+  const rawCall = (parsed.call ?? {}) as Partial<VoiceCallSettings>;
+  const call = normaliseVoiceCall({ ...VOICE_CALL_DEFAULTS, ...rawCall });
   return {
     cleanup: mirrorActiveProvider(ensureProviderValues(cleanup, rawCleanup.providerValues !== undefined)),
     tts,
+    call,
+  };
+}
+
+function normaliseVoiceCall(call: VoiceCallSettings): VoiceCallSettings {
+  const silenceMs = Math.min(2000, Math.max(400, Math.round(Number(call.silenceMs) || 700)));
+  const maxUtteranceSec = Math.min(120, Math.max(5, Math.round(Number(call.maxUtteranceSec) || 30)));
+  const sensitivity = call.sensitivity === 'low' || call.sensitivity === 'high' ? call.sensitivity : 'medium';
+  const backend = call.backend === 'direct' ? 'direct' : 'session';
+  const whisperModel = call.whisperModel === 'small' || call.whisperModel === 'medium' ? call.whisperModel : 'base';
+  return {
+    backend,
+    sessionProfileId: typeof call.sessionProfileId === 'string' ? call.sessionProfileId : '',
+    directProfileId: typeof call.directProfileId === 'string' ? call.directProfileId : '',
+    whisperModel,
+    silenceMs,
+    speculative: call.speculative !== false,
+    sensitivity,
+    bargeIn: call.bargeIn !== false,
+    maxUtteranceSec,
   };
 }
 
@@ -428,6 +451,7 @@ export function getVoiceSettings(db: Database): VoiceSettings {
 export type VoiceSettingsPatch = {
   cleanup?: Partial<VoiceCleanupSettings>;
   tts?: Partial<VoiceTtsSettings>;
+  call?: Partial<VoiceCallSettings>;
 };
 
 export function updateVoiceSettings(db: Database, patch: VoiceSettingsPatch): VoiceSettings {
@@ -435,7 +459,8 @@ export function updateVoiceSettings(db: Database, patch: VoiceSettingsPatch): Vo
   const p = patch.cleanup ?? {};
   const cleanup = syncProviderValuesPatch({ ...current.cleanup, ...p }, p);
   const tts = { ...current.tts, ...(patch.tts ?? {}) };
-  const next: VoiceSettings = { cleanup, tts };
+  const call = normaliseVoiceCall({ ...current.call, ...(patch.call ?? {}) });
+  const next: VoiceSettings = { cleanup, tts, call };
   db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('voice', ?)").run(JSON.stringify(next));
   return next;
 }
