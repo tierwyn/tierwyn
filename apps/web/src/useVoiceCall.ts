@@ -47,6 +47,8 @@ export interface SendFromCallResult {
 export interface UseVoiceCallOpts {
   conversationId: string | undefined;
   agentStatus: AgentStatus;
+  /** Real-time running conversation IDs so the call's conversation reports even when viewing another chat. */
+  activeConversationIds?: string[];
   events: NormalisedEvent[];
   sendFromCall: (text: string, reading?: string) => SendFromCallResult;
   ttsProvider: TtsProvider;
@@ -669,30 +671,38 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     else setChip('listening');
   }, [muted, ttsPlaying, thinking, hearing, opts.agentStatus]);
 
+  const callRunning = Boolean(
+    active && callConversationId && (
+      opts.activeConversationIds
+        ? opts.activeConversationIds.includes(callConversationId)
+        : (opts.conversationId === callConversationId && opts.agentStatus === 'running')
+    ),
+  );
+
   useEffect(() => {
-    if (!active || opts.conversationId !== callConvRef.current) {
+    if (!active || !callConversationId) {
       sawRunningRef.current = false;
       runningSinceRef.current = null;
       setAgentElapsedSec(0);
       return;
     }
-    if (opts.agentStatus === 'running') {
+    if (callRunning) {
       if (!sawRunningRef.current) runningSinceRef.current = Date.now();
       sawRunningRef.current = true;
-    } else if (sawRunningRef.current && (opts.agentStatus === 'done' || opts.agentStatus === 'idle' || opts.agentStatus === 'error')) {
+    } else if (sawRunningRef.current) {
       sawRunningRef.current = false;
       runningSinceRef.current = null;
       void postTurn({ kind: 'report' });
     }
-  }, [opts.agentStatus, active, postTurn]);
+  }, [active, callConversationId, callRunning, postTurn]);
 
   useEffect(() => {
-    if (!active || opts.agentStatus !== 'running' || !runningSinceRef.current) return;
+    if (!callRunning || !runningSinceRef.current) return;
     const tick = () => setAgentElapsedSec(Math.max(0, Math.round((Date.now() - (runningSinceRef.current ?? Date.now())) / 1000)));
     tick();
     const id = window.setInterval(tick, 1000);
     return () => window.clearInterval(id);
-  }, [active, opts.agentStatus]);
+  }, [callRunning]);
 
   useEffect(() => {
     if (!active || opts.conversationId !== callConvRef.current) return;

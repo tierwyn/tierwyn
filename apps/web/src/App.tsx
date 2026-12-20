@@ -3230,6 +3230,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
   const voiceCall = useVoiceCall({
     conversationId: conversation?.id,
     agentStatus: effectiveStatus,
+    activeConversationIds,
     events,
     sendFromCall,
     ttsProvider: tts?.provider ?? 'browser',
