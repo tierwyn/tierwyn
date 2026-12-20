@@ -36,7 +36,7 @@ If the conversation's agent is a non-Anthropic or local model, the redacted acti
 
 ## What is stored
 
-Call captions and front-tier chat are **ephemeral**. Only a forwarded prompt or steer is persisted, with `voiceCall: true` and a 📞 badge on the transcript card.
+Call captions and front-tier chat are **ephemeral**. Only a forwarded prompt or steer is persisted, with `voiceCall: true` and a 📞 badge on the transcript card. The stored text is the operator's verbatim words. The adapter also receives a short server prefix explaining that the turn came from speech-to-text (names and terms may be misheard; "the agent" means the coding agent). That prefix is not stored on the event.
 
 ---
 

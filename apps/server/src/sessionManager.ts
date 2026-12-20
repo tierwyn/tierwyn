@@ -9,6 +9,7 @@ import { getDb } from './db/index.js';
 import { getProject } from './repositories/projects.js';
 import { effectiveAgentSearchScope } from './agentSearchScope.js';
 import { assembleAgentPromptText, bareChildResultPath, buildBareChildProtocolNote, buildBarePrimingHostNote } from './promptText.js';
+import { joinVoiceFrame, voiceCallAdapterText } from './voiceCall/frame.js';
 import { recallMemories, isEligibleRecallSource } from './memory/recall.js';
 import {
   createSession, getSession, setNativeSessionId, setSessionAgentModel, setSessionUsage, setSessionUsageInflight,
@@ -2251,7 +2252,7 @@ export class SessionManager {
         });
       const textToSend = assembleAgentPromptText({
         barePrompt,
-        userText: input.text,
+        userText: voiceCallAdapterText(input.text, input.voiceCall),
         delegationPreamble,
         primingPrompt: barePrompt && !barePriming ? undefined : plan.primingPrompt,
         hostNote: !barePrompt && facts.remote ? remoteHostNote(facts, cwd, input.conversationId) : undefined,
@@ -3257,6 +3258,7 @@ export class SessionManager {
     }
 
     const intent = meta?.intent ?? 'auto';
+    const adapterPrefix = joinVoiceFrame(meta?.adapterPrefix, meta?.voiceCall);
     const commandFields = {
       ...(meta?.commandName ? { commandName: meta.commandName } : {}),
       ...(meta?.commandArgs !== undefined ? { commandArgs: meta.commandArgs } : {}),
@@ -3275,7 +3277,7 @@ export class SessionManager {
         ...(meta?.source ? { source: meta.source } : {}),
         ...(meta?.subagent ? { subagent: meta.subagent } : {}),
         ...(meta?.handoffOverride ? { handoffOverride: meta.handoffOverride } : {}),
-        ...(meta?.adapterPrefix ? { adapterPrefix: meta.adapterPrefix } : {}),
+        ...(adapterPrefix ? { adapterPrefix } : {}),
         ...commandFields,
       };
       record.steerQueue.push(queuedItem);
@@ -3432,7 +3434,7 @@ export class SessionManager {
       attachments,
       ...(meta?.source ? { source: meta.source } : {}),
       ...(meta?.subagent ? { subagent: meta.subagent } : {}),
-      ...(meta?.adapterPrefix ? { adapterPrefix: meta.adapterPrefix } : {}),
+      ...(adapterPrefix ? { adapterPrefix } : {}),
       ...commandFields,
     };
 
