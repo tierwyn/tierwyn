@@ -23,7 +23,7 @@ The operator and developer reference for how Tierwyn integrates and runs local c
 | **A. ACP over stdio** | `grok-build`, `hermes`, `kiro`, `qwen`, `kimi`, `opencode`, `kilocode`, `antigravity`, `copilot` | One process per session, reused across turns | JSON-RPC (Agent Client Protocol) |
 | **B. Other long-lived JSON-RPC** | `codex`, `pi`, `deepseek` | One process per session, reused across turns | Vendor JSON-RPC |
 | **C. Stream-json stdin, held open** | `claude-code` (SDK), `antigravity` (legacy `print` transport) | One process per session; each turn is a new stdin line | NDJSON in/out |
-| **D. Spawn per turn** | `cursor`, `openclaw`; `copilot` (read-only turns / `jsonl` fallback), `opencode`/`kilocode` (`json` fallback) | Fresh process per message, exits at end of turn | stdout JSON / JSONL |
+| **D. Spawn per turn** | `openclaw`; `copilot` (read-only turns / `jsonl` fallback), `opencode`/`kilocode` (`json` fallback) | Fresh process per message, exits at end of turn | stdout JSON / JSONL |
 | **E. CDP attach** | `grok-bot` | Tierwyn never launches it; attaches to a running app | Chrome DevTools Protocol |
 
 > [!IMPORTANT]
@@ -33,7 +33,7 @@ The operator and developer reference for how Tierwyn integrates and runs local c
 
 | Adapter | Spawn argv | Notes |
 |---|---|---|
-| `grok-build` | `grok [--sandbox <profile>] agent stdio` | `--sandbox` is a top-level flag and must precede `agent`. Does **not** send the ACP `initialized` notification (grok logs a decode error for it). Effort/yolo travel in `_meta` on `session/new`/`session/load`/`session/set_model`. Per-turn `permissionMode`: `plan` calls `session/set_mode { modeId: 'plan' }` and restores `'default'` after the turn; `acceptEdits` auto-approves edit/write/create permission requests for that turn while still prompting for other tool kinds. |
+| `grok-build` | `grok [--sandbox <profile>] agent stdio` | `--sandbox` is a top-level flag and must precede `agent`. Does **not** send the ACP `initialized` notification (grok logs a decode error for it). Effort/yolo travel in `_meta` on `session/new`/`session/load`/`session/set_model`. The binary is the unified Cursor + Grok CLI (the former `cursor` adapter was removed; models of all providers appear under `grok-build`, ids remapped by migration 9). Per-turn `permissionMode`: `plan` calls `session/set_mode { modeId: 'plan' }` and restores `'default'` after the turn; `acceptEdits` auto-approves edit/write/create permission requests for that turn while still prompting for other tool kinds. |
 | `hermes` | `hermes [--yolo] [--reasoning <effort>] acp` | `--yolo` and `--reasoning` are top-level flags (must precede `acp`); changing either respawns and resumes. Supports live mid-turn inject via concurrent `session/prompt` (`/steer <text>` on `GatewayACPAgent`), `allow_session` permission cards, and `delegate_task` Path B helper grouping. |
 | `kiro` | `kiro-cli acp` | Spawned `detached` on the Kiro V3 engine (`kiro-cli 3.5.0`). `--effort` and `--trust-all-tools` are **not** passed on argv (they pin V2 and are rejected on V3). Passes `_meta.kiro.{modelId,effortLevel}` on `session/new`; updates model and per-turn effort in-place via `session/set_config_option` (`model`, `effortLevel`, falling back to `session/set_model` on V2 / `-32601`). `trustAllTools` auto-approves permissions (and toggles/restores session mode) for that turn without respawning. `_kiro.dev/*` vendor notifications are gated to V2; `_kiro/mcp/status` feeds `mcpStatus()` (`MCP_LIVE_STATUS_ADAPTERS`) and `_meta.kiro.consent` is preserved on permission replies. |
 | `qwen` | `qwen --acp [-s]` | `-s` = container sandbox (see §7). Supports `default`, `plan`, `auto-edit`, `auto`, and `yolo` modes via `session/set_mode`. `sessionUpdate: 'plan'` renders a `Plan` tool card + markdown checklist `tool_result`; `task` tool calls inject `subagent_type` for Path B helper grouping. |
@@ -73,13 +73,10 @@ Handshake: `initialize` (advertising `clientCapabilities.subagents: {}`) → `se
 
 | Adapter | Per-turn argv (abridged) | Resume |
 |---|---|---|
-| `cursor` | `cursor-agent -p --output-format stream-json --force --stream-partial-output --trust --approve-mcps [--mode] [--sandbox] [--auto-review] [--plugin-dir <p>] [--model <slug-or-variant>] [--image <p>] [--add-dir <d>] <text>` | `--resume <chatId>` |
 | `copilot` | `copilot -p … --output-format json --stream on -C <cwd> [--model] [--effort] (--allow-all-tools \| read-only tool list) --deny-tool … --no-ask-user --no-remote-export --no-auto-update --disable-builtin-mcps --log-level none [--attachment <p>]` | turn 1 `--session-id <uuid>`, later `--resume=<uuid>` |
 | `opencode` / `kilocode` | Fallback only (`transport: 'json'`): `opencode run --format json [--variant] [--thinking] [--pure] [--agent] …` (`kilo` for KiloCode) | `--session <id>` |
 | `openclaw` | `openclaw agent --local --json --session-id <id> -m <text> [--thinking] [--timeout]` | same `--session-id` every turn |
 
-- **Cursor model variants.** `--model` takes a baked variant slug (`grok-4.6-high`), a parameterized base name (`gpt-5.3-codex`), or a *complete* backend variant string (`grok-4.6[effort=high,fast=false]` — every parameter spelled, family-specific ids). Partial strings such as `x[effort=high]` exit 1 before any request with `Cannot use this model: …`, which the adapter surfaces as an error. Verified 2026-11-29 on 2026.11.22-e9042b2.
-- **Cursor skills.** `listCommands()` scans user and project Cursor skill dirs, `~/.agents/skills`, and completed marketplace plugin versions under `~/.cursor/plugins/cache/` (newest `.cache-complete` version per plugin). Per-turn `--plugin-dir` loads one extra local plugin for that turn.
 - **OpenClaw thinking:** `--thinking` accepts `xhigh`, `adaptive` and `ultra` in addition to the existing levels. `adaptive`/`ultra` live in `PROMPT_OPTIONS_BY_ADAPTER.openclaw` (`options.thinking`), not in the shared `EffortLevel` union; the conversation composer effort is the fallback when no per-message option is set.
 - **Copilot MCP injection:** registry servers are written to a `0600` file under `<copilotHome>/.tierwyn-mcp/` and passed as `--additional-mcp-config @<file>` (never inline JSON on argv). `--disable-builtin-mcps` and `DENY_TOOLS` stay; the file is unlinked at turn end and in `stop()`. Copilot stays out of `EFFORT_LEVELS_BY_ADAPTER` (`auto` rejects `--effort`).
 
@@ -122,7 +119,7 @@ For **`codex`** specifically:
 - `item/tool/requestUserInput` surfaces as **question cards** (`kind: 'question'`) in every non-bypass mode including `questions` (secret answers are never echoed into emitted events). `questions` mode auto-accepts command, file-change, and permissions gates, while still surfacing user-input and MCP elicitation cards.
 - **Fail-closed:** any unknown server→client RPC receives JSON-RPC error `-32601` (never silently accepted), and `stop()` drains each parked request with its own method-specific decline shape.
 
-**Bypass-only** adapters: `cursor`, `openclaw`, `deepseek`. (`pi`, `opencode`, `kilocode`, `antigravity` and `copilot` are permission-capable: ACP `session/request_permission` or Pi `permission_request`.) In `prompt` mode they are greyed out in the picker, rejected in `handlePrompt` before a session is created, omitted from the delegation roster, and rejected by `dispatchSpawn` with a 400.
+**Bypass-only** adapters: `openclaw`, `deepseek`. (`pi`, `opencode`, `kilocode`, `antigravity` and `copilot` are permission-capable: ACP `session/request_permission` or Pi `permission_request`.) In `prompt` mode they are greyed out in the picker, rejected in `handlePrompt` before a session is created, omitted from the delegation roster, and rejected by `dispatchSpawn` with a 400.
 
 > [!WARNING]
 > Spawned children **always** run `bypass` internally, whatever the parent's mode. Spawn approval (`spawnApprovalRequired`) authorises the whole sub-task; it is not per-tool gating. See `SECURITY.md` § Safe mode.
@@ -144,7 +141,7 @@ What happens when you press Enter while a turn is running (`steerClass()` in `pr
 |---|---|---|
 | **live** | `claude-code`, `codex`, `pi`, `grok-bot`, `hermes` | Text is folded into the **running** turn. No Interrupt & Send needed. (`claude-code` and `hermes` also stay in `SOFT_CANCEL_ADAPTERS` for Force Steer / sourced-notify yield.) |
 | **force / soft** | `grok-build`, `kiro`, `qwen`, `kimi`, `opencode`, `kilocode`, `antigravity`, `copilot` | Queue, or Interrupt & Send via `session/cancel`. The process survives. |
-| **force / hard** | `cursor`, `openclaw`, `kiro`* | Queue, or Interrupt & Send via kill + reinject |
+| **force / hard** | `openclaw`, `kiro`* | Queue, or Interrupt & Send via kill + reinject |
 | **queue** | anything else with catalogue `steer: false` | Delivered after the turn ends |
 
 \* `kiro` is in both the soft and hard sets. `forceMechanism()` checks soft first, so kiro soft-cancels.
@@ -162,7 +159,6 @@ The "+ options" menu is driven by `PROMPT_OPTIONS_BY_ADAPTER`. Values are saniti
 |---|---|---|
 | `claude-code` | `jsonSchema` (`--json-schema`), `disableSlashCommands`, `maxTurns` (1/3/5/10), `permissionMode` (manual/acceptEdits/plan/dontAsk/auto), `restricted` (`--restricted`), `safeMode` (`--safe-mode`) | Per SDK query; `restricted`/`safeMode` use SDK `extraArgs` (`--restricted` / `--safe-mode`) |
 | `antigravity` | `mode` (`plan` / `accept-edits`), `sandbox` (`--sandbox`), `jsonSchema`, `disableSlashCommands` | ACP: `session/set_mode` for this turn, restored after. Print fallback: new agy process, context preserved. `plan` is a bias, **not a hard gate** |
-| `cursor` | `mode` (`plan` / `ask`, both read-only), `sandbox` (`enabled` / `disabled`), `autoReview` (`--auto-review`), `effort` (sibling variant slug, validated against `cursor-agent models`), `pluginDir` (`--plugin-dir`, absolute dir) | This turn only |
 | `copilot` | `mode` (`plan` / `autopilot`), `effort` (needs a pinned model, not `auto`), `toolsPolicy` (`readOnly` → view/grep/glob), `assistedApproval` | This turn only |
 | `opencode` / `kilocode` | `variant`, `thinking`, `pure` (no plugins), `agent` | This turn only |
 | `openclaw` | `thinking` (`low`…`xhigh`, `adaptive`, `ultra`), `timeout` (120–1800 s) | This turn only |
@@ -185,7 +181,6 @@ The "+ options" menu is driven by `PROMPT_OPTIONS_BY_ADAPTER`. Values are saniti
 | Adapter | What Tierwyn does | MCP in practice |
 |---|---|---|
 | `claude-code` | Normal turns pass **no** `settingSources`. The SDK then loads user/project/local settings like the CLI does, so `~/.claude.json`, `.mcp.json`, plugins and claude.ai-managed servers are all live. `oneShot()` and `textOnly` (priming summariser) sessions pass `settingSources: []`, `strictMcpConfig: true`, `mcpServers: {}`; the CLI fallback's text-only path passes `--strict-mcp-config`. The `safeMode` option disables MCP for one turn. | **Full** |
-| `cursor` | Always passes `--approve-mcps` and `--trust`, so servers from `~/.cursor/mcp.json` / `.cursor/mcp.json` run with no approval stall. The flags auto-approve servers; they do not select them. | **Full, auto-approved** |
 | `copilot` | Always passes `--disable-builtin-mcps`, and denies `github-mcp-server` by name. Selected registry servers go via `--additional-mcp-config @<0600 file>` (§2 D). | **Registry + user servers** (`~/.copilot/mcp-config.json`) |
 | `codex` | Injects selected registry servers (`stdio`, `http`) via `-c mcp_servers.*` with `env_vars` / `env_http_headers` indirection; renders `mcpToolCall` items; queries live status chip via `mcpServerStatus/list` (read-only); supports native write-through into `~/.codex/config.toml` / `<root>/.codex/config.toml` via `config/batchWrite` | **Full** (native `config.toml` + registry injection + live status chip + native write-through) |
 | `antigravity` | Passes nothing MCP-related | **Full** via `~/.gemini/config/mcp_config.json`. `agy mcp enable/disable` is a **global** mutation, so per-conversation toggling is rejected by design. |
@@ -216,7 +211,7 @@ There are two different needs:
 - **Reading docs and articles** needs text. Use native fetch or `r.jina.ai`.
 - **Debugging a local UI** (`localhost:5173` / `4173`) needs the DOM, console, network and screenshots. That is what `chrome-devtools-mcp` / `@playwright/mcp` are for.
 
-Keep browser MCP scoped to the frontend-coding agents (`antigravity`, `claude-code`, `cursor`), because:
+Keep browser MCP scoped to the frontend-coding agents (`antigravity`, `claude-code`), because:
 - **RAM:** each MCP instance spawns its own headless Chromium, typically 200–500 MB or more. Parallel spawns and scheduled jobs multiply that.
 - **Context:** about 30 tool schemas are injected into every turn, whether or not a browser is needed.
 
@@ -227,7 +222,7 @@ Attachments are enabled only when **both** `profile.vision` is true **and** the 
 | Mechanism | Adapters |
 |---|---|
 | Inline blocks | claude-code, pi, codex (`turn/start` input), deepseek |
-| Native flag | cursor `--image` (plus an `@path` fallback), copilot `--attachment`, opencode/kilocode `--file` |
+| Native flag | copilot `--attachment`, opencode/kilocode `--file` |
 | `@<tempPath>` text mentions resolved by the model against the local fs | antigravity, grok-build, hermes, openclaw, kimi, kiro, qwen |
 
 ---
@@ -238,11 +233,11 @@ Attachments are enabled only when **both** `profile.vision` is true **and** the 
 |---|---|---|
 | `spawn <agent> ENOENT` in prod, although `which <agent>` works | systemd user units do not inherit the shell `PATH` | Add every agent-CLI dir (`~/.npm-global/bin`, `~/.opencode/bin`, …) to `PATH=` in `/etc/tierwyn/prod.env`, then restart `tierwyn-prod.service` |
 | Agent greyed out / "not permission-capable" 400 | Conversation is in `prompt` mode and the agent is bypass-only | Switch to `questions` or `bypass`, or pick a permission-capable agent |
-| Turn hangs with no output (cursor / copilot) | An approval prompt nobody can answer. Usually `autoReview` (cursor), `assistedApproval` (copilot), or a workspace-trust prompt on an old cursor-agent. | Drop the option. Tierwyn's default argv (`--trust --approve-mcps`, `--no-ask-user`) exists to avoid exactly this. |
+| Turn hangs with no output (copilot) | An approval prompt nobody can answer. Usually `assistedApproval` (copilot) or a workspace-trust prompt. | Drop the option. Tierwyn's default argv (`--trust --approve-mcps`, `--no-ask-user`) exists to avoid exactly this. |
 | Turn stalls on a card in `prompt` mode | A permission request is waiting in the UI | Answer the `interaction_request` card. Grok Bot cards are never auto-approved. |
 | Antigravity `Error: timeout waiting for response` | agy print-mode timeout | Tierwyn passes `--print-timeout 30m`. Longer turns still die, so split the work. |
 | Antigravity asks for permission / tool refused | `toolPermission` is not `always-proceed` in agy `settings.json` | Set it. Tierwyn will not pass `--dangerously-skip-permissions`. |
-| Antigravity "plan mode" still edited files | `--mode plan` is a bias, not a gate, in print mode | Use cursor `plan`/`ask` or codex `read-only` for hard read-only |
+| Antigravity "plan mode" still edited files | `--mode plan` is a bias, not a gate, in print mode | Use codex `read-only` for hard read-only |
 | grok-build: web search, MCP or delegation curls fail | Sandbox `read-only` / `strict` blocks child network on Linux | Use `workspace` or off |
 | qwen sandbox turn "stalls" on first use | Pulling the multi-GB `ghcr.io/qwenlm/qwen-code` image | Wait it out. Inside the container the agent cannot reach Tierwyn on 127.0.0.1, so delegation, schedule and plugin calls fail. |
 | Resumed ACP session answers with the wrong model | `session/load` leaves the model unset | Handled by `session/set_model` after load. If it recurs, check the adapter logs for a set_model error. |

@@ -72,7 +72,7 @@ Commands:
                          release tag, edge = main. Never downgrades. Install with
                          TIERWYN_CHANNEL=edge to start on edge.
   tierwyn logs [target]   Follow live service logs via journalctl (default: API + web pair)
-  tierwyn agents          Discover and install agent CLIs (Claude, Pi, Codex, Cursor...)
+  tierwyn agents          Discover and install agent CLIs (Claude, Pi, Codex, Grok Build...)
   tierwyn services        (Re)generate and enable systemd user units
   tierwyn sidecars        Install / configure optional voice & desktop helpers
   tierwyn linger          Keep services running after logout (sudo loginctl enable-linger)

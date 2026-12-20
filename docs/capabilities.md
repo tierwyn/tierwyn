@@ -55,7 +55,7 @@ Tierwyn is a **single-operator command centre**, not a multi-tenant hosted sandb
 
 | Capability | What it does | Where in UI | Notes |
 |---|---|---|---|
-| **Multi-adapter runtime** | Pluggable CLIs behind one event model | Profile / model picker | Registered types include: `claude-code`, `pi`, `antigravity`, `opencode`, `kilocode`, `cursor`, `hermes`, `codex`, `grok-build`, `kiro`, `qwen`, `openclaw`, `kimi`, `copilot`, `deepseek`, `grok-bot` (plus discovery of installed binaries) |
+| **Multi-adapter runtime** | Pluggable CLIs behind one event model | Profile / model picker | Registered types include: `claude-code`, `pi`, `antigravity`, `opencode`, `kilocode`, `hermes`, `codex`, `grok-build`, `kiro`, `qwen`, `openclaw`, `kimi`, `copilot`, `deepseek`, `grok-bot` (plus discovery of installed binaries) |
 | **Profile catalogue** | Enable/disable profiles, wire agent type → binary/settings | Settings → Agents | `routes/catalogue.ts`, seed profiles |
 | **Model discovery** | Periodic `listModels` into catalogue + how to add models per agent (auto vs manual) | Settings / picker | [model-discovery.md](architecture/model-discovery.md) |
 | **Command discovery** | Slash / agent commands where supported | Command picker | [command-discovery.md](architecture/command-discovery.md), [agent-commands-discovery.md](architecture/agent-commands-discovery.md) |
@@ -76,7 +76,7 @@ Adapter set and install hints: `apps/server/src/discovery.ts`, `apps/server/src/
 | **Prompt / stop** | Send user turns; stop in-flight generation | Input bar | WS `prompt` / `stop` frames |
 | **Steer (live inject)** | Mid-turn text into live process (capable adapters) | Send while running | Claude Code, Codex, Pi; see README steer table |
 | **Force steer** | Queue vs Interrupt & Send (soft cancel or hard stop + reinject) | Steer choice modal | `steerClass` / `forceMechanism` in `profiles.ts` |
-| **Queue** | Hold mid-turn messages until session ends, then follow-up | Same input path on non-steerable agents | Hermes, Cursor, etc. (adapter-dependent) |
+| **Queue** | Hold mid-turn messages until session ends, then follow-up | Same input path on non-steerable agents | Hermes, etc. (adapter-dependent) |
 | **Compaction / handoff** | Resume across context limits: summary, transcript, or ask | Settings → Compaction; handoff modals | [handoffs.md](architecture/handoffs.md) |
 | **Fork conversation** | Branch a conversation (first send always asks handoff mode) | Conversation actions | `POST …/fork`; [handoffs.md](architecture/handoffs.md#fork-at-event-transcript-branch) |
 | **Checkpoints** | Named restore points; code diff; restore conversation and/or files | Checkpoint list → Restore… | [checkpoints.md](architecture/checkpoints.md) |

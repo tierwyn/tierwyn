@@ -32,9 +32,8 @@ Settings → Agents → *agent* → **Pull models** (`POST /api/agents/:id/pull-
 | **pi** | `pi --list-models` CLI output | Automatically at next discovery | **Pull models** (or wait ≤ 12 h / restart server) |
 | **antigravity** | `agy models` CLI output | Same | Same |
 | **opencode** | `opencode models` CLI output (JSON) | Same | Same |
-| **cursor** | `cursor models` CLI output | Same | Same |
 | **openclaw** | `openclaw models list --json` (static seed rows are the cold-start fallback if the CLI is missing/slow) | Same | Same |
-| **grok-build** | `~/.grok/models_cache.json` read from disk (no spawn; static seed rows as fallback) | When the grok CLI refreshes that cache, then at next discovery | Run the grok CLI so its cache updates, then **Pull models** |
+| **grok-build** | ACP `session/new` `availableModels` probe (spawns `grok agent stdio`, cached 1 h; the unified CLI lists Cursor + Grok models), then `~/.grok/models_cache.json` (xAI subset), then seed rows | When the grok CLI refreshes that cache, then at next discovery | Run the grok CLI so its cache updates, then **Pull models** |
 | **kiro** | `kiro-cli chat --list-models --format json` (cached at `data/kiro-models.json`, 12h TTL; static seed rows as fallback) | Automatically at next discovery | **Pull models** (or wait ≤ 12 h / restart server) |
 | **qwen** | ACP `session/new` → `models.availableModels` (cached at `data/qwen-models.json`, 12h TTL; static seed row as fallback) | Automatically at next discovery | Same |
 | **kimi** | ACP `session/new` → `models.availableModels` (cached at `data/kimi-models.json`, 12h TTL; static seed rows as fallback) | Automatically at next discovery | Same |
@@ -126,9 +125,8 @@ Key properties of `upsertDiscoveredModels` (`apps/server/src/repositories/models
 | **pi** | `pi --list-models` subprocess; text table parsed in `apps/server/src/adapters/pi/index.ts` | Yes | `discovered` |
 | **antigravity** | `agy models` subprocess; plain text parsed in `apps/server/src/adapters/antigravity/index.ts` | Yes | `discovered` |
 | **opencode** | `opencode models` subprocess: JSON parsed in `apps/server/src/adapters/opencode/index.ts` | Yes | `discovered` |
-| **cursor** | `cursor models` subprocess; parsed in `apps/server/src/adapters/cursor/index.ts` | Yes | `discovered` |
 | **openclaw** | `openclaw models list --json` subprocess: JSON in `apps/server/src/adapters/openclaw/index.ts`; on CLI failure returns `[]` so seed rows keep covering the UI | Yes | `discovered` |
-| **grok-build** | `~/.grok/models_cache.json` (on-disk read, no spawn); seed rows as cold-start fallback | Yes | `discovered` |
+| **grok-build** | ACP `session/new` probe (`adapters/grok-build/modelsProbe.ts`, cached 1 h); `~/.grok/models_cache.json` and seed rows as fallbacks | Yes | `discovered` |
 | **kiro** | `kiro-cli chat --list-models --format json` subprocess: JSON in `apps/server/src/adapters/kiro/models.ts`; disk cache `data/kiro-models.json` (12h TTL); seed rows as cold-start fallback | Yes | `discovered` |
 | **qwen** | ACP `session/new` probe → `models.availableModels`: `apps/server/src/adapters/qwen/models.ts`; disk cache `data/qwen-models.json` (12h TTL); seed row as cold-start fallback | Yes | `discovered` |
 | **kimi** | ACP `session/new` probe → `models.availableModels`: `apps/server/src/adapters/kimi/models.ts`; disk cache `data/kimi-models.json` (12h TTL); seed rows as cold-start fallback | Yes | `discovered` |
@@ -136,7 +134,7 @@ Key properties of `upsertDiscoveredModels` (`apps/server/src/repositories/models
 | **codex** | Same file, `agentType==='codex'` | No; file-driven | `seed` |
 | **hermes** | Returns `[]`; no machine-readable model list exists; all rows come from the seed file | No; file-driven | `seed` |
 
-**Summary:** pi, antigravity, opencode, cursor, openclaw, grok-build, kiro,
+**Summary:** pi, antigravity, opencode, openclaw, grok-build, kiro,
 qwen, kimi, and claude-code reflect whatever their CLIs (or on-disk
 catalogues) report at discovery time; stale `discovered`
 rows are pruned each cycle.

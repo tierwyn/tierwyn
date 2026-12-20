@@ -417,7 +417,7 @@ resume rules, `BTW_OBSERVER_RULES` instead, and the body is capped to
 
 then `capForArgvSpawn()` trims from the front (keeping the most recent tail)
 if it exceeds ~400 KB; adapters that pass the prompt as a CLI positional
-(cursor-agent, opencode, agy `--print`) would otherwise hit Linux `E2BIG`.
+(opencode, agy `--print`) would otherwise hit Linux `E2BIG`.
 
 **Images:** transcripts and summaries can't carry binary, so image
 attachments from prior user prompts in the handoff window are re-attached to

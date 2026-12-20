@@ -2,7 +2,7 @@
 
 Optional OS-level isolation for agent CLI processes, built on [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`). Off by default. When on, the hub (or a `tierwyn node`) wraps **every stdio agent CLI process it starts** in a bwrap sandbox: private mount namespace, private PID namespace, `--die-with-parent`. Nothing runs "half" sandboxed; the setting is resolved once per session start and the process lives or dies inside it.
 
-This is Tierwyn's own sandbox, distinct from the per-agent CLI sandbox flags some harnesses expose natively (codex `read-only`/`danger-full-access`, cursor `--sandbox`, grok-build `--sandbox`, qwen `-s`). Those configure the agent's own internals; the bwrap sandbox wraps the whole CLI process regardless of agent.
+This is Tierwyn's own sandbox, distinct from the per-agent CLI sandbox flags some harnesses expose natively (codex `read-only`/`danger-full-access`, grok-build `--sandbox`, qwen `-s`). Those configure the agent's own internals; the bwrap sandbox wraps the whole CLI process regardless of agent.
 
 ## Host requirement: user namespaces
 

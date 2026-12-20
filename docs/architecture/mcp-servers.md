@@ -169,7 +169,7 @@ Tierwyn injects registry MCP configurations into the following adapters (`MCP_IN
 *\*For ACP adapters, `http` and `sse` transports are optimistically advertised on the first turn
 and subsequently filtered based on the agent's reported ACP capabilities.*
 
-Other adapters (`cursor`, `antigravity`, `pi`) do not
+Other adapters (`antigravity`, `pi`) do not
 receive registry injection in Phase 1 (they use static native configs).
 
 ### Per-agent capability matrix
@@ -189,7 +189,6 @@ for agents that ignore native overrides the popover renders native rows read-onl
 | `hermes` | supported (ACP, ≥ 0.22) | ignored | same ACP caps gate |
 | `copilot` | supported (`@file`) | ignored | `--disable-builtin-mcps`; user `~/.copilot/mcp-config.json` still loads |
 | `antigravity` | unsupported | ignored | loads `~/.gemini/config/mcp_config.json` itself |
-| `cursor` | unsupported | ignored | loads `~/.cursor/mcp.json` itself |
 | `opencode`, `kilocode` | supported (ACP) | ignored | `http`/`sse` gated by runtime ACP caps; native `opencode.json` / `kilo.json` still load |
 | everything else | unsupported | ignored | - |
 
@@ -204,7 +203,7 @@ to stop it.
 ### Native Viewer (`GET /mcp/native`)
 
 The operator can inspect existing agent-native MCP configurations (e.g. `~/.claude.json`,
-`.mcp.json`, `~/.codex/config.toml`, `~/.cursor/mcp.json`, `~/.kimi-code/mcp.json`) in **Settings → MCP Servers**:
+`.mcp.json`, `~/.codex/config.toml`, `~/.kimi-code/mcp.json`) in **Settings → MCP Servers**:
 - Read-only inspection; Tierwyn never modifies native configuration files.
 - All credential-looking arguments, environment variables, header values, and URL credentials
   are masked (`••••`).
@@ -297,7 +296,6 @@ Write-through supports 9 agent types across `user` and `project` scopes:
 | qwen | `~/.qwen/settings.json` | `<root>/.qwen/settings.json` | `.mcpServers` | **stdio only** | copied (`copySecrets`) |
 | kiro | `~/.kiro/settings/mcp.json` | `<root>/.kiro/settings/mcp.json` | `.mcpServers` (whole file) | **stdio only** | copied (`copySecrets`) |
 | kimi | `~/.kimi-code/mcp.json` | `<root>/.kimi-code/mcp.json` | `.mcpServers` | stdio, http, sse | copied (`copySecrets`) |
-| cursor | `~/.cursor/mcp.json` | `<root>/.cursor/mcp.json` | `.mcpServers` | **stdio only** | copied (`copySecrets`) |
 | opencode | `~/.config/opencode/opencode.json` | `<root>/opencode.json` | `.mcp` | stdio, http, sse | copied (`copySecrets`) |
 | kilocode | `~/.config/kilo/kilo.json` | `<root>/kilo.json` | `.mcp` | stdio, http, sse | copied (`copySecrets`) |
 
@@ -311,7 +309,7 @@ HTTP write-through installs are supported for `claude-code`, `codex`, `kimi`, `o
 1. **Placeholder / Env-Indirection Agents (`claude-code`, `codex`):**
    - For `claude-code`, config files are written with `${VAR}` references (e.g. `${GITHUB_TOKEN}` or `${X_API_KEY}`). Secret plaintext values are **never** written to disk; the operator must export the corresponding environment variables in their shell or environment. For header secrets, Tierwyn sanitizes keys to valid uppercase C-identifiers (e.g. `X-Api-Key` -> `${X_API_KEY}`).
    - For `codex`, when `copySecrets` is false (default), Tierwyn writes `env_vars` (stdio) or `env_http_headers` (http) name references so plaintext secrets stay out of `config.toml`. When `copySecrets: true`, values are written into the mode `0600` `config.toml` (`env` / `http_headers`).
-2. **Other Agents (`antigravity`, `qwen`, `kiro`, `kimi`, `cursor`, `opencode`, `kilocode`):**
+2. **Other Agents (`antigravity`, `qwen`, `kiro`, `kimi`, `opencode`, `kilocode`):**
    - These agents do not support environment variable expansion in their native MCP configs.
    - Tierwyn will **refuse** to write config files containing secret variables or headers unless the caller explicitly sets `"copySecrets": true`.
    - When `copySecrets` is true, secrets are copied into the file, which is strictly set to file mode `0600` (readable only by the current user).

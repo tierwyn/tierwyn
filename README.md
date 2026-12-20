@@ -22,7 +22,7 @@ npx tierwyn   # clone + guided setup; details in Install below
 
 ## What it does
 
-**Fifteen CLI agents behind one picker:** Claude Code, Codex, Cursor, Grok Build, Qwen Code, Kimi Code, OpenCode, Hermes, OpenClaw, KiloCode, Pi, GitHub Copilot, Antigravity, Kiro and DeepSeek, plus the Grok Bot desktop app. Each uses its own install and its own login.
+**Fourteen CLI agents behind one picker:** Claude Code, Codex, Grok Build, Qwen Code, Kimi Code, OpenCode, Hermes, OpenClaw, KiloCode, Pi, GitHub Copilot, Antigravity, Kiro and DeepSeek, plus the Grok Bot desktop app. Each uses its own install and its own login.
 
 - **Delegation you can watch:** agents spawn other agents (any CLI, any model); results come back into the parent conversation.
 - **Scheduled jobs:** interval and cron runs, multi-step plans, pipelines.
@@ -42,7 +42,7 @@ npx tierwyn   # clone + guided setup; details in Install below
 | | |
 |---|---|
 | ![Model picker listing many agent CLIs](docs/media/model-picker.png) | ![Agent Activity modal with a spawn tree](docs/media/agent-activity.png) |
-| **Many agents, one picker.** Claude Code, Codex, Cursor, Grok and more. | **Delegation.** Watch the spawn tree run across agents. |
+| **Many agents, one picker.** Claude Code, Codex, Grok (incl. Cursor models) and more. | **Delegation.** Watch the spawn tree run across agents. |
 | ![Scheduled jobs panel](docs/media/schedules.png) | |
 | **Scheduled jobs.** Interval and cron runs. | |
 -->

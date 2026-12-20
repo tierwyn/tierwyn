@@ -6,7 +6,7 @@ code it was derived from; this page is re-derived from source, not paraphrased
 from older docs.
 
 Tierwyn is a single-user web UI + API server that drives multiple AI coding
-agents (15 CLIs: Claude Code, Pi, OpenCode, KiloCode, Antigravity, Cursor, Hermes,
+agents (14 CLIs: Claude Code, Pi, OpenCode, KiloCode, Antigravity, Hermes,
 Codex, Grok Build, Kiro, Qwen Code, Kimi Code, OpenClaw, GitHub Copilot, and
 DeepSeek, plus the Grok Bot desktop app driven over CDP) from a browser. It spawns each agent's local CLI as a subprocess; there is no vendor
 model API and no Anthropic API key anywhere in the server
