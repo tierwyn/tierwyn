@@ -25554,6 +25554,19 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
 .voice-call-chip-thinking,
 .voice-call-chip-speaking { color: var(--accent); }
 .voice-call-chip-muted { color: var(--text-3); }
+.voice-call-chip.is-ptt {
+  cursor: pointer;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+}
+.voice-call-chip.is-ptt.is-held {
+  color: var(--accent);
+  border-color: var(--accent);
+}
 .voice-call-meter {
   flex: 1;
   height: 6px;

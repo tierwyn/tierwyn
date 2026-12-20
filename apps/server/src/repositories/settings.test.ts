@@ -292,6 +292,15 @@ describe('voice settings tts', () => {
     expect(getVoiceSettings(db).call.sendDelayMs).toBe(5000);
   });
 
+  it('defaults inputMode to auto and accepts push', () => {
+    const db = freshDb();
+    expect(getVoiceSettings(db).call.inputMode).toBe('auto');
+    updateVoiceSettings(db, { call: { inputMode: 'push' } });
+    expect(getVoiceSettings(db).call.inputMode).toBe('push');
+    updateVoiceSettings(db, { call: { inputMode: 'hold' as never } });
+    expect(getVoiceSettings(db).call.inputMode).toBe('auto');
+  });
+
   it('accepts auto or a 2-letter language and falls back to en otherwise', () => {
     const db = freshDb();
     updateVoiceSettings(db, { call: { language: 'auto' } });

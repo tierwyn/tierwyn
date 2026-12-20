@@ -4991,6 +4991,11 @@ function Shell({ onDeauthenticate }: ShellProps) {
               onHangup={voiceCall.hangup}
               pendingSend={voiceCall.pendingSend}
               onCancelSend={voiceCall.cancelPendingSend}
+              inputMode={voiceCall.inputMode}
+              holding={voiceCall.holding}
+              onToggleInputMode={voiceCall.toggleInputMode}
+              onPttDown={voiceCall.pttDown}
+              onPttUp={voiceCall.pttUp}
             />
           )}
           <InputBar

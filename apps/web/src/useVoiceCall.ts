@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AgentStatus, NormalisedEvent, TtsProvider, VoiceCallSettings } from '@tierwyn/shared';
+import type { AgentStatus, NormalisedEvent, TtsProvider, VoiceCallInputMode, VoiceCallSettings } from '@tierwyn/shared';
 import { VOICE_CALL_DEFAULTS, VOICE_CALL_ONSET_RATIO } from '@tierwyn/shared';
 import { api } from './api.js';
 import { createVad, type Vad, type VadEvent } from './voiceCall/vad.js';
@@ -12,6 +12,14 @@ import type { VoiceTurnKind } from './voiceCall/turnGate.js';
 import { VoiceTurnQueue, prefixAtDispatch, type DrainNext } from './voiceCall/turnQueue.js';
 import { createFlushTimer } from './voiceCall/flushTimer.js';
 import { clampSendDelayMs, createSendWindow } from './voiceCall/sendWindow.js';
+import {
+  beginPtt,
+  endPtt,
+  isActivateTarget,
+  isTypingTarget,
+  spaceStartsPtt,
+  type PttHold,
+} from './voiceCall/pushToTalk.js';
 import { VOICE_CALL_WORKLET_NAME, VOICE_CALL_WORKLET_SOURCE, voiceCallSupported } from './voiceCall/captureWorklet.js';
 
 export type VoiceCallChip =
@@ -59,6 +67,11 @@ export interface UseVoiceCallResult {
   toggleMute: () => void;
   pendingSend: string | null;
   cancelPendingSend: () => void;
+  inputMode: VoiceCallInputMode;
+  holding: boolean;
+  toggleInputMode: () => void;
+  pttDown: () => void;
+  pttUp: () => void;
 }
 
 const RING_SECONDS = 65;
@@ -80,6 +93,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const [thinking, setThinking] = useState(false);
   const [hearing, setHearing] = useState(false);
   const [pendingSend, setPendingSend] = useState<string | null>(null);
+  const [inputMode, setInputModeState] = useState<VoiceCallInputMode>('auto');
+  const [holding, setHolding] = useState(false);
 
   const callIdRef = useRef<string | null>(null);
   const convRef = useRef<string | undefined>(opts.conversationId);
@@ -115,6 +130,9 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const lastLevelRef = useRef(0);
   const lastLevelTsRef = useRef(0);
   const hangupRef = useRef<() => void>(() => {});
+  const inputModeRef = useRef<VoiceCallInputMode>('auto');
+  const lastAudioTRef = useRef<number | null>(null);
+  const pttHoldRef = useRef<PttHold | null>(null);
 
   const addCaption = useCallback((kind: VoiceCallCaptionKind, text: string) => {
     const id = ++captionSeq.current;
@@ -199,6 +217,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     flushTimerRef.current.cancel();
     sendWindowRef.current.cancel();
     setPendingSend(null);
+    pttHoldRef.current = null;
+    setHolding(false);
     spokenInteractionRef.current = null;
     callConvRef.current = null;
     if (id) {
@@ -342,6 +362,16 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
 
   postTurnRef.current = postTurn;
 
+  const postSlice = useCallback((startT: number, endT: number, hold: boolean) => {
+    const ring = ringRef.current;
+    if (!ring) return;
+    const samples = ring.slice(startT, endT);
+    if (samples.length < 1600) return; // < ~100 ms at 16 kHz after downsample; VAD already gated
+    const wav = sliceAndEncodeWav(samples, sampleRateRef.current);
+    const durationSec = samples.length / sampleRateRef.current;
+    void postTurn({ audio: wav, durationSec, hold });
+  }, [postTurn]);
+
   const handleVad = useCallback((e: VadEvent) => {
     if (e.type === 'utteranceStart') {
       flushTimerRef.current.cancel();
@@ -360,18 +390,56 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     }
     if (e.type === 'utteranceEnd') {
       if (!e.capped) setHearing(false);
-      const ring = ringRef.current;
-      if (!ring) return;
-      const samples = ring.slice(e.startT, e.endT);
-      if (samples.length < 1600) return; // < ~100 ms at 16 kHz after downsample; VAD already gated
-      const wav = sliceAndEncodeWav(samples, sampleRateRef.current);
-      const durationSec = samples.length / sampleRateRef.current;
       const hold = Boolean(e.capped) && pendingPrefixRef.current.length <= PREFIX_HOLD_MAX_CHARS;
-      void postTurn({ audio: wav, durationSec, hold });
+      postSlice(e.startT, e.endT, hold);
     }
-  }, [abortTurn, postTurn]);
+  }, [abortTurn, postSlice]);
 
   handleVadRef.current = handleVad;
+
+  const finishPtt = useCallback((endT: number | null) => {
+    const hold = pttHoldRef.current;
+    pttHoldRef.current = null;
+    setHolding(false);
+    setHearing(false);
+    if (endT == null) return;
+    const seg = endPtt(hold, endT);
+    if (!seg) return;
+    postSlice(seg.startT, seg.endT, false);
+  }, [postSlice]);
+
+  const pttDown = useCallback(() => {
+    if (!activeRef.current || mutedRef.current || inputModeRef.current !== 'push') return;
+    if (pttHoldRef.current) return;
+    const t = lastAudioTRef.current;
+    if (t == null) return;
+    const started = beginPtt(t);
+    if (!started) return;
+    pttHoldRef.current = started;
+    flushTimerRef.current.cancel();
+    if (ttsRef.current?.playing) {
+      ttsRef.current.stop();
+      abortTurn();
+    }
+    setHearing(true);
+    setHolding(true);
+  }, [abortTurn]);
+
+  const pttUp = useCallback(() => {
+    if (!pttHoldRef.current) return;
+    finishPtt(lastAudioTRef.current);
+  }, [finishPtt]);
+
+  const toggleInputMode = useCallback(() => {
+    const next: VoiceCallInputMode = inputModeRef.current === 'push' ? 'auto' : 'push';
+    if (inputModeRef.current === 'push' && pttHoldRef.current) {
+      finishPtt(lastAudioTRef.current);
+    }
+    inputModeRef.current = next;
+    setInputModeState(next);
+    settingsRef.current = { ...settingsRef.current, inputMode: next };
+    void api.updateVoiceSettings({ call: { inputMode: next } }).catch(() => {});
+  }, [finishPtt]);
 
   const start = useCallback(async () => {
     if (!supported) {
@@ -395,6 +463,12 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       const call = settings.call ?? VOICE_CALL_DEFAULTS;
       settingsRef.current = call;
       bargeInRef.current = call.bargeIn;
+      const mode: VoiceCallInputMode = call.inputMode === 'push' ? 'push' : 'auto';
+      inputModeRef.current = mode;
+      setInputModeState(mode);
+      lastAudioTRef.current = null;
+      pttHoldRef.current = null;
+      setHolding(false);
       const onsetRatio = VOICE_CALL_ONSET_RATIO[call.sensitivity] ?? VOICE_CALL_ONSET_RATIO.medium;
       const vad = createVad({
         onsetRatio,
@@ -424,6 +498,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       workletRef.current = node;
       node.port.onmessage = (ev: MessageEvent<{ t: number; samples: Float32Array; rms: number }>) => {
         const { t, samples, rms } = ev.data;
+        lastAudioTRef.current = t;
         ringRef.current?.push(t, samples);
         const nextLevel = Math.min(1, rms / 0.08);
         if (t - lastLevelTsRef.current >= 100 || Math.abs(nextLevel - lastLevelRef.current) >= 0.08) {
@@ -432,6 +507,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
           setLevel(nextLevel);
         }
         if (!activeRef.current || mutedRef.current) return;
+        if (inputModeRef.current === 'push') return;
         for (const e of vad.push({ t, rms })) {
           handleVadRef.current(e);
         }
@@ -490,15 +566,53 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     if (sendWindowRef.current.cancel()) setPendingSend(null);
   }, []);
 
+  useEffect(() => {
+    if (!active) return;
+    const onDown = (e: KeyboardEvent) => {
+      if (inputModeRef.current !== 'push') return;
+      const el = e.target as HTMLElement | null;
+      const info = {
+        tagName: el?.tagName,
+        isContentEditable: Boolean(el?.isContentEditable),
+        role: typeof el?.getAttribute === 'function' ? el.getAttribute('role') : null,
+      };
+      if (!spaceStartsPtt({
+        key: e.key,
+        repeat: e.repeat,
+        typing: isTypingTarget(info),
+        activate: isActivateTarget(info),
+      })) return;
+      e.preventDefault();
+      pttDown();
+    };
+    const onUp = (e: KeyboardEvent) => {
+      if (e.key !== ' ' && e.key !== 'Spacebar') return;
+      if (!pttHoldRef.current) return;
+      e.preventDefault();
+      pttUp();
+    };
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    window.addEventListener('blur', pttUp);
+    return () => {
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', onUp);
+      window.removeEventListener('blur', pttUp);
+    };
+  }, [active, pttDown, pttUp]);
+
   const toggleMute = useCallback(() => {
     setMuted((m) => {
       const next = !m;
       mutedRef.current = next;
       vadRef.current?.setMuted(next);
-      if (next) flushTimerRef.current.cancel();
+      if (next) {
+        flushTimerRef.current.cancel();
+        if (pttHoldRef.current) finishPtt(lastAudioTRef.current);
+      }
       return next;
     });
-  }, []);
+  }, [finishPtt]);
 
   useEffect(() => {
     if (muted) setChip('muted');
@@ -580,5 +694,10 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     toggleMute,
     pendingSend,
     cancelPendingSend,
+    inputMode,
+    holding,
+    toggleInputMode,
+    pttDown,
+    pttUp,
   };
 }

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import type { VoiceCallInputMode } from '@tierwyn/shared';
 import type { VoiceCallCaption, VoiceCallChip } from '../useVoiceCall.js';
 
 interface Props {
@@ -9,9 +10,14 @@ interface Props {
   error: string | null;
   agentElapsedSec: number;
   pendingSend?: string | null;
+  inputMode?: VoiceCallInputMode;
+  holding?: boolean;
   onMute: () => void;
   onHangup: () => void;
   onCancelSend?: () => void;
+  onToggleInputMode?: () => void;
+  onPttDown?: () => void;
+  onPttUp?: () => void;
 }
 
 const CHIP_LABEL: Record<VoiceCallChip, string> = {
@@ -36,14 +42,28 @@ function captionPrefix(kind: VoiceCallCaption['kind']): string {
   return '→ queued for agent';
 }
 
+function chipLabel(chip: VoiceCallChip, inputMode: VoiceCallInputMode, holding: boolean): string {
+  if (inputMode === 'push' && (chip === 'listening' || chip === 'hearing')) {
+    return holding ? 'Hearing…' : 'Hold to talk';
+  }
+  return CHIP_LABEL[chip];
+}
+
 export function VoiceCallBar({
-  chip, level, muted, captions, error, agentElapsedSec, pendingSend, onMute, onHangup, onCancelSend,
+  chip, level, muted, captions, error, agentElapsedSec, pendingSend,
+  inputMode = 'auto', holding = false,
+  onMute, onHangup, onCancelSend, onToggleInputMode, onPttDown, onPttUp,
 }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const push = inputMode === 'push';
 
   useEffect(() => {
     rootRef.current?.focus();
   }, []);
+
+  const chipText = chip === 'agent'
+    ? `${CHIP_LABEL[chip]} (${formatElapsed(agentElapsedSec)})`
+    : chipLabel(chip, inputMode, holding);
 
   return (
     <div
@@ -60,12 +80,50 @@ export function VoiceCallBar({
       }}
     >
       <div className="voice-call-bar-row">
-        <span className={`voice-call-chip voice-call-chip-${chip}`}>
-          {chip === 'agent' ? `${CHIP_LABEL[chip]} (${formatElapsed(agentElapsedSec)})` : CHIP_LABEL[chip]}
-        </span>
+        {push ? (
+          <button
+            type="button"
+            className={`voice-call-chip voice-call-chip-${chip} is-ptt${holding ? ' is-held' : ''}`}
+            aria-pressed={holding}
+            title="Hold to talk"
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              e.preventDefault();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              onPttDown?.();
+            }}
+            onPointerUp={() => onPttUp?.()}
+            onPointerCancel={() => onPttUp?.()}
+            onKeyDown={(e) => {
+              if (e.key !== ' ' && e.key !== 'Spacebar') return;
+              e.preventDefault();
+              if (!e.repeat) onPttDown?.();
+            }}
+            onKeyUp={(e) => {
+              if (e.key !== ' ' && e.key !== 'Spacebar') return;
+              e.preventDefault();
+              onPttUp?.();
+            }}
+          >
+            {chipText}
+          </button>
+        ) : (
+          <span className={`voice-call-chip voice-call-chip-${chip}`}>
+            {chipText}
+          </span>
+        )}
         <span className="voice-call-meter" aria-hidden="true">
           <span className="voice-call-meter-fill" style={{ width: `${Math.round(Math.min(1, level) * 100)}%` }} />
         </span>
+        <button
+          type="button"
+          className={`voice-call-btn${push ? ' is-on' : ''}`}
+          onClick={onToggleInputMode}
+          aria-pressed={push}
+          title={push ? 'Switch to hands-free' : 'Switch to push to talk'}
+        >
+          {push ? 'Push' : 'Auto'}
+        </button>
         <button
           type="button"
           className={`voice-call-btn${muted ? ' is-on' : ''}`}

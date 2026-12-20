@@ -769,6 +769,7 @@ export interface TtsRecordingsListResponse {
 
 export type VoiceCallBackend = 'session' | 'direct';
 export type VoiceCallSensitivity = 'low' | 'medium' | 'high';
+export type VoiceCallInputMode = 'auto' | 'push';
 
 /** Hands-free voice-call settings, stored as `voice.call` in the voice row. */
 export interface VoiceCallSettings {
@@ -796,6 +797,8 @@ export interface VoiceCallSettings {
   confirmLowConfidence: boolean;
   /** Delay in ms before a forward is sent (0 disables). ✕ / "scratch that" cancels. */
   sendDelayMs: number;
+  /** `auto` ends a turn on VAD silence; `push` captures while Space / the chip is held. */
+  inputMode: VoiceCallInputMode;
 }
 
 export const VOICE_CALL_DEFAULTS: VoiceCallSettings = {
@@ -813,6 +816,7 @@ export const VOICE_CALL_DEFAULTS: VoiceCallSettings = {
   debugLog: true,
   confirmLowConfidence: true,
   sendDelayMs: 1500,
+  inputMode: 'auto',
 };
 
 /** Energy-VAD onset ratio for `voice.call.sensitivity`. Offset is 0.7 × onset. */

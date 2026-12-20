@@ -8,7 +8,7 @@ import type {
   SidecarLlmSettings, SidecarSite, SidecarSiteRoute, SidecarBackend,
   SpawnTemplate,
   VoiceSettings, WhisperConfigResponse, WhisperDownloadProgress, WhisperModel,
-  VoiceCleanupProvider, TtsProvider, VoiceCallSensitivity,
+  VoiceCleanupProvider, TtsProvider, VoiceCallSensitivity, VoiceCallInputMode,
   GrokBotLifecycleStatus, GrokBotAutoStart,
   GlobalTasksSettings as GlobalTasksSettingsRow,
   RemoteHostView,
@@ -989,6 +989,11 @@ export function SettingsModal({
     { value: 'low', label: 'Low — less sensitive' },
     { value: 'medium', label: 'Medium' },
     { value: 'high', label: 'High — more sensitive' },
+  ];
+
+  const callInputModeOptions: SelectDropdownOption<VoiceCallInputMode>[] = [
+    { value: 'auto', label: 'Hands-free (VAD)' },
+    { value: 'push', label: 'Push to talk' },
   ];
 
   const callLanguageOptions: SelectDropdownOption<string>[] = (() => {
@@ -2289,6 +2294,16 @@ export function SettingsModal({
                             onChange={(val) => saveVoice({ call: { sensitivity: val } })}
                             placement="bottom"
                           />
+                        </div>
+                        <div className="modal-field">
+                          <span className="modal-label">Talk mode</span>
+                          <SelectDropdown<VoiceCallInputMode>
+                            options={callInputModeOptions}
+                            value={call.inputMode === 'push' ? 'push' : 'auto'}
+                            onChange={(val) => saveVoice({ call: { inputMode: val } })}
+                            placement="bottom"
+                          />
+                          <span className="modal-hint">Push to talk: hold Space or the call chip. VAD still drives the level meter but does not end the turn.</span>
                         </div>
                         <div className="modal-field" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
                           <div>

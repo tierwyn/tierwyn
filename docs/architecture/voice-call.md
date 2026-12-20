@@ -10,7 +10,7 @@ Call talk is **not** dictation. Dictation still fills the composer; a call never
 
 ## How a turn runs
 
-1. The browser keeps the mic open. An AudioWorklet posts ~20 ms RMS frames; energy VAD (adaptive noise floor, 1400 ms silence by default) decides when an utterance ends. A pause resumes when energy stays above the offset for 120 ms. Hitting the max-utterance cap emits a `capped` end, posts `hold=1`, and keeps capturing without a new onset.
+1. The browser keeps the mic open. An AudioWorklet posts ~20 ms RMS frames. In **hands-free** (`inputMode: auto`, default) energy VAD (adaptive noise floor, 1400 ms silence by default) decides when an utterance ends. A pause resumes when energy stays above the offset for 120 ms. Hitting the max-utterance cap emits a `capped` end, posts `hold=1`, and keeps capturing without a new onset. In **push to talk**, VAD only drives the level meter. Holding Space (when focus is not in an input or on a button) or press-and-holding the call chip captures from press − 300 ms pre-roll until release; that slice is posted as a normal utterance (never `hold=1`). The front model still decides F/N. A toggle on the call bar switches Auto/Push for the live call and persists the setting.
 2. The client encodes a 16 kHz mono WAV and `POST`s it to `/voice-call/:id/turn`.
 3. The server transcribes with local whisper.cpp (`-l` from settings, default English, plus a conversation vocabulary `--prompt`), drops hallucinations, and streams a **front-tier** reply as NDJSON.
 4. The front model starts every reply with a tag:
@@ -85,6 +85,7 @@ Stored as `voice.call` in the existing `voice` settings row. No migration.
 | Call-turn log | on (48 h JSONL under the data dir; content is redacted) |
 | Confirm unclear transcripts | on (Whisper `-ojf` token p; confirm before forwarding a low-confidence or referential-only F) |
 | Send delay | 1500 ms (0–5000; 0 sends immediately) |
+| Talk mode | `auto` (hands-free VAD) or `push` (hold Space / the chip) |
 | Session profile | first enabled Claude Code Haiku |
 | Max utterance | 30 s (clamped 5–60; 2 MB upload ≈ 60 s of 16 kHz PCM16) |
 
@@ -102,4 +103,4 @@ TTS voice and provider inherit Settings → Voice → Read aloud. A stored `back
 
 ## Not in Phase 1
 
-Speculative 300 ms start, semantic hold, push-to-talk, Headphones toggle, Direct-LLM streaming backends, and Silero VAD.
+Speculative 300 ms start, semantic hold, Headphones toggle, Direct-LLM streaming backends, and Silero VAD.
