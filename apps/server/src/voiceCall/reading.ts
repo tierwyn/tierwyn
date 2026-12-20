@@ -12,7 +12,7 @@ export function sanitiseReading(raw: unknown): string | undefined {
   if (nl >= 0) s = s.slice(0, nl);
   s = s.replace(/\s+/g, ' ').trim();
   if (!s) return undefined;
-  if (s.length > 200) s = s.slice(0, 200).trimEnd();
+  if (s.length > 400) s = s.slice(0, 400).trimEnd();
   return s || undefined;
 }
 

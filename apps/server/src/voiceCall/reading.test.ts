@@ -7,11 +7,11 @@ describe('sanitiseReading', () => {
       .toBe('run x the tests at');
   });
 
-  it('caps at 200 characters', () => {
-    const long = 'word '.repeat(80);
+  it('caps at 400 characters', () => {
+    const long = 'word '.repeat(120);
     const out = sanitiseReading(long);
     expect(out).toBeDefined();
-    expect(out!.length).toBeLessThanOrEqual(200);
+    expect(out!.length).toBeLessThanOrEqual(400);
   });
 
   it('drops empty or non-string', () => {

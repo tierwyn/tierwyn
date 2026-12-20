@@ -15,12 +15,14 @@ export function createFrontParser(): {
   let head = '';
   let decided: FrontDecision | undefined;
   let body = '';
+  let pendingSpeech = '';
   let reading: string | undefined;
   let readingConsumed = false;
   const splitter = createSentenceSplitter();
 
   /** F / N / W, plus F: / F. / **F** / [F] / "F Okay". Not "For example". */
   const TAG_LINE = /^\s*[*\[]*([FNW])(?:[\]*.]*)?(?:\s*[:.\-–]\s*|\s+|$)(.*)$/i;
+  const READING_LINE = /^\s*R:\s*(.*)$/;
 
   function parseTagLine(line: string): { tag?: FrontDecision; rest: string } {
     const m = line.match(TAG_LINE);
@@ -53,42 +55,76 @@ export function createFrontParser(): {
     return /^\s*$/.test(s) || /^\s*R(?::.*)?$/i.test(s);
   }
 
-  /** Consume an `R:` first body line. Returns remaining speech from `head`. */
-  function takeReading(force: boolean, tagRest: string): string {
-    if (readingConsumed) {
-      const speech = head;
-      head = '';
-      return speech;
-    }
+  /**
+   * Process complete lines in `head` (and any trailing partial line when `force` is true).
+   * For `forward`, holds `decision` + speech until an `R:` line is seen at ANY line position
+   * or `flush()` is called. For `none`, strips stray `R:` lines without holding.
+   */
+  function consumeLines(force: boolean, tagRest: string): string {
     if (decided === 'wait') {
       readingConsumed = true;
       head = '';
       return '';
     }
-    const nl = head.indexOf('\n');
-    if (nl < 0 && !force) {
-      if (head === '' && tagRest) {
+    let speech = '';
+    if (tagRest) {
+      if (decided === 'forward' && !readingConsumed) {
+        pendingSpeech += `${tagRest}\n`;
+      } else {
+        speech += tagRest;
+      }
+    }
+    while (true) {
+      const nl = head.indexOf('\n');
+      if (nl < 0) break;
+      const line = head.slice(0, nl);
+      head = head.slice(nl + 1);
+      const m = line.match(READING_LINE);
+      if (m) {
+        if (decided === 'forward' && !readingConsumed) {
+          const value = (m[1] ?? '').trim();
+          reading = value || undefined;
+          readingConsumed = true;
+          speech += pendingSpeech;
+          pendingSpeech = '';
+        }
+        // Always suppress R: lines from spoken output and body text.
+        continue;
+      }
+      if (decided === 'forward' && !readingConsumed) {
+        pendingSpeech += `${line}\n`;
+      } else {
+        speech += `${line}\n`;
+      }
+    }
+    if (force) {
+      if (head) {
+        const m = head.match(READING_LINE);
+        if (m) {
+          if (decided === 'forward' && !readingConsumed) {
+            const value = (m[1] ?? '').trim();
+            reading = value || undefined;
+          }
+        } else if (decided === 'forward' && !readingConsumed) {
+          pendingSpeech += head;
+        } else {
+          speech += head;
+        }
+        head = '';
+      }
+      if (decided === 'forward' && !readingConsumed) {
         readingConsumed = true;
-        return '';
+        speech += pendingSpeech;
+        pendingSpeech = '';
       }
-      if (looksLikeReadingPrefix(head)) return '';
       readingConsumed = true;
-      const speech = head;
-      head = '';
-      return speech;
-    }
-    const line = nl >= 0 ? head.slice(0, nl) : head;
-    const m = line.match(/^\s*R:\s*(.*)$/);
-    if (m) {
-      if (decided === 'forward') {
-        const value = (m[1] ?? '').trim();
-        reading = value || undefined;
+    } else if (decided !== 'forward') {
+      if (head && !looksLikeReadingPrefix(head)) {
+        speech += head;
+        head = '';
       }
-      head = nl >= 0 ? head.slice(nl + 1) : '';
+      readingConsumed = true;
     }
-    readingConsumed = true;
-    const speech = head;
-    head = '';
     return speech;
   }
 
@@ -114,29 +150,27 @@ export function createFrontParser(): {
       let speech = '';
       if (!decided) {
         head += chunk;
-        speech = takeTag(false);
+        const tagRest = takeTag(false);
         if (!decided) return { say: [] };
         if (decided === 'wait') {
           readingConsumed = true;
           return { decision: decided, say: [] };
         }
-        speech += takeReading(false, speech);
+        speech = consumeLines(false, tagRest);
         if (!released()) return { say: [] };
       } else if (decided === 'wait') {
         return { decision: decided, say: [] };
-      } else if (!readingConsumed) {
-        head += chunk;
-        speech = takeReading(false, '');
-        if (!released()) return { say: [] };
       } else {
-        speech = chunk;
+        head += chunk;
+        speech = consumeLines(false, '');
+        if (!released()) return { say: [] };
       }
       body += speech;
       return pack(splitter.push(speech), decided);
     },
     flush(): { decision: FrontDecision; say: string[]; text: string; reading?: string } {
-      const leftoverTag = takeTag(true);
-      const leftover = leftoverTag + takeReading(true, leftoverTag);
+      const tagRest = takeTag(true);
+      const leftover = consumeLines(true, tagRest);
       if (leftover && decided !== 'wait') body += leftover;
       const say = decided === 'wait' ? [] : [...splitter.push(leftover), ...splitter.flush()];
       return {

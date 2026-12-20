@@ -20,7 +20,8 @@ describe('createFrontParser', () => {
     const p = createFrontParser();
     expect(p.push('F').decision).toBeUndefined();
     const mid = p.push('\nThe agent is on it right now.');
-    expect(mid.decision).toBe('forward');
+    // Decision is held until an R: line or flush() so a late R: is not dropped.
+    expect(mid.decision).toBeUndefined();
     const out = p.flush();
     expect(out.decision).toBe('forward');
     expect(out.text).toContain('The agent is on it right now');
@@ -90,6 +91,39 @@ describe('createFrontParser', () => {
     expect(out.reading).toBeUndefined();
     expect(out.text).toContain('The agent is still running');
     expect(out.text).not.toContain('should not forward');
+  });
+
+  it('extracts an R: line even after an acknowledgment line and does not speak it', () => {
+    const p = createFrontParser();
+    const mid = p.push('F\nSending that over.\nR: Investigate why the first message comes out lower tone.\n');
+    const out = p.flush();
+    expect(mid.decision).toBe('forward');
+    expect(mid.reading).toBe('Investigate why the first message comes out lower tone.');
+    expect([...mid.say, ...out.say].join(' ')).not.toContain('R:');
+    expect([...mid.say, ...out.say].join(' ')).not.toContain('lower tone');
+    expect(out.text).toBe('Sending that over.');
+    expect(out.reading).toBe('Investigate why the first message comes out lower tone.');
+  });
+
+  it('extracts a late R: line when streamed in small chunks', () => {
+    const p = createFrontParser();
+    const input = 'F\nOn it.\nR: Check the prod logs for the restart.\n';
+    const said: string[] = [];
+    let decision: string | undefined;
+    let reading: string | undefined;
+    for (let i = 0; i < input.length; i += 3) {
+      const r = p.push(input.slice(i, i + 3));
+      if (r.decision) decision = r.decision;
+      if (r.reading) reading = r.reading;
+      said.push(...r.say);
+    }
+    const out = p.flush();
+    said.push(...out.say);
+    expect(decision ?? out.decision).toBe('forward');
+    expect(reading ?? out.reading).toBe('Check the prod logs for the restart.');
+    expect(said.join(' ')).not.toContain('R:');
+    expect(said.join(' ')).not.toContain('prod logs');
+    expect(out.text).toBe('On it.');
   });
 
   it('empty reply is N with no speech', () => {
