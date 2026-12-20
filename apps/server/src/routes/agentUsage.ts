@@ -121,7 +121,8 @@ export function registerAgentUsageRoutes(app: Express, deps: AgentUsageDeps): vo
 }
 
 export async function buildAgentUsage(deps: AgentUsageDeps, force: boolean, only?: UsageAgentType): Promise<AgentUsageSnapshot[]> {
-  const types = only ? ([only] as const) : AGENT_ORDER;
+  // Omit grok-bot gracefully when it is disabled/not installed so grok-build usage stays clean.
+  const types = only ? ([only] as const) : AGENT_ORDER.filter((t) => t !== 'grok-bot' || deps.isInstalled(t));
   const installed = types.map((type) => deps.isInstalled(type));
   const results = await Promise.allSettled(types.map((type, i) => {
     if (!installed[i]) return Promise.resolve(undefined);
