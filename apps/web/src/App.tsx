@@ -4979,7 +4979,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
             </>
           )}
           {sandboxInfoBar}
-          {voiceCall.active && (
+          {voiceCall.active && voiceCall.callConversationId === conversation?.id && (
             <VoiceCallBar
               chip={voiceCall.chip}
               level={voiceCall.level}

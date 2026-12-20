@@ -55,6 +55,7 @@ export interface UseVoiceCallOpts {
 export interface UseVoiceCallResult {
   supported: boolean;
   active: boolean;
+  callConversationId: string | null;
   starting: boolean;
   chip: VoiceCallChip;
   level: number;
@@ -95,6 +96,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const [pendingSend, setPendingSend] = useState<string | null>(null);
   const [inputMode, setInputModeState] = useState<VoiceCallInputMode>('auto');
   const [holding, setHolding] = useState(false);
+  const [callConversationId, setCallConversationId] = useState<string | null>(null);
 
   const callIdRef = useRef<string | null>(null);
   const convRef = useRef<string | undefined>(opts.conversationId);
@@ -199,6 +201,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     setStarting(false);
     const id = callIdRef.current;
     callIdRef.current = null;
+    callConvRef.current = null;
+    setCallConversationId(null);
     try { window.sessionStorage.removeItem('tierwyn.voiceCall.active'); } catch { /* ignore */ }
     activeRef.current = false;
     turnQueueRef.current.reset();
@@ -563,6 +567,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       }
       callIdRef.current = callId;
       callConvRef.current = conversationId;
+      setCallConversationId(conversationId);
       try {
         window.sessionStorage.setItem('tierwyn.voiceCall.active', JSON.stringify({ callId, conversationId }));
       } catch { /* ignore */ }
@@ -711,6 +716,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   return {
     supported,
     active,
+    callConversationId,
     starting,
     chip,
     level,
