@@ -477,8 +477,19 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       setError('Voice call needs a microphone and AudioWorklet.');
       return;
     }
-    if (startingRef.current || activeRef.current) return;
+    if (startingRef.current) return;
     const conversationId = convRef.current;
+    if (activeRef.current) {
+      if (callConvRef.current && conversationId && callConvRef.current !== conversationId) {
+        const ok = window.confirm(
+          'A voice call is already active in another conversation.\n\nEnd the previous call and start a new call here?',
+        );
+        if (!ok) return;
+        hangupRef.current();
+      } else {
+        return;
+      }
+    }
     if (!conversationId) {
       setError('Open a conversation first.');
       return;
