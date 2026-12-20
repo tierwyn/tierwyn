@@ -3,6 +3,8 @@ import { decideIncomingTurn, type TurnGateAction, type VoiceTurnKind } from './t
 export interface QueuedUtterance<TAudio> {
   audio: TAudio;
   durationSec?: number;
+  /** Capped VAD segment: post with hold=1 so it becomes prefix, not a turn. */
+  hold?: boolean;
 }
 
 export type DrainNext<TAudio> =
@@ -43,7 +45,7 @@ export class VoiceTurnQueue<TAudio = Blob> {
   }
 
   enqueueAudio(item: QueuedUtterance<TAudio>): void {
-    this.audio.push({ audio: item.audio, durationSec: item.durationSec });
+    this.audio.push({ audio: item.audio, durationSec: item.durationSec, ...(item.hold ? { hold: true } : {}) });
   }
 
   enqueueReport(): void {

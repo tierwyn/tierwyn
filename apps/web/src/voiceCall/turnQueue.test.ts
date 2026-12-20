@@ -61,6 +61,15 @@ describe('VoiceTurnQueue', () => {
   });
 });
 
+describe('queued capped segment', () => {
+  it('keeps hold when queued behind an in-flight turn', () => {
+    const q = new VoiceTurnQueue<string>();
+    const first = q.offer('utterance', false);
+    q.enqueueAudio({ audio: 'capped', hold: true });
+    expect(q.finish(first.token!)).toEqual({ kind: 'utterance', item: { audio: 'capped', hold: true } });
+  });
+});
+
 describe('prefixAtDispatch', () => {
   it('returns undefined for blank pending prefix', () => {
     expect(prefixAtDispatch('')).toBeUndefined();

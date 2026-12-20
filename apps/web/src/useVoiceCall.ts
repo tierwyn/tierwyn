@@ -125,7 +125,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
 
   const drainNext = (next: DrainNext<Blob> | null) => {
     if (next?.kind === 'utterance') {
-      void postTurnRef.current({ audio: next.item.audio, durationSec: next.item.durationSec });
+      void postTurnRef.current({ audio: next.item.audio, durationSec: next.item.durationSec, hold: next.item.hold });
       return;
     }
     if (next?.kind === 'report') {
@@ -203,7 +203,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     if (action === 'queue') {
       if (kind === 'report') turnQueueRef.current.enqueueReport();
       else if ('audio' in init) {
-        turnQueueRef.current.enqueueAudio({ audio: init.audio, durationSec: init.durationSec });
+        turnQueueRef.current.enqueueAudio({ audio: init.audio, durationSec: init.durationSec, hold: init.hold });
       }
       return;
     }
