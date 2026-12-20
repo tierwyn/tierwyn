@@ -3,6 +3,7 @@ import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import type { Migration } from '../migrate.js';
 import { unifyCursorIntoGrokBuild } from './009_unify_cursor_into_grok_build.js';
+import { renameCursorUsagePlugin } from './010_rename_cursor_usage_plugin.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -18,7 +19,8 @@ const here = dirname(fileURLToPath(import.meta.url));
  * 007 adds idx_events_agent_model on events(agent_model_id) for FK lookups during model discovery prune.
  * 008 adds projects.kind / projects.isolation and isolated_grants (Private Assistants).
  * 009 folds the retired `cursor` agent into `grok-build` (unified CLI): remaps profile ids everywhere.
- * The next new migration must be **10**.
+ * 010 renames the `cursor-usage` plugin id to `grok-build-usage` (secrets, invocations, settings).
+ * The next new migration must be **11**.
  */
 export const migrations: Migration[] = [
   { version: 1, sql: readFileSync(join(here, '001_baseline.sql'), 'utf-8') },
@@ -30,4 +32,5 @@ export const migrations: Migration[] = [
   { version: 7, sql: readFileSync(join(here, '007_events_agent_model_index.sql'), 'utf-8') },
   { version: 8, sql: readFileSync(join(here, '008_isolated_projects.sql'), 'utf-8') },
   { version: 9, sql: '', up: unifyCursorIntoGrokBuild },
+  { version: 10, sql: '', up: renameCursorUsagePlugin },
 ];

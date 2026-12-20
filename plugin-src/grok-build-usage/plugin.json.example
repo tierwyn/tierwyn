@@ -1,23 +1,23 @@
 {
-  "id": "cursor-usage",
-  "name": "Cursor Usage",
-  "version": "1.0.1",
+  "id": "grok-build-usage",
+  "name": "Grok Build Usage",
+  "version": "2.0.0",
   "apiVersion": 1,
   "capabilities": [
     {
       "name": "usage.get",
-      "summary": "Current Cursor quota windows (fast requests, other models, Grok bot weekly)",
+      "summary": "Current Grok Build quota windows (Cursor models, other models, Grok bot weekly)",
       "agentCallable": true,
       "rateLimitPerMin": 10,
       "usageProvider": {
-        "label": "Cursor",
+        "label": "Grok Build",
         "matchAgent": "^(grok-build|grok-bot)$",
         "matchModel": ".*"
       }
     },
     {
       "name": "insights.get",
-      "summary": "Cursor Activity & Insights (account profile, daily activity, breakdown, spend limits)",
+      "summary": "Grok Build Activity & Insights (account profile, daily activity, breakdown, spend limits)",
       "agentCallable": false,
       "rateLimitPerMin": 10
     }

@@ -770,7 +770,7 @@ const agentUsageDeps: AgentUsageDeps = {
   probeCodexInsights: (o) => probeCodexInsights({ force: o.force }),
   probeAntigravityInsights: (o) => probeAntigravityInsights({ force: o.force }),
   probeCursorInsights: async () => {
-    const res = await pluginHost.invoke('cursor-usage', 'insights.get', {}, { kind: 'operator' });
+    const res = await pluginHost.invoke('grok-build-usage', 'insights.get', {}, { kind: 'operator' });
     if (!res.ok) throw new Error(res.error || 'Failed to fetch Cursor insights');
     return res.data as CursorInsights;
   },

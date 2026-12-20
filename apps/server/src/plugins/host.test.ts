@@ -493,7 +493,7 @@ describe('PluginHost credentials vault-first', () => {
   it('findUsageProviderForAgent matches agent and model regex patterns', () => {    const d = db();
     const host = new PluginHost({ getDb: () => d });
     host.addManifest(manifest({
-      id: 'cursor-usage',
+      id: 'grok-build-usage',
       capabilities: [{
         name: 'usage.get',
         summary: 'cursor',
@@ -518,12 +518,12 @@ describe('PluginHost credentials vault-first', () => {
         },
       }],
     }), { enabled: true });
-    host.markActivated('cursor-usage');
+    host.markActivated('grok-build-usage');
     host.markActivated('zai-usage');
 
     // Cursor matches agent 'cursor' with any model
     expect(host.findUsageProviderForAgent('cursor', 'claude-opus-5-medium')).toEqual({
-      pluginId: 'cursor-usage',
+      pluginId: 'grok-build-usage',
       capability: 'usage.get',
       label: 'Cursor',
     });

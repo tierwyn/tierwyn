@@ -28,7 +28,7 @@ const initialCache = readPersistedAgentUsage();
 let cachedAgentUsage: AgentUsageSnapshot[] | null = initialCache?.data ?? null;
 let cachedAgentUsageFetchedAt = initialCache?.at ?? 0;
 
-/** Map zai-usage / cursor-usage `usage.get` (and similar) payload onto card groups. */
+/** Map zai-usage / grok-build-usage `usage.get` (and similar) payload onto card groups. */
 function applyPluginQuota(
   snap: AgentUsageSnapshot,
   data: unknown,
@@ -281,7 +281,7 @@ export function AgentUsageSettings({ embedded, asModal, onClose }: AgentUsageSet
             Insights & Activity
           </button>
         )}
-        {snap.agentType === 'cursor-usage' && (snap.installed || snap.kind === 'provider') && (
+        {snap.agentType === 'grok-build-usage' && (snap.installed || snap.kind === 'provider') && (
           <button
             type="button"
             className="modal-btn accent"

@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 
-const pluginPath = join(dirname(fileURLToPath(import.meta.url)), "../../../../plugin-src/cursor-usage/index.js");
+const pluginPath = join(dirname(fileURLToPath(import.meta.url)), "../../../../plugin-src/grok-build-usage/index.js");
 const plugin = await import(pluginPath) as {
   stickyCursorQuota: (prev: unknown, next: unknown) => {
     monthlyPct?: number;
@@ -231,8 +231,8 @@ describe("Cursor usage plugin parser", () => {
   });
 });
 
-describe("cursor-usage manifest agent surface", () => {
-  const dir = join(dirname(fileURLToPath(import.meta.url)), "../../../../plugin-src/cursor-usage");
+describe("grok-build-usage manifest agent surface", () => {
+  const dir = join(dirname(fileURLToPath(import.meta.url)), "../../../../plugin-src/grok-build-usage");
 
   function cap(raw: unknown, name: string) {
     const m = raw as { capabilities: Array<{ name: string; agentCallable: boolean }> };

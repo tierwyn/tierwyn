@@ -7,13 +7,13 @@ import { describe, expect, it } from 'vitest';
 const REPO_ROOT = join(process.cwd(), '..', '..');
 const SCRIPT_PATH = join(REPO_ROOT, 'scripts', 'package-plugins.mjs');
 const EXPECTED_IDS = [
-  'cursor-usage',
   'firecrawl',
   'gemini-audiobook',
   'gemini-image',
   'gemini-music',
   'gemini-podcast',
   'gemini-video',
+  'grok-build-usage',
   'kilo-usage',
   'openrouter-usage',
   'zai-usage',
