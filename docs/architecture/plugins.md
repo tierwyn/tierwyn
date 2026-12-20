@@ -203,7 +203,7 @@ rejected for agents. Conversation/session ids come from the token
 entry, never the body. `agentCallable: false` is enforced inside `host.invoke()`,
 not by route shape. Usage plugins keep `usage.get` agent-callable (quota
 windows / remaining credits). Account identity and dashboard insights
-(`cursor-usage` `insights.get`, Kilo profile name/email) stay on the
+(`grok-build-usage` `insights.get`, Kilo profile name/email) stay on the
 operator cookie path and the Settings → Agent Usage UI.
 
 ## Operator REST (cookie, after `requireAuth`)
@@ -219,7 +219,7 @@ operator cookie path and the Settings → Agent Usage UI.
 | GET | `/plugins/:id/invocations?limit=` | newest-first, limit clamp 1..200; `error` is already-safe text |
 | GET/POST | `/plugins/:id/…` | plugin `ctx.operatorRoute()` handlers; resolved at **request time** so routes registered during async `activate()` are reachable |
 
-Nothing is auto-installed: a fresh clone has an empty runtime `plugins/` (gitignored) and `GET /plugins` is `[]` until the operator imports a `.tar.gz`. First-party source lives in `plugin-src/<id>/`. Tracked archives in `plugin-archives/` (`cursor-usage.tar.gz`, `firecrawl.tar.gz`, `gemini-image.tar.gz`, `kilo-usage.tar.gz`, `openrouter-usage.tar.gz`, `zai-usage.tar.gz`) are for import via Settings → Plugins (or `POST /plugins`); they are **not** extracted into the scan dir at boot. Rebuild them with `npm run package:plugins`.
+Nothing is auto-installed: a fresh clone has an empty runtime `plugins/` (gitignored) and `GET /plugins` is `[]` until the operator imports a `.tar.gz`. First-party source lives in `plugin-src/<id>/`. Tracked archives in `plugin-archives/` (`firecrawl.tar.gz`, `gemini-image.tar.gz`, `grok-build-usage.tar.gz`, `kilo-usage.tar.gz`, `openrouter-usage.tar.gz`, `zai-usage.tar.gz`) are for import via Settings → Plugins (or `POST /plugins`); they are **not** extracted into the scan dir at boot. Rebuild them with `npm run package:plugins`.
 
 Upgrading an existing checkout that previously had tracked source in `plugins/`: restore instance files **before** the next API restart (keeps existing `plugin.json`):
 

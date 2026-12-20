@@ -55,13 +55,13 @@ panels never show a rate-limit bar.
 
 **antigravity** reports context % (`usageCapabilities.ts`: `supportsContextWindow: true`). `agy`'s `result.usage` is cumulative tool-loop turnover, not the context occupied right now, so the adapter takes occupancy from the last `agent_response` step's `usage` (`input + cache_read`) and computes the % against the model's window. The last positive snapshot is kept across turns; until one arrives, no % is shown. Rate limits come from `agy --print /usage`.
 
-**Grok Build** (the unified Cursor + Grok CLI) reports context % from ACP occupancy and account credits from `_x.ai/billing`. Cursor-account quota comes from the `cursor-usage` plugin (v1.0.1+, matcher `^(grok-build|grok-bot)$`) when configured. An install that imported an older `cursor-usage` keeps its stored matcher `^(cursor|grok-bot)$`, so grok-build chats show no Cursor quota until the plugin is updated (Settings → Plugins → import the new archive with replace) or the matcher setting is changed to `^(grok-build|grok-bot)$`.
+**Grok Build** (the unified Cursor + Grok CLI) reports context % from ACP occupancy and account credits from `_x.ai/billing`. Cursor-account quota (plus Grok Bot weekly quota) comes from the `grok-build-usage` plugin (v2.0.0+, matcher `^(grok-build|grok-bot)$`) when configured. Migration 010 renames an older `cursor-usage` install's vault key, invocation history, and settings overrides to `grok-build-usage`.
 
 A card only appears with built-in data when `discoverInstalledAgents()`
 reports the agent's binary installed; otherwise the card shows the install
 hint (unless a plugin usage-provider fills it).
 
-## Plugin usage providers (Z.AI, Cursor and OpenRouter)
+## Plugin usage providers (Z.AI, Grok Build and OpenRouter)
 
 Plugins declare `usageProvider: { label }` on a capability (see
 [`plugins.md`](./plugins.md)). `PluginHost.listUsageProviders()` merges
@@ -77,8 +77,8 @@ or agent spawn token) and displays quota bars, credits used/limit, and cycle res
    - Endpoint: `GET https://api.z.ai/api/monitor/usage/quota/limit`
    - Data: 5h and 7d token limit windows, subscription tier (`lite`, `pro`, `max`).
 
-2. **`cursor-usage` (`plugins/cursor-usage/`)**:
-   - Provider label: `Cursor`
+2. **`grok-build-usage` (`plugins/grok-build-usage/`)**:
+   - Provider label: `Grok Build`
    - Capability: `usage.get`
    - Key: `CURSOR_API_KEY` (User API Key from [cursor.com/dashboard/api](https://cursor.com/dashboard/api))
      *(Also supports `CURSOR_AUTH_TOKEN` JWT or `CURSOR_SESSION_TOKEN` cookie)*
@@ -112,7 +112,7 @@ or agent spawn token) and displays quota bars, credits used/limit, and cycle res
 ## Configuring Provider API Keys
 
 ### Via Web UI Plugin Vault (Recommended)
-Navigate to **Settings → Plugins**, find the plugin (`zai-usage`, `cursor-usage`, or `openrouter-usage`), and click **Set** to enter the API key into the encrypted SQLite vault (AES-256-GCM). Changes take effect immediately with no server restart required. For `openrouter-usage`, one Set/Clear row holds the whole comma-separated list.
+Navigate to **Settings → Plugins**, find the plugin (`zai-usage`, `grok-build-usage`, or `openrouter-usage`), and click **Set** to enter the API key into the encrypted SQLite vault (AES-256-GCM). Changes take effect immediately with no server restart required. For `openrouter-usage`, one Set/Clear row holds the whole comma-separated list.
 
 ### Via Environment File
 Keys can also be defined in the environment file:
@@ -120,7 +120,7 @@ Keys can also be defined in the environment file:
 | Variable | Target Plugin | Where to Get It |
 |---|---|---|
 | `ZAI_API_KEY` | `zai-usage` | [z.ai/model-api-key](https://z.ai/model-api-key) |
-| `CURSOR_API_KEY` | `cursor-usage` | [cursor.com/dashboard/api?section=user-keys](https://cursor.com/dashboard/api?section=user-keys) |
+| `CURSOR_API_KEY` | `grok-build-usage` | [cursor.com/dashboard/api?section=user-keys](https://cursor.com/dashboard/api?section=user-keys) |
 | `OPENROUTER_API_KEY` | `openrouter-usage` | [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) |
 
 A list value must be quoted in the env file: `OPENROUTER_API_KEY="Work=sk-or-v1-…,Personal=sk-or-v1-…"`.
@@ -178,7 +178,7 @@ alias of `builtins` kept for older consumers.
 ### `GET /agent/usage/:target`: one card
 
 `target` is a built-in agent type (`claude-code`, `codex`, …) or a provider id
-(`zai-usage`, `cursor-usage`, …). `200 { builtin }` / `200 { provider }` with
+(`zai-usage`, `grok-build-usage`, …). `200 { builtin }` / `200 { provider }` with
 the same card shapes; provider failure codes map to their plugin error HTTP
 status (`not_configured` → 503); unknown target → `404 { error, targets[] }`
 listing every valid id.
