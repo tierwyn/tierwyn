@@ -9,7 +9,7 @@ import { createTtsQueue, type TtsQueue } from './voiceCall/ttsQueue.js';
 import { readNdjson, type VoiceCallNdjson } from './voiceCall/ndjson.js';
 import { interactionRequestId, interactionToolName, lastPendingInteraction } from './voiceCall/sendDecision.js';
 import type { VoiceTurnKind } from './voiceCall/turnGate.js';
-import { VoiceTurnQueue, prefixAtDispatch, type DrainNext } from './voiceCall/turnQueue.js';
+import { VoiceTurnQueue, captionAfterPrefix, prefixAtDispatch, type DrainNext } from './voiceCall/turnQueue.js';
 import { createFlushTimer } from './voiceCall/flushTimer.js';
 import { clampSendDelayMs, createSendWindow } from './voiceCall/sendWindow.js';
 import {
@@ -255,12 +255,15 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     turnAbortRef.current = ac;
     thinkingRef.current = true;
     setThinking(true);
+    let sentPrefix: string | undefined;
+    let sentFlush = false;
     try {
       let res: Response;
       if ('audio' in init) {
         const fd = new FormData();
         fd.append('audio', init.audio, 'utterance.wav');
         const prefix = prefixAtDispatch(pendingPrefixRef.current);
+        sentPrefix = prefix;
         if (prefix) fd.append('prefix', prefix);
         if (init.durationSec != null && Number.isFinite(init.durationSec)) {
           fd.append('durationSec', String(init.durationSec));
@@ -269,6 +272,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         if (sendWindowRef.current.pending) fd.append('pendingSend', '1');
         res = await api.voiceCallTurn(callId, fd, ac.signal);
       } else if (init.kind === 'flush') {
+        sentFlush = true;
+        sentPrefix = init.prefix;
         res = await api.voiceCallTurn(callId, {
           kind: 'flush',
           prefix: init.prefix,
@@ -299,7 +304,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         }
         if (line.t === 'heard') {
           heard = line.text;
-          addCaption('you', line.text);
+          const fresh = captionAfterPrefix(line.text, sentPrefix, sentFlush);
+          if (fresh) addCaption('you', fresh);
         }
         if (line.t === 'decision') {
           waited = !!line.wait;

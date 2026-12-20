@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { VoiceTurnQueue, prefixAtDispatch } from './turnQueue.js';
+import { VoiceTurnQueue, captionAfterPrefix, prefixAtDispatch } from './turnQueue.js';
 
 describe('VoiceTurnQueue', () => {
   it('dispatches a queued utterance with the prefix current at drain, not at enqueue', () => {
@@ -74,5 +74,19 @@ describe('prefixAtDispatch', () => {
   it('returns undefined for blank pending prefix', () => {
     expect(prefixAtDispatch('')).toBeUndefined();
     expect(prefixAtDispatch('   ')).toBeUndefined();
+  });
+});
+
+describe('captionAfterPrefix', () => {
+  it('shows only the new words when the server joins the held prefix', () => {
+    expect(captionAfterPrefix('turn left and go home', 'turn left and')).toBe('go home');
+  });
+
+  it('does not caption a flush of text already shown', () => {
+    expect(captionAfterPrefix('turn left and', 'turn left and', true)).toBeNull();
+  });
+
+  it('shows the whole line when there is no prefix', () => {
+    expect(captionAfterPrefix('go home', undefined)).toBe('go home');
   });
 });

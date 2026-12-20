@@ -113,3 +113,20 @@ export function prefixAtDispatch(pendingPrefix: string): string | undefined {
   const t = pendingPrefix.trim();
   return t ? pendingPrefix : undefined;
 }
+
+/**
+ * Caption only the words that are new in this turn.
+ * A flush of an already-shown prefix returns null so the line is not printed again.
+ */
+export function captionAfterPrefix(heard: string, sentPrefix: string | undefined, flush = false): string | null {
+  const h = heard.trim();
+  const p = sentPrefix?.trim() ?? '';
+  if (!h) return null;
+  if (!p) return h;
+  if (flush && h === p) return null;
+  if (h.startsWith(p)) {
+    const rest = h.slice(p.length).trim();
+    return rest || null;
+  }
+  return h;
+}

@@ -39,6 +39,7 @@ import { getSuperByConversationId } from '../repositories/super.js';
 import { digestEvents } from '../voiceCall/digest.js';
 import { isHallucination } from '../voiceCall/hallucination.js';
 import { buildWhisperPrompt } from '../voiceCall/vocab.js';
+import { joinHeldPrefix } from '../voiceCall/prefixJoin.js';
 import {
   SESSION_ROTATE_AFTER,
   rotationSeed,
@@ -461,7 +462,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             emitLog('dropped', { heard, decision: { t: 'dropped' } });
             return;
           }
-          heard = `${prefix}${heard}`.trim();
+          heard = joinHeldPrefix(prefix, heard);
           heardForLog = heard;
         }
 
