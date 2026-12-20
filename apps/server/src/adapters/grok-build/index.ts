@@ -54,7 +54,7 @@ import { readProfiles } from '../../profiles.js';
 import { adapterContextWindow } from '../../contextWindow.js';
 import { scanSkillDirs, walkPluginSkillCache } from '../skillScan.js';
 import { GrokRpc, humanizeGrokError } from './protocol.js';
-import { discoverGrokModels, peekGrokModels, type ProbeSpawn } from './modelsProbe.js';
+import { discoverGrokModels, peekGrokModels, effortCapsFor, type ProbeSpawn } from './modelsProbe.js';
 import type { RequestId, GrokPromptResult, GrokSessionNewResult } from './protocol.js';
 import { mapAcpUpdate } from './mapping.js';
 import { GrokHelperTracker } from './helpers.js';
@@ -195,7 +195,7 @@ export class GrokBuildAdapter implements AgentAdapter {
     this._mcpServers = config.textOnly ? [] : (config.mcpServers ?? []);
     this._sessionId = config.sessionId;
     this._model = config.model;
-    this._effort = clampEffort('grok-build', config.effort);
+    this._effort = this._resolveEffort(config.effort);
     this._appliedEffort = this._effort;
     this._turnMetaOverridden = false;
     this._turnPermissionMode = undefined;
@@ -915,6 +915,16 @@ export class GrokBuildAdapter implements AgentAdapter {
 
   // ── Private helpers ───────────────────────────────────────────────────────
 
+  /** Effort to send for the current model. Once the CLI has been probed its per-model list is
+   *  authoritative (so `max` goes through where offered, and models without effort get none);
+   *  before that the static grok-build ceiling applies. */
+  private _resolveEffort(level: EffortLevel | undefined): EffortLevel | undefined {
+    if (!level) return undefined;
+    const caps = effortCapsFor(this._model);
+    if (!caps) return clampEffort('grok-build', level);
+    return caps.supports && caps.levels.includes(level) ? level : undefined;
+  }
+
   /** `_meta` for session/new, session/load and session/set_model. Always sends
    *  yoloMode (see Task 3.1) and reasoningEffort when one is set. Per-message
    *  `options` overlay this turn only — they do not persist on `_effort`. */
@@ -929,7 +939,7 @@ export class GrokBuildAdapter implements AgentAdapter {
     };
     if (!overrides) return meta;
     if (typeof overrides.reasoningEffort === 'string') {
-      const clamped = clampEffort('grok-build', overrides.reasoningEffort as EffortLevel);
+      const clamped = this._resolveEffort(overrides.reasoningEffort as EffortLevel);
       if (clamped) meta.reasoningEffort = clamped;
     }
     if (overrides.yoloMode === 'on') meta.yoloMode = true;
@@ -943,7 +953,7 @@ export class GrokBuildAdapter implements AgentAdapter {
    *  fail the turn. One set_model covers effort change, option overlay, or
    *  restoring conversation meta after a one-turn override. */
   private async _applyEffort(effort?: EffortLevel, options?: PromptOptions): Promise<void> {
-    const next = clampEffort('grok-build', effort);
+    const next = this._resolveEffort(effort);
     if (next) this._effort = next;
     const hasOverrides = !!(options && (options.reasoningEffort || options.yoloMode));
     const effortChanged = !!(next && next !== this._appliedEffort);

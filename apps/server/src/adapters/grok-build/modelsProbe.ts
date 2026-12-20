@@ -72,6 +72,28 @@ export function parseAvailableModels(result: unknown): ModelDescriptor[] {
   return out;
 }
 
+/** Per-model reasoning-effort capability from the CLI (`_meta.supportsReasoningEffort` / `reasoningEfforts`). */
+export interface EffortCaps { supports: boolean; levels: string[] }
+const effortCaps = new Map<string, EffortCaps>();
+
+/** `session/new` result → per-model effort caps (replaces the previous snapshot). */
+export function recordEffortCaps(result: unknown): void {
+  const models = (result as { models?: { availableModels?: unknown } } | null)?.models?.availableModels;
+  if (!Array.isArray(models)) return;
+  effortCaps.clear();
+  for (const m of models) {
+    const rec = m as { modelId?: unknown; _meta?: { supportsReasoningEffort?: unknown; reasoningEfforts?: unknown } };
+    if (typeof rec?.modelId !== 'string') continue;
+    const list = Array.isArray(rec._meta?.reasoningEfforts)
+      ? (rec._meta!.reasoningEfforts as Array<{ id?: unknown }>).map((e) => e?.id).filter((x): x is string => typeof x === 'string')
+      : [];
+    effortCaps.set(rec.modelId, { supports: rec._meta?.supportsReasoningEffort === true && list.length > 0, levels: list });
+  }
+}
+
+/** Caps for a model, or undefined when the CLI has not been probed (caller keeps the static clamp). */
+export function effortCapsFor(model: string): EffortCaps | undefined { return effortCaps.get(model); }
+
 /** One probe. Rejects on timeout / spawn failure / empty list. Always kills the child. */
 export async function probeGrokModels(
   bin: string,
@@ -92,6 +114,7 @@ export async function probeGrokModels(
       await rpc.initialize();
       const res = await rpc.send('session/new', { cwd: tmpdir(), mcpServers: [] });
       const models = parseAvailableModels(res);
+      recordEffortCaps(res);
       if (models.length === 0) throw new Error('grok probe: no models in session/new');
       return models;
     })();
@@ -136,4 +159,4 @@ export function peekGrokModels(bin: string): ModelDescriptor[] {
 }
 
 /** Test hook. */
-export function resetGrokModelsProbeCache(): void { cached = null; inflight = null; }
+export function resetGrokModelsProbeCache(): void { cached = null; inflight = null; effortCaps.clear(); }

@@ -138,3 +138,38 @@ describe('grok model probe', () => {
     expect(spawns).toBe(2);
   });
 });
+
+describe('per-model effort caps', () => {
+  it('records supports/levels and resets with the cache', async () => {
+    const { recordEffortCaps, effortCapsFor } = await import('./modelsProbe.js');
+    recordEffortCaps({ models: { availableModels: [
+      { modelId: 'claude-opus-5-5', _meta: { supportsReasoningEffort: true, reasoningEfforts: [{ id: 'low' }, { id: 'max' }] } },
+      { modelId: 'composer-2.5', _meta: {} },
+    ] } });
+    expect(effortCapsFor('claude-opus-5-5')).toEqual({ supports: true, levels: ['low', 'max'] });
+    expect(effortCapsFor('composer-2.5')).toEqual({ supports: false, levels: [] });
+    expect(effortCapsFor('zzz')).toBeUndefined();
+    resetGrokModelsProbeCache();
+    expect(effortCapsFor('claude-opus-5-5')).toBeUndefined();
+  });
+});
+
+describe('adapter effort resolution', () => {
+  it('uses the probed per-model list: max allowed, none for models without effort', async () => {
+    const { recordEffortCaps } = await import('./modelsProbe.js');
+    recordEffortCaps({ models: { availableModels: [
+      { modelId: 'claude-opus-5-5', _meta: { supportsReasoningEffort: true, reasoningEfforts: [{ id: 'low' }, { id: 'max' }] } },
+      { modelId: 'composer-2.5', _meta: {} },
+    ] } });
+    const a = new GrokBuildAdapter() as unknown as { _model: string; _resolveEffort(l?: string): string | undefined };
+    a._model = 'claude-opus-5-5';
+    expect(a._resolveEffort('max')).toBe('max');
+    expect(a._resolveEffort('medium')).toBeUndefined();
+    a._model = 'composer-2.5';
+    expect(a._resolveEffort('high')).toBeUndefined();
+    a._model = 'unprobed';
+    expect(a._resolveEffort('xhigh')).toBe('xhigh');
+    expect(a._resolveEffort('max')).toBeUndefined();
+    resetGrokModelsProbeCache();
+  });
+});
