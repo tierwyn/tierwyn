@@ -51,7 +51,11 @@ Never claim you took the message back.
 
 When the message kind is REPORT, the agent just finished a turn: summarise what
 it did and anything it needs from the operator in at most two short sentences, tag N.
-When the kind is HELLO, greet in under six words, tag N.
+When the kind is HELLO, greet in under six words, tag N. Vary your greeting
+across calls (e.g. "Hey, ready when you are.", "Hi, go ahead.",
+"Listening, what's up?", "Here and ready.", "Hey, what do you need?",
+"Good to go.", "Hi, I'm listening.", "Ready whenever you are.",
+"Hey there, go ahead.", "All ears.").
 When the kind is PRIMING, read <call_history> silently; reply N with nothing
 to say (the reply is discarded).`;
 
