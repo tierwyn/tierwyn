@@ -1,6 +1,8 @@
 /**
- * GrokBuildAdapter — drives xAI's Grok Build CLI via `grok agent stdio` (ACP,
- * JSON-RPC 2.0 over stdio). Long-lived subprocess per Tierwyn session, with
+ * GrokBuildAdapter — drives Grok Build over ACP (JSON-RPC 2.0 on stdio).
+ * Discovery prefers `agent acp` (merged Cursor + Grok catalogue) and falls
+ * back to `grok agent stdio` (xAI subset). The session uses that same launch.
+ * Long-lived subprocess per Tierwyn session, with
  * mid-turn steering (follow-up session/prompt on the same native session) and
  * a structured permission round-trip via `session/request_permission`.
  *
@@ -54,7 +56,11 @@ import { readProfiles } from '../../profiles.js';
 import { adapterContextWindow } from '../../contextWindow.js';
 import { scanSkillDirs, walkPluginSkillCache } from '../skillScan.js';
 import { GrokRpc, humanizeGrokError } from './protocol.js';
-import { discoverGrokModels, peekGrokModels, effortCapsFor, type ProbeSpawn } from './modelsProbe.js';
+import {
+  discoverGrokCatalogue, peekGrokModels, peekGrokLaunch, hasGrokLaunch, grokSpawnArgv, effortCapsFor,
+  resolveGrokModelId,
+  type ProbeSpawn,
+} from './modelsProbe.js';
 import type { RequestId, GrokPromptResult, GrokSessionNewResult } from './protocol.js';
 import { mapAcpUpdate } from './mapping.js';
 import { GrokHelperTracker } from './helpers.js';
@@ -86,8 +92,9 @@ export const GROK_BUILTIN_COMMANDS: CommandDescriptor[] = [
 ];
 
 export class GrokBuildAdapter implements AgentAdapter {
-  private readonly _bin = 'grok';
   private readonly _probeSpawn?: ProbeSpawn;
+  /** True when a test replaced spawn. Production resolves `agent acp` vs `grok agent stdio`. */
+  private readonly _spawnInjected: boolean;
   private _interactionMode: InteractionMode;
   /** Overridable for listCommands tests (default ~/.grok). */
   private readonly _grokHome: string;
@@ -168,6 +175,7 @@ export class GrokBuildAdapter implements AgentAdapter {
     probeSpawn?: ProbeSpawn;
   } = {}) {
     this._probeSpawn = opts.probeSpawn;
+    this._spawnInjected = Boolean(opts.spawn ?? opts.spawnFn);
     this._interactionMode = opts.interactionMode ?? 'bypass';
     this._grokHome = opts.grokHome ?? join(homedir(), '.grok');
     // Default spawn: detached into a new process group so we control teardown
@@ -228,19 +236,27 @@ export class GrokBuildAdapter implements AgentAdapter {
       sessionDir: () => this._helperSessionDir(),
     });
 
+    // Same CLI that filled the catalogue. Injected spawn (tests) keeps the
+    // default xAI argv unless a probe already resolved a launch. A cold
+    // production start awaits discovery once so a picked Cursor-era model
+    // is not sent to the 4-model grok binary.
+    if (!this._spawnInjected && !hasGrokLaunch()) {
+      try { await discoverGrokCatalogue(); } catch { /* offline argv below */ }
+    }
+    const launch = peekGrokLaunch();
+
     // Resolve context-window size so status:done can compute contextWindowPct.
     // Best-effort; undefined → pct omitted (mirrors claude-code).
-    // Awaited so the first turn never races a late listModels resolution.
     try {
       this._contextWindowSize = adapterContextWindow('grok-build', this._offlineModels(), this._model);
     } catch {
       this._contextWindowSize = adapterContextWindow('grok-build', [], this._model);
     }
 
-    // --sandbox is a top-level grok flag and must precede the `agent` subcommand.
-    const sandbox = config.options?.['sandbox'];
-    const preArgs = typeof sandbox === 'string' && sandbox ? ['--sandbox', sandbox] : [];
-    const proc = this._spawnFn(this._bin, [...preArgs, 'agent', 'stdio'], { cwd: this._cwd || undefined });
+    // `--sandbox workspace|strict` is a grok flag and must precede `agent`.
+    // `agent acp` rejects it (its own sandbox flag is enabled|disabled).
+    const spawned = grokSpawnArgv(launch, config.options?.['sandbox']);
+    const proc = this._spawnFn(spawned.bin, spawned.args, { cwd: this._cwd || undefined });
     this._proc = proc;
 
     if (!proc.stdin || !proc.stdout) {
@@ -340,30 +356,44 @@ export class GrokBuildAdapter implements AgentAdapter {
     recordAcpMcpCaps('grok-build', mcpCaps);
     const mcpServers = toAcpMcpServers(this._mcpServers, mcpCaps);
 
+    const wireModel = resolveGrokModelId(this._model);
+    let loaded = false;
     if (this._resumeSessionId && canLoad) {
-      await rpc.send('session/load', { sessionId: this._resumeSessionId, cwd, mcpServers, _meta: this._sessionMeta() });
-      this._nativeSessionId = this._resumeSessionId;
-      // session/load restores history but Grok honours the resumed model; send
-      // set_model defensively (matches Hermes behaviour and is a safe no-op if
-      // the model id is already current). Every set_model must carry
-      // _meta.reasoningEffort — omitting it resets effort to the model default
-      // (CONFIRMED 1.0.5).
-      if (this._model) {
+      try {
+        await rpc.send('session/load', { sessionId: this._resumeSessionId, cwd, mcpServers, _meta: this._sessionMeta() });
+        this._nativeSessionId = this._resumeSessionId;
+        loaded = true;
+      } catch (err) {
+        console.warn(`[grok-build] session/load failed for ${this._resumeSessionId}, falling back to session/new:`, err instanceof Error ? err.message : String(err));
+      }
+      if (loaded && wireModel) {
+        // session/load restores history but Grok honours the resumed model; send
+        // set_model defensively (matches Hermes behaviour and is a safe no-op if
+        // the model id is already current). Every set_model must carry
+        // _meta.reasoningEffort — omitting it resets effort to the model default
+        // (CONFIRMED 1.0.5).
         await rpc.send('session/set_model', {
           sessionId: this._nativeSessionId,
-          modelId: this._model,
+          modelId: wireModel,
           _meta: this._sessionMeta(),
-        }).catch(() => { /* set_model is best-effort on resume */ });
+        }).catch((err) => {
+          console.warn(`[grok-build] session/set_model failed on resume for ${wireModel}:`, err instanceof Error ? err.message : String(err));
+        });
       }
-    } else {
+    }
+    if (!loaded) {
       const created = await rpc.send<GrokSessionNewResult>('session/new', { cwd, mcpServers, _meta: this._sessionMeta() });
       this._nativeSessionId = safeNativeSessionId(created.sessionId) ?? '';
-      if (this._model && this._nativeSessionId) {
+      if (wireModel && this._nativeSessionId) {
         await rpc.send('session/set_model', {
           sessionId: this._nativeSessionId,
-          modelId: this._model,
+          modelId: wireModel,
           _meta: this._sessionMeta(),
-        }).catch(() => { /* unknown model id → safe no-op */ });
+        }).catch((err) => {
+          const msg = `session/set_model rejected "${wireModel}": ${err instanceof Error ? err.message : String(err)}`;
+          console.warn(`[grok-build] ${msg}`);
+          this._emitE({ type: 'error', payload: { message: msg } });
+        });
       }
     }
   }
@@ -444,7 +474,7 @@ export class GrokBuildAdapter implements AgentAdapter {
         if (this._rpc && this._nativeSessionId) {
           await this._rpc.send('session/set_mode', {
             sessionId: this._nativeSessionId,
-            modeId: 'default',
+            modeId: peekGrokLaunch().bin === 'agent' ? 'agent' : 'default',
           }).catch(() => { /* best-effort restore */ });
         }
       }
@@ -775,6 +805,9 @@ export class GrokBuildAdapter implements AgentAdapter {
 
   async isNativeSessionAvailable(nativeSessionId: string): Promise<boolean> {
     if (!nativeSessionId) return false;
+    if (peekGrokLaunch().bin === 'agent') {
+      return existsSync(join(homedir(), '.cursor', 'acp-sessions', nativeSessionId));
+    }
     // Sessions are bucketed by percent-encoded cwd (Phase 0). If we know the
     // cwd, check that bucket; otherwise scan all buckets for a match.
     const bucket = encodeSessionBucket(this._cwd);
@@ -832,17 +865,17 @@ export class GrokBuildAdapter implements AgentAdapter {
   }
 
   async listModels(): Promise<ModelDescriptor[]> {
-    // The unified CLI exposes Cursor + Grok models together, but only over ACP
-    // (session/new → models.availableModels); ~/.grok/models_cache.json holds the
-    // xAI subset only. Probe (cached 1 h, deduped), then cache file, then seed.
-    const probed = await discoverGrokModels(this._bin, this._probeSpawn ? { spawnFn: this._probeSpawn } : {});
+    // `agent acp` lists the merged catalogue. `grok agent stdio` and
+    // ~/.grok/models_cache.json are the xAI subset only. New rows are inserted
+    // enabled; a later probe keeps operator enabled_flag (disable stays off).
+    const probed = await discoverGrokCatalogue(this._probeSpawn ? { spawnFn: this._probeSpawn } : {});
     if (probed.length > 0) return probed;
     return this._offlineModels();
   }
 
   /** Non-spawning model list: last probe result → models_cache.json → catalogue seed. */
   private _offlineModels(): ModelDescriptor[] {
-    const peeked = peekGrokModels(this._bin);
+    const peeked = peekGrokModels();
     if (peeked.length > 0) return peeked;
     const cached = readGrokModelsCache(this._grokHome);
     if (cached.length > 0) return cached;
@@ -1042,10 +1075,14 @@ export class GrokBuildAdapter implements AgentAdapter {
     this._emitter.emit('end');
   }
 
-  /** ~/.grok/sessions/<bucket>/<nativeId> — subagents/<id>/output.json lives here. */
+  /** ~/.cursor/acp-sessions/<id> (agent acp) or ~/.grok/sessions/<bucket>/<nativeId>. */
   private _helperSessionDir(): string | null {
     const sid = this._nativeSessionId || this._resumeSessionId;
-    if (!sid || !this._cwd) return null;
+    if (!sid) return null;
+    if (peekGrokLaunch().bin === 'agent') {
+      return join(homedir(), '.cursor', 'acp-sessions', sid);
+    }
+    if (!this._cwd) return null;
     return join(GROK_SESSIONS_DIR, encodeSessionBucket(this._cwd), sid);
   }
 

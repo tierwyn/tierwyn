@@ -103,7 +103,7 @@ export const DYNAMIC_MODEL_DISCOVERY: Record<string, boolean> = {
   'kilocode':    true,
   'hermes':      true,   // ~/.hermes/models.json (fallback to seeded profiles)
   'codex':       true,   // ~/.codex/models_cache.json (fallback to seeded profiles)
-  'grok-build':  true,   // ACP session/new probe (cached 1 h) → ~/.grok/models_cache.json → seed
+  'grok-build':  true,   // `agent acp` session/new (merged catalogue) else `grok agent stdio`; then models_cache.json → seed
   'openclaw':    true,   // openclaw models list --json works
   'kiro':        true,   // kiro-cli chat --list-models --format json; cached at data/kiro-models.json
   'qwen':        true,   // ACP session/new → models.availableModels

@@ -3,7 +3,9 @@ import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
 import type { ChildProcess } from 'child_process';
 import {
-  parseAvailableModels, providerForModel, probeGrokModels, discoverGrokModels, resetGrokModelsProbeCache,
+  parseAvailableModels, providerForModel, probeGrokModels, discoverGrokModels, discoverGrokCatalogue,
+  pickGrokCatalogue, grokSpawnArgv, peekGrokLaunch, resetGrokModelsProbeCache,
+  GROK_UNIFIED_LAUNCH, GROK_XAI_LAUNCH,
 } from './modelsProbe.js';
 import { GrokBuildAdapter } from './index.js';
 
@@ -51,6 +53,7 @@ describe('grok model probe', () => {
 
   it('maps ids to providers', () => {
     expect(providerForModel('grok-4.7')).toBe('xai');
+    expect(providerForModel('cursor-grok-4.7')).toBe('xai');
     expect(providerForModel('claude-opus-5-5')).toBe('anthropic');
     expect(providerForModel('gemini-4-neon')).toBe('google');
     expect(providerForModel('gpt-6.1')).toBe('openai');
@@ -66,6 +69,44 @@ describe('grok model probe', () => {
     expect(opus).toMatchObject({ label: 'Grok Build · Claude Opus 5.5', provider: 'anthropic', contextWindow: 1_000_000, steer: true });
     expect(m.find((x) => x.name === 'mystery-1')?.contextWindow).toBeUndefined();
     expect(parseAvailableModels(null)).toEqual([]);
+  });
+
+  it('spawns the argv it was given', async () => {
+    const proc = fakeGrok();
+    let got: { cmd: string; args: string[] } | undefined;
+    await probeGrokModels('agent', {
+      args: ['acp'],
+      spawnFn: (cmd, args) => { got = { cmd, args }; return proc as unknown as ChildProcess; },
+    });
+    expect(got).toEqual({ cmd: 'agent', args: ['acp'] });
+  });
+
+  it('keeps a merged catalogue ahead of the 4-model xAI list', () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ name: `m${i}`, label: `m${i}`, provider: 'unknown', vision: true, steer: true }));
+    const four = Array.from({ length: 4 }, (_, i) => ({ name: `g${i}`, label: `g${i}`, provider: 'xai', vision: true, steer: true }));
+    expect(pickGrokCatalogue(many, four).launch).toEqual(GROK_UNIFIED_LAUNCH);
+    expect(pickGrokCatalogue(many, four).models).toHaveLength(12);
+    expect(pickGrokCatalogue([], four).launch).toEqual(GROK_XAI_LAUNCH);
+    expect(pickGrokCatalogue([{ name: 'only', label: 'only', provider: 'xai', vision: true, steer: true }], [])
+      .launch).toEqual(GROK_UNIFIED_LAUNCH);
+  });
+
+  it('does not pass grok --sandbox through to agent acp', () => {
+    expect(grokSpawnArgv(GROK_XAI_LAUNCH, 'workspace')).toEqual({ bin: 'grok', args: ['--sandbox', 'workspace', 'agent', 'stdio'] });
+    expect(grokSpawnArgv(GROK_UNIFIED_LAUNCH, 'workspace')).toEqual({ bin: 'agent', args: ['acp'] });
+    expect(grokSpawnArgv(GROK_XAI_LAUNCH, undefined).args).toEqual(['agent', 'stdio']);
+  });
+
+  it('an injected spawn stays on grok agent stdio', async () => {
+    let got: { cmd: string; args: string[] } | undefined;
+    await discoverGrokCatalogue({
+      spawnFn: (cmd, args) => {
+        got = { cmd, args };
+        return fakeGrok() as unknown as ChildProcess;
+      },
+    });
+    expect(got).toEqual({ cmd: 'grok', args: ['agent', 'stdio'] });
+    expect(peekGrokLaunch()).toEqual(GROK_XAI_LAUNCH);
   });
 
   it('probes a fake ACP child and kills it', async () => {

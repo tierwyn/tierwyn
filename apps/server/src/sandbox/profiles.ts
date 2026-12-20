@@ -26,7 +26,14 @@ export const SANDBOX_PROFILES: Record<string, SandboxProfile> = {
   // sandbox-policies + its bundled skills-cursor on start (strace of session/new). Everything else
   // under ~/.cursor (chats, projects, statsig cache) stays unreachable.
   'grok-build': {
-    rw: ['.grok', '.cursor/sandbox-policies', '.cursor/skills-cursor'],
+    rw: [
+      '.grok',
+      '.config/cursor',
+      '.cursor/acp-sessions',
+      '.cursor/cli-config.json',
+      '.cursor/sandbox-policies',
+      '.cursor/skills-cursor',
+    ],
     ro: ['.cursor/skills', '.cursor/agents', '.cursor/hooks.json', '.cursor/mcp.json'],
   },
   antigravity: { rw: ['.gemini', '.config/antigravity'] },
