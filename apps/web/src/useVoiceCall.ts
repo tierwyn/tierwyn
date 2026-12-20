@@ -646,7 +646,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   }, [muted, ttsPlaying, thinking, hearing, opts.agentStatus]);
 
   useEffect(() => {
-    if (!active) {
+    if (!active || opts.conversationId !== callConvRef.current) {
       sawRunningRef.current = false;
       runningSinceRef.current = null;
       setAgentElapsedSec(0);
@@ -671,7 +671,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   }, [active, opts.agentStatus]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || opts.conversationId !== callConvRef.current) return;
     const last = lastPendingInteraction(opts.events);
     if (!last || last.type !== 'interaction_request') return;
     const id = interactionRequestId(last.payload);
@@ -680,12 +680,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     speak(`It needs your approval for ${interactionToolName(last.payload)}.`);
   }, [opts.events, active, speak]);
 
-  useEffect(() => {
-    if (active && callConvRef.current && opts.conversationId !== callConvRef.current) {
-      hangup();
-    }
-  }, [opts.conversationId, active, hangup]);
-
+  // Keep the call alive when switching to another conversation; it stays bound
+  // to callConvRef.current and is still active when the operator switches back.
   useEffect(() => {
     const onPageHide = () => {
       const id = callIdRef.current;
