@@ -76,6 +76,9 @@ export function assembleUserMessage(input: FrontTurnInput): string {
   ];
   if (input.kind === 'utterance') {
     lines.push(`OPERATOR SAID: "${input.utterance}"`);
+    if (input.flush) {
+      lines.push('NOTE: the operator stopped talking after this; do not answer W.');
+    }
   }
   return lines.join('\n');
 }

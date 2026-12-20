@@ -331,8 +331,10 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
 
         const body = (req.body ?? {}) as Record<string, unknown>;
         const kindRaw = typeof body.kind === 'string' ? body.kind.trim().toLowerCase() : '';
+        const isFlush = kindRaw === 'flush';
         const kind: FrontTurnInput['kind'] =
           kindRaw === 'report' ? 'report' : kindRaw === 'hello' ? 'hello' : 'utterance';
+        const journalKind = isFlush ? 'flush' : kind;
         const prefix = typeof body.prefix === 'string' ? body.prefix : '';
         prefixLen = prefix.length;
 
@@ -355,7 +357,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
               callId: call.callId,
               debugLog,
               journal: {
-                kind,
+                kind: journalKind,
                 durationSec: Number.isFinite(durationSec) ? durationSec : undefined,
                 sttModel,
                 sttLang,
@@ -368,7 +370,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
               },
               content: {
                 ts: now(),
-                kind,
+                kind: journalKind,
                 heard: extra.heard ?? (heardForLog || undefined),
                 prefix: prefix || undefined,
                 durationSec: Number.isFinite(durationSec) ? durationSec : undefined,
@@ -385,7 +387,14 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         };
 
         let heard = '';
-        if (kind === 'utterance') {
+        if (isFlush) {
+          heard = prefix.trim();
+          if (!heard) {
+            res.status(400).json({ error: 'prefix required' });
+            return;
+          }
+          heardForLog = heard;
+        } else if (kind === 'utterance') {
           if (!file) {
             res.status(400).json({ error: 'audio upload required' });
             return;
@@ -447,8 +456,8 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
 
         if (kind === 'utterance') writeNdjson(res, { t: 'heard', text: heard });
 
-        const trailingHold = kind === 'utterance' && isTrailingHold(heard);
-        if ((hold || trailingHold) && kind === 'utterance') {
+        const trailingHold = !isFlush && kind === 'utterance' && isTrailingHold(heard);
+        if (!isFlush && (hold || trailingHold) && kind === 'utterance') {
           writeNdjson(res, { t: 'decision', forward: false, text: '', wait: true });
           writeNdjson(res, { t: 'done' });
           res.end();
@@ -496,6 +505,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           digest,
           agentStatus,
           ...(agentAgeSec != null ? { agentAgeSec } : {}),
+          ...(isFlush ? { flush: true } : {}),
         };
 
         const parser = createFrontParser();
@@ -505,11 +515,14 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         let decidedReading: string | undefined;
         const omitReading = project?.kind === 'isolated'
           || Boolean(getSuperByConversationId(db, call.conversationId));
+        const mapDecision = (decision: 'forward' | 'none' | 'wait'): 'forward' | 'none' | 'wait' =>
+          isFlush && decision === 'wait' ? 'none' : decision;
         const emitDecision = (decision: 'forward' | 'none' | 'wait'): void => {
           if (decisionSent) return;
           decisionSent = true;
-          const wait = decision === 'wait';
-          const forward = decision === 'forward' && Boolean(heard);
+          const mapped = mapDecision(decision);
+          const wait = mapped === 'wait';
+          const forward = mapped === 'forward' && Boolean(heard);
           decidedReading = readingForDecision({
             raw: rawReading,
             forward,
@@ -553,7 +566,8 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         }
         const flushed = parser.flush();
         if (flushed.reading) rawReading = flushed.reading;
-        emitDecision(flushed.decision);
+        const mappedDecision = mapDecision(flushed.decision);
+        emitDecision(mappedDecision);
         for (const sentence of flushed.say) {
           spoken += (spoken ? ' ' : '') + sentence;
           writeNdjson(res, { t: 'say', text: sentence });
@@ -561,9 +575,9 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         writeNdjson(res, { t: 'done' });
         res.end();
 
-        const wait = flushed.decision === 'wait';
-        const forward = flushed.decision === 'forward' && Boolean(heard);
-        const tag: JournalTag = flushed.decision === 'forward' ? 'F' : flushed.decision === 'wait' ? 'W' : 'N';
+        const wait = mappedDecision === 'wait';
+        const forward = mappedDecision === 'forward' && Boolean(heard);
+        const tag: JournalTag = mappedDecision === 'forward' ? 'F' : mappedDecision === 'wait' ? 'W' : 'N';
         emitLog(tag, {
           heard,
           decision: {

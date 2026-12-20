@@ -16,7 +16,7 @@ Call talk is **not** dictation. Dictation still fills the composer; a call never
 4. The front model starts every reply with a tag:
    - **F** — forward the operator's **verbatim** words to the back-tier agent (never the front model's text). When the utterance is referential or elliptical, an optional second line `R: <one sentence>` is a labelled reading of what they want the agent to do. The stored prompt is still the verbatim words first, then `(Voice assistant's reading, may be wrong; …: <R>)`. `R` is dropped unless the tag is F, the transcript is non-empty, and the conversation is not a Private Assistant or Super inbox.
    - **N** — speak only; nothing is sent to the agent.
-   - **W** — wait; keep listening and prepend this transcript to the next utterance. A capped-utterance hold, or a transcript that ends on a trailing conjunction/filler ("and", "so", "I want you to", …), uses the same wait path **without** calling the front model. W and hold turns are not stored as separate front-session history entries.
+   - **W** — wait; keep listening and prepend this transcript to the next utterance. A capped-utterance hold, or a transcript that ends on a trailing conjunction/filler ("and", "so", "I want you to", …), uses the same wait path **without** calling the front model. W and hold turns are not stored as separate front-session history entries. If the operator stays silent after a wait (`max(4000, 3 × silence)` ms), the client posts `{kind:'flush', prefix}` so the held words are judged. Flush skips Whisper and the hold checks; a front-model `W` is treated as `N`.
 5. Spoken sentences go through the existing TTS path (`POST /tts/synthesize`, or browser speech as fallback).
 6. When the back-tier agent finishes a turn (voice-forwarded **or** typed during the call), the client posts `{kind:'report'}` so the front model can summarise.
 
@@ -49,10 +49,10 @@ Bearer tokens are rejected (`403 { error: 'operator only' }`). Agents cannot sta
 | Method | Path | Body | Response |
 |---|---|---|---|
 | `POST` | `/voice-call/start` | `{ conversationId }` | `{ callId }` |
-| `POST` | `/voice-call/:id/turn` | JSON `{kind:'hello'\|'report'}` **or** multipart `audio` + optional `prefix` + optional `durationSec` + optional `hold=1` | NDJSON (`heard` → `decision` → `say*` → `done`, or `dropped` / `error`) |
+| `POST` | `/voice-call/:id/turn` | JSON `{kind:'hello'\|'report'}` **or** `{kind:'flush', prefix}` **or** multipart `audio` + optional `prefix` + optional `durationSec` + optional `hold=1` | NDJSON (`heard` → `decision` → `say*` → `done`, or `dropped` / `error`) |
 | `POST` | `/voice-call/:id/end` | — | `204` |
 
-After start, the client posts `{kind:'hello'}` so the front session can greet. One in-flight turn per call; a second device's Call ends the first (the first browser should hang up when a later turn returns 404). Idle teardown after 10 minutes of no turns **unless** the conversation's agent is still running or waiting. Audio ≤ 2 MB (about 60 s of 16 kHz PCM16). The sample ring is 65 s so a 60 s utterance still fits. `hold=1` transcribes, then emits `decision {wait:true}` with no front-tier call and no history entry. A trailing unfinished transcript is the same hold. The pending wait prefix is capped at 2500 characters; longer prefixes skip hold so the front model can decide. The front session rotates after 12 F/N exchanges and seeds the next session with the last 6.
+After start, the client posts `{kind:'hello'}` so the front session can greet. One in-flight turn per call; a second device's Call ends the first (the first browser should hang up when a later turn returns 404). Idle teardown after 10 minutes of no turns **unless** the conversation's agent is still running or waiting. Audio ≤ 2 MB (about 60 s of 16 kHz PCM16). The sample ring is 65 s so a 60 s utterance still fits. `hold=1` transcribes, then emits `decision {wait:true}` with no front-tier call and no history entry. A trailing unfinished transcript is the same hold. The pending wait prefix is capped at 2500 characters; longer prefixes skip hold so the front model can decide. A flush turn reuses that prefix as `heard` (no audio) and asks the front model to decide F/N. The front session rotates after 12 F/N exchanges and seeds the next session with the last 6.
 
 ---
 

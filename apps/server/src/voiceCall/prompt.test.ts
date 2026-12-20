@@ -42,6 +42,26 @@ describe('assembleUserMessage', () => {
     expect(msg).toContain('OPERATOR SAID: "please run the tests"');
   });
 
+  it('adds a do-not-W hint on a flush utterance', () => {
+    const msg = assembleUserMessage({
+      utterance: 'run the tests and',
+      kind: 'utterance',
+      digest: '(none)',
+      agentStatus: 'none',
+      flush: true,
+    });
+    expect(msg).toContain('KIND: UTTERANCE');
+    expect(msg).toContain('OPERATOR SAID: "run the tests and"');
+    expect(msg).toContain('NOTE: the operator stopped talking after this; do not answer W.');
+    const normal = assembleUserMessage({
+      utterance: 'run the tests and',
+      kind: 'utterance',
+      digest: '(none)',
+      agentStatus: 'none',
+    });
+    expect(normal).not.toContain('NOTE:');
+  });
+
   it('omits OPERATOR SAID for REPORT and HELLO', () => {
     const report = assembleUserMessage({
       utterance: 'ignored',

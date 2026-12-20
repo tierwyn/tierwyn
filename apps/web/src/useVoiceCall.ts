@@ -10,6 +10,7 @@ import { readNdjson, type VoiceCallNdjson } from './voiceCall/ndjson.js';
 import { interactionRequestId, interactionToolName, lastPendingInteraction } from './voiceCall/sendDecision.js';
 import type { VoiceTurnKind } from './voiceCall/turnGate.js';
 import { VoiceTurnQueue, prefixAtDispatch, type DrainNext } from './voiceCall/turnQueue.js';
+import { createFlushTimer } from './voiceCall/flushTimer.js';
 import { VOICE_CALL_WORKLET_NAME, VOICE_CALL_WORKLET_SOURCE, voiceCallSupported } from './voiceCall/captureWorklet.js';
 
 export type VoiceCallChip =
@@ -105,6 +106,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const startingRef = useRef(false);
   const startAbortRef = useRef<AbortController | null>(null);
   const turnQueueRef = useRef(new VoiceTurnQueue<Blob>());
+  const flushTimerRef = useRef(createFlushTimer());
   const lastLevelRef = useRef(0);
   const lastLevelTsRef = useRef(0);
   const hangupRef = useRef<() => void>(() => {});
@@ -121,7 +123,11 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     addCaption('voice', t);
   }, [addCaption]);
 
-  const postTurnRef = useRef<(init: { kind: 'hello' | 'report' } | { audio: Blob; durationSec?: number; hold?: boolean }) => Promise<void>>(async () => {});
+  type PostTurnInit =
+    | { kind: 'hello' | 'report' }
+    | { kind: 'flush'; prefix: string }
+    | { audio: Blob; durationSec?: number; hold?: boolean };
+  const postTurnRef = useRef<(init: PostTurnInit) => Promise<void>>(async () => {});
 
   const drainNext = (next: DrainNext<Blob> | null) => {
     if (next?.kind === 'utterance') {
@@ -185,6 +191,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     sawRunningRef.current = false;
     runningSinceRef.current = null;
     pendingPrefixRef.current = '';
+    flushTimerRef.current.cancel();
     spokenInteractionRef.current = null;
     callConvRef.current = null;
     if (id) {
@@ -194,7 +201,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
 
   hangupRef.current = hangup;
 
-  const postTurn = useCallback(async (init: { kind: 'hello' | 'report' } | { audio: Blob; durationSec?: number; hold?: boolean }) => {
+  const postTurn = useCallback(async (init: PostTurnInit) => {
     const callId = callIdRef.current;
     if (!callId) return;
     const kind: VoiceTurnKind = 'audio' in init ? 'utterance' : init.kind;
@@ -230,6 +237,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         }
         if (init.hold) fd.append('hold', '1');
         res = await api.voiceCallTurn(callId, fd, ac.signal);
+      } else if (init.kind === 'flush') {
+        res = await api.voiceCallTurn(callId, { kind: 'flush', prefix: init.prefix }, ac.signal);
       } else {
         res = await api.voiceCallTurn(callId, { kind: init.kind }, ac.signal);
       }
@@ -262,9 +271,21 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
           if (line.wait) {
             // Server already concatenates the previous prefix into `heard`.
             pendingPrefixRef.current = heard;
+            flushTimerRef.current.arm({
+              prefix: heard,
+              silenceMs: settingsRef.current.silenceMs,
+              onFire: (prefix) => {
+                if (!activeRef.current) return;
+                if (turnQueueRef.current.inFlightKind) return;
+                const live = pendingPrefixRef.current.trim() || prefix;
+                if (!live.trim()) return;
+                void postTurnRef.current({ kind: 'flush', prefix: live });
+              },
+            });
             return;
           }
           pendingPrefixRef.current = '';
+          flushTimerRef.current.cancel();
           if (line.forward && line.text.trim()) {
             forwarded = true;
             const result = sendRef.current(line.text, line.reading);
@@ -298,6 +319,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
 
   const handleVad = useCallback((e: VadEvent) => {
     if (e.type === 'utteranceStart') {
+      flushTimerRef.current.cancel();
       const playing = ttsRef.current?.playing;
       if (playing && !bargeInRef.current) return;
       if (playing) {
@@ -444,6 +466,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       const next = !m;
       mutedRef.current = next;
       vadRef.current?.setMuted(next);
+      if (next) flushTimerRef.current.cancel();
       return next;
     });
   }, []);

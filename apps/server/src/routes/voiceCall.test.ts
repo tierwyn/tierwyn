@@ -641,6 +641,81 @@ describe('voice-call routes', () => {
     }
   });
 
+  it('flush uses the prefix, skips Whisper, and never returns wait', async () => {
+    let transcribeCalls = 0;
+    const backend = scriptedBackend((input) => {
+      expect(input.kind).toBe('utterance');
+      expect(input.flush).toBe(true);
+      expect(input.utterance).toBe('run the tests and');
+      return ['W\n'];
+    });
+    const app = appWith(backend, {
+      transcribe: async () => {
+        transcribeCalls += 1;
+        return { text: 'should not transcribe' };
+      },
+    });
+    const { base, close } = await listen(app);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'flush', prefix: 'run the tests and' }),
+      });
+      expect(turn.status).toBe(200);
+      expect(transcribeCalls).toBe(0);
+      expect(backend.inputs).toHaveLength(1);
+      expect(backend.inputs[0]?.flush).toBe(true);
+      expect(await readNdjson(turn)).toEqual([
+        { t: 'heard', text: 'run the tests and' },
+        { t: 'decision', forward: false, text: '' },
+        { t: 'done' },
+      ]);
+      const journal = log.mock.calls.map((c) => String(c[0])).find((l) => l.includes('[voice-call]'));
+      expect(journal).toMatch(/kind=flush/);
+      expect(journal).toMatch(/tag=N/);
+      expect(journal).not.toMatch(/wait/);
+    } finally {
+      log.mockRestore();
+      await close();
+    }
+  });
+
+  it('flush with an empty prefix 400s without calling transcribe or the front', async () => {
+    let transcribeCalls = 0;
+    const backend = scriptedBackend(['F\nnope']);
+    const app = appWith(backend, {
+      transcribe: async () => {
+        transcribeCalls += 1;
+        return { text: 'nope' };
+      },
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'flush', prefix: '   ' }),
+      });
+      expect(turn.status).toBe(400);
+      expect(transcribeCalls).toBe(0);
+      expect(backend.inputs).toHaveLength(0);
+    } finally {
+      await close();
+    }
+  });
+
   it('hold=1 transcribes then waits without calling the front backend', async () => {
     const backend = scriptedBackend(['F\nshould not run']);
     const app = appWith(backend);
