@@ -562,6 +562,9 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       }
       callIdRef.current = callId;
       callConvRef.current = conversationId;
+      try {
+        window.sessionStorage.setItem('tierwyn.voiceCall.active', JSON.stringify({ callId, conversationId }));
+      } catch { /* ignore */ }
       activeRef.current = true;
       setActive(true);
       setMuted(false);
@@ -682,17 +685,10 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
 
   // Keep the call alive when switching to another conversation; it stays bound
   // to callConvRef.current and is still active when the operator switches back.
+  // Do not sendBeacon(/end) on pagehide so a refresh doesn't kill the server-side
+  // call; closed tabs are still reaped by the server idle timeout.
   useEffect(() => {
-    const onPageHide = () => {
-      const id = callIdRef.current;
-      if (!id) return;
-      try {
-        navigator.sendBeacon(`/voice-call/${encodeURIComponent(id)}/end`);
-      } catch { /* ignore */ }
-    };
-    window.addEventListener('pagehide', onPageHide);
     return () => {
-      window.removeEventListener('pagehide', onPageHide);
       if (activeRef.current) hangup();
     };
   }, [hangup]);
