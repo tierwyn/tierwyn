@@ -8,7 +8,8 @@ import { sliceAndEncodeWav } from './voiceCall/wav.js';
 import { createTtsQueue, type TtsQueue } from './voiceCall/ttsQueue.js';
 import { readNdjson, type VoiceCallNdjson } from './voiceCall/ndjson.js';
 import { interactionRequestId, interactionToolName, lastPendingInteraction } from './voiceCall/sendDecision.js';
-import { decideIncomingTurn, type VoiceTurnKind } from './voiceCall/turnGate.js';
+import type { VoiceTurnKind } from './voiceCall/turnGate.js';
+import { VoiceTurnQueue, prefixAtDispatch, type DrainNext } from './voiceCall/turnQueue.js';
 import { VOICE_CALL_WORKLET_NAME, VOICE_CALL_WORKLET_SOURCE, voiceCallSupported } from './voiceCall/captureWorklet.js';
 
 export type VoiceCallChip =
@@ -101,9 +102,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const handleVadRef = useRef<(e: VadEvent) => void>(() => {});
   const startingRef = useRef(false);
   const startAbortRef = useRef<AbortController | null>(null);
-  const inFlightKindRef = useRef<VoiceTurnKind | null>(null);
-  const pendingAudioRef = useRef<Array<{ audio: Blob; prefix?: string; durationSec?: number }>>([]);
-  const pendingReportRef = useRef(false);
+  const turnQueueRef = useRef(new VoiceTurnQueue<Blob>());
   const lastLevelRef = useRef(0);
   const lastLevelTsRef = useRef(0);
   const hangupRef = useRef<() => void>(() => {});
@@ -120,11 +119,29 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     addCaption('voice', t);
   }, [addCaption]);
 
+  const postTurnRef = useRef<(init: { kind: 'hello' | 'report' } | { audio: Blob; durationSec?: number }) => Promise<void>>(async () => {});
+
+  const drainNext = (next: DrainNext<Blob> | null) => {
+    if (next?.kind === 'utterance') {
+      void postTurnRef.current({ audio: next.item.audio, durationSec: next.item.durationSec });
+      return;
+    }
+    if (next?.kind === 'report') {
+      void postTurnRef.current({ kind: 'report' });
+      return;
+    }
+    if (!turnQueueRef.current.inFlightKind) {
+      thinkingRef.current = false;
+      setThinking(false);
+    }
+  };
+
   const abortTurn = useCallback(() => {
     turnAbortRef.current?.abort();
     turnAbortRef.current = null;
     thinkingRef.current = false;
     setThinking(false);
+    drainNext(turnQueueRef.current.abort({ drain: true }));
   }, []);
 
   const teardownMedia = useCallback(() => {
@@ -150,9 +167,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     const id = callIdRef.current;
     callIdRef.current = null;
     activeRef.current = false;
-    pendingAudioRef.current = [];
-    pendingReportRef.current = false;
-    inFlightKindRef.current = null;
+    turnQueueRef.current.reset();
     abortTurn();
     ttsRef.current?.stop();
     teardownMedia();
@@ -177,50 +192,37 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
 
   hangupRef.current = hangup;
 
-  const postTurn = useCallback(async (init: { kind: 'hello' | 'report' } | { audio: Blob; prefix?: string; durationSec?: number }) => {
+  const postTurn = useCallback(async (init: { kind: 'hello' | 'report' } | { audio: Blob; durationSec?: number }) => {
     const callId = callIdRef.current;
     if (!callId) return;
     const kind: VoiceTurnKind = 'audio' in init ? 'utterance' : init.kind;
-    const action = decideIncomingTurn(kind, inFlightKindRef.current, Boolean(ttsRef.current?.playing));
+    const { action, token } = turnQueueRef.current.offer(kind, Boolean(ttsRef.current?.playing));
     if (action === 'skip') return;
     if (action === 'queue') {
-      if (kind === 'report') pendingReportRef.current = true;
+      if (kind === 'report') turnQueueRef.current.enqueueReport();
       else if ('audio' in init) {
-        pendingAudioRef.current.push({
-          audio: init.audio,
-          prefix: init.prefix,
-          durationSec: init.durationSec,
-        });
+        turnQueueRef.current.enqueueAudio({ audio: init.audio, durationSec: init.durationSec });
       }
       return;
     }
-    if (action === 'barge') abortTurn();
+    if (token == null) return;
+    // offer('barge') already invalidated in-flight and began this turn.
+    if (action === 'barge') {
+      turnAbortRef.current?.abort();
+      turnAbortRef.current = null;
+    }
 
     const ac = new AbortController();
     turnAbortRef.current = ac;
-    inFlightKindRef.current = kind;
     thinkingRef.current = true;
     setThinking(true);
-    const drainQueue = () => {
-      inFlightKindRef.current = null;
-      thinkingRef.current = false;
-      setThinking(false);
-      const nextAudio = pendingAudioRef.current.shift();
-      if (nextAudio) {
-        void postTurn({ audio: nextAudio.audio, prefix: nextAudio.prefix, durationSec: nextAudio.durationSec });
-        return;
-      }
-      if (pendingReportRef.current) {
-        pendingReportRef.current = false;
-        void postTurn({ kind: 'report' });
-      }
-    };
     try {
       let res: Response;
       if ('audio' in init) {
         const fd = new FormData();
         fd.append('audio', init.audio, 'utterance.wav');
-        if (init.prefix) fd.append('prefix', init.prefix);
+        const prefix = prefixAtDispatch(pendingPrefixRef.current);
+        if (prefix) fd.append('prefix', prefix);
         if (init.durationSec != null && Number.isFinite(init.durationSec)) {
           fd.append('durationSec', String(init.durationSec));
         }
@@ -283,10 +285,12 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     } finally {
       if (turnAbortRef.current === ac) {
         turnAbortRef.current = null;
-        drainQueue();
       }
+      drainNext(turnQueueRef.current.finish(token));
     }
-  }, [abortTurn, addCaption, speak]);
+  }, [addCaption, speak]);
+
+  postTurnRef.current = postTurn;
 
   const handleVad = useCallback((e: VadEvent) => {
     if (e.type === 'utteranceStart') {
@@ -310,9 +314,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       const samples = ring.slice(e.startT, e.endT);
       if (samples.length < 1600) return; // < ~100 ms at 16 kHz after downsample; VAD already gated
       const wav = sliceAndEncodeWav(samples, sampleRateRef.current);
-      const prefix = pendingPrefixRef.current || undefined;
       const durationSec = samples.length / sampleRateRef.current;
-      void postTurn({ audio: wav, prefix, durationSec });
+      void postTurn({ audio: wav, durationSec });
     }
   }, [abortTurn, postTurn]);
 
