@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import type { TranscriptEvent } from '@tierwyn/shared';
 import { issueSpawnToken, revokeSpawnTokensForConversation } from '../spawn/tokens.js';
-import { digestEvents } from './digest.js';
+import { clipReportMessage, clipTail, digestEvents } from './digest.js';
 
 function ev(over: Partial<TranscriptEvent> & Pick<TranscriptEvent, 'type'>): TranscriptEvent {
   return {
@@ -55,13 +55,52 @@ describe('digestEvents', () => {
     expect(out.length).toBeLessThanOrEqual(1600);
   });
 
-  it('uses a longer last-message tail for REPORT than for UTTERANCE', () => {
-    const body = 'word '.repeat(200); // ~1000 chars
+  it('keeps the last 400 chars of an utterance last-message and the ends of a report', () => {
+    const question = 'should I switch the profile?';
+    const body = `UNIQUEHEADTOKEN ${'z'.repeat(800)}${question}`;
     const events = [ev({ type: 'message', payload: { chunk: body, final: true }, ts: 1 })];
     const utterance = digestEvents(events, 'utterance');
     const report = digestEvents(events, 'report');
-    expect(report.length).toBeGreaterThan(utterance.length);
+    expect(utterance).toMatch(/last message: …/);
+    expect(utterance).toContain(question);
+    expect(utterance).not.toContain('UNIQUEHEADTOKEN');
     expect(report).toContain('last message:');
+    expect(report).toContain('UNIQUEHEADTOKEN');
+    expect(report).toContain(question);
+    expect(report.length).toBeGreaterThan(utterance.length);
+  });
+
+  it('clipTail keeps a trailing question', () => {
+    const q = 'do you want me to continue?';
+    const long = `${'x'.repeat(500)}${q}`;
+    const out = clipTail(long, 400);
+    expect(out.startsWith('…')).toBe(true);
+    expect(out.endsWith(q)).toBe(true);
+    expect(out.length).toBeLessThanOrEqual(400);
+  });
+
+  it('clipReportMessage keeps head and tail', () => {
+    const head = 'HEADSTART';
+    const tail = 'TAILQUESTION?';
+    const long = `${head}${'m'.repeat(2000)}${tail}`;
+    const out = clipReportMessage(long);
+    expect(out.startsWith(head)).toBe(true);
+    expect(out.endsWith(tail)).toBe(true);
+    expect(out).toContain('…');
+  });
+
+  it('adds last operator prompt from the newest prompt event', () => {
+    const token = issueSpawnToken('digest-conv', 'sess-digest');
+    const out = digestEvents([
+      ev({ type: 'prompt', payload: { text: 'old prompt' }, ts: 1 }),
+      ev({ type: 'prompt', payload: { text: `please look at HTTP_ROUTES Bearer ${token}` }, ts: 2 }),
+      ev({ type: 'message', payload: { chunk: 'done', final: true }, ts: 3 }),
+    ], 'utterance');
+    expect(out).toContain('last operator prompt:');
+    expect(out).toContain('HTTP_ROUTES');
+    expect(out).not.toContain(token);
+    expect(out).toContain('[REDACTED]');
+    expect(out).not.toContain('old prompt');
   });
 
   it('strips digest block tags and redacts before clipping', () => {

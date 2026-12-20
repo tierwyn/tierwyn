@@ -574,6 +574,44 @@ describe('voice-call routes', () => {
     }
   });
 
+  it('utterance after a report still includes the last agent message in the digest', async () => {
+    createSession(db, { id: 'sess-vc-digest', conversationId: cid });
+    appendEvent(db, {
+      sessionId: 'sess-vc-digest',
+      type: 'message',
+      sender: 'agent',
+      payload: { chunk: 'I finished the profile switch and the tests passed.', final: true },
+    });
+    const backend = scriptedBackend((input) => {
+      if (input.kind === 'report') return ['N\nThe agent just wrapped up.\n'];
+      return ['N\nGot it.\n'];
+    });
+    const app = appWith(backend);
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const report = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'report' }),
+      });
+      expect(report.status).toBe(200);
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(turn.status).toBe(200);
+      const utterance = backend.inputs.find((i) => i.kind === 'utterance');
+      expect(utterance?.digest).toContain('last message:');
+      expect(utterance?.digest).toContain('tests passed');
+    } finally {
+      await close();
+    }
+  });
+
   it('hold=1 transcribes then waits without calling the front backend', async () => {
     const backend = scriptedBackend(['F\nshould not run']);
     const app = appWith(backend);

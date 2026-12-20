@@ -385,7 +385,21 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         const since = call.lastReportTs == null
           ? events.slice(-60)
           : events.filter((e) => e.ts > call.lastReportTs!);
-        const digest = digestEvents(since, kind, now());
+        let digestWindow = since;
+        if (kind === 'utterance' && call.lastReportTs != null) {
+          let lastAgent: (typeof events)[number] | undefined;
+          for (let i = events.length - 1; i >= 0; i--) {
+            const e = events[i]!;
+            if (e.type === 'message' && (e.payload as { final?: boolean }).final !== false) {
+              lastAgent = e;
+              break;
+            }
+          }
+          if (lastAgent && lastAgent.ts <= call.lastReportTs && !since.includes(lastAgent)) {
+            digestWindow = [...since, lastAgent];
+          }
+        }
+        const digest = digestEvents(digestWindow, kind, now());
         const live = deps.getLiveStatus?.(call.conversationId);
         let agentStatus: FrontTurnInput['agentStatus'] = live?.status ?? 'none';
         let agentAgeSec = live?.ageSec;
