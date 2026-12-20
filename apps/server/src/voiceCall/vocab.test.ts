@@ -72,6 +72,28 @@ describe('buildWhisperPrompt', () => {
     expect(out).toContain('useVoiceCall.ts');
   });
 
+  it('keeps only path basenames from a shell command, never pipes or flags', () => {
+    const out = buildWhisperPrompt({
+      events: [
+        ev({
+          type: 'tool_call',
+          payload: {
+            toolUseId: 't2',
+            name: 'Bash',
+            input: { command: 'rg -n foo apps/server/src/index.ts 2>/dev/null | head -20 && ls' },
+          },
+        }),
+        ev({ type: 'tool_call', payload: { toolUseId: 't3', name: 'Bash', input: { command: 'npm test' } } }),
+      ],
+    });
+    expect(out).toContain('index.ts');
+    expect(out).not.toContain('|');
+    expect(out).not.toContain('head');
+    expect(out).not.toContain('-20');
+    expect(out).not.toContain('npm');
+    expect(out).not.toContain('null');
+  });
+
   it('extracts identifier-like tokens from the last two agent finals and last two prompts', () => {
     const out = buildWhisperPrompt({
       events: [

@@ -39,4 +39,19 @@ describe('isHallucination', () => {
     expect(isHallucination('weather in London', 0.8, prompt)).toBe(false);
     expect(isHallucination('Bristol', 1.0)).toBe(false);
   });
+
+  it('drops a prompt echo (or the prompt doubled / concatenated) on clips over 2s', () => {
+    const prompt = 'Acme, Bristol, Tierwyn, Grok Build, index.ts | head -20';
+    expect(isHallucination(prompt, 4, prompt)).toBe(true);
+    expect(isHallucination(`${prompt}${prompt}`, 6, prompt)).toBe(true);
+    expect(isHallucination('| head -20, index.ts | head -20, index.ts| head -20, index.ts', 5, prompt)).toBe(true);
+    expect(isHallucination('Acme, Tierwyn, Bristol.', 3, prompt)).toBe(true);
+  });
+
+  it('keeps a real sentence that shares one vocab token', () => {
+    const prompt = 'Acme, Bristol, Tierwyn, Grok Build';
+    expect(isHallucination('ask Acme to run the tests', 3, prompt)).toBe(false);
+    expect(isHallucination('what is Tierwyn doing right now', 4, prompt)).toBe(false);
+    expect(isHallucination('Grok Build', 2.5, prompt)).toBe(false);
+  });
 });

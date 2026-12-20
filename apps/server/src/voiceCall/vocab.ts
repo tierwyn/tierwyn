@@ -17,13 +17,23 @@ function splitVocab(raw: string): string[] {
   return raw.split(/[\n,]+/).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean);
 }
 
-function toolTargetName(input: Record<string, unknown>): string {
-  const raw = input.command ?? input.file_path ?? input.path ?? input.filePath ?? input.target;
+/** Basenames of path-like words in a shell command; never the command syntax itself. */
+function commandPathNames(command: string): string[] {
+  return command
+    .split(/[\s|&;<>()`'"=]+/)
+    .filter((w) => (w.includes('/') || w.includes('\\')) && !w.startsWith('/dev/'))
+    .map((w) => basename(w.replace(/\\/g, '/')))
+    .filter((n) => /^[\w.-]+$/.test(n) && /[A-Za-z]/.test(n));
+}
+
+function toolTargetNames(input: Record<string, unknown>): string[] {
+  if (typeof input.command === 'string') return commandPathNames(input.command);
+  const raw = input.file_path ?? input.path ?? input.filePath ?? input.target;
   if (typeof raw === 'string' && raw.trim()) {
     const looksPath = raw.includes('/') || raw.includes('\\');
-    return looksPath ? basename(raw) : (raw.trim().split(/\s+/)[0] ?? '');
+    return [looksPath ? basename(raw) : (raw.trim().split(/\s+/)[0] ?? '')];
   }
-  return '';
+  return [];
 }
 
 export function extractIdentifiers(text: string): string[] {
@@ -97,8 +107,7 @@ function fileAndToolTokens(events: TranscriptEvent[]): string[] {
     if (e.type === 'tool_call') {
       const input = (e.payload as { input?: Record<string, unknown> }).input;
       if (input && typeof input === 'object') {
-        const name = toolTargetName(input);
-        if (name) out.push(name);
+        out.push(...toolTargetNames(input).filter(Boolean));
       }
     } else if (e.type === 'file_change') {
       const path = String((e.payload as { path?: string }).path ?? '');
