@@ -19,6 +19,8 @@ export type ProbeSpawn = (cmd: string, args: string[], opts: { cwd?: string }) =
 
 export const PROBE_TIMEOUT_MS = 15_000;
 export const PROBE_TTL_MS = 60 * 60 * 1000;
+/** Failures are remembered briefly so request paths (usage, resume plan, compaction) never re-probe a dead CLI. */
+export const PROBE_FAIL_TTL_MS = 60 * 1000;
 
 /** Model-id prefix → provider. Small on purpose; unknown ids → 'unknown'. */
 const PROVIDER_BY_PREFIX: Array<[string, string]> = [
@@ -96,15 +98,20 @@ export async function probeGrokModels(
     const deadline = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error('grok probe: timed out')), opts.timeoutMs ?? PROBE_TIMEOUT_MS);
     });
-    proc.once('error', () => { /* surfaces as timeout/EOF below */ });
-    return await Promise.race([run, deadline]);
+    // Missing binary / early exit must fail now, not after the full timeout.
+    const dead = new Promise<never>((_, reject) => {
+      proc.once('error', (e) => reject(new Error(`grok probe: spawn failed: ${(e as Error).message}`)));
+      proc.once('exit', (code) => reject(new Error(`grok probe: exited early (${code})`)));
+    });
+    run.catch(() => { /* raced below; avoid unhandled rejection after the race settles */ });
+    return await Promise.race([run, deadline, dead]);
   } finally {
     if (timer) clearTimeout(timer);
     try { termChildProcess(proc, { group: true }); } catch { /* already gone */ }
   }
 }
 
-let cached: { at: number; bin: string; models: ModelDescriptor[] } | null = null;
+let cached: { at: number; bin: string; models: ModelDescriptor[]; failed?: boolean } | null = null;
 let inflight: Promise<ModelDescriptor[]> | null = null;
 
 /** Cached + deduped probe; `[]` on any failure (caller falls back). */
@@ -113,11 +120,11 @@ export async function discoverGrokModels(
   opts: { spawnFn?: ProbeSpawn; timeoutMs?: number; now?: number } = {},
 ): Promise<ModelDescriptor[]> {
   const now = opts.now ?? Date.now();
-  if (cached && cached.bin === bin && now - cached.at < PROBE_TTL_MS) return cached.models;
+  if (cached && cached.bin === bin && now - cached.at < (cached.failed ? PROBE_FAIL_TTL_MS : PROBE_TTL_MS)) return cached.models;
   if (!inflight) {
     inflight = probeGrokModels(bin, opts)
       .then((models) => { cached = { at: Date.now(), bin, models }; return models; })
-      .catch(() => [] as ModelDescriptor[])
+      .catch(() => { cached = { at: Date.now(), bin, models: [], failed: true }; return [] as ModelDescriptor[]; })
       .finally(() => { inflight = null; });
   }
   return inflight;

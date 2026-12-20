@@ -97,4 +97,44 @@ describe('grok model probe', () => {
     expect(names).toContain('claude-opus-5-5');
     expect(names).toContain('composer-2.5');
   });
+
+  it('fails fast on a spawn error instead of waiting for the timeout', async () => {
+    const t0 = Date.now();
+    await expect(probeGrokModels('nope', {
+      timeoutMs: 10_000,
+      spawnFn: () => {
+        const p = fakeGrok({ silent: true });
+        setImmediate(() => p.emit('error', new Error('spawn nope ENOENT')));
+        return p as unknown as ChildProcess;
+      },
+    })).rejects.toThrow(/spawn failed/);
+    expect(Date.now() - t0).toBeLessThan(2000);
+  });
+
+  it('fails fast when the child exits early', async () => {
+    await expect(probeGrokModels('x', {
+      timeoutMs: 10_000,
+      spawnFn: () => {
+        const p = fakeGrok({ silent: true });
+        setImmediate(() => p.emit('exit', 1));
+        return p as unknown as ChildProcess;
+      },
+    })).rejects.toThrow(/exited early/);
+  });
+
+  it('negative-caches a failed probe so callers do not re-spawn', async () => {
+    let spawns = 0;
+    const spawnFn = () => {
+      spawns++;
+      const p = fakeGrok({ silent: true });
+      setImmediate(() => p.emit('exit', 1));
+      return p as unknown as ChildProcess;
+    };
+    expect(await discoverGrokModels('x', { spawnFn })).toEqual([]);
+    expect(await discoverGrokModels('x', { spawnFn })).toEqual([]);
+    expect(spawns).toBe(1);
+    // After the short fail TTL it probes again.
+    expect(await discoverGrokModels('x', { spawnFn, now: Date.now() + 61_000 })).toEqual([]);
+    expect(spawns).toBe(2);
+  });
 });
