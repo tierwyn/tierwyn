@@ -453,6 +453,7 @@ function normaliseVoiceCall(call: VoiceCallSettings): VoiceCallSettings {
     language: normaliseVoiceCallLanguage(call.language),
     vocabulary,
     debugLog: call.debugLog !== false,
+    confirmLowConfidence: call.confirmLowConfidence !== false,
   };
 }
 

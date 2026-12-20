@@ -792,6 +792,8 @@ export interface VoiceCallSettings {
   vocabulary: string;
   /** When true, append a 48 h content log of call turns under the data dir. */
   debugLog: boolean;
+  /** Ask "I heard: … Send it?" when Whisper is unsure or the phrase is referential-only. */
+  confirmLowConfidence: boolean;
 }
 
 export const VOICE_CALL_DEFAULTS: VoiceCallSettings = {
@@ -807,6 +809,7 @@ export const VOICE_CALL_DEFAULTS: VoiceCallSettings = {
   language: 'en',
   vocabulary: '',
   debugLog: true,
+  confirmLowConfidence: true,
 };
 
 /** Energy-VAD onset ratio for `voice.call.sensitivity`. Offset is 0.7 × onset. */

@@ -2358,6 +2358,24 @@ export function SettingsModal({
                             <span className="toggle-knob" />
                           </button>
                         </div>
+                        <div className="modal-field" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                          <div>
+                            <span className="modal-label">Confirm unclear transcripts</span>
+                            <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>
+                              When Whisper is unsure, the voice asks “I heard: … Send it?” before forwarding.
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={call.confirmLowConfidence !== false}
+                            className={`toggle-switch${call.confirmLowConfidence !== false ? ' on' : ''}`}
+                            onClick={() => saveVoice({ call: { confirmLowConfidence: call.confirmLowConfidence === false } })}
+                            aria-label="Toggle low-confidence confirm"
+                          >
+                            <span className="toggle-knob" />
+                          </button>
+                        </div>
                         <div className="modal-field">
                           <span className="modal-label">Session profile</span>
                           <SelectDropdown<string>

@@ -8,7 +8,7 @@ import { redactAll } from '../secrets/redactAll.js';
 export const VOICE_CALL_LOG_DIR = 'voice-call-log';
 export const VOICE_CALL_LOG_TTL_MS = 48 * 60 * 60 * 1000;
 
-export type JournalTag = 'F' | 'N' | 'W' | 'hold' | 'dropped';
+export type JournalTag = 'F' | 'N' | 'W' | 'hold' | 'dropped' | 'confirm';
 
 export interface JournalFields {
   kind: string;

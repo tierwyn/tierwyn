@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { DEFAULT_VOICE_CLEANUP_PROMPT, defaultVoiceProviderValues, type VoiceCleanupSettings } from '@tierwyn/shared';
-import { cleanTranscript, findBin, WHISPER_MODELS, modelPath, dataDir, clean, buildTranscribeArgv, sanitiseWhisperPrompt } from './whisper.js';
+import { cleanTranscript, findBin, WHISPER_MODELS, modelPath, dataDir, clean, buildTranscribeArgv, sanitiseWhisperPrompt, parseWhisperJsonFull } from './whisper.js';
 
 describe('cleanTranscript', () => {
   it('strips [BLANK_AUDIO] annotation lines', () => {
@@ -71,6 +71,27 @@ describe('buildTranscribeArgv', () => {
 
   it('caps the prompt at 800 characters', () => {
     expect(sanitiseWhisperPrompt(`${'a'.repeat(900)}\n\tb`)).toHaveLength(800);
+  });
+
+  it('appends -ojf -of when jsonFull is requested and omits them otherwise', () => {
+    const withJson = buildTranscribeArgv({
+      bin: 'whisper-cli',
+      model: 'm',
+      wav: 'w',
+      jsonFull: { outBase: '/tmp/scratch/out' },
+    });
+    expect(withJson.slice(-3)).toEqual(['-ojf', '-of', '/tmp/scratch/out']);
+    const plain = buildTranscribeArgv({ bin: 'whisper-cli', model: 'm', wav: 'w' });
+    expect(plain).not.toContain('-ojf');
+    expect(plain).not.toContain('-of');
+  });
+});
+
+describe('parseWhisperJsonFull', () => {
+  it('skips [_…] special tokens', () => {
+    expect(parseWhisperJsonFull({
+      transcription: [{ tokens: [{ text: '[_BEG_]', p: 1 }, { text: ' hi', p: 0.8 }] }],
+    })).toEqual([{ text: ' hi', p: 0.8 }]);
   });
 });
 

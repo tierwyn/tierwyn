@@ -716,6 +716,174 @@ describe('voice-call routes', () => {
     }
   });
 
+  it('low-confidence F becomes a confirm and yes forwards the held text', async () => {
+    const backend = scriptedBackend(['F\nOn it.\n']);
+    const app = appWith(backend, {
+      transcribe: async () => ({
+        text: 'weather in coffee Italy',
+        low: true,
+        minP: 0.15,
+        meanP: 0.58,
+        lowTokens: ['tier', 'wing'],
+      }),
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(await readNdjson(turn)).toEqual([
+        { t: 'heard', text: 'weather in coffee Italy' },
+        { t: 'decision', forward: false, confirm: true, text: 'weather in coffee Italy' },
+        { t: 'say', text: 'I heard: weather in coffee Italy. Send it?' },
+        { t: 'done' },
+      ]);
+      expect(backend.inputs).toHaveLength(1);
+    } finally {
+      await close();
+    }
+  });
+
+  it('confirm yes via flush forwards the held text without a second front call', async () => {
+    const backend = scriptedBackend(['F\nOn it.\n']);
+    const app = appWith(backend, {
+      transcribe: async () => ({
+        text: 'weather in coffee Italy',
+        low: true,
+        minP: 0.15,
+        meanP: 0.58,
+        lowTokens: ['coffee'],
+      }),
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(backend.inputs).toHaveLength(1);
+
+      const yes = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'flush', prefix: 'yes' }),
+      });
+      expect(await readNdjson(yes)).toEqual([
+        { t: 'heard', text: 'yes' },
+        { t: 'decision', forward: true, text: 'weather in coffee Italy' },
+        { t: 'done' },
+      ]);
+      expect(backend.inputs).toHaveLength(1);
+    } finally {
+      await close();
+    }
+  });
+
+  it('confirm other drops the held F and judges the new utterance', async () => {
+    const backend = scriptedBackend((input) => {
+      if (input.utterance === 'weather in Acme') return ['F\nOn it.\n'];
+      return ['F\nOn it.\n'];
+    });
+    const app = appWith(backend, {
+      transcribe: async () => ({
+        text: 'weather in coffee Italy',
+        low: true,
+        minP: 0.15,
+        meanP: 0.5,
+        lowTokens: ['coffee'],
+      }),
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(backend.inputs).toHaveLength(1);
+
+      const corr = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'flush', prefix: 'weather in Acme' }),
+      });
+      const lines = await readNdjson(corr) as Array<Record<string, unknown>>;
+      expect(lines.find((l) => l.t === 'heard')).toEqual({ t: 'heard', text: 'weather in Acme' });
+      // flush has no tokens, so this F forwards (not confirm)
+      expect(lines.find((l) => l.t === 'decision')).toEqual({
+        t: 'decision',
+        forward: true,
+        text: 'weather in Acme',
+      });
+      expect(backend.inputs).toHaveLength(2);
+      expect(backend.inputs[1]?.utterance).toBe('weather in Acme');
+    } finally {
+      await close();
+    }
+  });
+
+  it('confirm no drops the held text; other processes the new utterance', async () => {
+    let n = 0;
+    const backend = scriptedBackend((input) => {
+      n += 1;
+      if (n === 1) return ['F\nOn it.\n'];
+      return ['F\nGot it.\n'];
+    });
+    const app = appWith(backend, {
+      transcribe: async () => ({
+        text: 'weather in coffee Italy',
+        low: true,
+        minP: 0.15,
+        meanP: 0.5,
+        lowTokens: ['coffee'],
+      }),
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+
+      const no = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'flush', prefix: 'no' }),
+      });
+      expect(await readNdjson(no)).toEqual([
+        { t: 'heard', text: 'no' },
+        { t: 'decision', forward: false, text: '' },
+        { t: 'say', text: 'Dropped.' },
+        { t: 'done' },
+      ]);
+      expect(backend.inputs).toHaveLength(1);
+
+      const fd2 = new FormData();
+      fd2.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd2 });
+      // pendingConfirm already cleared; this is a new low-confidence F → confirm again
+      expect(backend.inputs).toHaveLength(2);
+    } finally {
+      await close();
+    }
+  });
+
   it('hold=1 transcribes then waits without calling the front backend', async () => {
     const backend = scriptedBackend(['F\nshould not run']);
     const app = appWith(backend);

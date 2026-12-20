@@ -44,6 +44,7 @@ import {
 } from '../repositories/drafts.js';
 import type { SessionManager } from '../sessionManager.js';
 import { continueEnhanceUnderLock } from './enhance.js';
+import { confidenceFromTokens } from '../voiceCall/confidence.js';
 
 /** 25 MB upload cap — matches the Express JSON body limit at index.ts:172. */
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
@@ -224,25 +225,36 @@ export async function transcribeBuffer(opts: {
   model: WhisperModel;
   language?: string;
   prompt?: string;
+  jsonFull?: boolean;
   signal?: AbortSignal;
-}): Promise<{ text: string }> {
+}): Promise<{ text: string; minP?: number; meanP?: number; lowTokens?: string[]; low?: boolean }> {
   const bin = findBin();
   if (!bin.ok) throw new Error(`whisper-cli binary not available: ${bin.error}`);
   const modelFile = modelPath(opts.model);
   if (!existsSync(modelFile)) throw new Error(`model not available: ${opts.model}`);
   const scratch = mkdtempSync(join(tmpdir(), 'tierwyn-transcribe-'));
   const wav = join(scratch, 'out.wav');
+  const outBase = join(scratch, 'out');
   try {
     await transcodeToWav(opts.inputPath, wav, opts.signal);
-    const { text } = await transcribe({
+    const result = await transcribe({
       bin: bin.path,
       model: modelFile,
       wav,
       language: opts.language,
       prompt: opts.prompt,
       signal: opts.signal,
+      ...(opts.jsonFull ? { jsonFull: { outBase } } : {}),
     });
-    return { text };
+    if (!opts.jsonFull) return { text: result.text };
+    const stats = confidenceFromTokens(result.tokens ?? []);
+    return {
+      text: result.text,
+      minP: stats.minP,
+      meanP: stats.meanP,
+      lowTokens: stats.lowTokens,
+      low: stats.low,
+    };
   } finally {
     try { rmSync(scratch, { recursive: true, force: true }); } catch { /* best-effort */ }
   }

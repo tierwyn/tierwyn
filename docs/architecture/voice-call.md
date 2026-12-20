@@ -14,7 +14,7 @@ Call talk is **not** dictation. Dictation still fills the composer; a call never
 2. The client encodes a 16 kHz mono WAV and `POST`s it to `/voice-call/:id/turn`.
 3. The server transcribes with local whisper.cpp (`-l` from settings, default English, plus a conversation vocabulary `--prompt`), drops hallucinations, and streams a **front-tier** reply as NDJSON.
 4. The front model starts every reply with a tag:
-   - **F** — forward the operator's **verbatim** words to the back-tier agent (never the front model's text). When the utterance is referential or elliptical, an optional second line `R: <one sentence>` is a labelled reading of what they want the agent to do. The stored prompt is still the verbatim words first, then `(Voice assistant's reading, may be wrong; …: <R>)`. `R` is dropped unless the tag is F, the transcript is non-empty, and the conversation is not a Private Assistant or Super inbox.
+   - **F** — forward the operator's **verbatim** words to the back-tier agent (never the front model's text). When the utterance is referential or elliptical, an optional second line `R: <one sentence>` is a labelled reading of what they want the agent to do. The stored prompt is still the verbatim words first, then `(Voice assistant's reading, may be wrong; …: <R>)`. `R` is dropped unless the tag is F, the transcript is non-empty, and the conversation is not a Private Assistant or Super inbox. If Settings → Voice → Confirm unclear transcripts is on (default) and Whisper's per-token confidence is low, or the phrase is a short referential-only “yes / go ahead / that one” with no reading, the server holds the F and asks “I heard: … Send it?” instead of forwarding. A following yes/yeah/send/go/correct sends the held words; no/cancel/scratch that drops them; anything else is treated as a correction.
    - **N** — speak only; nothing is sent to the agent.
    - **W** — wait; keep listening and prepend this transcript to the next utterance. A capped-utterance hold, or a transcript that ends on a trailing conjunction/filler ("and", "so", "I want you to", …), uses the same wait path **without** calling the front model. W and hold turns are not stored as separate front-session history entries. If the operator stays silent after a wait (`max(4000, 3 × silence)` ms), the client posts `{kind:'flush', prefix}` so the held words are judged. Flush skips Whisper and the hold checks; a front-model `W` is treated as `N`.
 5. Spoken sentences go through the existing TTS path (`POST /tts/synthesize`, or browser speech as fallback).
@@ -83,6 +83,7 @@ Stored as `voice.call` in the existing `voice` settings row. No migration.
 | Spoken language | `en` (`auto` allowed; other values must be a 2-letter code) |
 | Names you say often | empty (comma/newline list, ≤ 1000 chars, merged into Whisper `--prompt`) |
 | Call-turn log | on (48 h JSONL under the data dir; content is redacted) |
+| Confirm unclear transcripts | on (Whisper `-ojf` token p; confirm before forwarding a low-confidence or referential-only F) |
 | Session profile | first enabled Claude Code Haiku |
 | Max utterance | 30 s (clamped 5–60; 2 MB upload ≈ 60 s of 16 kHz PCM16) |
 

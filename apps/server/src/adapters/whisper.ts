@@ -9,7 +9,7 @@
  */
 import { spawn } from 'child_process';
 import { buildChildEnv } from '../childEnv.js';
-import { createWriteStream, renameSync, statSync, unlinkSync, existsSync, mkdirSync } from 'fs';
+import { createWriteStream, renameSync, statSync, unlinkSync, existsSync, mkdirSync, readFileSync } from 'fs';
 import { homedir, availableParallelism } from 'os';
 import { join, dirname } from 'path';
 import { Readable } from 'stream';
@@ -107,6 +107,8 @@ export interface TranscribeOptions {
   language?: string;
   /** Initial-prompt bias. Newlines collapsed, capped at 800 chars. */
   prompt?: string;
+  /** When set, whisper-cli writes `<outBase>.json` (`-ojf -of`). */
+  jsonFull?: { outBase: string };
   threads?: number;
   signal?: AbortSignal;
 }
@@ -123,12 +125,56 @@ export function buildTranscribeArgv(opts: TranscribeOptions): string[] {
   const args = ['-m', opts.model, '-f', opts.wav, '-l', lang, '-t', threads, '-nt', '-np'];
   const prompt = opts.prompt ? sanitiseWhisperPrompt(opts.prompt) : '';
   if (prompt) args.push('--prompt', prompt);
+  if (opts.jsonFull?.outBase) args.push('-ojf', '-of', opts.jsonFull.outBase);
   return args;
+}
+
+export interface WhisperToken {
+  text: string;
+  p: number;
+}
+
+export function isSpecialWhisperToken(text: string): boolean {
+  const t = text.trim();
+  return t.startsWith('[_') && t.endsWith(']');
+}
+
+/** Per-token rows from whisper-cli `-ojf` JSON (`<outBase>.json`). */
+export function parseWhisperJsonFull(raw: unknown): WhisperToken[] {
+  const tokens: WhisperToken[] = [];
+
+  const take = (tok: unknown): void => {
+    if (!tok || typeof tok !== 'object') return;
+    const t = tok as Record<string, unknown>;
+    const text = typeof t.text === 'string' ? t.text
+      : typeof t.t === 'string' ? t.t
+      : '';
+    const p = typeof t.p === 'number' ? t.p
+      : typeof t.p === 'string' ? Number(t.p)
+      : NaN;
+    if (!text || isSpecialWhisperToken(text) || !Number.isFinite(p)) return;
+    tokens.push({ text, p });
+  };
+
+  const walk = (node: unknown): void => {
+    if (!node || typeof node !== 'object') return;
+    const o = node as Record<string, unknown>;
+    if (Array.isArray(o.tokens)) {
+      for (const tok of o.tokens) take(tok);
+    }
+    if (Array.isArray(o.transcription)) {
+      for (const seg of o.transcription) walk(seg);
+    }
+  };
+
+  walk(raw);
+  return tokens;
 }
 
 export interface TranscribeResult {
   text: string;
   stderr: string;
+  tokens?: WhisperToken[];
 }
 
 /**
@@ -168,7 +214,16 @@ export function transcribe(opts: TranscribeOptions): Promise<TranscribeResult> {
         reject(new Error(`whisper-cli exited ${code}: ${stderr.trim() || '(no stderr)'}`));
         return;
       }
-      resolve({ text: cleanTranscript(stdout), stderr });
+      let tokens: WhisperToken[] | undefined;
+      if (opts.jsonFull?.outBase) {
+        try {
+          const raw = JSON.parse(readFileSync(`${opts.jsonFull.outBase}.json`, 'utf8')) as unknown;
+          tokens = parseWhisperJsonFull(raw);
+        } catch {
+          tokens = [];
+        }
+      }
+      resolve({ text: cleanTranscript(stdout), stderr, ...(tokens ? { tokens } : {}) });
     });
   });
 }

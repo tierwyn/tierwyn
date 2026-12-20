@@ -268,12 +268,19 @@ describe('voice settings tts', () => {
     expect(s.backend).toBe('session');
   });
 
-  it('defaults call language to en, vocabulary empty, debugLog on', () => {
+  it('defaults call language to en, vocabulary empty, debugLog on, confirm on', () => {
     const db = freshDb();
     const s = getVoiceSettings(db).call;
     expect(s.language).toBe('en');
     expect(s.vocabulary).toBe('');
     expect(s.debugLog).toBe(true);
+    expect(s.confirmLowConfidence).toBe(true);
+  });
+
+  it('accepts confirmLowConfidence false', () => {
+    const db = freshDb();
+    updateVoiceSettings(db, { call: { confirmLowConfidence: false } });
+    expect(getVoiceSettings(db).call.confirmLowConfidence).toBe(false);
   });
 
   it('accepts auto or a 2-letter language and falls back to en otherwise', () => {

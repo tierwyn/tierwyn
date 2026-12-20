@@ -28,6 +28,12 @@ import {
 import { createFrontParser } from '../voiceCall/frontParse.js';
 import { readingForDecision } from '../voiceCall/reading.js';
 import { isTrailingHold } from '../voiceCall/trailingHold.js';
+import {
+  confirmPromptSay,
+  matchConfirmReply,
+  shouldConfirm,
+  type ConfidenceStats,
+} from '../voiceCall/confidence.js';
 import { getSuperByConversationId } from '../repositories/super.js';
 import { digestEvents } from '../voiceCall/digest.js';
 import { isHallucination } from '../voiceCall/hallucination.js';
@@ -69,8 +75,9 @@ export interface VoiceCallRouteDeps {
     model: WhisperModel;
     language?: string;
     prompt?: string;
+    jsonFull?: boolean;
     signal?: AbortSignal;
-  }) => Promise<{ text: string }>;
+  }) => Promise<{ text: string; minP?: number; meanP?: number; lowTokens?: string[]; low?: boolean }>;
   idleMs?: number;
   now?: () => number;
   getLiveStatus?: (conversationId: string) => VoiceCallLiveStatus | undefined;
@@ -80,7 +87,7 @@ export interface VoiceCallRouteDeps {
 
 type NdjsonLine =
   | { t: 'heard'; text: string }
-  | { t: 'decision'; forward: boolean; text: string; wait?: true; reading?: string }
+  | { t: 'decision'; forward: boolean; text: string; wait?: true; reading?: string; confirm?: true }
   | { t: 'say'; text: string }
   | { t: 'done' }
   | { t: 'dropped' }
@@ -100,6 +107,7 @@ interface CallState {
   model: string;
   cwd: string;
   rotating: boolean;
+  pendingConfirm: { text: string; reading?: string } | null;
 }
 
 function isWhisperModel(v: unknown): v is WhisperModel {
@@ -264,6 +272,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         model,
         cwd,
         rotating: false,
+        pendingConfirm: null,
       };
       active = call;
       armIdle(call);
@@ -387,6 +396,8 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         };
 
         let heard = '';
+        let sttStats: ConfidenceStats = { lowTokens: [], low: false };
+        const confirmEnabled = callSettings.confirmLowConfidence !== false;
         if (isFlush) {
           heard = prefix.trim();
           if (!heard) {
@@ -420,9 +431,17 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
               model,
               language: callSettings.language,
               prompt: whisperPrompt,
+              jsonFull: confirmEnabled,
               signal: ac.signal,
             });
             heard = result.text.trim();
+            sttStats = {
+              minP: result.minP,
+              meanP: result.meanP,
+              lowTokens: result.lowTokens ?? [],
+              low: result.low === true || (result.lowTokens?.length ?? 0) > 0
+                || (result.meanP != null && result.meanP < 0.55),
+            };
           } catch (err) {
             if (ac.signal.aborted) return;
             res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
@@ -455,6 +474,50 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         res.flushHeaders?.();
 
         if (kind === 'utterance') writeNdjson(res, { t: 'heard', text: heard });
+
+        if (call.pendingConfirm && kind === 'utterance') {
+          const reply = matchConfirmReply(heard);
+          if (reply === 'yes') {
+            const held = call.pendingConfirm;
+            call.pendingConfirm = null;
+            const reading = held.reading;
+            writeNdjson(res, {
+              t: 'decision',
+              forward: true,
+              text: held.text,
+              ...(reading ? { reading } : {}),
+            });
+            writeNdjson(res, { t: 'done' });
+            res.end();
+            emitLog('F', {
+              heard: held.text,
+              decision: { forward: true, text: held.text, ...(reading ? { reading } : {}) },
+              forward: true,
+              reading,
+            });
+            call.history.push({ userSaid: held.text, spoken: '' });
+            call.exchangeCount += 1;
+            await rotateIfNeeded(call);
+            return;
+          }
+          if (reply === 'no') {
+            call.pendingConfirm = null;
+            writeNdjson(res, { t: 'decision', forward: false, text: '' });
+            writeNdjson(res, { t: 'say', text: 'Dropped.' });
+            writeNdjson(res, { t: 'done' });
+            res.end();
+            emitLog('N', {
+              heard,
+              decision: { forward: false, text: '' },
+              forward: false,
+            });
+            call.history.push({ userSaid: heard, spoken: 'Dropped.' });
+            call.exchangeCount += 1;
+            await rotateIfNeeded(call);
+            return;
+          }
+          call.pendingConfirm = null;
+        }
 
         const trailingHold = !isFlush && kind === 'utterance' && isTrailingHold(heard);
         if (!isFlush && (hold || trailingHold) && kind === 'utterance') {
@@ -513,6 +576,8 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         let decisionSent = false;
         let rawReading: string | undefined;
         let decidedReading: string | undefined;
+        let confirmHeld = false;
+        let suppressSay = false;
         const omitReading = project?.kind === 'isolated'
           || Boolean(getSuperByConversationId(db, call.conversationId));
         const mapDecision = (decision: 'forward' | 'none' | 'wait'): 'forward' | 'none' | 'wait' =>
@@ -529,6 +594,27 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             heard,
             omit: omitReading,
           });
+          if (forward && shouldConfirm({
+            enabled: confirmEnabled,
+            heard,
+            reading: decidedReading,
+            stats: sttStats,
+          })) {
+            call.pendingConfirm = { text: heard, ...(decidedReading ? { reading: decidedReading } : {}) };
+            confirmHeld = true;
+            suppressSay = true;
+            writeNdjson(res, {
+              t: 'decision',
+              forward: false,
+              confirm: true,
+              text: heard,
+              ...(decidedReading ? { reading: decidedReading } : {}),
+            });
+            const say = confirmPromptSay(heard);
+            spoken = say;
+            writeNdjson(res, { t: 'say', text: say });
+            return;
+          }
           writeNdjson(res, {
             t: 'decision',
             forward,
@@ -545,7 +631,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             const { decision, say, reading } = parser.push(chunk);
             if (reading) rawReading = reading;
             if (decision) emitDecision(decision);
-            if (decision === 'wait') continue;
+            if (decision === 'wait' || suppressSay) continue;
             for (const sentence of say) {
               spoken += (spoken ? ' ' : '') + sentence;
               writeNdjson(res, { t: 'say', text: sentence });
@@ -568,28 +654,33 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         if (flushed.reading) rawReading = flushed.reading;
         const mappedDecision = mapDecision(flushed.decision);
         emitDecision(mappedDecision);
-        for (const sentence of flushed.say) {
-          spoken += (spoken ? ' ' : '') + sentence;
-          writeNdjson(res, { t: 'say', text: sentence });
+        if (!suppressSay) {
+          for (const sentence of flushed.say) {
+            spoken += (spoken ? ' ' : '') + sentence;
+            writeNdjson(res, { t: 'say', text: sentence });
+          }
         }
         writeNdjson(res, { t: 'done' });
         res.end();
 
-        const wait = mappedDecision === 'wait';
-        const forward = mappedDecision === 'forward' && Boolean(heard);
-        const tag: JournalTag = mappedDecision === 'forward' ? 'F' : mappedDecision === 'wait' ? 'W' : 'N';
+        const wait = mappedDecision === 'wait' && !confirmHeld;
+        const forward = mappedDecision === 'forward' && Boolean(heard) && !confirmHeld;
+        const tag: JournalTag = confirmHeld
+          ? 'confirm'
+          : mappedDecision === 'forward' ? 'F' : mappedDecision === 'wait' ? 'W' : 'N';
         emitLog(tag, {
           heard,
           decision: {
             forward,
-            text: forward ? heard : '',
+            text: confirmHeld ? heard : (forward ? heard : ''),
             ...(wait ? { wait: true as const } : {}),
+            ...(confirmHeld ? { confirm: true } : {}),
             ...(decidedReading ? { reading: decidedReading } : {}),
           },
           forward,
           reading: decidedReading,
         });
-        if (!wait) {
+        if (!wait && !confirmHeld) {
           call.history.push({ userSaid: heard || kind, spoken: flushed.text || spoken });
           call.exchangeCount += 1;
         }
