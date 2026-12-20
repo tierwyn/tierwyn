@@ -3,6 +3,7 @@ import {
   FRONT_SYSTEM_PROMPT,
   DIRECT_HISTORY_CAP,
   SESSION_ROTATE_AFTER,
+  SESSION_ROTATE_SEED,
   assembleUserMessage,
   capDirectHistory,
   shouldRotateSession,
@@ -21,6 +22,8 @@ describe('FRONT_SYSTEM_PROMPT', () => {
     expect(FRONT_SYSTEM_PROMPT).toMatch(/call_history/);
     expect(FRONT_SYSTEM_PROMPT).toMatch(/\bR:/);
     expect(FRONT_SYSTEM_PROMPT).toMatch(/Never emit R on N or W/);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/Ask the agent to X/i);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/verbatim/);
   });
 });
 
@@ -95,6 +98,10 @@ describe('shouldRotateSession', () => {
 });
 
 describe('rotationSeed', () => {
+  it('defaults to 6 exchanges', () => {
+    expect(SESSION_ROTATE_SEED).toBe(6);
+  });
+
   it('formats the last N exchanges', () => {
     const turns: HistoryTurn[] = [
       { userSaid: 'one', spoken: 'a' },

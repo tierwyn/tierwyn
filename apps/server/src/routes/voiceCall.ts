@@ -27,6 +27,7 @@ import {
 } from '../voiceCall/backend.js';
 import { createFrontParser } from '../voiceCall/frontParse.js';
 import { readingForDecision } from '../voiceCall/reading.js';
+import { isTrailingHold } from '../voiceCall/trailingHold.js';
 import { getSuperByConversationId } from '../repositories/super.js';
 import { digestEvents } from '../voiceCall/digest.js';
 import { isHallucination } from '../voiceCall/hallucination.js';
@@ -446,7 +447,8 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
 
         if (kind === 'utterance') writeNdjson(res, { t: 'heard', text: heard });
 
-        if (hold && kind === 'utterance') {
+        const trailingHold = kind === 'utterance' && isTrailingHold(heard);
+        if ((hold || trailingHold) && kind === 'utterance') {
           writeNdjson(res, { t: 'decision', forward: false, text: '', wait: true });
           writeNdjson(res, { t: 'done' });
           res.end();
@@ -573,8 +575,10 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           forward,
           reading: decidedReading,
         });
-        call.history.push({ userSaid: heard || kind, spoken: wait ? '' : (flushed.text || spoken) });
-        call.exchangeCount += 1;
+        if (!wait) {
+          call.history.push({ userSaid: heard || kind, spoken: flushed.text || spoken });
+          call.exchangeCount += 1;
+        }
         if (kind === 'report') {
           const last = events[events.length - 1];
           call.lastReportTs = last?.ts ?? now();

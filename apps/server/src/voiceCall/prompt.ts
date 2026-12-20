@@ -14,6 +14,8 @@ Every reply starts with ONE tag line, then the spoken text:
          R: <one sentence reading of what they want the agent to do>
        Resolve it from this call and the agent updates. Never invent work.
        Never emit R on N or W. Never speak the R line.
+       "Ask the agent to X" / "tell the agent to X" / "tell it to X" is F.
+       Do not promise to rephrase: the agent receives their words verbatim.
   N  – no forwarding: chit-chat, a question about status, or a question you can
        answer from the agent updates below.
   W  – the operator may not have finished. Output only "W" when the text ends
@@ -47,7 +49,7 @@ to say (the reply is discarded).`;
 
 export const DIRECT_HISTORY_CAP = 6;
 export const SESSION_ROTATE_AFTER = 12;
-export const SESSION_ROTATE_SEED = 4;
+export const SESSION_ROTATE_SEED = 6;
 
 export type HistoryTurn = { userSaid: string; spoken: string };
 

@@ -49,6 +49,22 @@ describe('createVad', () => {
     expect(collect(vad, seq).some((e) => e.type === 'utteranceStart')).toBe(false);
   });
 
+  it('resumes from pause only after 120 ms above offset', () => {
+    const vad = createVad(cfg);
+    const idle = settleThen(0.01, 0.1, 25);
+    const afterVoice = idle[idle.length - 1]!.t + 20;
+    const pause = frames(Array(10).fill(0.005), afterVoice); // 200 ms
+    collect(vad, [...idle, ...pause]);
+    expect(vad.getState()).toBe('pause');
+    const t0 = pause[pause.length - 1]!.t + 20;
+    const spike = frames(Array(2).fill(0.1), t0); // 40 ms
+    expect(collect(vad, spike).some((e) => e.type === 'resumed')).toBe(false);
+    expect(vad.getState()).toBe('pause');
+    const held = frames(Array(6).fill(0.1), spike[spike.length - 1]!.t + 20); // +120 ms
+    expect(collect(vad, held).some((e) => e.type === 'resumed')).toBe(true);
+    expect(vad.getState()).toBe('speaking');
+  });
+
   it('merges a pause/resume before silenceMs', () => {
     const vad = createVad(cfg);
     const idle = settleThen(0.01, 0.1, 25); // 500 ms voiced after settle
