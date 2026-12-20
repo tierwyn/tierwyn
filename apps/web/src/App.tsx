@@ -4989,6 +4989,8 @@ function Shell({ onDeauthenticate }: ShellProps) {
               agentElapsedSec={voiceCall.agentElapsedSec}
               onMute={voiceCall.toggleMute}
               onHangup={voiceCall.hangup}
+              pendingSend={voiceCall.pendingSend}
+              onCancelSend={voiceCall.cancelPendingSend}
             />
           )}
           <InputBar

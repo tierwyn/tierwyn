@@ -884,6 +884,57 @@ describe('voice-call routes', () => {
     }
   });
 
+  it('pendingSend + scratch that cancels without calling the front model', async () => {
+    const backend = scriptedBackend(['F\nshould not run']);
+    const app = appWith(backend);
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'flush', prefix: 'scratch that', pendingSend: true }),
+      });
+      expect(await readNdjson(turn)).toEqual([
+        { t: 'heard', text: 'scratch that' },
+        { t: 'decision', forward: false, text: '', cancelSend: true },
+        { t: 'say', text: 'Cancelled.' },
+        { t: 'done' },
+      ]);
+      expect(backend.inputs).toHaveLength(0);
+    } finally {
+      await close();
+    }
+  });
+
+  it('scratch that without pendingSend still reaches the front model', async () => {
+    const backend = scriptedBackend(['N\nAlready sent.\n']);
+    const app = appWith(backend);
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'flush', prefix: 'scratch that' }),
+      });
+      const lines = await readNdjson(turn) as Array<Record<string, unknown>>;
+      expect(backend.inputs).toHaveLength(1);
+      expect(lines.find((l) => l.t === 'decision')).toMatchObject({ t: 'decision', forward: false });
+      expect(lines.some((l) => l.t === 'say' && String(l.text).includes('Already sent'))).toBe(true);
+    } finally {
+      await close();
+    }
+  });
+
   it('hold=1 transcribes then waits without calling the front backend', async () => {
     const backend = scriptedBackend(['F\nshould not run']);
     const app = appWith(backend);

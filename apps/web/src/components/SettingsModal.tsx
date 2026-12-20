@@ -2377,6 +2377,24 @@ export function SettingsModal({
                           </button>
                         </div>
                         <div className="modal-field">
+                          <span className="modal-label">Send delay (ms)</span>
+                          <input
+                            type="number"
+                            className="modal-input"
+                            min={0}
+                            max={5000}
+                            step={100}
+                            value={call.sendDelayMs ?? 1500}
+                            onChange={(e) => setVoice((v) => v ? { ...v, call: { ...call, sendDelayMs: Number(e.target.value) } } : v)}
+                            onBlur={(e) => {
+                              const n = Number(e.target.value);
+                              const clamped = !Number.isFinite(n) || n < 0 ? 1500 : Math.min(5000, Math.round(n));
+                              saveVoice({ call: { sendDelayMs: clamped } });
+                            }}
+                          />
+                          <span className="modal-hint">Wait this long after a forward so you can cancel with ✕ or by saying “scratch that”. 0 sends immediately.</span>
+                        </div>
+                        <div className="modal-field">
                           <span className="modal-label">Session profile</span>
                           <SelectDropdown<string>
                             options={callSessionProfileOptions}

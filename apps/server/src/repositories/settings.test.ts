@@ -283,6 +283,15 @@ describe('voice settings tts', () => {
     expect(getVoiceSettings(db).call.confirmLowConfidence).toBe(false);
   });
 
+  it('defaults sendDelayMs to 1500, allows 0, and clamps to 5000', () => {
+    const db = freshDb();
+    expect(getVoiceSettings(db).call.sendDelayMs).toBe(1500);
+    updateVoiceSettings(db, { call: { sendDelayMs: 0 } });
+    expect(getVoiceSettings(db).call.sendDelayMs).toBe(0);
+    updateVoiceSettings(db, { call: { sendDelayMs: 9000 } });
+    expect(getVoiceSettings(db).call.sendDelayMs).toBe(5000);
+  });
+
   it('accepts auto or a 2-letter language and falls back to en otherwise', () => {
     const db = freshDb();
     updateVoiceSettings(db, { call: { language: 'auto' } });

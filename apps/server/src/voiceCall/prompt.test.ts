@@ -24,6 +24,8 @@ describe('FRONT_SYSTEM_PROMPT', () => {
     expect(FRONT_SYSTEM_PROMPT).toMatch(/Never emit R on N or W/);
     expect(FRONT_SYSTEM_PROMPT).toMatch(/Ask the agent to X/i);
     expect(FRONT_SYSTEM_PROMPT).toMatch(/verbatim/);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/Already sent/);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/scratch that/);
   });
 });
 

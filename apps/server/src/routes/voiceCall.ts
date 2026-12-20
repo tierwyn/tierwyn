@@ -28,6 +28,7 @@ import {
 import { createFrontParser } from '../voiceCall/frontParse.js';
 import { readingForDecision } from '../voiceCall/reading.js';
 import { isTrailingHold } from '../voiceCall/trailingHold.js';
+import { isScratchThat } from '../voiceCall/scratchThat.js';
 import {
   confirmPromptSay,
   matchConfirmReply,
@@ -87,7 +88,7 @@ export interface VoiceCallRouteDeps {
 
 type NdjsonLine =
   | { t: 'heard'; text: string }
-  | { t: 'decision'; forward: boolean; text: string; wait?: true; reading?: string; confirm?: true }
+  | { t: 'decision'; forward: boolean; text: string; wait?: true; reading?: string; confirm?: true; cancelSend?: true }
   | { t: 'say'; text: string }
   | { t: 'done' }
   | { t: 'dropped' }
@@ -517,6 +518,25 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             return;
           }
           call.pendingConfirm = null;
+        }
+
+        const pendingSendRaw = body.pendingSend;
+        const pendingSend = pendingSendRaw === true || pendingSendRaw === 1
+          || pendingSendRaw === '1' || pendingSendRaw === 'true';
+        if (pendingSend && kind === 'utterance' && isScratchThat(heard)) {
+          writeNdjson(res, { t: 'decision', forward: false, text: '', cancelSend: true });
+          writeNdjson(res, { t: 'say', text: 'Cancelled.' });
+          writeNdjson(res, { t: 'done' });
+          res.end();
+          emitLog('N', {
+            heard,
+            decision: { forward: false, cancelSend: true },
+            forward: false,
+          });
+          call.history.push({ userSaid: heard, spoken: 'Cancelled.' });
+          call.exchangeCount += 1;
+          await rotateIfNeeded(call);
+          return;
         }
 
         const trailingHold = !isFlush && kind === 'utterance' && isTrailingHold(heard);

@@ -11,6 +11,7 @@ import { interactionRequestId, interactionToolName, lastPendingInteraction } fro
 import type { VoiceTurnKind } from './voiceCall/turnGate.js';
 import { VoiceTurnQueue, prefixAtDispatch, type DrainNext } from './voiceCall/turnQueue.js';
 import { createFlushTimer } from './voiceCall/flushTimer.js';
+import { clampSendDelayMs, createSendWindow } from './voiceCall/sendWindow.js';
 import { VOICE_CALL_WORKLET_NAME, VOICE_CALL_WORKLET_SOURCE, voiceCallSupported } from './voiceCall/captureWorklet.js';
 
 export type VoiceCallChip =
@@ -56,6 +57,8 @@ export interface UseVoiceCallResult {
   start: () => Promise<void>;
   hangup: () => void;
   toggleMute: () => void;
+  pendingSend: string | null;
+  cancelPendingSend: () => void;
 }
 
 const RING_SECONDS = 65;
@@ -76,6 +79,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const [ttsPlaying, setTtsPlaying] = useState(false);
   const [thinking, setThinking] = useState(false);
   const [hearing, setHearing] = useState(false);
+  const [pendingSend, setPendingSend] = useState<string | null>(null);
 
   const callIdRef = useRef<string | null>(null);
   const convRef = useRef<string | undefined>(opts.conversationId);
@@ -107,6 +111,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const startAbortRef = useRef<AbortController | null>(null);
   const turnQueueRef = useRef(new VoiceTurnQueue<Blob>());
   const flushTimerRef = useRef(createFlushTimer());
+  const sendWindowRef = useRef(createSendWindow());
   const lastLevelRef = useRef(0);
   const lastLevelTsRef = useRef(0);
   const hangupRef = useRef<() => void>(() => {});
@@ -192,6 +197,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     runningSinceRef.current = null;
     pendingPrefixRef.current = '';
     flushTimerRef.current.cancel();
+    sendWindowRef.current.cancel();
+    setPendingSend(null);
     spokenInteractionRef.current = null;
     callConvRef.current = null;
     if (id) {
@@ -236,9 +243,14 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
           fd.append('durationSec', String(init.durationSec));
         }
         if (init.hold) fd.append('hold', '1');
+        if (sendWindowRef.current.pending) fd.append('pendingSend', '1');
         res = await api.voiceCallTurn(callId, fd, ac.signal);
       } else if (init.kind === 'flush') {
-        res = await api.voiceCallTurn(callId, { kind: 'flush', prefix: init.prefix }, ac.signal);
+        res = await api.voiceCallTurn(callId, {
+          kind: 'flush',
+          prefix: init.prefix,
+          ...(sendWindowRef.current.pending ? { pendingSend: true } : {}),
+        }, ac.signal);
       } else {
         res = await api.voiceCallTurn(callId, { kind: init.kind }, ac.signal);
       }
@@ -286,12 +298,25 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
           }
           pendingPrefixRef.current = '';
           flushTimerRef.current.cancel();
+          if (line.cancelSend) {
+            sendWindowRef.current.cancel();
+            setPendingSend(null);
+          }
           if (line.forward && line.text.trim()) {
             forwarded = true;
-            const result = sendRef.current(line.text, line.reading);
-            if (result.note) speak(result.note);
-            if (result.forwarded) addCaption(result.queued ? 'queued' : 'sent', line.text);
-            else if (result.note) { /* blocked note already spoken */ }
+            const delay = clampSendDelayMs(settingsRef.current.sendDelayMs);
+            sendWindowRef.current.arm({
+              text: line.text,
+              reading: line.reading,
+              delayMs: delay,
+              onSend: (pending) => {
+                setPendingSend(null);
+                const result = sendRef.current(pending.text, pending.reading);
+                if (result.note) speak(result.note);
+                if (result.forwarded) addCaption(result.queued ? 'queued' : 'sent', pending.text);
+              },
+            });
+            if (delay > 0) setPendingSend(line.text);
           }
         }
         if (line.t === 'say' && line.text.trim()) {
@@ -461,6 +486,10 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     }
   }, [supported, postTurn, teardownMedia]);
 
+  const cancelPendingSend = useCallback(() => {
+    if (sendWindowRef.current.cancel()) setPendingSend(null);
+  }, []);
+
   const toggleMute = useCallback(() => {
     setMuted((m) => {
       const next = !m;
@@ -549,5 +578,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     start,
     hangup,
     toggleMute,
+    pendingSend,
+    cancelPendingSend,
   };
 }

@@ -25596,4 +25596,12 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
 .voice-call-caption { margin: 2px 0; }
 .voice-call-caption-sent,
 .voice-call-caption-queued { color: var(--accent); }
+.voice-call-sending {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--accent);
+}
 .call-btn.is-active { color: var(--red, var(--c-red-500)); }

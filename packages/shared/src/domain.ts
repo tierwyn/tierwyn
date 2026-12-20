@@ -794,6 +794,8 @@ export interface VoiceCallSettings {
   debugLog: boolean;
   /** Ask "I heard: … Send it?" when Whisper is unsure or the phrase is referential-only. */
   confirmLowConfidence: boolean;
+  /** Delay in ms before a forward is sent (0 disables). ✕ / "scratch that" cancels. */
+  sendDelayMs: number;
 }
 
 export const VOICE_CALL_DEFAULTS: VoiceCallSettings = {
@@ -810,6 +812,7 @@ export const VOICE_CALL_DEFAULTS: VoiceCallSettings = {
   vocabulary: '',
   debugLog: true,
   confirmLowConfidence: true,
+  sendDelayMs: 1500,
 };
 
 /** Energy-VAD onset ratio for `voice.call.sensitivity`. Offset is 0.7 × onset. */

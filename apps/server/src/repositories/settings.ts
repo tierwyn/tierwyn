@@ -454,7 +454,15 @@ function normaliseVoiceCall(call: VoiceCallSettings): VoiceCallSettings {
     vocabulary,
     debugLog: call.debugLog !== false,
     confirmLowConfidence: call.confirmLowConfidence !== false,
+    sendDelayMs: normaliseSendDelayMs(call.sendDelayMs),
   };
+}
+
+function normaliseSendDelayMs(raw: unknown): number {
+  const n = Math.round(Number(raw));
+  if (!Number.isFinite(n) || n < 0) return 1500;
+  if (n === 0) return 0;
+  return Math.min(5000, n);
 }
 
 /** Patch shape for voice settings — deep partials so callers can update a

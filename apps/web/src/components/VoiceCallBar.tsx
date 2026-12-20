@@ -8,8 +8,10 @@ interface Props {
   captions: VoiceCallCaption[];
   error: string | null;
   agentElapsedSec: number;
+  pendingSend?: string | null;
   onMute: () => void;
   onHangup: () => void;
+  onCancelSend?: () => void;
 }
 
 const CHIP_LABEL: Record<VoiceCallChip, string> = {
@@ -35,7 +37,7 @@ function captionPrefix(kind: VoiceCallCaption['kind']): string {
 }
 
 export function VoiceCallBar({
-  chip, level, muted, captions, error, agentElapsedSec, onMute, onHangup,
+  chip, level, muted, captions, error, agentElapsedSec, pendingSend, onMute, onHangup, onCancelSend,
 }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -83,6 +85,20 @@ export function VoiceCallBar({
         </button>
       </div>
       {error && <div className="voice-call-error" role="alert">{error}</div>}
+      {pendingSend && (
+        <div className="voice-call-sending" role="status">
+          <span>Sending: {pendingSend}</span>
+          <button
+            type="button"
+            className="voice-call-btn"
+            onClick={onCancelSend}
+            title="Cancel send"
+            aria-label="Cancel send"
+          >
+            ✕
+          </button>
+        </div>
+      )}
       {captions.length > 0 && (
         <ul className="voice-call-captions">
           {captions.map((c) => (
