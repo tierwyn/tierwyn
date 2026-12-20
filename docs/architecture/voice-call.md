@@ -14,7 +14,7 @@ Call talk is **not** dictation. Dictation still fills the composer; a call never
 2. The client encodes a 16 kHz mono WAV and `POST`s it to `/voice-call/:id/turn`.
 3. The server transcribes with local whisper.cpp (`-l` from settings, default English, plus a conversation vocabulary `--prompt`), drops hallucinations, and streams a **front-tier** reply as NDJSON.
 4. The front model starts every reply with a tag:
-   - **F** — forward the operator's **verbatim** words to the back-tier agent (never the front model's text).
+   - **F** — forward the operator's **verbatim** words to the back-tier agent (never the front model's text). When the utterance is referential or elliptical, an optional second line `R: <one sentence>` is a labelled reading of what they want the agent to do. The stored prompt is still the verbatim words first, then `(Voice assistant's reading, may be wrong; …: <R>)`. `R` is dropped unless the tag is F, the transcript is non-empty, and the conversation is not a Private Assistant or Super inbox.
    - **N** — speak only; nothing is sent to the agent.
    - **W** — wait; keep listening and prepend this transcript to the next utterance. A capped-utterance hold uses the same wait path **without** calling the front model.
 5. Spoken sentences go through the existing TTS path (`POST /tts/synthesize`, or browser speech as fallback).
@@ -36,7 +36,7 @@ If the conversation's agent is a non-Anthropic or local model, the redacted acti
 
 ## What is stored
 
-Call captions and front-tier chat are **ephemeral**. Only a forwarded prompt or steer is persisted, with `voiceCall: true` and a 📞 badge on the transcript card. The stored text is the operator's verbatim words. The adapter also receives a short server prefix explaining that the turn came from speech-to-text (names and terms may be misheard; "the agent" means the coding agent). That prefix is not stored on the event.
+Call captions and front-tier chat are **ephemeral**. Only a forwarded prompt or steer is persisted, with `voiceCall: true` and a 📞 badge on the transcript card. The stored text is the operator's verbatim words, optionally followed by a labelled voice reading (`R:`) when the front model supplied one. The adapter also receives a short server prefix explaining that the turn came from speech-to-text (names and terms may be misheard; "the agent" means the coding agent). That prefix is not stored on the event.
 
 Each turn also prints a **content-free** journal line (`kind`, STT model/language, timings, F/N/W/hold/dropped tag, prefix and vocabulary lengths). When Settings → Voice → Call-turn log is on (default), the same turn is appended as JSONL under the data directory (`voice-call-log/<callId>.jsonl`, directory mode 0700, file 0600). Transcript, prefix, Whisper prompt, and the front-model reply are stored after the same redaction used elsewhere. Files older than 48 hours are deleted on the next call start and by the nightly retention sweep.
 

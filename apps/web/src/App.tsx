@@ -14,6 +14,7 @@ import { InputBar, type InputBarHandle } from './components/InputBar.js';
 import { VoiceCallBar } from './components/VoiceCallBar.js';
 import { useVoiceCall } from './useVoiceCall.js';
 import { decideCallSend, lastPendingInteraction } from './voiceCall/sendDecision.js';
+import { wrapForwardedText } from './voiceCall/reading.js';
 import { Sidebar } from './components/Sidebar.js';
 import { ScheduleBrowser } from './components/ScheduleBrowser.js';
 import { ScheduleCalendarPane } from './components/ScheduleCalendarPane.js';
@@ -3207,7 +3208,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
     [events],
   );
 
-  const sendFromCall = useCallback((text: string) => {
+  const sendFromCall = useCallback((text: string, reading?: string) => {
     const profile = composerProfile;
     const cls = profile ? steerClass(profile.agentType, !!profile.steer) : 'queue';
     const d = decideCallSend({
@@ -3217,10 +3218,11 @@ function Shell({ onDeauthenticate }: ShellProps) {
       steerClass: cls,
     });
     if (d.action === 'blocked' || !profile) return { forwarded: false, note: d.note };
+    const payload = wrapForwardedText(text, reading);
     if (d.action === 'prompt') {
-      dispatchPrompt(text, profile.id, profile.agentType, profile.model, [], undefined, true);
+      dispatchPrompt(payload, profile.id, profile.agentType, profile.model, [], undefined, true);
     } else {
-      handleSteer(text, [], 'auto', undefined, undefined, true);
+      handleSteer(payload, [], 'auto', undefined, undefined, true);
     }
     return { forwarded: true, queued: Boolean(d.note), note: d.note };
   }, [composerProfile, effectiveStatus, pendingCallInteraction, dispatchPrompt, handleSteer]);

@@ -19,6 +19,8 @@ describe('FRONT_SYSTEM_PROMPT', () => {
     expect(FRONT_SYSTEM_PROMPT).toMatch(/HELLO/);
     expect(FRONT_SYSTEM_PROMPT).toMatch(/PRIMING/);
     expect(FRONT_SYSTEM_PROMPT).toMatch(/call_history/);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/\bR:/);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/Never emit R on N or W/);
   });
 });
 

@@ -38,7 +38,7 @@ export interface UseVoiceCallOpts {
   conversationId: string | undefined;
   agentStatus: AgentStatus;
   events: NormalisedEvent[];
-  sendFromCall: (text: string) => SendFromCallResult;
+  sendFromCall: (text: string, reading?: string) => SendFromCallResult;
   ttsProvider: TtsProvider;
 }
 
@@ -267,7 +267,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
           pendingPrefixRef.current = '';
           if (line.forward && line.text.trim()) {
             forwarded = true;
-            const result = sendRef.current(line.text);
+            const result = sendRef.current(line.text, line.reading);
             if (result.note) speak(result.note);
             if (result.forwarded) addCaption(result.queued ? 'queued' : 'sent', line.text);
             else if (result.note) { /* blocked note already spoken */ }

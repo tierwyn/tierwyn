@@ -640,6 +640,58 @@ describe('voice-call routes', () => {
     }
   });
 
+  it('decision includes a sanitised R: reading on F', async () => {
+    const backend = scriptedBackend(['F\nR: re-run the tests\nOn it.\n']);
+    const app = appWith(backend);
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      const lines = await readNdjson(turn) as Array<Record<string, unknown>>;
+      const decision = lines.find((l) => l.t === 'decision');
+      expect(decision).toMatchObject({
+        t: 'decision',
+        forward: true,
+        text: 'run the tests please',
+        reading: 're-run the tests',
+      });
+      const said = lines.filter((l) => l.t === 'say').map((l) => String(l.text)).join(' ');
+      expect(said).toMatch(/On it/);
+      expect(said).not.toMatch(/re-run/);
+    } finally {
+      await close();
+    }
+  });
+
+  it('omits the reading for isolated conversations', async () => {
+    db.prepare("UPDATE projects SET kind = 'isolated' WHERE id = (SELECT project_id FROM conversations WHERE id = ?)").run(cid);
+    const backend = scriptedBackend(['F\nR: re-run the tests\nOn it.\n']);
+    const app = appWith(backend);
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      const lines = await readNdjson(turn) as Array<Record<string, unknown>>;
+      const decision = lines.find((l) => l.t === 'decision');
+      expect(decision).toMatchObject({ t: 'decision', forward: true });
+      expect(decision).not.toHaveProperty('reading');
+    } finally {
+      await close();
+    }
+  });
+
   it('journal line has no heard text; JSONL redacts secrets', async () => {
     const token = issueSpawnToken(cid, 'sess-vc-log');
     const logs: string[] = [];

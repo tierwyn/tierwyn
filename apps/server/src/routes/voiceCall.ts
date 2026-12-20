@@ -26,6 +26,8 @@ import {
   type FrontTurnInput,
 } from '../voiceCall/backend.js';
 import { createFrontParser } from '../voiceCall/frontParse.js';
+import { readingForDecision } from '../voiceCall/reading.js';
+import { getSuperByConversationId } from '../repositories/super.js';
 import { digestEvents } from '../voiceCall/digest.js';
 import { isHallucination } from '../voiceCall/hallucination.js';
 import { buildWhisperPrompt } from '../voiceCall/vocab.js';
@@ -77,7 +79,7 @@ export interface VoiceCallRouteDeps {
 
 type NdjsonLine =
   | { t: 'heard'; text: string }
-  | { t: 'decision'; forward: boolean; text: string; wait?: true }
+  | { t: 'decision'; forward: boolean; text: string; wait?: true; reading?: string }
   | { t: 'say'; text: string }
   | { t: 'done' }
   | { t: 'dropped' }
@@ -344,6 +346,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           heard?: string;
           decision?: unknown;
           forward?: boolean;
+          reading?: string;
         } = {}): void => {
           try {
             logVoiceCallTurn({
@@ -372,6 +375,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
                 whisperPrompt: whisperPrompt || undefined,
                 frontRaw: frontRaw || undefined,
                 decision: extra.decision,
+                reading: extra.reading,
                 digestLen,
                 forward: extra.forward,
               },
@@ -495,16 +499,27 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         const parser = createFrontParser();
         let spoken = '';
         let decisionSent = false;
+        let rawReading: string | undefined;
+        let decidedReading: string | undefined;
+        const omitReading = project?.kind === 'isolated'
+          || Boolean(getSuperByConversationId(db, call.conversationId));
         const emitDecision = (decision: 'forward' | 'none' | 'wait'): void => {
           if (decisionSent) return;
           decisionSent = true;
           const wait = decision === 'wait';
           const forward = decision === 'forward' && Boolean(heard);
+          decidedReading = readingForDecision({
+            raw: rawReading,
+            forward,
+            heard,
+            omit: omitReading,
+          });
           writeNdjson(res, {
             t: 'decision',
             forward,
             text: forward ? heard : '',
             ...(wait ? { wait: true as const } : {}),
+            ...(decidedReading ? { reading: decidedReading } : {}),
           });
         };
         const frontStarted = now();
@@ -512,7 +527,8 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           for await (const chunk of call.backend.streamReply(input, ac.signal)) {
             if (ac.signal.aborted) break;
             frontRaw += chunk;
-            const { decision, say } = parser.push(chunk);
+            const { decision, say, reading } = parser.push(chunk);
+            if (reading) rawReading = reading;
             if (decision) emitDecision(decision);
             if (decision === 'wait') continue;
             for (const sentence of say) {
@@ -534,6 +550,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           return;
         }
         const flushed = parser.flush();
+        if (flushed.reading) rawReading = flushed.reading;
         emitDecision(flushed.decision);
         for (const sentence of flushed.say) {
           spoken += (spoken ? ' ' : '') + sentence;
@@ -547,8 +564,14 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         const tag: JournalTag = flushed.decision === 'forward' ? 'F' : flushed.decision === 'wait' ? 'W' : 'N';
         emitLog(tag, {
           heard,
-          decision: { forward, text: forward ? heard : '', ...(wait ? { wait: true as const } : {}) },
+          decision: {
+            forward,
+            text: forward ? heard : '',
+            ...(wait ? { wait: true as const } : {}),
+            ...(decidedReading ? { reading: decidedReading } : {}),
+          },
           forward,
+          reading: decidedReading,
         });
         call.history.push({ userSaid: heard || kind, spoken: wait ? '' : (flushed.text || spoken) });
         call.exchangeCount += 1;
