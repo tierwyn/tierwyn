@@ -26,4 +26,17 @@ describe('isHallucination', () => {
     expect(isHallucination('stop')).toBe(false);
     expect(isHallucination('run the tests please')).toBe(false);
   });
+
+  it('drops a short prompt-echo when duration is under 2s', () => {
+    const prompt = 'Acme, Bristol, Tierwyn, Grok Build';
+    expect(isHallucination('Bristol', 1.2, prompt)).toBe(true);
+    expect(isHallucination('  BRISTOL  ', 0.4, prompt)).toBe(true);
+  });
+
+  it('keeps a prompt substring on longer audio and keeps text that is not in the prompt', () => {
+    const prompt = 'Acme, Bristol, Tierwyn';
+    expect(isHallucination('Bristol', 2.5, prompt)).toBe(false);
+    expect(isHallucination('weather in London', 0.8, prompt)).toBe(false);
+    expect(isHallucination('Bristol', 1.0)).toBe(false);
+  });
 });

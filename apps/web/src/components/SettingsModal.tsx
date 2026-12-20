@@ -991,6 +991,18 @@ export function SettingsModal({
     { value: 'high', label: 'High — more sensitive' },
   ];
 
+  const callLanguageOptions: SelectDropdownOption<string>[] = (() => {
+    const opts: SelectDropdownOption<string>[] = [
+      { value: 'en', label: 'English' },
+      { value: 'auto', label: 'Auto-detect' },
+    ];
+    const saved = voice?.call?.language;
+    if (saved && !opts.some((o) => o.value === saved)) {
+      opts.push({ value: saved, label: saved });
+    }
+    return opts;
+  })();
+
   const callSessionProfileOptions: SelectDropdownOption<string>[] = (() => {
     const rows = profiles.filter(
       (p) => p.agentType === 'claude-code' && /haiku/i.test(`${p.id} ${p.model} ${p.label}`),
@@ -2305,6 +2317,46 @@ export function SettingsModal({
                             placement="bottom"
                           />
                           <span className="modal-hint">Local whisper.cpp model used for call utterances. Download files in the Whisper card above.</span>
+                        </div>
+                        <div className="modal-field">
+                          <span className="modal-label">Spoken language</span>
+                          <SelectDropdown<string>
+                            options={callLanguageOptions}
+                            value={call.language ?? 'en'}
+                            onChange={(val) => saveVoice({ call: { language: val } })}
+                            placement="bottom"
+                          />
+                          <span className="modal-hint">Forced language for Whisper (`en` is faster and more stable for accented English than auto-detect).</span>
+                        </div>
+                        <div className="modal-field">
+                          <span className="modal-label">Names you say often</span>
+                          <textarea
+                            className="modal-input"
+                            rows={3}
+                            value={call.vocabulary ?? ''}
+                            onChange={(e) => setVoice((v) => v ? { ...v, call: { ...call, vocabulary: e.target.value } } : v)}
+                            onBlur={(e) => saveVoice({ call: { vocabulary: e.target.value.slice(0, 1000) } })}
+                            placeholder="Bristol, Acme, Tierwyn"
+                          />
+                          <span className="modal-hint">Comma or newline separated. Bias Whisper toward these names (up to 1000 characters).</span>
+                        </div>
+                        <div className="modal-field" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                          <div>
+                            <span className="modal-label">Keep a local log of call turns for 48 h</span>
+                            <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>
+                              Writes redacted JSONL under the data directory. Turn off on a shared install.
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={call.debugLog !== false}
+                            className={`toggle-switch${call.debugLog !== false ? ' on' : ''}`}
+                            onClick={() => saveVoice({ call: { debugLog: call.debugLog === false } })}
+                            aria-label="Toggle call-turn log"
+                          >
+                            <span className="toggle-knob" />
+                          </button>
                         </div>
                         <div className="modal-field">
                           <span className="modal-label">Session profile</span>

@@ -105,8 +105,25 @@ export interface TranscribeOptions {
   wav: string;
   /** ISO code or 'auto'. */
   language?: string;
+  /** Initial-prompt bias. Newlines collapsed, capped at 800 chars. */
+  prompt?: string;
   threads?: number;
   signal?: AbortSignal;
+}
+
+const WHISPER_PROMPT_CAP = 800;
+
+export function sanitiseWhisperPrompt(prompt: string): string {
+  return prompt.replace(/\s+/g, ' ').trim().slice(0, WHISPER_PROMPT_CAP);
+}
+
+export function buildTranscribeArgv(opts: TranscribeOptions): string[] {
+  const lang = opts.language && opts.language.length > 0 ? opts.language : 'auto';
+  const threads = String(opts.threads ?? defaultThreads());
+  const args = ['-m', opts.model, '-f', opts.wav, '-l', lang, '-t', threads, '-nt', '-np'];
+  const prompt = opts.prompt ? sanitiseWhisperPrompt(opts.prompt) : '';
+  if (prompt) args.push('--prompt', prompt);
+  return args;
 }
 
 export interface TranscribeResult {
@@ -123,9 +140,7 @@ export interface TranscribeResult {
  */
 export function transcribe(opts: TranscribeOptions): Promise<TranscribeResult> {
   return new Promise((resolve, reject) => {
-    const lang = opts.language && opts.language.length > 0 ? opts.language : 'auto';
-    const threads = String(opts.threads ?? defaultThreads());
-    const args = ['-m', opts.model, '-f', opts.wav, '-l', lang, '-t', threads, '-nt', '-np'];
+    const args = buildTranscribeArgv(opts);
     const child = spawn(opts.bin, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: buildChildEnv({ LC_ALL: 'C.UTF-8' }),

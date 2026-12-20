@@ -267,6 +267,32 @@ describe('voice settings tts', () => {
     expect(s.maxUtteranceSec).toBe(60);
     expect(s.backend).toBe('session');
   });
+
+  it('defaults call language to en, vocabulary empty, debugLog on', () => {
+    const db = freshDb();
+    const s = getVoiceSettings(db).call;
+    expect(s.language).toBe('en');
+    expect(s.vocabulary).toBe('');
+    expect(s.debugLog).toBe(true);
+  });
+
+  it('accepts auto or a 2-letter language and falls back to en otherwise', () => {
+    const db = freshDb();
+    updateVoiceSettings(db, { call: { language: 'auto' } });
+    expect(getVoiceSettings(db).call.language).toBe('auto');
+    updateVoiceSettings(db, { call: { language: 'it' } });
+    expect(getVoiceSettings(db).call.language).toBe('it');
+    updateVoiceSettings(db, { call: { language: 'english' } });
+    expect(getVoiceSettings(db).call.language).toBe('en');
+    updateVoiceSettings(db, { call: { language: 'EN' } });
+    expect(getVoiceSettings(db).call.language).toBe('en');
+  });
+
+  it('clamps vocabulary to 1000 chars', () => {
+    const db = freshDb();
+    updateVoiceSettings(db, { call: { vocabulary: 'x'.repeat(1200) } });
+    expect(getVoiceSettings(db).call.vocabulary).toHaveLength(1000);
+  });
 });
 
 describe('timeout settings', () => {

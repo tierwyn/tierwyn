@@ -223,6 +223,7 @@ export async function transcribeBuffer(opts: {
   inputPath: string;
   model: WhisperModel;
   language?: string;
+  prompt?: string;
   signal?: AbortSignal;
 }): Promise<{ text: string }> {
   const bin = findBin();
@@ -238,6 +239,7 @@ export async function transcribeBuffer(opts: {
       model: modelFile,
       wav,
       language: opts.language,
+      prompt: opts.prompt,
       signal: opts.signal,
     });
     return { text };

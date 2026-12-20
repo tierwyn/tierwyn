@@ -9,12 +9,13 @@ import { randomUUID } from 'crypto';
 import { rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { extname, join } from 'path';
-import type { AgentStatus, WhisperModel } from '@tierwyn/shared';
+import { agentDisplayName, type AgentStatus, type WhisperModel } from '@tierwyn/shared';
 import { catalogue } from '../catalogue.js';
 import { registry } from '../registry.js';
 import { rejectBearer } from '../auth/rejectBearer.js';
 import { getVoiceSettings } from '../repositories/settings.js';
 import { getConversation } from '../repositories/conversations.js';
+import { getProject } from '../repositories/projects.js';
 import { listEventsForConversation } from '../repositories/events.js';
 import { transcribeBuffer } from './transcribe.js';
 import {
@@ -27,6 +28,7 @@ import {
 import { createFrontParser } from '../voiceCall/frontParse.js';
 import { digestEvents } from '../voiceCall/digest.js';
 import { isHallucination } from '../voiceCall/hallucination.js';
+import { buildWhisperPrompt } from '../voiceCall/vocab.js';
 import {
   SESSION_ROTATE_AFTER,
   rotationSeed,
@@ -58,6 +60,7 @@ export interface VoiceCallRouteDeps {
     inputPath: string;
     model: WhisperModel;
     language?: string;
+    prompt?: string;
     signal?: AbortSignal;
   }) => Promise<{ text: string }>;
   idleMs?: number;
@@ -311,20 +314,35 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           kindRaw === 'report' ? 'report' : kindRaw === 'hello' ? 'hello' : 'utterance';
         const prefix = typeof body.prefix === 'string' ? body.prefix : '';
 
+        const db = deps.getDb();
+        const events = listEventsForConversation(db, call.conversationId);
+        const conv = getConversation(db, call.conversationId);
+        const project = conv ? getProject(db, conv.projectId) : undefined;
+
         let heard = '';
         if (kind === 'utterance') {
           if (!file) {
             res.status(400).json({ error: 'audio upload required' });
             return;
           }
-          const settings = getVoiceSettings(deps.getDb()).call;
+          const settings = getVoiceSettings(db).call;
           const model: WhisperModel = isWhisperModel(body.model)
             ? body.model
             : settings.whisperModel;
+          const whisperPrompt = buildWhisperPrompt({
+            vocabulary: settings.vocabulary,
+            projectName: project?.name,
+            conversationTitle: conv?.title,
+            agentLabels: [...new Set(catalogue.listProfiles().map((p) => agentDisplayName(p.agentType)))],
+            events,
+            prefix,
+          });
           try {
             const result = await transcribeFn({
               inputPath: file.path,
               model,
+              language: settings.language,
+              prompt: whisperPrompt,
               signal: ac.signal,
             });
             heard = result.text.trim();
@@ -338,7 +356,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             : typeof body.durationSec === 'string'
               ? Number(body.durationSec)
               : undefined;
-          if (isHallucination(heard, Number.isFinite(durationSec) ? durationSec : undefined)) {
+          if (isHallucination(heard, Number.isFinite(durationSec) ? durationSec : undefined, whisperPrompt)) {
             res.setHeader('Content-Type', 'application/x-ndjson');
             writeNdjson(res, { t: 'dropped' });
             res.end();
@@ -354,9 +372,6 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         res.flushHeaders?.();
 
         if (kind === 'utterance') writeNdjson(res, { t: 'heard', text: heard });
-
-        const db = deps.getDb();
-        const events = listEventsForConversation(db, call.conversationId);
         const since = call.lastReportTs == null
           ? events.slice(-60)
           : events.filter((e) => e.ts > call.lastReportTs!);

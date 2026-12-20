@@ -10,6 +10,9 @@ import { seedCatalogue, seedDefaultSettings, enableAllAgents } from '../db/seed.
 import { catalogue } from '../catalogue.js';
 import { createProject } from '../repositories/projects.js';
 import { createConversation } from '../repositories/conversations.js';
+import { createSession } from '../repositories/sessions.js';
+import { appendEvent } from '../repositories/events.js';
+import { updateVoiceSettings } from '../repositories/settings.js';
 import type { FrontBackend, FrontTurnInput } from '../voiceCall/backend.js';
 import { registerVoiceCallRoutes } from './voiceCall.js';
 
@@ -527,6 +530,45 @@ describe('voice-call routes', () => {
         body: JSON.stringify({ kind: 'hello' }),
       });
       expect(gone.status).toBe(404);
+    } finally {
+      await close();
+    }
+  });
+
+  it('passes language and a vocab prompt into transcribe', async () => {
+    updateVoiceSettings(db, { call: { language: 'en', vocabulary: 'Bristol' } });
+    createSession(db, { id: 'sess-vc-vocab', conversationId: cid });
+    appendEvent(db, {
+      sessionId: 'sess-vc-vocab',
+      type: 'message',
+      sender: 'agent',
+      payload: { chunk: 'I will check the weather in Bristol.', final: true },
+    });
+    const seen: Array<{ language?: string; prompt?: string }> = [];
+    const backend = scriptedBackend(['N\nok']);
+    const app = appWith(backend, {
+      transcribe: async (opts) => {
+        seen.push({ language: opts.language, prompt: opts.prompt });
+        return { text: 'weather in London' };
+      },
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      fd.append('prefix', 'and then ');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(turn.status).toBe(200);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.language).toBe('en');
+      expect(seen[0]?.prompt).toContain('Bristol');
+      expect(seen[0]?.prompt).toContain('Tierwyn');
+      expect(seen[0]?.prompt).toContain('and then');
     } finally {
       await close();
     }

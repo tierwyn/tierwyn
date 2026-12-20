@@ -12,7 +12,7 @@ Call talk is **not** dictation. Dictation still fills the composer; a call never
 
 1. The browser keeps the mic open. An AudioWorklet posts ~20 ms RMS frames; energy VAD (adaptive noise floor, 1400 ms silence by default) decides when an utterance ends.
 2. The client encodes a 16 kHz mono WAV and `POST`s it to `/voice-call/:id/turn`.
-3. The server transcribes with local whisper.cpp, drops hallucinations, and streams a **front-tier** reply as NDJSON.
+3. The server transcribes with local whisper.cpp (`-l` from settings, default English, plus a conversation vocabulary `--prompt`), drops hallucinations, and streams a **front-tier** reply as NDJSON.
 4. The front model starts every reply with a tag:
    - **F** — forward the operator's **verbatim** words to the back-tier agent (never the front model's text).
    - **N** — speak only; nothing is sent to the agent.
@@ -78,6 +78,9 @@ Stored as `voice.call` in the existing `voice` settings row. No migration.
 | Sensitivity | medium (onset 4.0 / 2.8 / 2.0 × noise floor) |
 | Barge-in | on (speech during TTS interrupts; off waits) |
 | Whisper model | `base` (`small` / `medium` if downloaded) |
+| Spoken language | `en` (`auto` allowed; other values must be a 2-letter code) |
+| Names you say often | empty (comma/newline list, ≤ 1000 chars, merged into Whisper `--prompt`) |
+| Call-turn log | on (48 h JSONL under the data dir; content is redacted) |
 | Session profile | first enabled Claude Code Haiku |
 | Max utterance | 30 s (clamped 5–60; 2 MB upload ≈ 60 s of 16 kHz PCM16) |
 

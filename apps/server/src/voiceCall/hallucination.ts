@@ -15,7 +15,7 @@ const BLOCKLIST = new Set([
 
 const SHORT_TOKENS = new Set(['you', 'bye', 'bye.', 'thanks', 'thank you', 'thank you.']);
 
-export function isHallucination(text: string, durationSec?: number): boolean {
+export function isHallucination(text: string, durationSec?: number, prompt?: string): boolean {
   const trimmed = text.trim().toLowerCase().replace(/\s+/g, ' ');
   if (!trimmed) return true;
   if (BLOCKLIST.has(trimmed)) return true;
@@ -25,6 +25,10 @@ export function isHallucination(text: string, durationSec?: number): boolean {
     && SHORT_TOKENS.has(trimmed)
   ) {
     return true;
+  }
+  if (prompt && durationSec != null && durationSec < 2) {
+    const p = prompt.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (p.includes(trimmed)) return true;
   }
   return false;
 }

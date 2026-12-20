@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { DEFAULT_VOICE_CLEANUP_PROMPT, defaultVoiceProviderValues, type VoiceCleanupSettings } from '@tierwyn/shared';
-import { cleanTranscript, findBin, WHISPER_MODELS, modelPath, dataDir, clean } from './whisper.js';
+import { cleanTranscript, findBin, WHISPER_MODELS, modelPath, dataDir, clean, buildTranscribeArgv, sanitiseWhisperPrompt } from './whisper.js';
 
 describe('cleanTranscript', () => {
   it('strips [BLANK_AUDIO] annotation lines', () => {
@@ -32,6 +32,45 @@ describe('cleanTranscript', () => {
     // A real word in brackets mid-line is rare, but the rule is line-level:
     // only strips when the WHOLE trimmed line is wrapped.
     expect(cleanTranscript('he said [quietly] hello')).toBe('he said [quietly] hello');
+  });
+});
+
+describe('buildTranscribeArgv', () => {
+  it('forces -l en and appends a sanitised --prompt as separate argv items', () => {
+    const args = buildTranscribeArgv({
+      bin: 'whisper-cli',
+      model: '/models/ggml-small.bin',
+      wav: '/tmp/in.wav',
+      language: 'en',
+      prompt: 'Tierwyn,\nBristol   Grok Build',
+    });
+    expect(args).toEqual([
+      '-m', '/models/ggml-small.bin',
+      '-f', '/tmp/in.wav',
+      '-l', 'en',
+      '-t', expect.any(String),
+      '-nt', '-np',
+      '--prompt', 'Tierwyn, Bristol Grok Build',
+    ]);
+    const promptIdx = args.indexOf('--prompt');
+    expect(args[promptIdx + 1]).toBe('Tierwyn, Bristol Grok Build');
+    expect(args[promptIdx + 1]).not.toContain('\n');
+  });
+
+  it('omits --prompt when empty after sanitise', () => {
+    const args = buildTranscribeArgv({
+      bin: 'whisper-cli',
+      model: 'm',
+      wav: 'w',
+      language: 'auto',
+      prompt: '   \n  ',
+    });
+    expect(args).not.toContain('--prompt');
+    expect(args[args.indexOf('-l') + 1]).toBe('auto');
+  });
+
+  it('caps the prompt at 800 characters', () => {
+    expect(sanitiseWhisperPrompt(`${'a'.repeat(900)}\n\tb`)).toHaveLength(800);
   });
 });
 

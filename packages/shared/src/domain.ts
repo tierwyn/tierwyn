@@ -786,6 +786,12 @@ export interface VoiceCallSettings {
   sensitivity: VoiceCallSensitivity;
   bargeIn: boolean;
   maxUtteranceSec: number;
+  /** Whisper `-l`. `'auto'` allowed; anything else must be a 2-letter code. */
+  language: string;
+  /** Operator names, comma or newline separated, merged into the Whisper `--prompt`. */
+  vocabulary: string;
+  /** When true, append a 48 h content log of call turns under the data dir. */
+  debugLog: boolean;
 }
 
 export const VOICE_CALL_DEFAULTS: VoiceCallSettings = {
@@ -798,6 +804,9 @@ export const VOICE_CALL_DEFAULTS: VoiceCallSettings = {
   sensitivity: 'medium',
   bargeIn: true,
   maxUtteranceSec: 30,
+  language: 'en',
+  vocabulary: '',
+  debugLog: true,
 };
 
 /** Energy-VAD onset ratio for `voice.call.sensitivity`. Offset is 0.7 × onset. */
