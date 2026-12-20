@@ -137,11 +137,17 @@ export function digestEvents(
   if (lastPrompt.trim()) {
     lines.push(`last operator prompt: ${clip(redactAll(lastPrompt), PROMPT_CLIP)}`);
   }
+  // Put metadata lines first, then reserve remaining budget for `last message`
+  // so tool lists and prompts can never push the agent's reply out of the cap.
+  const meta = stripDigestTags(redactAll(lines.join('\n')));
   if (lastMessage.trim()) {
     const redacted = redactAll(lastMessage);
-    const clipped = kind === 'report' ? clipReportMessage(redacted) : clipTail(redacted, MSG_TAIL);
-    lines.push(`last message: ${clipped}`);
+    const budget = Math.max(200, CAP - meta.length - 16);
+    const rawClipped = kind === 'report' ? clipReportMessage(redacted) : clipTail(redacted, MSG_TAIL);
+    const clipped = rawClipped.length > budget ? clipTail(rawClipped, budget) : rawClipped;
+    const msgLine = `last message: ${stripDigestTags(clipped)}`;
+    return meta ? `${meta}\n${msgLine}` : msgLine;
   }
 
-  return clip(stripDigestTags(redactAll(lines.join('\n'))), CAP);
+  return clip(meta, CAP);
 }
