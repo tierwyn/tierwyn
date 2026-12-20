@@ -16,12 +16,23 @@ export function sanitiseReading(raw: unknown): string | undefined {
   return s || undefined;
 }
 
+/** Short bare confirmations / pointers that need the voice's previous turn to make sense. */
+const SHORT_REFERENTIAL = /^(?:yes|yeah|yep|yup|sure|ok|okay|please|go\s+ahead|ask(?:\s+it|\s+that)?|do\s+(?:it|that)|send\s+it|that\s+one|the\s+other\s+one|sounds\s+good)(?:[.,!?\s]+(?:please|ask|go\s+ahead|do\s+(?:it|that)|send\s+it|thanks|thank\s+you))*[.,!?]*$/i;
+
 export function readingForDecision(opts: {
   raw: string | undefined;
   forward: boolean;
   heard: string;
   omit: boolean;
+  lastVoiceSpoken?: string;
 }): string | undefined {
   if (opts.omit || !opts.forward || !opts.heard.trim()) return undefined;
-  return sanitiseReading(opts.raw);
+  const direct = sanitiseReading(opts.raw);
+  if (direct) return direct;
+  const words = opts.heard.trim().split(/\s+/);
+  if (words.length <= 4 && SHORT_REFERENTIAL.test(opts.heard.trim())) {
+    const prev = sanitiseReading(opts.lastVoiceSpoken);
+    if (prev) return `In reply to voice assistant ("${prev}")`;
+  }
+  return undefined;
 }

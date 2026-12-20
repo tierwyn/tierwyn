@@ -614,6 +614,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             forward,
             heard,
             omit: omitReading,
+            lastVoiceSpoken: call.history[call.history.length - 1]?.spoken,
           });
           if (forward && shouldConfirm({
             enabled: confirmEnabled,
