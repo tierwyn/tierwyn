@@ -185,7 +185,8 @@ for agents that ignore native overrides the popover renders native rows read-onl
 |---|---|---|---|
 | `claude-code` | supported | enforced (`--strict-mcp-config` + per-server filter) | - |
 | `codex` | supported | ignored | `stdio` + `http` only; `sse` skipped |
-| `qwen`, `kimi`, `kiro`, `grok-build` | supported (ACP) | ignored | `http`/`sse` gated by runtime ACP caps |
+| `qwen`, `kimi`, `kiro` | supported (ACP) | ignored | `http`/`sse` gated by runtime ACP caps |
+| `grok-build` | supported (ACP) | ignored | `http`/`sse` gated by runtime ACP caps; the unified CLI also loads `~/.cursor/mcp.json` itself |
 | `hermes` | supported (ACP, ≥ 0.22) | ignored | same ACP caps gate |
 | `copilot` | supported (`@file`) | ignored | `--disable-builtin-mcps`; user `~/.copilot/mcp-config.json` still loads |
 | `antigravity` | unsupported | ignored | loads `~/.gemini/config/mcp_config.json` itself |

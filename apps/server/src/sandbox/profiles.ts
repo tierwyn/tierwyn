@@ -22,7 +22,13 @@ export const SANDBOX_PROFILES: Record<string, SandboxProfile> = {
   hermes: { rw: ['.hermes'] },
   pi: { rw: ['.pi'] },
   deepseek: { rw: ['.dsh'] },
-  'grok-build': { rw: ['.grok'] },
+  // Unified Cursor + Grok CLI: also reads ~/.cursor (skills, agents, hooks, mcp.json) and writes
+  // sandbox-policies + its bundled skills-cursor on start (strace of session/new). Everything else
+  // under ~/.cursor (chats, projects, statsig cache) stays unreachable.
+  'grok-build': {
+    rw: ['.grok', '.cursor/sandbox-policies', '.cursor/skills-cursor'],
+    ro: ['.cursor/skills', '.cursor/agents', '.cursor/hooks.json', '.cursor/mcp.json'],
+  },
   antigravity: { rw: ['.gemini', '.config/antigravity'] },
   openclaw: { rw: ['.openclaw'] },
   copilot: { rw: ['.copilot'], ro: ['.agents/skills'] },

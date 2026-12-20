@@ -44,7 +44,7 @@ const MCP_CAPABILITY_NOTES: Record<string, string> = {
   qwen: 'ACP: http/sse injection depends on the agent’s advertised capabilities.',
   kimi: 'ACP: http/sse injection depends on the agent’s advertised capabilities.',
   kiro: 'ACP: http/sse injection depends on the agent’s advertised capabilities.',
-  'grok-build': 'ACP: http/sse injection depends on the agent’s advertised capabilities.',
+  'grok-build': 'ACP: http/sse injection depends on the agent’s advertised capabilities. Also loads ~/.cursor/mcp.json itself; Tierwyn cannot filter it.',
   hermes: 'ACP (hermes ≥ 0.22): http/sse injection depends on the agent’s advertised capabilities.',
   antigravity: 'Loads ~/.gemini/config/mcp_config.json itself; Tierwyn cannot filter it.',
   opencode: 'ACP: http/sse injection depends on the agent’s advertised capabilities.',
