@@ -367,11 +367,21 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
 
         if (ac.signal.aborted) return;
 
+        const holdRaw = body.hold;
+        const hold = holdRaw === true || holdRaw === 1 || holdRaw === '1' || holdRaw === 'true';
+
         res.setHeader('Content-Type', 'application/x-ndjson');
         res.setHeader('Cache-Control', 'no-cache');
         res.flushHeaders?.();
 
         if (kind === 'utterance') writeNdjson(res, { t: 'heard', text: heard });
+
+        if (hold && kind === 'utterance') {
+          writeNdjson(res, { t: 'decision', forward: false, text: '', wait: true });
+          writeNdjson(res, { t: 'done' });
+          res.end();
+          return;
+        }
         const since = call.lastReportTs == null
           ? events.slice(-60)
           : events.filter((e) => e.ts > call.lastReportTs!);

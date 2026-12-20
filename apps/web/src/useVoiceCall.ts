@@ -57,8 +57,10 @@ export interface UseVoiceCallResult {
   toggleMute: () => void;
 }
 
-const RING_SECONDS = 35;
+const RING_SECONDS = 65;
 const MAX_CAPTIONS = 6;
+/** Skip hold=1 when the pending W prefix is already this long. */
+const PREFIX_HOLD_MAX_CHARS = 2500;
 
 export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const supported = voiceCallSupported();
@@ -119,7 +121,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     addCaption('voice', t);
   }, [addCaption]);
 
-  const postTurnRef = useRef<(init: { kind: 'hello' | 'report' } | { audio: Blob; durationSec?: number }) => Promise<void>>(async () => {});
+  const postTurnRef = useRef<(init: { kind: 'hello' | 'report' } | { audio: Blob; durationSec?: number; hold?: boolean }) => Promise<void>>(async () => {});
 
   const drainNext = (next: DrainNext<Blob> | null) => {
     if (next?.kind === 'utterance') {
@@ -192,7 +194,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
 
   hangupRef.current = hangup;
 
-  const postTurn = useCallback(async (init: { kind: 'hello' | 'report' } | { audio: Blob; durationSec?: number }) => {
+  const postTurn = useCallback(async (init: { kind: 'hello' | 'report' } | { audio: Blob; durationSec?: number; hold?: boolean }) => {
     const callId = callIdRef.current;
     if (!callId) return;
     const kind: VoiceTurnKind = 'audio' in init ? 'utterance' : init.kind;
@@ -226,6 +228,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         if (init.durationSec != null && Number.isFinite(init.durationSec)) {
           fd.append('durationSec', String(init.durationSec));
         }
+        if (init.hold) fd.append('hold', '1');
         res = await api.voiceCallTurn(callId, fd, ac.signal);
       } else {
         res = await api.voiceCallTurn(callId, { kind: init.kind }, ac.signal);
@@ -257,7 +260,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         if (line.t === 'decision') {
           waited = !!line.wait;
           if (line.wait) {
-            pendingPrefixRef.current = [pendingPrefixRef.current, heard].filter(Boolean).join(' ');
+            // Server already concatenates the previous prefix into `heard`.
+            pendingPrefixRef.current = heard;
             return;
           }
           pendingPrefixRef.current = '';
@@ -308,14 +312,15 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       return;
     }
     if (e.type === 'utteranceEnd') {
-      setHearing(false);
+      if (!e.capped) setHearing(false);
       const ring = ringRef.current;
       if (!ring) return;
       const samples = ring.slice(e.startT, e.endT);
       if (samples.length < 1600) return; // < ~100 ms at 16 kHz after downsample; VAD already gated
       const wav = sliceAndEncodeWav(samples, sampleRateRef.current);
       const durationSec = samples.length / sampleRateRef.current;
-      void postTurn({ audio: wav, durationSec });
+      const hold = Boolean(e.capped) && pendingPrefixRef.current.length <= PREFIX_HOLD_MAX_CHARS;
+      void postTurn({ audio: wav, durationSec, hold });
     }
   }, [abortTurn, postTurn]);
 

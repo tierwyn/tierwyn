@@ -574,6 +574,32 @@ describe('voice-call routes', () => {
     }
   });
 
+  it('hold=1 transcribes then waits without calling the front backend', async () => {
+    const backend = scriptedBackend(['F\nshould not run']);
+    const app = appWith(backend);
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      fd.append('hold', '1');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(turn.status).toBe(200);
+      expect(await readNdjson(turn)).toEqual([
+        { t: 'heard', text: 'run the tests please' },
+        { t: 'decision', forward: false, text: '', wait: true },
+        { t: 'done' },
+      ]);
+      expect(backend.inputs).toHaveLength(0);
+    } finally {
+      await close();
+    }
+  });
+
 });
 
 async function viWait(pred: () => boolean, timeoutMs = 1000): Promise<void> {

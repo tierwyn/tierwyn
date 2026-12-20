@@ -1,5 +1,5 @@
 /**
- * ~35 s of mono Float32 audio, sliced by the same millisecond clock the VAD uses.
+ * ~65 s of mono Float32 audio, sliced by the same millisecond clock the VAD uses.
  */
 
 export class SampleRing {

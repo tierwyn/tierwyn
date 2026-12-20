@@ -10,7 +10,7 @@ export type VadEvent =
   | { type: 'utteranceStart'; startT: number }
   | { type: 'resumed' }
   | { type: 'tentativeEnd'; startT: number; endT: number }
-  | { type: 'utteranceEnd'; startT: number; endT: number };
+  | { type: 'utteranceEnd'; startT: number; endT: number; capped?: true };
 
 export interface VadConfig {
   /** RMS must exceed floor × this to start speech. */
@@ -149,10 +149,12 @@ export function createVad(cfg: VadConfig): Vad {
         voicedMs += dt;
         if (frame.t - startT >= cfg.maxUtteranceSec * 1000) {
           if (voicedMs >= cfg.minVoicedMs) {
-            events.push({ type: 'utteranceEnd', startT, endT: frame.t });
+            events.push({ type: 'utteranceEnd', startT, endT: frame.t, capped: true });
           }
-          state = 'idle';
+          // Stay in speaking so the continuation is captured without a new onset.
+          startT = frame.t;
           voicedMs = 0;
+          tentativeEmitted = false;
           onsetCandidateSince = null;
           break;
         }
