@@ -56,6 +56,35 @@ describe('createSendWindow', () => {
     expect(w.cancel()).toBe(false);
   });
 
+  it('pause holds the send past the window until flush or cancel', () => {
+    const w = createSendWindow();
+    const onSend = vi.fn();
+    w.arm({ text: 'run the tests', delayMs: 1500, onSend });
+    vi.advanceTimersByTime(500);
+    expect(w.pause()).toBe(true);
+    vi.advanceTimersByTime(5000);
+    expect(onSend).not.toHaveBeenCalled();
+    expect(w.cancel()).toBe(true); // "scratch that" decided
+    vi.advanceTimersByTime(20_000);
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('pause releases on flush, or on the safety net', () => {
+    const w = createSendWindow();
+    const onSend = vi.fn();
+    w.arm({ text: 'a', delayMs: 1500, onSend });
+    w.pause();
+    expect(w.flush()).toBe(true);
+    expect(onSend).toHaveBeenCalledOnce();
+    w.arm({ text: 'b', delayMs: 1500, onSend });
+    w.pause(10_000);
+    vi.advanceTimersByTime(9_999);
+    expect(onSend).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(1);
+    expect(onSend).toHaveBeenCalledTimes(2);
+    expect(w.pause()).toBe(false);
+  });
+
   it('delay 0 sends immediately', () => {
     const w = createSendWindow();
     const onSend = vi.fn();

@@ -5,6 +5,8 @@ export interface QueuedUtterance<TAudio> {
   durationSec?: number;
   /** Capped VAD segment: post with hold=1 so it becomes prefix, not a turn. */
   hold?: boolean;
+  /** This utterance decides a send held by `SendWindow.pause()`. */
+  releaseSend?: boolean;
 }
 
 export type DrainNext<TAudio> =
@@ -45,7 +47,12 @@ export class VoiceTurnQueue<TAudio = Blob> {
   }
 
   enqueueAudio(item: QueuedUtterance<TAudio>): void {
-    this.audio.push({ audio: item.audio, durationSec: item.durationSec, ...(item.hold ? { hold: true } : {}) });
+    this.audio.push({
+      audio: item.audio,
+      durationSec: item.durationSec,
+      ...(item.hold ? { hold: true } : {}),
+      ...(item.releaseSend ? { releaseSend: true } : {}),
+    });
   }
 
   enqueueReport(): void {

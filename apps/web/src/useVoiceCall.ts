@@ -127,6 +127,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const turnQueueRef = useRef(new VoiceTurnQueue<Blob>());
   const flushTimerRef = useRef(createFlushTimer());
   const sendWindowRef = useRef(createSendWindow());
+  /** Operator spoke while a send was pending; the next utterance decides it. */
+  const sendHeldRef = useRef(false);
   const lastLevelRef = useRef(0);
   const lastLevelTsRef = useRef(0);
   const hangupRef = useRef<() => void>(() => {});
@@ -149,12 +151,12 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   type PostTurnInit =
     | { kind: 'hello' | 'report' }
     | { kind: 'flush'; prefix: string }
-    | { audio: Blob; durationSec?: number; hold?: boolean };
+    | { audio: Blob; durationSec?: number; hold?: boolean; releaseSend?: boolean };
   const postTurnRef = useRef<(init: PostTurnInit) => Promise<void>>(async () => {});
 
   const drainNext = (next: DrainNext<Blob> | null) => {
     if (next?.kind === 'utterance') {
-      void postTurnRef.current({ audio: next.item.audio, durationSec: next.item.durationSec, hold: next.item.hold });
+      void postTurnRef.current({ audio: next.item.audio, durationSec: next.item.durationSec, hold: next.item.hold, releaseSend: next.item.releaseSend });
       return;
     }
     if (next?.kind === 'report') {
@@ -216,6 +218,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     pendingPrefixRef.current = '';
     flushTimerRef.current.cancel();
     sendWindowRef.current.cancel();
+    sendHeldRef.current = false;
     setPendingSend(null);
     pttHoldRef.current = null;
     setHolding(false);
@@ -237,7 +240,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     if (action === 'queue') {
       if (kind === 'report') turnQueueRef.current.enqueueReport();
       else if ('audio' in init) {
-        turnQueueRef.current.enqueueAudio({ audio: init.audio, durationSec: init.durationSec, hold: init.hold });
+        turnQueueRef.current.enqueueAudio({ audio: init.audio, durationSec: init.durationSec, hold: init.hold, releaseSend: init.releaseSend });
       }
       return;
     }
@@ -356,6 +359,9 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       if (turnAbortRef.current === ac) {
         turnAbortRef.current = null;
       }
+      // A held send (operator spoke during the window) is decided by this
+      // utterance: cancelSend already cancelled it, anything else releases it.
+      if ('audio' in init && init.releaseSend) sendWindowRef.current.flush();
       drainNext(turnQueueRef.current.finish(token));
     }
   }, [addCaption, speak]);
@@ -363,18 +369,24 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   postTurnRef.current = postTurn;
 
   const postSlice = useCallback((startT: number, endT: number, hold: boolean) => {
+    // A capped (hold) segment keeps the send held for the continuation.
+    const releaseSend = !hold && sendHeldRef.current;
+    if (releaseSend) sendHeldRef.current = false;
     const ring = ringRef.current;
-    if (!ring) return;
-    const samples = ring.slice(startT, endT);
-    if (samples.length < 1600) return; // < ~100 ms at 16 kHz after downsample; VAD already gated
+    const samples = ring ? ring.slice(startT, endT) : null;
+    if (!samples || samples.length < 1600) { // < ~100 ms at 16 kHz after downsample; VAD already gated
+      if (releaseSend) sendWindowRef.current.flush();
+      return;
+    }
     const wav = sliceAndEncodeWav(samples, sampleRateRef.current);
     const durationSec = samples.length / sampleRateRef.current;
-    void postTurn({ audio: wav, durationSec, hold });
+    void postTurn({ audio: wav, durationSec, hold, ...(releaseSend ? { releaseSend: true } : {}) });
   }, [postTurn]);
 
   const handleVad = useCallback((e: VadEvent) => {
     if (e.type === 'utteranceStart') {
       flushTimerRef.current.cancel();
+      if (sendWindowRef.current.pause()) sendHeldRef.current = true;
       const playing = ttsRef.current?.playing;
       if (playing && !bargeInRef.current) return;
       if (playing) {
@@ -402,7 +414,10 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     pttHoldRef.current = null;
     setHolding(false);
     setHearing(false);
-    if (endT == null) return;
+    if (endT == null) {
+      if (sendHeldRef.current) { sendHeldRef.current = false; sendWindowRef.current.flush(); }
+      return;
+    }
     const seg = endPtt(hold, endT);
     if (!seg) return;
     postSlice(seg.startT, seg.endT, false);
@@ -417,6 +432,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     if (!started) return;
     pttHoldRef.current = started;
     flushTimerRef.current.cancel();
+    if (sendWindowRef.current.pause()) sendHeldRef.current = true;
     if (ttsRef.current?.playing) {
       ttsRef.current.stop();
       abortTurn();

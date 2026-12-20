@@ -31,6 +31,12 @@ export interface SendWindow {
   cancel(): boolean;
   /** Fire immediately if pending (used when a newer forward arrives). */
   flush(): boolean;
+  /**
+   * Operator started speaking: stop the countdown and hold the send until
+   * the caller flushes or cancels (that utterance decides). `maxMs` is a
+   * safety net that fires anyway. Returns true if a send was pending.
+   */
+  pause(maxMs?: number): boolean;
   readonly pending: PendingSend | null;
 }
 
@@ -86,6 +92,17 @@ export function createSendWindow(): SendWindow {
     },
     flush() {
       return fire();
+    },
+    pause(maxMs = 10_000) {  // ponytail: fixed safety net; a 'scratch that' round trip is ~4 s
+      if (!pending) return false;
+      clearTimer();
+      generation += 1;
+      const token = generation;
+      handle = setTimeout(() => {
+        if (token !== generation) return;
+        fire();
+      }, maxMs);
+      return true;
     },
     get pending() {
       return pending;
