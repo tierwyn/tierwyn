@@ -13,7 +13,6 @@ const EXPECTED_IDS = [
   'gemini-music',
   'gemini-podcast',
   'gemini-video',
-  'grok-build-usage',
   'kilo-usage',
   'openrouter-usage',
   'zai-usage',
