@@ -45,6 +45,9 @@ export function upsertDiscoveredModels(db: Database, agentId: string, models: Mo
        provider = excluded.provider,
        vision_flag = excluded.vision_flag,
        steer_flag = excluded.steer_flag,
+       -- Revive a previously retired model if discovery lists it again.
+       enabled_flag = CASE WHEN agent_models.source = 'retired' THEN 1 ELSE agent_models.enabled_flag END,
+       source = CASE WHEN agent_models.source = 'retired' THEN 'discovered' ELSE agent_models.source END,
        -- FW-7: a number refreshes, a MISSING value preserves the last known
        -- window. listModels() is flaky by nature (CLI off PATH, transient auth
        -- failure, thinner descriptor after an adapter upgrade); an unconditional
@@ -95,10 +98,10 @@ export function upsertDiscoveredModels(db: Database, agentId: string, models: Mo
   // disabled unless the operator flips them. Intentional for renamed rows.
   const disableStaleReferenced = db.prepare(
     `UPDATE agent_models
-        SET enabled_flag = 0
+        SET enabled_flag = 0,
+            source = 'retired'
       WHERE agent_id = @agent_id
         AND source = 'discovered'
-        AND enabled_flag = 1
         AND model_name NOT IN (SELECT value FROM json_each(@names))
         AND (
           id IN (SELECT agent_model_id FROM sessions WHERE agent_model_id IS NOT NULL)
@@ -284,12 +287,12 @@ export function deleteAgent(db: Database, id: string): boolean {
 }
 
 export function listModels(db: Database): ModelRecord[] {
-  const rows = db.prepare('SELECT * FROM agent_models ORDER BY label').all() as ModelRow[];
+  const rows = db.prepare("SELECT * FROM agent_models WHERE source != 'retired' ORDER BY label").all() as ModelRow[];
   return rows.map(toModelRecord);
 }
 
 export function listModelsForAgent(db: Database, agentId: string): ModelRecord[] {
-  const rows = db.prepare('SELECT * FROM agent_models WHERE agent_id = ? ORDER BY label').all(agentId) as ModelRow[];
+  const rows = db.prepare("SELECT * FROM agent_models WHERE agent_id = ? AND source != 'retired' ORDER BY label").all(agentId) as ModelRow[];
   return rows.map(toModelRecord);
 }
 
