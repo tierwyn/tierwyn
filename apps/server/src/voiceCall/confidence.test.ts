@@ -129,6 +129,24 @@ describe('shouldConfirm', () => {
     expect(shouldConfirm({ enabled: true, heard: '', stats: low })).toBe(false);
     expect(shouldConfirm({ enabled: true, heard: 'restart Tierwyn please', stats: high })).toBe(false);
   });
+
+  const LONG = 'Okay, can you send the whole transcript to the agent, I mean, to the conversation so that we can figure out why this is happening, when they, you know, coming through twice thing?';
+
+  it('does not confirm a long heard sentence when stats are only mildly low', () => {
+    const oneWeak = { minP: 0.27, meanP: 0.8, lowTokens: ['twice'], low: true };
+    const meanJustUnder = { minP: 0.35, meanP: 0.53, lowTokens: [], low: true };
+    expect(shouldConfirm({ enabled: true, heard: LONG, stats: oneWeak })).toBe(false);
+    expect(shouldConfirm({ enabled: true, heard: LONG, stats: meanJustUnder })).toBe(false);
+  });
+
+  it('still confirms a long sentence that is badly unsure', () => {
+    expect(shouldConfirm({ enabled: true, heard: LONG, stats: { meanP: 0.3, lowTokens: [], low: true } })).toBe(true);
+  });
+
+  it('still confirms short low-confidence and referential-only phrases', () => {
+    expect(shouldConfirm({ enabled: true, heard: 'restart tier wing please', stats: low })).toBe(true);
+    expect(shouldConfirm({ enabled: true, heard: 'yes go ahead', stats: high })).toBe(true);
+  });
 });
 
 describe('matchConfirmReply', () => {
@@ -149,6 +167,14 @@ describe('matchConfirmReply', () => {
   it('treats a correction as other', () => {
     expect(matchConfirmReply('weather in Acme')).toBe('other');
     expect(matchConfirmReply('yes run the tests')).toBe('other');
+  });
+
+  it('accepts a padded yes that adds no new instruction', () => {
+    expect(matchConfirmReply('Yes, you can send it.')).toBe('yes');
+    expect(matchConfirmReply('okay send it')).toBe('yes');
+    expect(matchConfirmReply('Go ahead.')).toBe('yes');
+    expect(matchConfirmReply('yes go ahead please')).toBe('yes');
+    expect(matchConfirmReply("Yeah, that's because you haven't sent it.")).toBe('other');
   });
 });
 

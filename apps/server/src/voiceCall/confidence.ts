@@ -89,19 +89,36 @@ export function shouldConfirm(opts: {
 }): boolean {
   if (!opts.enabled) return false;
   if (!opts.heard.trim()) return false;
-  if (opts.stats.low) return true;
+  if (opts.stats.low) {
+    const words = wordCount(opts.heard);
+    if (words < LONG_UTTERANCE_WORDS) return true;
+    // ponytail: long utterances confirm only when badly unsure; one weak word or a
+    // mean just under 0.55 is normal for a correctly heard sentence.
+    const { meanP, lowTokens } = opts.stats;
+    if ((meanP !== undefined && meanP < BAD_MEAN_P) || lowTokens.length / words > BAD_LOW_SHARE) return true;
+  }
   return isReferentialOnly(opts.heard, opts.reading);
 }
 
+const LONG_UTTERANCE_WORDS = 8;
+const BAD_MEAN_P = 0.4;
+const BAD_LOW_SHARE = 0.25;
+
 export type ConfirmReply = 'yes' | 'no' | 'other';
 
-const YES = new Set(['yes', 'yeah', 'yep', 'yea', 'send', 'go', 'correct', 'ok', 'okay']);
+const YES = new Set(['yes', 'yeah', 'yep', 'yea', 'yup', 'sure', 'right', 'send', 'go', 'correct', 'ok', 'okay']);
+/** Words that may pad a yes ("yes, you can send it", "go ahead please") without adding a new instruction. */
+const YES_PADDING = new Set(['ahead', 'it', 'you', 'can', 'please', 'just', 'do', 'that', 'send', 'now']);
 const NO = new Set(['no', 'nope', 'nah', 'cancel', 'scratch that', 'drop it']);
 
 export function matchConfirmReply(text: string): ConfirmReply {
   const n = normaliseUtterance(text);
   if (!n) return 'other';
-  if (YES.has(n) || YES.has(n.replace(/ please$/, ''))) return 'yes';
+  const words = n.split(' ');
+  // Every word is a yes-word or padding, and at least one is a yes-word: "yes run the tests" stays other.
+  if (words.length <= 8 && words.some((w) => YES.has(w)) && words.every((w) => YES.has(w) || YES_PADDING.has(w))) {
+    return 'yes';
+  }
   if (NO.has(n) || NO.has(n.replace(/ please$/, ''))) return 'no';
   return 'other';
 }
