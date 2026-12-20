@@ -199,6 +199,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     setStarting(false);
     const id = callIdRef.current;
     callIdRef.current = null;
+    try { window.sessionStorage.removeItem('tierwyn.voiceCall.active'); } catch { /* ignore */ }
     activeRef.current = false;
     turnQueueRef.current.reset();
     abortTurn();
@@ -682,6 +683,20 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     spokenInteractionRef.current = id;
     speak(`It needs your approval for ${interactionToolName(last.payload)}.`);
   }, [opts.events, active, speak]);
+
+  const autoRejoinTriedRef = useRef(false);
+  useEffect(() => {
+    if (autoRejoinTriedRef.current || active || starting || !opts.conversationId) return;
+    let saved: { callId?: string; conversationId?: string } | null = null;
+    try {
+      const raw = window.sessionStorage.getItem('tierwyn.voiceCall.active');
+      saved = raw ? (JSON.parse(raw) as { callId?: string; conversationId?: string }) : null;
+    } catch { /* ignore */ }
+    if (saved?.conversationId === opts.conversationId) {
+      autoRejoinTriedRef.current = true;
+      void start();
+    }
+  }, [opts.conversationId, active, starting, start]);
 
   // Keep the call alive when switching to another conversation; it stays bound
   // to callConvRef.current and is still active when the operator switches back.
