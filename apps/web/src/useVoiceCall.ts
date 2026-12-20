@@ -345,6 +345,10 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
               delayMs: delay,
               onSend: (pending) => {
                 setPendingSend(null);
+                if (callConvRef.current && convRef.current !== callConvRef.current) {
+                  speak('Not sent. Switch back to the call conversation first.');
+                  return;
+                }
                 const result = sendRef.current(pending.text, pending.reading);
                 if (result.note) speak(result.note);
                 if (result.forwarded) addCaption(result.queued ? 'queued' : 'sent', pending.text);
