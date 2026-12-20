@@ -82,6 +82,7 @@ import { createConversationTimerSweep } from './schedules/conversationTimerSweep
 import { createUsageLimitWatcher, findUsageProvider, findBuiltinUsageCard, type UsageWatcherNotification } from './schedules/usageLimitWatcher.js';
 import { registerTranscribeRoutes } from './routes/transcribe.js';
 import { registerVoiceCallRoutes } from './routes/voiceCall.js';
+import { sweepVoiceCallLogs } from './voiceCall/callLog.js';
 import { agentStatusFromLive } from './voiceCall/backend.js';
 import { registerTtsRoutes } from './routes/tts.js';
 import { registerEnhanceRoutes, enhanceConfigPayload } from './routes/enhance.js';
@@ -674,6 +675,7 @@ const retentionCtl = startRetentionScheduler(db, {
       const cut = hiddenSweepCutoff(Date.now(), getGlobalTasksSettings(db).autoDeleteHiddenAfterDays);
       if (cut !== null) sweepHiddenGlobalTasks(db, cut);   // silent: hidden rows only, no frame
     } catch (err) { console.warn('[global-tasks] sweep failed:', err); }
+    try { sweepVoiceCallLogs(dataDir); } catch (err) { console.warn('[voice-call] log sweep failed:', err); }
     return grokBotEnabled(db) ? runGrokBotPruneSweep(db, {
       dataDir,
       eventLimit: getGeneralSettings(db).grokBotTranscriptEventLimit,

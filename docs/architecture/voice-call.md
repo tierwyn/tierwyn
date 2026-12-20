@@ -38,6 +38,8 @@ If the conversation's agent is a non-Anthropic or local model, the redacted acti
 
 Call captions and front-tier chat are **ephemeral**. Only a forwarded prompt or steer is persisted, with `voiceCall: true` and a 📞 badge on the transcript card. The stored text is the operator's verbatim words. The adapter also receives a short server prefix explaining that the turn came from speech-to-text (names and terms may be misheard; "the agent" means the coding agent). That prefix is not stored on the event.
 
+Each turn also prints a **content-free** journal line (`kind`, STT model/language, timings, F/N/W/hold/dropped tag, prefix and vocabulary lengths). When Settings → Voice → Call-turn log is on (default), the same turn is appended as JSONL under the data directory (`voice-call-log/<callId>.jsonl`, directory mode 0700, file 0600). Transcript, prefix, Whisper prompt, and the front-model reply are stored after the same redaction used elsewhere. Files older than 48 hours are deleted on the next call start and by the nightly retention sweep.
+
 ---
 
 ## Routes (cookie only)

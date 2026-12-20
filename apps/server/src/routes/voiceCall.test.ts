@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
-import { mkdtempSync, rmSync } from 'fs';
+import { mkdtempSync, rmSync, readFileSync, existsSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import Database from 'better-sqlite3';
@@ -15,6 +15,7 @@ import { appendEvent } from '../repositories/events.js';
 import { updateVoiceSettings } from '../repositories/settings.js';
 import type { FrontBackend, FrontTurnInput } from '../voiceCall/backend.js';
 import { registerVoiceCallRoutes } from './voiceCall.js';
+import { issueSpawnToken, revokeSpawnTokensForConversation } from '../spawn/tokens.js';
 
 function scriptedBackend(
   script: string[] | ((input: FrontTurnInput) => string[] | Promise<string[]>),
@@ -87,6 +88,7 @@ describe('voice-call routes', () => {
   });
 
   afterEach(() => {
+    revokeSpawnTokensForConversation(cid);
     db.close();
     rmSync(dataDir, { recursive: true, force: true });
   });
@@ -634,6 +636,46 @@ describe('voice-call routes', () => {
       ]);
       expect(backend.inputs).toHaveLength(0);
     } finally {
+      await close();
+    }
+  });
+
+  it('journal line has no heard text; JSONL redacts secrets', async () => {
+    const token = issueSpawnToken(cid, 'sess-vc-log');
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(' '));
+    });
+    const backend = scriptedBackend(['F\nOn it.\n']);
+    const app = appWith(backend, {
+      transcribe: async () => ({ text: `run the tests Bearer ${token}` }),
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      fd.append('durationSec', '1.2');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(turn.status).toBe(200);
+      const journal = logs.find((l) => l.startsWith('[voice-call]'));
+      expect(journal).toBeTruthy();
+      expect(journal).toMatch(/tag=F/);
+      expect(journal).not.toContain('run the tests');
+      expect(journal).not.toContain(token);
+      const file = join(dataDir, 'voice-call-log', `${callId}.jsonl`);
+      expect(existsSync(file)).toBe(true);
+      const raw = readFileSync(file, 'utf8');
+      expect(raw).not.toContain(token);
+      expect(raw).toContain('[REDACTED]');
+      expect(raw).toContain('run the tests');
+      expect(raw).toContain('"kind":"utterance"');
+    } finally {
+      spy.mockRestore();
       await close();
     }
   });

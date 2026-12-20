@@ -34,6 +34,11 @@ import {
   rotationSeed,
   type HistoryTurn,
 } from '../voiceCall/prompt.js';
+import {
+  logVoiceCallTurn,
+  sweepVoiceCallLogs,
+  type JournalTag,
+} from '../voiceCall/callLog.js';
 
 const MAX_AUDIO_BYTES = 2 * 1024 * 1024;
 export const VOICE_CALL_IDLE_MS = 10 * 60_000;
@@ -218,6 +223,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
     // Phase 2: refuse a cloud backend on isolated / Super inbox conversations (Q5).
 
     const runStart = async (): Promise<void> => {
+      try { sweepVoiceCallLogs(deps.dataDir); } catch { /* best-effort */ }
       await endActive('replaced');
       const resolved = resolveSessionModel(db);
       if ('error' in resolved) {
@@ -304,6 +310,18 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
       res.on('close', onDisconnect);
       req.on('aborted', onDisconnect);
       const file = (req as Request & { file?: Express.Multer.File }).file;
+      const t0 = now();
+      let sttMs: number | undefined;
+      let frontMs: number | undefined;
+      let whisperPrompt = '';
+      let durationSec: number | undefined;
+      let sttModel: string | undefined;
+      let sttLang: string | undefined;
+      let prefixLen = 0;
+      let vocabLen = 0;
+      let frontRaw = '';
+      let digestLen: number | undefined;
+      let heardForLog = '';
       try {
         call.lastActivity = now();
         armIdle(call);
@@ -313,11 +331,53 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         const kind: FrontTurnInput['kind'] =
           kindRaw === 'report' ? 'report' : kindRaw === 'hello' ? 'hello' : 'utterance';
         const prefix = typeof body.prefix === 'string' ? body.prefix : '';
+        prefixLen = prefix.length;
 
         const db = deps.getDb();
+        const callSettings = getVoiceSettings(db).call;
+        const debugLog = callSettings.debugLog !== false;
         const events = listEventsForConversation(db, call.conversationId);
         const conv = getConversation(db, call.conversationId);
         const project = conv ? getProject(db, conv.projectId) : undefined;
+
+        const emitLog = (tag: JournalTag, extra: {
+          heard?: string;
+          decision?: unknown;
+          forward?: boolean;
+        } = {}): void => {
+          try {
+            logVoiceCallTurn({
+              dataDir: deps.dataDir,
+              callId: call.callId,
+              debugLog,
+              journal: {
+                kind,
+                durationSec: Number.isFinite(durationSec) ? durationSec : undefined,
+                sttModel,
+                sttLang,
+                sttMs,
+                tag,
+                frontMs,
+                totalMs: now() - t0,
+                prefixLen,
+                vocabLen,
+              },
+              content: {
+                ts: now(),
+                kind,
+                heard: extra.heard ?? (heardForLog || undefined),
+                prefix: prefix || undefined,
+                durationSec: Number.isFinite(durationSec) ? durationSec : undefined,
+                sttMs,
+                whisperPrompt: whisperPrompt || undefined,
+                frontRaw: frontRaw || undefined,
+                decision: extra.decision,
+                digestLen,
+                forward: extra.forward,
+              },
+            });
+          } catch { /* journal/log never fail the turn */ }
+        };
 
         let heard = '';
         if (kind === 'utterance') {
@@ -325,23 +385,26 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             res.status(400).json({ error: 'audio upload required' });
             return;
           }
-          const settings = getVoiceSettings(db).call;
           const model: WhisperModel = isWhisperModel(body.model)
             ? body.model
-            : settings.whisperModel;
-          const whisperPrompt = buildWhisperPrompt({
-            vocabulary: settings.vocabulary,
+            : callSettings.whisperModel;
+          sttModel = model;
+          sttLang = callSettings.language;
+          whisperPrompt = buildWhisperPrompt({
+            vocabulary: callSettings.vocabulary,
             projectName: project?.name,
             conversationTitle: conv?.title,
             agentLabels: [...new Set(catalogue.listProfiles().map((p) => agentDisplayName(p.agentType)))],
             events,
             prefix,
           });
+          vocabLen = whisperPrompt.length;
+          const sttStarted = now();
           try {
             const result = await transcribeFn({
               inputPath: file.path,
               model,
-              language: settings.language,
+              language: callSettings.language,
               prompt: whisperPrompt,
               signal: ac.signal,
             });
@@ -351,7 +414,8 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
             return;
           }
-          const durationSec = typeof body.durationSec === 'number'
+          sttMs = now() - sttStarted;
+          durationSec = typeof body.durationSec === 'number'
             ? body.durationSec
             : typeof body.durationSec === 'string'
               ? Number(body.durationSec)
@@ -360,9 +424,11 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             res.setHeader('Content-Type', 'application/x-ndjson');
             writeNdjson(res, { t: 'dropped' });
             res.end();
+            emitLog('dropped', { heard, decision: { t: 'dropped' } });
             return;
           }
           heard = `${prefix}${heard}`.trim();
+          heardForLog = heard;
         }
 
         if (ac.signal.aborted) return;
@@ -380,6 +446,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           writeNdjson(res, { t: 'decision', forward: false, text: '', wait: true });
           writeNdjson(res, { t: 'done' });
           res.end();
+          emitLog('hold', { heard, decision: { forward: false, wait: true }, forward: false });
           return;
         }
         const since = call.lastReportTs == null
@@ -400,6 +467,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           }
         }
         const digest = digestEvents(digestWindow, kind, now());
+        digestLen = digest.length;
         const live = deps.getLiveStatus?.(call.conversationId);
         let agentStatus: FrontTurnInput['agentStatus'] = live?.status ?? 'none';
         let agentAgeSec = live?.ageSec;
@@ -439,9 +507,11 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             ...(wait ? { wait: true as const } : {}),
           });
         };
+        const frontStarted = now();
         try {
           for await (const chunk of call.backend.streamReply(input, ac.signal)) {
             if (ac.signal.aborted) break;
+            frontRaw += chunk;
             const { decision, say } = parser.push(chunk);
             if (decision) emitDecision(decision);
             if (decision === 'wait') continue;
@@ -451,12 +521,14 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             }
           }
         } catch (err) {
+          frontMs = now() - frontStarted;
           if (!ac.signal.aborted) {
             writeNdjson(res, { t: 'error', message: err instanceof Error ? err.message : String(err) });
             res.end();
             return;
           }
         }
+        frontMs = now() - frontStarted;
         if (ac.signal.aborted) {
           if (!res.writableEnded) res.end();
           return;
@@ -471,6 +543,13 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         res.end();
 
         const wait = flushed.decision === 'wait';
+        const forward = flushed.decision === 'forward' && Boolean(heard);
+        const tag: JournalTag = flushed.decision === 'forward' ? 'F' : flushed.decision === 'wait' ? 'W' : 'N';
+        emitLog(tag, {
+          heard,
+          decision: { forward, text: forward ? heard : '', ...(wait ? { wait: true as const } : {}) },
+          forward,
+        });
         call.history.push({ userSaid: heard || kind, spoken: wait ? '' : (flushed.text || spoken) });
         call.exchangeCount += 1;
         if (kind === 'report') {
