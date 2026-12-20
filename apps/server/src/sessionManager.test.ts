@@ -1335,9 +1335,9 @@ class HardStopFakeAdapter extends PausedFakeAdapter {
 }
 
 describe('SessionManager Force Steer hard-stop (openclaw/opencode/kilocode)', () => {
-  const CURSOR_PROFILE = {
+  const HARD_STOP_PROFILE = {
     agent: 'openclaw' as const,
-    model: 'composer-2.5',
+    model: 'glm-4.7-flash',
     profileId: 'openclaw:glm-4.7-flash',
   };
 
@@ -1348,7 +1348,7 @@ describe('SessionManager Force Steer hard-stop (openclaw/opencode/kilocode)', ()
     const mgr = new SessionManager({ broadcast: () => {} });
 
     const sid = await mgr.handlePrompt({
-      projectId, conversationId, ...CURSOR_PROFILE, text: 'hello',
+      projectId, conversationId, ...HARD_STOP_PROFILE, text: 'hello',
     });
     await new Promise((r) => setTimeout(r, 10));
 
@@ -1397,7 +1397,7 @@ describe('SessionManager Force Steer hard-stop (openclaw/opencode/kilocode)', ()
     const mgr = new SessionManager({ broadcast: () => {} });
 
     const sid = await mgr.handlePrompt({
-      projectId, conversationId, ...CURSOR_PROFILE, text: 'hello',
+      projectId, conversationId, ...HARD_STOP_PROFILE, text: 'hello',
     });
     await new Promise((r) => setTimeout(r, 10));
 

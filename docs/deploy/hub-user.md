@@ -75,7 +75,7 @@ tierwyn hub restart
 # UI: http://<host>:4173/  API: 127.0.0.1:8788  (put a TLS proxy in front for phones)
 ```
 
-Do **not** create a project whose folder is `~/tierwyn` (or `$HOME`). Install agent CLIs from Settings → Agents; Log in is the same control as on Remote Hosts for Codex, Claude Code, Copilot, Grok Build, and Cursor.
+Do **not** create a project whose folder is `~/tierwyn` (or `$HOME`). Install agent CLIs from Settings → Agents; Log in is the same control as on Remote Hosts for Codex, Claude Code, Copilot, and Grok Build (which also covers a cursor.com account).
 
 ## Commands
 

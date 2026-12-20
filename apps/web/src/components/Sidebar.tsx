@@ -6187,7 +6187,7 @@ export function Sidebar({
                 <div>
                   <span className="modal-label">Trust repository configuration</span>
                   <span className="modal-hint" style={{ display: 'block', marginTop: 4 }}>
-                    Allows agents to execute repo-level config (.claude/settings.json hooks, .mcp.json, .cursor/mcp.json, OpenCode plugins). Leave disabled for untrusted repositories. When disabled, Cursor is refused, and Claude Code ignores project CLAUDE.md, .mcp.json, and repo hooks.
+                    Allows agents to execute repo-level config (.claude/settings.json hooks, .mcp.json, .cursor/mcp.json, OpenCode plugins). Leave disabled for untrusted repositories. When disabled, Grok Build is refused, and Claude Code ignores project CLAUDE.md, .mcp.json, and repo hooks.
                   </span>
                 </div>
                 <button

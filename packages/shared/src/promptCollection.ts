@@ -465,7 +465,7 @@ Output: whether you grilled and what that changed; the spec file path; a short s
       { name: 'task', label: 'What the pipeline should deliver' },
       { name: 'planner', label: 'Roster role to plan', default: 'Claude Opus 5 Planner', source: 'roster' },
       { name: 'implementer', label: 'Roster role to implement', default: 'Grok 4.6 Implementer', source: 'roster' },
-      { name: 'reviewer', label: 'Roster role to review adversarially', default: 'Cursor Opus', source: 'roster' },
+      { name: 'reviewer', label: 'Roster role to review adversarially', default: 'Claude Opus', source: 'roster' },
     ],
     body: `Act as the orchestrator for the task below. You are not the implementer: you delegate through a plan, build and adversarial review pipeline, and you own the handoffs between the stages.
 
@@ -507,7 +507,7 @@ Output after each stage: which role you spawned, the child conversation id, the 
       { name: 'feature', label: 'Feature to add' },
       { name: 'planner', label: 'Roster role to plan', default: 'Claude Opus 5 Planner', source: 'roster' },
       { name: 'implementer', label: 'Roster role to implement', default: 'Grok 4.6 Implementer', source: 'roster' },
-      { name: 'reviewer', label: 'Roster role to review adversarially', default: 'Cursor Opus', source: 'roster' },
+      { name: 'reviewer', label: 'Roster role to review adversarially', default: 'Claude Opus', source: 'roster' },
     ],
     body: `Act as the orchestrator for adding a new feature to this project. You are not the implementer: you delegate through a plan, build and adversarial review pipeline, and you own the handoffs between the stages.
 
@@ -547,7 +547,7 @@ Output after each stage: which role you spawned, the child conversation id, the 
     origin: 'preset',
     variables: [
       { name: 'subject', label: 'What should be reviewed' },
-      { name: 'reviewer', label: 'Roster role to review', default: 'Cursor Opus', source: 'roster' },
+      { name: 'reviewer', label: 'Roster role to review', default: 'Claude Opus', source: 'roster' },
     ],
     body: `Commission an adversarial review of work that has already been done. Delegate it — the point is fresh eyes without the authorship bias, so do not review it yourself.
 

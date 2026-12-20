@@ -23,7 +23,6 @@ Two paths. Only path A is a real lifecycle.
 
 **Path B; web heuristic** (`apps/web/src/subagents.ts`). Any `tool_call` named `Task` / `Agent`, **or** carrying a string `input.subagent_type`, is treated as a helper. That gives the `⑂` transcript line and a Helpers-modal row. **Any `tool_result` marks it completed**, including an async "started in background" ack; the helper does **not** stay `running`. Path B does not drive the chip, adoption, or stop.
 
-- **Cursor** renames `taskToolCall` → `Task` and injects `subagent_type` (`input.subagentType` or `'helper'`), so path B catches it. The Task tool is sync, so result = completed is correct.
 - **Codex** re-emits each `collabAgentToolCall` receiver as a synthetic `Agent` tool_call with `subagent_type` (= nickname), plus a matching `tool_result` when the collab state goes terminal. Path B only; no `helper` events, so no chip / adoption / stop.
 
 ## Liveness
