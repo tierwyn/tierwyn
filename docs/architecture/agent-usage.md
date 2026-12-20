@@ -55,7 +55,7 @@ panels never show a rate-limit bar.
 
 **antigravity** reports context % (`usageCapabilities.ts`: `supportsContextWindow: true`). `agy`'s `result.usage` is cumulative tool-loop turnover, not the context occupied right now, so the adapter takes occupancy from the last `agent_response` step's `usage` (`input + cache_read`) and computes the % against the model's window. The last positive snapshot is kept across turns; until one arrives, no % is shown. Rate limits come from `agy --print /usage`.
 
-**Grok Build** (the unified Cursor + Grok CLI) reports context % from ACP occupancy and account credits from `_x.ai/billing`. Cursor-account quota comes from the `cursor-usage` plugin when configured.
+**Grok Build** (the unified Cursor + Grok CLI) reports context % from ACP occupancy and account credits from `_x.ai/billing`. Cursor-account quota comes from the `cursor-usage` plugin (v1.0.1+, matcher `^(grok-build|grok-bot)$`) when configured. An install that imported an older `cursor-usage` keeps its stored matcher `^(cursor|grok-bot)$`, so grok-build chats show no Cursor quota until the plugin is updated (Settings → Plugins → import the new archive with replace) or the matcher setting is changed to `^(grok-build|grok-bot)$`.
 
 A card only appears with built-in data when `discoverInstalledAgents()`
 reports the agent's binary installed; otherwise the card shows the install

@@ -1,7 +1,7 @@
 {
   "id": "cursor-usage",
   "name": "Cursor Usage",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "apiVersion": 1,
   "capabilities": [
     {
@@ -11,7 +11,7 @@
       "rateLimitPerMin": 10,
       "usageProvider": {
         "label": "Cursor",
-        "matchAgent": "^(cursor|grok-bot)$",
+        "matchAgent": "^(grok-build|grok-bot)$",
         "matchModel": ".*"
       }
     },
@@ -49,7 +49,7 @@
     {
       "key": "matchAgent",
       "type": "string",
-      "default": "^(cursor|grok-bot)$",
+      "default": "^(grok-build|grok-bot)$",
       "description": "Regex matching agent types for conversation usage"
     },
     {
