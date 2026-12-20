@@ -769,6 +769,7 @@ export interface TtsRecordingsListResponse {
 
 export type VoiceCallBackend = 'session' | 'direct';
 export type VoiceCallSensitivity = 'low' | 'medium' | 'high';
+export type VoiceCallInputMode = 'auto' | 'push';
 
 /** Hands-free voice-call settings, stored as `voice.call` in the voice row. */
 export interface VoiceCallSettings {
@@ -786,6 +787,18 @@ export interface VoiceCallSettings {
   sensitivity: VoiceCallSensitivity;
   bargeIn: boolean;
   maxUtteranceSec: number;
+  /** Whisper `-l`. `'auto'` allowed; anything else must be a 2-letter code. */
+  language: string;
+  /** Operator names, comma or newline separated, merged into the Whisper `--prompt`. */
+  vocabulary: string;
+  /** When true, append a 48 h content log of call turns under the data dir. */
+  debugLog: boolean;
+  /** Ask "I heard: … Send it?" when Whisper is unsure or the phrase is referential-only. */
+  confirmLowConfidence: boolean;
+  /** Delay in ms before a forward is sent (0 disables). ✕ / "scratch that" cancels. */
+  sendDelayMs: number;
+  /** `auto` ends a turn on VAD silence; `push` captures while Space / the chip is held. */
+  inputMode: VoiceCallInputMode;
 }
 
 export const VOICE_CALL_DEFAULTS: VoiceCallSettings = {
@@ -798,6 +811,12 @@ export const VOICE_CALL_DEFAULTS: VoiceCallSettings = {
   sensitivity: 'medium',
   bargeIn: true,
   maxUtteranceSec: 30,
+  language: 'en',
+  vocabulary: '',
+  debugLog: true,
+  confirmLowConfidence: true,
+  sendDelayMs: 1500,
+  inputMode: 'auto',
 };
 
 /** Energy-VAD onset ratio for `voice.call.sensitivity`. Offset is 0.7 × onset. */

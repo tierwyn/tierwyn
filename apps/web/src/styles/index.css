@@ -25551,6 +25551,19 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
 .voice-call-chip-thinking,
 .voice-call-chip-speaking { color: var(--accent); }
 .voice-call-chip-muted { color: var(--text-3); }
+.voice-call-chip.is-ptt {
+  cursor: pointer;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+}
+.voice-call-chip.is-ptt.is-held {
+  color: var(--accent);
+  border-color: var(--accent);
+}
 .voice-call-meter {
   flex: 1;
   height: 6px;
@@ -25593,4 +25606,12 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
 .voice-call-caption { margin: 2px 0; }
 .voice-call-caption-sent,
 .voice-call-caption-queued { color: var(--accent); }
+.voice-call-sending {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--accent);
+}
 .call-btn.is-active { color: var(--red, var(--c-red-500)); }

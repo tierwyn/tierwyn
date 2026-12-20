@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
-import { mkdtempSync, rmSync } from 'fs';
+import { mkdtempSync, rmSync, readFileSync, existsSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import Database from 'better-sqlite3';
@@ -10,8 +10,12 @@ import { seedCatalogue, seedDefaultSettings, enableAllAgents } from '../db/seed.
 import { catalogue } from '../catalogue.js';
 import { createProject } from '../repositories/projects.js';
 import { createConversation } from '../repositories/conversations.js';
+import { createSession } from '../repositories/sessions.js';
+import { appendEvent } from '../repositories/events.js';
+import { updateVoiceSettings } from '../repositories/settings.js';
 import type { FrontBackend, FrontTurnInput } from '../voiceCall/backend.js';
 import { registerVoiceCallRoutes } from './voiceCall.js';
+import { issueSpawnToken, revokeSpawnTokensForConversation } from '../spawn/tokens.js';
 
 function scriptedBackend(
   script: string[] | ((input: FrontTurnInput) => string[] | Promise<string[]>),
@@ -84,6 +88,7 @@ describe('voice-call routes', () => {
   });
 
   afterEach(() => {
+    revokeSpawnTokensForConversation(cid);
     db.close();
     rmSync(dataDir, { recursive: true, force: true });
   });
@@ -528,6 +533,522 @@ describe('voice-call routes', () => {
       });
       expect(gone.status).toBe(404);
     } finally {
+      await close();
+    }
+  });
+
+  it('passes language and a vocab prompt into transcribe', async () => {
+    updateVoiceSettings(db, { call: { language: 'en', vocabulary: 'Bristol' } });
+    createSession(db, { id: 'sess-vc-vocab', conversationId: cid });
+    appendEvent(db, {
+      sessionId: 'sess-vc-vocab',
+      type: 'message',
+      sender: 'agent',
+      payload: { chunk: 'I will check the weather in Bristol.', final: true },
+    });
+    const seen: Array<{ language?: string; prompt?: string }> = [];
+    const backend = scriptedBackend(['N\nok']);
+    const app = appWith(backend, {
+      transcribe: async (opts) => {
+        seen.push({ language: opts.language, prompt: opts.prompt });
+        return { text: 'weather in London' };
+      },
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      fd.append('prefix', 'and then ');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(turn.status).toBe(200);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.language).toBe('en');
+      expect(seen[0]?.prompt).toContain('Bristol');
+      expect(seen[0]?.prompt).toContain('Tierwyn');
+      expect(seen[0]?.prompt).toContain('and then');
+    } finally {
+      await close();
+    }
+  });
+
+  it('utterance after a report still includes the last agent message in the digest', async () => {
+    createSession(db, { id: 'sess-vc-digest', conversationId: cid });
+    appendEvent(db, {
+      sessionId: 'sess-vc-digest',
+      type: 'message',
+      sender: 'agent',
+      payload: { chunk: 'I finished the profile switch and the tests passed.', final: true },
+    });
+    const backend = scriptedBackend((input) => {
+      if (input.kind === 'report') return ['N\nThe agent just wrapped up.\n'];
+      return ['N\nGot it.\n'];
+    });
+    const app = appWith(backend);
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const report = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'report' }),
+      });
+      expect(report.status).toBe(200);
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(turn.status).toBe(200);
+      const utterance = backend.inputs.find((i) => i.kind === 'utterance');
+      expect(utterance?.digest).toContain('last message:');
+      expect(utterance?.digest).toContain('tests passed');
+    } finally {
+      await close();
+    }
+  });
+
+  it('trailing conjunction holds without calling the front backend', async () => {
+    const backend = scriptedBackend(['F\nshould not run']);
+    const app = appWith(backend, {
+      transcribe: async () => ({ text: 'run the tests and' }),
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(turn.status).toBe(200);
+      expect(await readNdjson(turn)).toEqual([
+        { t: 'heard', text: 'run the tests and' },
+        { t: 'decision', forward: false, text: '', wait: true },
+        { t: 'done' },
+      ]);
+      expect(backend.inputs).toHaveLength(0);
+    } finally {
+      await close();
+    }
+  });
+
+  it('flush uses the prefix, skips Whisper, and never returns wait', async () => {
+    let transcribeCalls = 0;
+    const backend = scriptedBackend((input) => {
+      expect(input.kind).toBe('utterance');
+      expect(input.flush).toBe(true);
+      expect(input.utterance).toBe('run the tests and');
+      return ['W\n'];
+    });
+    const app = appWith(backend, {
+      transcribe: async () => {
+        transcribeCalls += 1;
+        return { text: 'should not transcribe' };
+      },
+    });
+    const { base, close } = await listen(app);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'flush', prefix: 'run the tests and' }),
+      });
+      expect(turn.status).toBe(200);
+      expect(transcribeCalls).toBe(0);
+      expect(backend.inputs).toHaveLength(1);
+      expect(backend.inputs[0]?.flush).toBe(true);
+      expect(await readNdjson(turn)).toEqual([
+        { t: 'heard', text: 'run the tests and' },
+        { t: 'decision', forward: false, text: '' },
+        { t: 'done' },
+      ]);
+      const journal = log.mock.calls.map((c) => String(c[0])).find((l) => l.includes('[voice-call]'));
+      expect(journal).toMatch(/kind=flush/);
+      expect(journal).toMatch(/tag=N/);
+      expect(journal).not.toMatch(/wait/);
+    } finally {
+      log.mockRestore();
+      await close();
+    }
+  });
+
+  it('flush with an empty prefix 400s without calling transcribe or the front', async () => {
+    let transcribeCalls = 0;
+    const backend = scriptedBackend(['F\nnope']);
+    const app = appWith(backend, {
+      transcribe: async () => {
+        transcribeCalls += 1;
+        return { text: 'nope' };
+      },
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'flush', prefix: '   ' }),
+      });
+      expect(turn.status).toBe(400);
+      expect(transcribeCalls).toBe(0);
+      expect(backend.inputs).toHaveLength(0);
+    } finally {
+      await close();
+    }
+  });
+
+  it('low-confidence F becomes a confirm and yes forwards the held text', async () => {
+    const backend = scriptedBackend(['F\nOn it.\n']);
+    const app = appWith(backend, {
+      transcribe: async () => ({
+        text: 'weather in coffee Italy',
+        low: true,
+        minP: 0.15,
+        meanP: 0.58,
+        lowTokens: ['tier', 'wing'],
+      }),
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(await readNdjson(turn)).toEqual([
+        { t: 'heard', text: 'weather in coffee Italy' },
+        { t: 'decision', forward: false, confirm: true, text: 'weather in coffee Italy' },
+        { t: 'say', text: 'I heard: weather in coffee Italy. Send it?' },
+        { t: 'done' },
+      ]);
+      expect(backend.inputs).toHaveLength(1);
+    } finally {
+      await close();
+    }
+  });
+
+  it('confirm yes via flush forwards the held text without a second front call', async () => {
+    const backend = scriptedBackend(['F\nOn it.\n']);
+    const app = appWith(backend, {
+      transcribe: async () => ({
+        text: 'weather in coffee Italy',
+        low: true,
+        minP: 0.15,
+        meanP: 0.58,
+        lowTokens: ['coffee'],
+      }),
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(backend.inputs).toHaveLength(1);
+
+      const yes = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'flush', prefix: 'yes' }),
+      });
+      expect(await readNdjson(yes)).toEqual([
+        { t: 'heard', text: 'yes' },
+        { t: 'decision', forward: true, text: 'weather in coffee Italy' },
+        { t: 'done' },
+      ]);
+      expect(backend.inputs).toHaveLength(1);
+    } finally {
+      await close();
+    }
+  });
+
+  it('confirm other drops the held F and judges the new utterance', async () => {
+    const backend = scriptedBackend((input) => {
+      if (input.utterance === 'weather in Acme') return ['F\nOn it.\n'];
+      return ['F\nOn it.\n'];
+    });
+    const app = appWith(backend, {
+      transcribe: async () => ({
+        text: 'weather in coffee Italy',
+        low: true,
+        minP: 0.15,
+        meanP: 0.5,
+        lowTokens: ['coffee'],
+      }),
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(backend.inputs).toHaveLength(1);
+
+      const corr = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'flush', prefix: 'weather in Acme' }),
+      });
+      const lines = await readNdjson(corr) as Array<Record<string, unknown>>;
+      expect(lines.find((l) => l.t === 'heard')).toEqual({ t: 'heard', text: 'weather in Acme' });
+      // flush has no tokens, so this F forwards (not confirm)
+      expect(lines.find((l) => l.t === 'decision')).toEqual({
+        t: 'decision',
+        forward: true,
+        text: 'weather in Acme',
+      });
+      expect(backend.inputs).toHaveLength(2);
+      expect(backend.inputs[1]?.utterance).toBe('weather in Acme');
+    } finally {
+      await close();
+    }
+  });
+
+  it('confirm no drops the held text; other processes the new utterance', async () => {
+    let n = 0;
+    const backend = scriptedBackend((input) => {
+      n += 1;
+      if (n === 1) return ['F\nOn it.\n'];
+      return ['F\nGot it.\n'];
+    });
+    const app = appWith(backend, {
+      transcribe: async () => ({
+        text: 'weather in coffee Italy',
+        low: true,
+        minP: 0.15,
+        meanP: 0.5,
+        lowTokens: ['coffee'],
+      }),
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+
+      const no = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'flush', prefix: 'no' }),
+      });
+      expect(await readNdjson(no)).toEqual([
+        { t: 'heard', text: 'no' },
+        { t: 'decision', forward: false, text: '' },
+        { t: 'say', text: 'Dropped.' },
+        { t: 'done' },
+      ]);
+      expect(backend.inputs).toHaveLength(1);
+
+      const fd2 = new FormData();
+      fd2.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd2 });
+      // pendingConfirm already cleared; this is a new low-confidence F → confirm again
+      expect(backend.inputs).toHaveLength(2);
+    } finally {
+      await close();
+    }
+  });
+
+  it('pendingSend + scratch that cancels without calling the front model', async () => {
+    const backend = scriptedBackend(['F\nshould not run']);
+    const app = appWith(backend);
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'flush', prefix: 'scratch that', pendingSend: true }),
+      });
+      expect(await readNdjson(turn)).toEqual([
+        { t: 'heard', text: 'scratch that' },
+        { t: 'decision', forward: false, text: '', cancelSend: true },
+        { t: 'say', text: 'Cancelled.' },
+        { t: 'done' },
+      ]);
+      expect(backend.inputs).toHaveLength(0);
+    } finally {
+      await close();
+    }
+  });
+
+  it('scratch that without pendingSend still reaches the front model', async () => {
+    const backend = scriptedBackend(['N\nAlready sent.\n']);
+    const app = appWith(backend);
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'flush', prefix: 'scratch that' }),
+      });
+      const lines = await readNdjson(turn) as Array<Record<string, unknown>>;
+      expect(backend.inputs).toHaveLength(1);
+      expect(lines.find((l) => l.t === 'decision')).toMatchObject({ t: 'decision', forward: false });
+      expect(lines.some((l) => l.t === 'say' && String(l.text).includes('Already sent'))).toBe(true);
+    } finally {
+      await close();
+    }
+  });
+
+  it('hold=1 transcribes then waits without calling the front backend', async () => {
+    const backend = scriptedBackend(['F\nshould not run']);
+    const app = appWith(backend);
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      fd.append('hold', '1');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(turn.status).toBe(200);
+      expect(await readNdjson(turn)).toEqual([
+        { t: 'heard', text: 'run the tests please' },
+        { t: 'decision', forward: false, text: '', wait: true },
+        { t: 'done' },
+      ]);
+      expect(backend.inputs).toHaveLength(0);
+    } finally {
+      await close();
+    }
+  });
+
+  it('decision includes a sanitised R: reading on F', async () => {
+    const backend = scriptedBackend(['F\nR: re-run the tests\nOn it.\n']);
+    const app = appWith(backend);
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      const lines = await readNdjson(turn) as Array<Record<string, unknown>>;
+      const decision = lines.find((l) => l.t === 'decision');
+      expect(decision).toMatchObject({
+        t: 'decision',
+        forward: true,
+        text: 'run the tests please',
+        reading: 're-run the tests',
+      });
+      const said = lines.filter((l) => l.t === 'say').map((l) => String(l.text)).join(' ');
+      expect(said).toMatch(/On it/);
+      expect(said).not.toMatch(/re-run/);
+    } finally {
+      await close();
+    }
+  });
+
+  it('omits the reading for isolated conversations', async () => {
+    db.prepare("UPDATE projects SET kind = 'isolated' WHERE id = (SELECT project_id FROM conversations WHERE id = ?)").run(cid);
+    const backend = scriptedBackend(['F\nR: re-run the tests\nOn it.\n']);
+    const app = appWith(backend);
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      const lines = await readNdjson(turn) as Array<Record<string, unknown>>;
+      const decision = lines.find((l) => l.t === 'decision');
+      expect(decision).toMatchObject({ t: 'decision', forward: true });
+      expect(decision).not.toHaveProperty('reading');
+    } finally {
+      await close();
+    }
+  });
+
+  it('journal line has no heard text; JSONL redacts secrets', async () => {
+    const token = issueSpawnToken(cid, 'sess-vc-log');
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(' '));
+    });
+    const backend = scriptedBackend(['F\nOn it.\n']);
+    const app = appWith(backend, {
+      transcribe: async () => ({ text: `run the tests Bearer ${token}` }),
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      fd.append('durationSec', '1.2');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(turn.status).toBe(200);
+      const journal = logs.find((l) => l.startsWith('[voice-call]'));
+      expect(journal).toBeTruthy();
+      expect(journal).toMatch(/tag=F/);
+      expect(journal).not.toContain('run the tests');
+      expect(journal).not.toContain(token);
+      const file = join(dataDir, 'voice-call-log', `${callId}.jsonl`);
+      expect(existsSync(file)).toBe(true);
+      const raw = readFileSync(file, 'utf8');
+      expect(raw).not.toContain(token);
+      expect(raw).toContain('[REDACTED]');
+      expect(raw).toContain('run the tests');
+      expect(raw).toContain('"kind":"utterance"');
+    } finally {
+      spy.mockRestore();
       await close();
     }
   });

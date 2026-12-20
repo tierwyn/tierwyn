@@ -427,12 +427,19 @@ export function getVoiceSettings(db: Database): VoiceSettings {
   };
 }
 
+function normaliseVoiceCallLanguage(raw: unknown): string {
+  if (typeof raw !== 'string') return 'en';
+  const s = raw.trim().toLowerCase();
+  return /^(auto|[a-z]{2})$/.test(s) ? s : 'en';
+}
+
 function normaliseVoiceCall(call: VoiceCallSettings): VoiceCallSettings {
   const silenceMs = Math.min(2000, Math.max(400, Math.round(Number(call.silenceMs) || 1400)));
   const maxUtteranceSec = Math.min(60, Math.max(5, Math.round(Number(call.maxUtteranceSec) || 30)));
   const sensitivity = call.sensitivity === 'low' || call.sensitivity === 'high' ? call.sensitivity : 'medium';
   const backend = 'session';
   const whisperModel = call.whisperModel === 'small' || call.whisperModel === 'medium' ? call.whisperModel : 'base';
+  const vocabulary = typeof call.vocabulary === 'string' ? call.vocabulary.slice(0, 1000) : '';
   return {
     backend,
     sessionProfileId: typeof call.sessionProfileId === 'string' ? call.sessionProfileId : '',
@@ -443,7 +450,20 @@ function normaliseVoiceCall(call: VoiceCallSettings): VoiceCallSettings {
     sensitivity,
     bargeIn: call.bargeIn !== false,
     maxUtteranceSec,
+    language: normaliseVoiceCallLanguage(call.language),
+    vocabulary,
+    debugLog: call.debugLog !== false,
+    confirmLowConfidence: call.confirmLowConfidence !== false,
+    sendDelayMs: normaliseSendDelayMs(call.sendDelayMs),
+    inputMode: call.inputMode === 'push' ? 'push' : 'auto',
   };
+}
+
+function normaliseSendDelayMs(raw: unknown): number {
+  const n = Math.round(Number(raw));
+  if (!Number.isFinite(n) || n < 0) return 1500;
+  if (n === 0) return 0;
+  return Math.min(5000, n);
 }
 
 /** Patch shape for voice settings — deep partials so callers can update a

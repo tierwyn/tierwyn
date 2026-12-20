@@ -12,6 +12,8 @@ export interface FrontTurnInput {
   agentStatus: 'idle' | 'running' | 'waiting' | 'error' | 'none';
   /** Optional age of the current agent status, seconds. */
   agentAgeSec?: number;
+  /** Operator stopped after a W/hold; the prompt must not answer W. */
+  flush?: boolean;
 }
 
 export interface FrontBackend {

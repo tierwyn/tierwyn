@@ -70,6 +70,28 @@ describe('createFrontParser', () => {
     expect(out.text).toContain('For example');
   });
 
+  it('extracts an R: line after F and does not speak it', () => {
+    const p = createFrontParser();
+    const r = p.push('F\nR: re-run the tests\nOn it.\n');
+    expect(r.decision).toBe('forward');
+    expect(r.reading).toBe('re-run the tests');
+    const out = p.flush();
+    expect(out.reading).toBe('re-run the tests');
+    expect(out.text).toMatch(/On it/);
+    expect(out.text).not.toMatch(/re-run/);
+    expect(out.say.join(' ')).not.toMatch(/re-run/);
+  });
+
+  it('does not speak an R: line on N', () => {
+    const p = createFrontParser();
+    p.push('N\nR: should not forward\nThe agent is still running.\n');
+    const out = p.flush();
+    expect(out.decision).toBe('none');
+    expect(out.reading).toBeUndefined();
+    expect(out.text).toContain('The agent is still running');
+    expect(out.text).not.toContain('should not forward');
+  });
+
   it('empty reply is N with no speech', () => {
     const p = createFrontParser();
     expect(p.flush()).toEqual({ decision: 'none', say: [], text: '' });

@@ -1,0 +1,115 @@
+import { decideIncomingTurn, type TurnGateAction, type VoiceTurnKind } from './turnGate.js';
+
+export interface QueuedUtterance<TAudio> {
+  audio: TAudio;
+  durationSec?: number;
+  /** Capped VAD segment: post with hold=1 so it becomes prefix, not a turn. */
+  hold?: boolean;
+  /** This utterance decides a send held by `SendWindow.pause()`. */
+  releaseSend?: boolean;
+}
+
+export type DrainNext<TAudio> =
+  | { kind: 'utterance'; item: QueuedUtterance<TAudio> }
+  | { kind: 'report' };
+
+export interface OfferResult {
+  action: TurnGateAction;
+  /** Present when this offer should be posted now (`send` or `barge`). */
+  token?: number;
+}
+
+/**
+ * Client turn queue: utterances store audio only; the W prefix is applied
+ * by the caller at dispatch. In-flight is a generation token so abort never
+ * leaves the call stuck with a stale in-flight kind.
+ */
+export class VoiceTurnQueue<TAudio = Blob> {
+  private generation = 0;
+  private inFlight: { token: number; kind: VoiceTurnKind } | null = null;
+  private audio: QueuedUtterance<TAudio>[] = [];
+  private report = false;
+
+  get inFlightKind(): VoiceTurnKind | null {
+    return this.inFlight?.kind ?? null;
+  }
+
+  get pendingCount(): number {
+    return this.audio.length + (this.report ? 1 : 0);
+  }
+
+  offer(kind: VoiceTurnKind, ttsPlaying: boolean): OfferResult {
+    const action = decideIncomingTurn(kind, this.inFlightKind, ttsPlaying);
+    if (action === 'skip' || action === 'queue') return { action };
+    if (action === 'barge') this.invalidate();
+    const token = this.begin(kind);
+    return { action, token };
+  }
+
+  enqueueAudio(item: QueuedUtterance<TAudio>): void {
+    this.audio.push({
+      audio: item.audio,
+      durationSec: item.durationSec,
+      ...(item.hold ? { hold: true } : {}),
+      ...(item.releaseSend ? { releaseSend: true } : {}),
+    });
+  }
+
+  enqueueReport(): void {
+    this.report = true;
+  }
+
+  /**
+   * Drop the in-flight turn. If `drain` is true, return the next queued item
+   * so the caller can post it. Queued items keep no prefix.
+   */
+  abort(opts: { drain?: boolean } = { drain: true }): DrainNext<TAudio> | null {
+    this.invalidate();
+    if (opts.drain === false) return null;
+    return this.shiftNext();
+  }
+
+  /** Finish this token. Mismatched tokens (already aborted) are ignored. */
+  finish(token: number): DrainNext<TAudio> | null {
+    if (!this.inFlight || this.inFlight.token !== token) return null;
+    this.inFlight = null;
+    return this.shiftNext();
+  }
+
+  owns(token: number): boolean {
+    return this.inFlight?.token === token;
+  }
+
+  reset(): void {
+    this.invalidate();
+    this.audio = [];
+    this.report = false;
+  }
+
+  private invalidate(): void {
+    this.inFlight = null;
+    this.generation += 1;
+  }
+
+  private begin(kind: VoiceTurnKind): number {
+    const token = ++this.generation;
+    this.inFlight = { token, kind };
+    return token;
+  }
+
+  private shiftNext(): DrainNext<TAudio> | null {
+    const item = this.audio.shift();
+    if (item) return { kind: 'utterance', item };
+    if (this.report) {
+      this.report = false;
+      return { kind: 'report' };
+    }
+    return null;
+  }
+}
+
+/** Prefix is always the live pending prefix, never a value stored on the queue. */
+export function prefixAtDispatch(pendingPrefix: string): string | undefined {
+  const t = pendingPrefix.trim();
+  return t ? pendingPrefix : undefined;
+}

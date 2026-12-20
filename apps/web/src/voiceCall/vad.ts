@@ -10,7 +10,7 @@ export type VadEvent =
   | { type: 'utteranceStart'; startT: number }
   | { type: 'resumed' }
   | { type: 'tentativeEnd'; startT: number; endT: number }
-  | { type: 'utteranceEnd'; startT: number; endT: number };
+  | { type: 'utteranceEnd'; startT: number; endT: number; capped?: true };
 
 export interface VadConfig {
   /** RMS must exceed floor × this to start speech. */
@@ -42,6 +42,8 @@ const DEFAULT_PLAYBACK_BOOST = 1.8;
 const DEFAULT_BARGE_IN_MS = 250;
 const DEFAULT_FLOOR_TAU_MS = 2000;
 const FLOOR_MIN = 1e-5;
+/** Pause → speaking when rms stays above offset for this long. */
+const PAUSE_RESUME_MS = 120;
 
 export interface Vad {
   push(frame: VadFrame): VadEvent[];
@@ -70,6 +72,7 @@ export function createVad(cfg: VadConfig): Vad {
   let onsetCandidateSince: number | null = null;
   let startT = 0;
   let pauseSince = 0;
+  let resumeSince: number | null = null;
   let voicedMs = 0;
   let tentativeEmitted = false;
   let calibSum = 0;
@@ -85,6 +88,7 @@ export function createVad(cfg: VadConfig): Vad {
   function reset(): void {
     state = 'idle';
     onsetCandidateSince = null;
+    resumeSince = null;
     voicedMs = 0;
     tentativeEmitted = false;
     lastT = 0;
@@ -149,26 +153,35 @@ export function createVad(cfg: VadConfig): Vad {
         voicedMs += dt;
         if (frame.t - startT >= cfg.maxUtteranceSec * 1000) {
           if (voicedMs >= cfg.minVoicedMs) {
-            events.push({ type: 'utteranceEnd', startT, endT: frame.t });
+            events.push({ type: 'utteranceEnd', startT, endT: frame.t, capped: true });
           }
-          state = 'idle';
+          // Stay in speaking so the continuation is captured without a new onset.
+          startT = frame.t;
           voicedMs = 0;
+          tentativeEmitted = false;
           onsetCandidateSince = null;
           break;
         }
         if (frame.rms < offset) {
           state = 'pause';
           pauseSince = frame.t;
+          resumeSince = null;
           tentativeEmitted = false;
         }
         break;
       }
       case 'pause': {
-        if (frame.rms > onset) {
-          events.push({ type: 'resumed' });
-          state = 'speaking';
-          tentativeEmitted = false;
-          break;
+        if (frame.rms > offset) {
+          if (resumeSince === null) resumeSince = frame.t;
+          if (frame.t - resumeSince >= PAUSE_RESUME_MS) {
+            events.push({ type: 'resumed' });
+            state = 'speaking';
+            resumeSince = null;
+            tentativeEmitted = false;
+            break;
+          }
+        } else {
+          resumeSince = null;
         }
         const pauseMs = frame.t - pauseSince;
         if (!tentativeEmitted && pauseMs >= speculativeMs) {
@@ -182,6 +195,7 @@ export function createVad(cfg: VadConfig): Vad {
           state = 'idle';
           voicedMs = 0;
           onsetCandidateSince = null;
+          resumeSince = null;
         }
         break;
       }

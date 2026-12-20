@@ -1,6 +1,6 @@
 /** Which client turn is in flight, and what to do with a new one. */
 
-export type VoiceTurnKind = 'hello' | 'report' | 'utterance';
+export type VoiceTurnKind = 'hello' | 'report' | 'utterance' | 'flush';
 
 export type TurnGateAction = 'send' | 'queue' | 'skip' | 'barge';
 

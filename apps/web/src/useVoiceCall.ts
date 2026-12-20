@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AgentStatus, NormalisedEvent, TtsProvider, VoiceCallSettings } from '@tierwyn/shared';
+import type { AgentStatus, NormalisedEvent, TtsProvider, VoiceCallInputMode, VoiceCallSettings } from '@tierwyn/shared';
 import { VOICE_CALL_DEFAULTS, VOICE_CALL_ONSET_RATIO } from '@tierwyn/shared';
 import { api } from './api.js';
 import { createVad, type Vad, type VadEvent } from './voiceCall/vad.js';
@@ -8,7 +8,18 @@ import { sliceAndEncodeWav } from './voiceCall/wav.js';
 import { createTtsQueue, type TtsQueue } from './voiceCall/ttsQueue.js';
 import { readNdjson, type VoiceCallNdjson } from './voiceCall/ndjson.js';
 import { interactionRequestId, interactionToolName, lastPendingInteraction } from './voiceCall/sendDecision.js';
-import { decideIncomingTurn, type VoiceTurnKind } from './voiceCall/turnGate.js';
+import type { VoiceTurnKind } from './voiceCall/turnGate.js';
+import { VoiceTurnQueue, prefixAtDispatch, type DrainNext } from './voiceCall/turnQueue.js';
+import { createFlushTimer } from './voiceCall/flushTimer.js';
+import { clampSendDelayMs, createSendWindow } from './voiceCall/sendWindow.js';
+import {
+  beginPtt,
+  endPtt,
+  isActivateTarget,
+  isTypingTarget,
+  spaceStartsPtt,
+  type PttHold,
+} from './voiceCall/pushToTalk.js';
 import { VOICE_CALL_WORKLET_NAME, VOICE_CALL_WORKLET_SOURCE, voiceCallSupported } from './voiceCall/captureWorklet.js';
 
 export type VoiceCallChip =
@@ -37,7 +48,7 @@ export interface UseVoiceCallOpts {
   conversationId: string | undefined;
   agentStatus: AgentStatus;
   events: NormalisedEvent[];
-  sendFromCall: (text: string) => SendFromCallResult;
+  sendFromCall: (text: string, reading?: string) => SendFromCallResult;
   ttsProvider: TtsProvider;
 }
 
@@ -54,10 +65,19 @@ export interface UseVoiceCallResult {
   start: () => Promise<void>;
   hangup: () => void;
   toggleMute: () => void;
+  pendingSend: string | null;
+  cancelPendingSend: () => void;
+  inputMode: VoiceCallInputMode;
+  holding: boolean;
+  toggleInputMode: () => void;
+  pttDown: () => void;
+  pttUp: () => void;
 }
 
-const RING_SECONDS = 35;
+const RING_SECONDS = 65;
 const MAX_CAPTIONS = 6;
+/** Skip hold=1 when the pending W prefix is already this long. */
+const PREFIX_HOLD_MAX_CHARS = 2500;
 
 export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const supported = voiceCallSupported();
@@ -72,6 +92,9 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const [ttsPlaying, setTtsPlaying] = useState(false);
   const [thinking, setThinking] = useState(false);
   const [hearing, setHearing] = useState(false);
+  const [pendingSend, setPendingSend] = useState<string | null>(null);
+  const [inputMode, setInputModeState] = useState<VoiceCallInputMode>('auto');
+  const [holding, setHolding] = useState(false);
 
   const callIdRef = useRef<string | null>(null);
   const convRef = useRef<string | undefined>(opts.conversationId);
@@ -101,12 +124,17 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const handleVadRef = useRef<(e: VadEvent) => void>(() => {});
   const startingRef = useRef(false);
   const startAbortRef = useRef<AbortController | null>(null);
-  const inFlightKindRef = useRef<VoiceTurnKind | null>(null);
-  const pendingAudioRef = useRef<Array<{ audio: Blob; prefix?: string; durationSec?: number }>>([]);
-  const pendingReportRef = useRef(false);
+  const turnQueueRef = useRef(new VoiceTurnQueue<Blob>());
+  const flushTimerRef = useRef(createFlushTimer());
+  const sendWindowRef = useRef(createSendWindow());
+  /** Operator spoke while a send was pending; the next utterance decides it. */
+  const sendHeldRef = useRef(false);
   const lastLevelRef = useRef(0);
   const lastLevelTsRef = useRef(0);
   const hangupRef = useRef<() => void>(() => {});
+  const inputModeRef = useRef<VoiceCallInputMode>('auto');
+  const lastAudioTRef = useRef<number | null>(null);
+  const pttHoldRef = useRef<PttHold | null>(null);
 
   const addCaption = useCallback((kind: VoiceCallCaptionKind, text: string) => {
     const id = ++captionSeq.current;
@@ -120,11 +148,33 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     addCaption('voice', t);
   }, [addCaption]);
 
+  type PostTurnInit =
+    | { kind: 'hello' | 'report' }
+    | { kind: 'flush'; prefix: string }
+    | { audio: Blob; durationSec?: number; hold?: boolean; releaseSend?: boolean };
+  const postTurnRef = useRef<(init: PostTurnInit) => Promise<void>>(async () => {});
+
+  const drainNext = (next: DrainNext<Blob> | null) => {
+    if (next?.kind === 'utterance') {
+      void postTurnRef.current({ audio: next.item.audio, durationSec: next.item.durationSec, hold: next.item.hold, releaseSend: next.item.releaseSend });
+      return;
+    }
+    if (next?.kind === 'report') {
+      void postTurnRef.current({ kind: 'report' });
+      return;
+    }
+    if (!turnQueueRef.current.inFlightKind) {
+      thinkingRef.current = false;
+      setThinking(false);
+    }
+  };
+
   const abortTurn = useCallback(() => {
     turnAbortRef.current?.abort();
     turnAbortRef.current = null;
     thinkingRef.current = false;
     setThinking(false);
+    drainNext(turnQueueRef.current.abort({ drain: true }));
   }, []);
 
   const teardownMedia = useCallback(() => {
@@ -150,9 +200,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     const id = callIdRef.current;
     callIdRef.current = null;
     activeRef.current = false;
-    pendingAudioRef.current = [];
-    pendingReportRef.current = false;
-    inFlightKindRef.current = null;
+    turnQueueRef.current.reset();
     abortTurn();
     ttsRef.current?.stop();
     teardownMedia();
@@ -168,6 +216,12 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     sawRunningRef.current = false;
     runningSinceRef.current = null;
     pendingPrefixRef.current = '';
+    flushTimerRef.current.cancel();
+    sendWindowRef.current.cancel();
+    sendHeldRef.current = false;
+    setPendingSend(null);
+    pttHoldRef.current = null;
+    setHolding(false);
     spokenInteractionRef.current = null;
     callConvRef.current = null;
     if (id) {
@@ -177,54 +231,49 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
 
   hangupRef.current = hangup;
 
-  const postTurn = useCallback(async (init: { kind: 'hello' | 'report' } | { audio: Blob; prefix?: string; durationSec?: number }) => {
+  const postTurn = useCallback(async (init: PostTurnInit) => {
     const callId = callIdRef.current;
     if (!callId) return;
     const kind: VoiceTurnKind = 'audio' in init ? 'utterance' : init.kind;
-    const action = decideIncomingTurn(kind, inFlightKindRef.current, Boolean(ttsRef.current?.playing));
+    const { action, token } = turnQueueRef.current.offer(kind, Boolean(ttsRef.current?.playing));
     if (action === 'skip') return;
     if (action === 'queue') {
-      if (kind === 'report') pendingReportRef.current = true;
+      if (kind === 'report') turnQueueRef.current.enqueueReport();
       else if ('audio' in init) {
-        pendingAudioRef.current.push({
-          audio: init.audio,
-          prefix: init.prefix,
-          durationSec: init.durationSec,
-        });
+        turnQueueRef.current.enqueueAudio({ audio: init.audio, durationSec: init.durationSec, hold: init.hold, releaseSend: init.releaseSend });
       }
       return;
     }
-    if (action === 'barge') abortTurn();
+    if (token == null) return;
+    // offer('barge') already invalidated in-flight and began this turn.
+    if (action === 'barge') {
+      turnAbortRef.current?.abort();
+      turnAbortRef.current = null;
+    }
 
     const ac = new AbortController();
     turnAbortRef.current = ac;
-    inFlightKindRef.current = kind;
     thinkingRef.current = true;
     setThinking(true);
-    const drainQueue = () => {
-      inFlightKindRef.current = null;
-      thinkingRef.current = false;
-      setThinking(false);
-      const nextAudio = pendingAudioRef.current.shift();
-      if (nextAudio) {
-        void postTurn({ audio: nextAudio.audio, prefix: nextAudio.prefix, durationSec: nextAudio.durationSec });
-        return;
-      }
-      if (pendingReportRef.current) {
-        pendingReportRef.current = false;
-        void postTurn({ kind: 'report' });
-      }
-    };
     try {
       let res: Response;
       if ('audio' in init) {
         const fd = new FormData();
         fd.append('audio', init.audio, 'utterance.wav');
-        if (init.prefix) fd.append('prefix', init.prefix);
+        const prefix = prefixAtDispatch(pendingPrefixRef.current);
+        if (prefix) fd.append('prefix', prefix);
         if (init.durationSec != null && Number.isFinite(init.durationSec)) {
           fd.append('durationSec', String(init.durationSec));
         }
+        if (init.hold) fd.append('hold', '1');
+        if (sendWindowRef.current.pending) fd.append('pendingSend', '1');
         res = await api.voiceCallTurn(callId, fd, ac.signal);
+      } else if (init.kind === 'flush') {
+        res = await api.voiceCallTurn(callId, {
+          kind: 'flush',
+          prefix: init.prefix,
+          ...(sendWindowRef.current.pending ? { pendingSend: true } : {}),
+        }, ac.signal);
       } else {
         res = await api.voiceCallTurn(callId, { kind: init.kind }, ac.signal);
       }
@@ -255,16 +304,42 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         if (line.t === 'decision') {
           waited = !!line.wait;
           if (line.wait) {
-            pendingPrefixRef.current = [pendingPrefixRef.current, heard].filter(Boolean).join(' ');
+            // Server already concatenates the previous prefix into `heard`.
+            pendingPrefixRef.current = heard;
+            flushTimerRef.current.arm({
+              prefix: heard,
+              silenceMs: settingsRef.current.silenceMs,
+              onFire: (prefix) => {
+                if (!activeRef.current) return;
+                if (turnQueueRef.current.inFlightKind) return;
+                const live = pendingPrefixRef.current.trim() || prefix;
+                if (!live.trim()) return;
+                void postTurnRef.current({ kind: 'flush', prefix: live });
+              },
+            });
             return;
           }
           pendingPrefixRef.current = '';
+          flushTimerRef.current.cancel();
+          if (line.cancelSend) {
+            sendWindowRef.current.cancel();
+            setPendingSend(null);
+          }
           if (line.forward && line.text.trim()) {
             forwarded = true;
-            const result = sendRef.current(line.text);
-            if (result.note) speak(result.note);
-            if (result.forwarded) addCaption(result.queued ? 'queued' : 'sent', line.text);
-            else if (result.note) { /* blocked note already spoken */ }
+            const delay = clampSendDelayMs(settingsRef.current.sendDelayMs);
+            sendWindowRef.current.arm({
+              text: line.text,
+              reading: line.reading,
+              delayMs: delay,
+              onSend: (pending) => {
+                setPendingSend(null);
+                const result = sendRef.current(pending.text, pending.reading);
+                if (result.note) speak(result.note);
+                if (result.forwarded) addCaption(result.queued ? 'queued' : 'sent', pending.text);
+              },
+            });
+            if (delay > 0) setPendingSend(line.text);
           }
         }
         if (line.t === 'say' && line.text.trim()) {
@@ -283,13 +358,35 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     } finally {
       if (turnAbortRef.current === ac) {
         turnAbortRef.current = null;
-        drainQueue();
       }
+      // A held send (operator spoke during the window) is decided by this
+      // utterance: cancelSend already cancelled it, anything else releases it.
+      if ('audio' in init && init.releaseSend) sendWindowRef.current.flush();
+      drainNext(turnQueueRef.current.finish(token));
     }
-  }, [abortTurn, addCaption, speak]);
+  }, [addCaption, speak]);
+
+  postTurnRef.current = postTurn;
+
+  const postSlice = useCallback((startT: number, endT: number, hold: boolean) => {
+    // A capped (hold) segment keeps the send held for the continuation.
+    const releaseSend = !hold && sendHeldRef.current;
+    if (releaseSend) sendHeldRef.current = false;
+    const ring = ringRef.current;
+    const samples = ring ? ring.slice(startT, endT) : null;
+    if (!samples || samples.length < 1600) { // < ~100 ms at 16 kHz after downsample; VAD already gated
+      if (releaseSend) sendWindowRef.current.flush();
+      return;
+    }
+    const wav = sliceAndEncodeWav(samples, sampleRateRef.current);
+    const durationSec = samples.length / sampleRateRef.current;
+    void postTurn({ audio: wav, durationSec, hold, ...(releaseSend ? { releaseSend: true } : {}) });
+  }, [postTurn]);
 
   const handleVad = useCallback((e: VadEvent) => {
     if (e.type === 'utteranceStart') {
+      flushTimerRef.current.cancel();
+      if (sendWindowRef.current.pause()) sendHeldRef.current = true;
       const playing = ttsRef.current?.playing;
       if (playing && !bargeInRef.current) return;
       if (playing) {
@@ -304,19 +401,61 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       return;
     }
     if (e.type === 'utteranceEnd') {
-      setHearing(false);
-      const ring = ringRef.current;
-      if (!ring) return;
-      const samples = ring.slice(e.startT, e.endT);
-      if (samples.length < 1600) return; // < ~100 ms at 16 kHz after downsample; VAD already gated
-      const wav = sliceAndEncodeWav(samples, sampleRateRef.current);
-      const prefix = pendingPrefixRef.current || undefined;
-      const durationSec = samples.length / sampleRateRef.current;
-      void postTurn({ audio: wav, prefix, durationSec });
+      if (!e.capped) setHearing(false);
+      const hold = Boolean(e.capped) && pendingPrefixRef.current.length <= PREFIX_HOLD_MAX_CHARS;
+      postSlice(e.startT, e.endT, hold);
     }
-  }, [abortTurn, postTurn]);
+  }, [abortTurn, postSlice]);
 
   handleVadRef.current = handleVad;
+
+  const finishPtt = useCallback((endT: number | null) => {
+    const hold = pttHoldRef.current;
+    pttHoldRef.current = null;
+    setHolding(false);
+    setHearing(false);
+    if (endT == null) {
+      if (sendHeldRef.current) { sendHeldRef.current = false; sendWindowRef.current.flush(); }
+      return;
+    }
+    const seg = endPtt(hold, endT);
+    if (!seg) return;
+    postSlice(seg.startT, seg.endT, false);
+  }, [postSlice]);
+
+  const pttDown = useCallback(() => {
+    if (!activeRef.current || mutedRef.current || inputModeRef.current !== 'push') return;
+    if (pttHoldRef.current) return;
+    const t = lastAudioTRef.current;
+    if (t == null) return;
+    const started = beginPtt(t);
+    if (!started) return;
+    pttHoldRef.current = started;
+    flushTimerRef.current.cancel();
+    if (sendWindowRef.current.pause()) sendHeldRef.current = true;
+    if (ttsRef.current?.playing) {
+      ttsRef.current.stop();
+      abortTurn();
+    }
+    setHearing(true);
+    setHolding(true);
+  }, [abortTurn]);
+
+  const pttUp = useCallback(() => {
+    if (!pttHoldRef.current) return;
+    finishPtt(lastAudioTRef.current);
+  }, [finishPtt]);
+
+  const toggleInputMode = useCallback(() => {
+    const next: VoiceCallInputMode = inputModeRef.current === 'push' ? 'auto' : 'push';
+    if (inputModeRef.current === 'push' && pttHoldRef.current) {
+      finishPtt(lastAudioTRef.current);
+    }
+    inputModeRef.current = next;
+    setInputModeState(next);
+    settingsRef.current = { ...settingsRef.current, inputMode: next };
+    void api.updateVoiceSettings({ call: { inputMode: next } }).catch(() => {});
+  }, [finishPtt]);
 
   const start = useCallback(async () => {
     if (!supported) {
@@ -340,6 +479,12 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       const call = settings.call ?? VOICE_CALL_DEFAULTS;
       settingsRef.current = call;
       bargeInRef.current = call.bargeIn;
+      const mode: VoiceCallInputMode = call.inputMode === 'push' ? 'push' : 'auto';
+      inputModeRef.current = mode;
+      setInputModeState(mode);
+      lastAudioTRef.current = null;
+      pttHoldRef.current = null;
+      setHolding(false);
       const onsetRatio = VOICE_CALL_ONSET_RATIO[call.sensitivity] ?? VOICE_CALL_ONSET_RATIO.medium;
       const vad = createVad({
         onsetRatio,
@@ -369,6 +514,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       workletRef.current = node;
       node.port.onmessage = (ev: MessageEvent<{ t: number; samples: Float32Array; rms: number }>) => {
         const { t, samples, rms } = ev.data;
+        lastAudioTRef.current = t;
         ringRef.current?.push(t, samples);
         const nextLevel = Math.min(1, rms / 0.08);
         if (t - lastLevelTsRef.current >= 100 || Math.abs(nextLevel - lastLevelRef.current) >= 0.08) {
@@ -377,6 +523,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
           setLevel(nextLevel);
         }
         if (!activeRef.current || mutedRef.current) return;
+        if (inputModeRef.current === 'push') return;
         for (const e of vad.push({ t, rms })) {
           handleVadRef.current(e);
         }
@@ -431,14 +578,57 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     }
   }, [supported, postTurn, teardownMedia]);
 
+  const cancelPendingSend = useCallback(() => {
+    if (sendWindowRef.current.cancel()) setPendingSend(null);
+  }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    const onDown = (e: KeyboardEvent) => {
+      if (inputModeRef.current !== 'push') return;
+      const el = e.target as HTMLElement | null;
+      const info = {
+        tagName: el?.tagName,
+        isContentEditable: Boolean(el?.isContentEditable),
+        role: typeof el?.getAttribute === 'function' ? el.getAttribute('role') : null,
+      };
+      if (!spaceStartsPtt({
+        key: e.key,
+        repeat: e.repeat,
+        typing: isTypingTarget(info),
+        activate: isActivateTarget(info),
+      })) return;
+      e.preventDefault();
+      pttDown();
+    };
+    const onUp = (e: KeyboardEvent) => {
+      if (e.key !== ' ' && e.key !== 'Spacebar') return;
+      if (!pttHoldRef.current) return;
+      e.preventDefault();
+      pttUp();
+    };
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    window.addEventListener('blur', pttUp);
+    return () => {
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', onUp);
+      window.removeEventListener('blur', pttUp);
+    };
+  }, [active, pttDown, pttUp]);
+
   const toggleMute = useCallback(() => {
     setMuted((m) => {
       const next = !m;
       mutedRef.current = next;
       vadRef.current?.setMuted(next);
+      if (next) {
+        flushTimerRef.current.cancel();
+        if (pttHoldRef.current) finishPtt(lastAudioTRef.current);
+      }
       return next;
     });
-  }, []);
+  }, [finishPtt]);
 
   useEffect(() => {
     if (muted) setChip('muted');
@@ -518,5 +708,12 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     start,
     hangup,
     toggleMute,
+    pendingSend,
+    cancelPendingSend,
+    inputMode,
+    holding,
+    toggleInputMode,
+    pttDown,
+    pttUp,
   };
 }

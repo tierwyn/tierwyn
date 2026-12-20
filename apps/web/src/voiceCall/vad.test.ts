@@ -49,6 +49,22 @@ describe('createVad', () => {
     expect(collect(vad, seq).some((e) => e.type === 'utteranceStart')).toBe(false);
   });
 
+  it('resumes from pause only after 120 ms above offset', () => {
+    const vad = createVad(cfg);
+    const idle = settleThen(0.01, 0.1, 25);
+    const afterVoice = idle[idle.length - 1]!.t + 20;
+    const pause = frames(Array(10).fill(0.005), afterVoice); // 200 ms
+    collect(vad, [...idle, ...pause]);
+    expect(vad.getState()).toBe('pause');
+    const t0 = pause[pause.length - 1]!.t + 20;
+    const spike = frames(Array(2).fill(0.1), t0); // 40 ms
+    expect(collect(vad, spike).some((e) => e.type === 'resumed')).toBe(false);
+    expect(vad.getState()).toBe('pause');
+    const held = frames(Array(6).fill(0.1), spike[spike.length - 1]!.t + 20); // +120 ms
+    expect(collect(vad, held).some((e) => e.type === 'resumed')).toBe(true);
+    expect(vad.getState()).toBe('speaking');
+  });
+
   it('merges a pause/resume before silenceMs', () => {
     const vad = createVad(cfg);
     const idle = settleThen(0.01, 0.1, 25); // 500 ms voiced after settle
@@ -82,13 +98,41 @@ describe('createVad', () => {
     expect(ev.some((e) => e.type === 'utteranceEnd')).toBe(false);
   });
 
-  it('cuts at maxUtteranceSec', () => {
+  it('cuts at maxUtteranceSec with capped:true and stays speaking', () => {
     const vad = createVad({ ...cfg, maxUtteranceSec: 1 });
     const idle = settleThen(0.01, 0.1, 5);
     const startT = idle[idle.length - 1]!.t + 20;
     const long = frames(Array(60).fill(0.1), startT); // 1.2 s more
     const ev = collect(vad, [...idle, ...long]);
-    expect(ev.some((e) => e.type === 'utteranceEnd')).toBe(true);
+    const end = ev.find((e) => e.type === 'utteranceEnd');
+    expect(end).toEqual(expect.objectContaining({ type: 'utteranceEnd', capped: true }));
+    expect(vad.getState()).toBe('speaking');
+  });
+
+  it('captures a continuation after the cap without a new onset', () => {
+    const vad = createVad({ ...cfg, maxUtteranceSec: 1 });
+    const idle = settleThen(0.01, 0.1, 5);
+    const t0 = idle[idle.length - 1]!.t + 20;
+    const long = frames(Array(80).fill(0.1), t0);
+    const all = [...idle, ...long];
+    const ev1: VadEvent[] = [];
+    let idx = 0;
+    for (; idx < all.length; idx++) {
+      ev1.push(...vad.push(all[idx]!));
+      if (ev1.some((e) => e.type === 'utteranceEnd' && e.capped)) break;
+    }
+    expect(ev1.some((e) => e.type === 'utteranceEnd' && e.capped)).toBe(true);
+    expect(vad.getState()).toBe('speaking');
+    expect(ev1.filter((e) => e.type === 'utteranceStart')).toHaveLength(1);
+
+    const more = frames(Array(25).fill(0.1), all[idx]!.t + 20); // 500 ms, under cap
+    const pause = frames(Array(40).fill(0.005), more[more.length - 1]!.t + 20);
+    const ev2 = collect(vad, [...more, ...pause]);
+    const ends = ev2.filter((e) => e.type === 'utteranceEnd');
+    expect(ends).toHaveLength(1);
+    expect('capped' in ends[0]!).toBe(false);
+    expect(ev2.some((e) => e.type === 'utteranceStart')).toBe(false);
+    expect(vad.getState()).toBe('idle');
   });
 
   it('raises onset and requires 250 ms during playback barge-in', () => {

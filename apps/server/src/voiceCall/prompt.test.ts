@@ -3,6 +3,7 @@ import {
   FRONT_SYSTEM_PROMPT,
   DIRECT_HISTORY_CAP,
   SESSION_ROTATE_AFTER,
+  SESSION_ROTATE_SEED,
   assembleUserMessage,
   capDirectHistory,
   shouldRotateSession,
@@ -19,6 +20,12 @@ describe('FRONT_SYSTEM_PROMPT', () => {
     expect(FRONT_SYSTEM_PROMPT).toMatch(/HELLO/);
     expect(FRONT_SYSTEM_PROMPT).toMatch(/PRIMING/);
     expect(FRONT_SYSTEM_PROMPT).toMatch(/call_history/);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/\bR:/);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/Never emit R on N or W/);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/Ask the agent to X/i);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/verbatim/);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/Already sent/);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/scratch that/);
   });
 });
 
@@ -35,6 +42,26 @@ describe('assembleUserMessage', () => {
     expect(msg).toContain('AGENT STATUS: running (42 s)');
     expect(msg).toContain('<agent_updates>\nstatus: running\n</agent_updates>');
     expect(msg).toContain('OPERATOR SAID: "please run the tests"');
+  });
+
+  it('adds a do-not-W hint on a flush utterance', () => {
+    const msg = assembleUserMessage({
+      utterance: 'run the tests and',
+      kind: 'utterance',
+      digest: '(none)',
+      agentStatus: 'none',
+      flush: true,
+    });
+    expect(msg).toContain('KIND: UTTERANCE');
+    expect(msg).toContain('OPERATOR SAID: "run the tests and"');
+    expect(msg).toContain('NOTE: the operator stopped talking after this; do not answer W.');
+    const normal = assembleUserMessage({
+      utterance: 'run the tests and',
+      kind: 'utterance',
+      digest: '(none)',
+      agentStatus: 'none',
+    });
+    expect(normal).not.toContain('NOTE:');
   });
 
   it('omits OPERATOR SAID for REPORT and HELLO', () => {
@@ -93,6 +120,10 @@ describe('shouldRotateSession', () => {
 });
 
 describe('rotationSeed', () => {
+  it('defaults to 6 exchanges', () => {
+    expect(SESSION_ROTATE_SEED).toBe(6);
+  });
+
   it('formats the last N exchanges', () => {
     const turns: HistoryTurn[] = [
       { userSaid: 'one', spoken: 'a' },

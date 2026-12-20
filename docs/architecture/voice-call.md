@@ -10,14 +10,14 @@ Call talk is **not** dictation. Dictation still fills the composer; a call never
 
 ## How a turn runs
 
-1. The browser keeps the mic open. An AudioWorklet posts ~20 ms RMS frames; energy VAD (adaptive noise floor, 1400 ms silence by default) decides when an utterance ends.
+1. The browser keeps the mic open. An AudioWorklet posts ~20 ms RMS frames. In **hands-free** (`inputMode: auto`, default) energy VAD (adaptive noise floor, 1400 ms silence by default) decides when an utterance ends. A pause resumes when energy stays above the offset for 120 ms. Hitting the max-utterance cap emits a `capped` end, posts `hold=1`, and keeps capturing without a new onset. In **push to talk**, VAD only drives the level meter. Holding Space (when focus is not in an input or on a button) or press-and-holding the call chip captures from press − 300 ms pre-roll until release; that slice is posted as a normal utterance (never `hold=1`). The front model still decides F/N. A toggle on the call bar switches Auto/Push for the live call and persists the setting.
 2. The client encodes a 16 kHz mono WAV and `POST`s it to `/voice-call/:id/turn`.
-3. The server transcribes with local whisper.cpp, drops hallucinations, and streams a **front-tier** reply as NDJSON.
+3. The server transcribes with local whisper.cpp (`-l` from settings, default English, plus a conversation vocabulary `--prompt`), drops hallucinations, and streams a **front-tier** reply as NDJSON.
 4. The front model starts every reply with a tag:
-   - **F** — forward the operator's **verbatim** words to the back-tier agent (never the front model's text).
+   - **F** — forward the operator's **verbatim** words to the back-tier agent (never the front model's text). When the utterance is referential or elliptical, an optional second line `R: <one sentence>` is a labelled reading of what they want the agent to do. The stored prompt is still the verbatim words first, then `(Voice assistant's reading, may be wrong; …: <R>)`. `R` is dropped unless the tag is F, the transcript is non-empty, and the conversation is not a Private Assistant or Super inbox. If Settings → Voice → Confirm unclear transcripts is on (default) and Whisper's per-token confidence is low, or the phrase is a short referential-only “yes / go ahead / that one” with no reading, the server holds the F and asks “I heard: … Send it?” instead of forwarding. A following yes/yeah/send/go/correct sends the held words; no/cancel/scratch that drops them; anything else is treated as a correction.
    - **N** — speak only; nothing is sent to the agent.
-   - **W** — wait; keep listening and prepend this transcript to the next utterance.
-5. Spoken sentences go through the existing TTS path (`POST /tts/synthesize`, or browser speech as fallback).
+   - **W** — wait; keep listening and prepend this transcript to the next utterance. A capped-utterance hold, or a transcript that ends on a trailing conjunction/filler ("and", "so", "I want you to", …), uses the same wait path **without** calling the front model. W and hold turns are not stored as separate front-session history entries. If the operator stays silent after a wait (`max(4000, 3 × silence)` ms), the client posts `{kind:'flush', prefix}` so the held words are judged. Flush skips Whisper and the hold checks; a front-model `W` is treated as `N`.
+5. Spoken sentences go through the existing TTS path (`POST /tts/synthesize`, or browser speech as fallback). A forward is held on screen as **Sending: … ✕** for `sendDelayMs` (default 1.5 s; 0 disables). ✕ cancels locally. If the operator starts speaking while the window is open, the countdown stops and the send waits for that utterance (10 s safety net). If it is “scratch that”, “cancel”, “no wait”, or “stop that”, the client posts `pendingSend=1` and the server returns `cancelSend` without calling the front model; any other utterance releases the held send first. After the message is sent, the same words go to the front model (steer if the agent is running, otherwise “Already sent.”) — there is no unsend.
 6. When the back-tier agent finishes a turn (voice-forwarded **or** typed during the call), the client posts `{kind:'report'}` so the front model can summarise.
 
 The Call button is hidden when `getUserMedia` or AudioWorklet is missing. It is disabled until a composer profile is selected.
@@ -36,7 +36,9 @@ If the conversation's agent is a non-Anthropic or local model, the redacted acti
 
 ## What is stored
 
-Call captions and front-tier chat are **ephemeral**. Only a forwarded prompt or steer is persisted, with `voiceCall: true` and a 📞 badge on the transcript card.
+Call captions and front-tier chat are **ephemeral**. Only a forwarded prompt or steer is persisted, with `voiceCall: true` and a 📞 badge on the transcript card. The stored text is the operator's verbatim words, optionally followed by a labelled voice reading (`R:`) when the front model supplied one. The adapter also receives a short server prefix explaining that the turn came from speech-to-text (names and terms may be misheard; "the agent" means the coding agent). That prefix is not stored on the event.
+
+Each turn also prints a **content-free** journal line (`kind`, STT model/language, timings, F/N/W/hold/dropped tag, prefix and vocabulary lengths). When Settings → Voice → Call-turn log is on (default), the same turn is appended as JSONL under the data directory (`voice-call-log/<callId>.jsonl`, directory mode 0700, file 0600). Transcript, prefix, Whisper prompt, and the front-model reply are stored after the same redaction used elsewhere. Files older than 48 hours are deleted on the next call start and by the nightly retention sweep.
 
 ---
 
@@ -47,10 +49,10 @@ Bearer tokens are rejected (`403 { error: 'operator only' }`). Agents cannot sta
 | Method | Path | Body | Response |
 |---|---|---|---|
 | `POST` | `/voice-call/start` | `{ conversationId }` | `{ callId }` |
-| `POST` | `/voice-call/:id/turn` | JSON `{kind:'hello'\|'report'}` **or** multipart `audio` + optional `prefix` + optional `durationSec` | NDJSON (`heard` → `decision` → `say*` → `done`, or `dropped` / `error`) |
+| `POST` | `/voice-call/:id/turn` | JSON `{kind:'hello'\|'report'}` **or** `{kind:'flush', prefix}` **or** multipart `audio` + optional `prefix` + optional `durationSec` + optional `hold=1` + optional `pendingSend=1` | NDJSON (`heard` → `decision` → `say*` → `done`, or `dropped` / `error`). `decision` may include `confirm` or `cancelSend`. |
 | `POST` | `/voice-call/:id/end` | — | `204` |
 
-After start, the client posts `{kind:'hello'}` so the front session can greet. One in-flight turn per call; a second device's Call ends the first (the first browser should hang up when a later turn returns 404). Idle teardown after 10 minutes of no turns **unless** the conversation's agent is still running or waiting. Audio ≤ 2 MB (about 60 s of 16 kHz PCM16). The front session rotates after 12 exchanges.
+After start, the client posts `{kind:'hello'}` so the front session can greet. One in-flight turn per call; a second device's Call ends the first (the first browser should hang up when a later turn returns 404). Idle teardown after 10 minutes of no turns **unless** the conversation's agent is still running or waiting. Audio ≤ 2 MB (about 60 s of 16 kHz PCM16). The sample ring is 65 s so a 60 s utterance still fits. `hold=1` transcribes, then emits `decision {wait:true}` with no front-tier call and no history entry. A trailing unfinished transcript is the same hold. The pending wait prefix is capped at 2500 characters; longer prefixes skip hold so the front model can decide. A flush turn reuses that prefix as `heard` (no audio) and asks the front model to decide F/N. The front session rotates after 12 F/N exchanges and seeds the next session with the last 6.
 
 ---
 
@@ -78,6 +80,12 @@ Stored as `voice.call` in the existing `voice` settings row. No migration.
 | Sensitivity | medium (onset 4.0 / 2.8 / 2.0 × noise floor) |
 | Barge-in | on (speech during TTS interrupts; off waits) |
 | Whisper model | `base` (`small` / `medium` if downloaded) |
+| Spoken language | `en` (`auto` allowed; other values must be a 2-letter code) |
+| Names you say often | empty (comma/newline list, ≤ 1000 chars, merged into Whisper `--prompt`) |
+| Call-turn log | on (48 h JSONL under the data dir; content is redacted) |
+| Confirm unclear transcripts | on (Whisper `-ojf` token p; confirm before forwarding a low-confidence or referential-only F) |
+| Send delay | 1500 ms (0–5000; 0 sends immediately) |
+| Talk mode | `auto` (hands-free VAD) or `push` (hold Space / the chip) |
 | Session profile | first enabled Claude Code Haiku |
 | Max utterance | 30 s (clamped 5–60; 2 MB upload ≈ 60 s of 16 kHz PCM16) |
 
@@ -95,4 +103,4 @@ TTS voice and provider inherit Settings → Voice → Read aloud. A stored `back
 
 ## Not in Phase 1
 
-Speculative 300 ms start, semantic hold, push-to-talk, Headphones toggle, Direct-LLM streaming backends, and Silero VAD.
+Speculative 300 ms start, semantic hold, Headphones toggle, Direct-LLM streaming backends, and Silero VAD.

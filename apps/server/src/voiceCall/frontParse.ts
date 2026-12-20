@@ -9,12 +9,14 @@ const TAG: Record<string, FrontDecision> = {
 };
 
 export function createFrontParser(): {
-  push(chunk: string): { decision?: FrontDecision; say: string[] };
-  flush(): { decision: FrontDecision; say: string[]; text: string };
+  push(chunk: string): { decision?: FrontDecision; say: string[]; reading?: string };
+  flush(): { decision: FrontDecision; say: string[]; text: string; reading?: string };
 } {
   let head = '';
   let decided: FrontDecision | undefined;
   let body = '';
+  let reading: string | undefined;
+  let readingConsumed = false;
   const splitter = createSentenceSplitter();
 
   /** F / N / W, plus F: / F. / **F** / [F] / "F Okay". Not "For example". */
@@ -47,30 +49,102 @@ export function createFrontParser(): {
     return '';
   }
 
+  function looksLikeReadingPrefix(s: string): boolean {
+    return /^\s*$/.test(s) || /^\s*R(?::.*)?$/i.test(s);
+  }
+
+  /** Consume an `R:` first body line. Returns remaining speech from `head`. */
+  function takeReading(force: boolean, tagRest: string): string {
+    if (readingConsumed) {
+      const speech = head;
+      head = '';
+      return speech;
+    }
+    if (decided === 'wait') {
+      readingConsumed = true;
+      head = '';
+      return '';
+    }
+    const nl = head.indexOf('\n');
+    if (nl < 0 && !force) {
+      if (head === '' && tagRest) {
+        readingConsumed = true;
+        return '';
+      }
+      if (looksLikeReadingPrefix(head)) return '';
+      readingConsumed = true;
+      const speech = head;
+      head = '';
+      return speech;
+    }
+    const line = nl >= 0 ? head.slice(0, nl) : head;
+    const m = line.match(/^\s*R:\s*(.*)$/);
+    if (m) {
+      if (decided === 'forward') {
+        const value = (m[1] ?? '').trim();
+        reading = value || undefined;
+      }
+      head = nl >= 0 ? head.slice(nl + 1) : '';
+    }
+    readingConsumed = true;
+    const speech = head;
+    head = '';
+    return speech;
+  }
+
+  function released(): boolean {
+    return Boolean(decided) && (decided !== 'forward' || readingConsumed);
+  }
+
+  function pack(say: string[], decision?: FrontDecision): {
+    decision?: FrontDecision;
+    say: string[];
+    reading?: string;
+  } {
+    return {
+      ...(decision && released() ? { decision } : {}),
+      say,
+      ...(reading ? { reading } : {}),
+    };
+  }
+
   return {
-    push(chunk: string): { decision?: FrontDecision; say: string[] } {
+    push(chunk: string): { decision?: FrontDecision; say: string[]; reading?: string } {
       if (!chunk) return { say: [] };
       let speech = '';
       if (!decided) {
         head += chunk;
         speech = takeTag(false);
         if (!decided) return { say: [] };
-        speech += head;
-        head = '';
-        if (decided === 'wait') return { decision: decided, say: [] };
+        if (decided === 'wait') {
+          readingConsumed = true;
+          return { decision: decided, say: [] };
+        }
+        speech += takeReading(false, speech);
+        if (!released()) return { say: [] };
       } else if (decided === 'wait') {
         return { decision: decided, say: [] };
+      } else if (!readingConsumed) {
+        head += chunk;
+        speech = takeReading(false, '');
+        if (!released()) return { say: [] };
       } else {
         speech = chunk;
       }
       body += speech;
-      return { decision: decided, say: splitter.push(speech) };
+      return pack(splitter.push(speech), decided);
     },
-    flush(): { decision: FrontDecision; say: string[]; text: string } {
-      const leftover = takeTag(true);
+    flush(): { decision: FrontDecision; say: string[]; text: string; reading?: string } {
+      const leftoverTag = takeTag(true);
+      const leftover = leftoverTag + takeReading(true, leftoverTag);
       if (leftover && decided !== 'wait') body += leftover;
       const say = decided === 'wait' ? [] : [...splitter.push(leftover), ...splitter.flush()];
-      return { decision: decided ?? 'none', say, text: body.trim() };
+      return {
+        decision: decided ?? 'none',
+        say,
+        text: body.trim(),
+        ...(reading ? { reading } : {}),
+      };
     },
   };
 }

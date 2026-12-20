@@ -7,7 +7,9 @@ const TOOL_CAP = 8;
 const FILE_CAP = 10;
 const TOOL_TARGET = 60;
 const MSG_TAIL = 400;
-const REPORT_TAIL = 1500;
+const REPORT_HEAD = 600;
+const REPORT_TAIL = 900;
+const PROMPT_CLIP = 200;
 
 export type DigestKind = 'utterance' | 'report' | 'hello';
 
@@ -15,6 +17,20 @@ function clip(s: string, n: number): string {
   const t = s.replace(/\s+/g, ' ').trim();
   if (t.length <= n) return t;
   return `${t.slice(0, Math.max(0, n - 1)).trimEnd()}…`;
+}
+
+/** Keep the end of a string. Over-length values are prefixed with `…`. */
+export function clipTail(s: string, n: number): string {
+  const t = s.replace(/\s+/g, ' ').trim();
+  if (t.length <= n) return t;
+  return `…${t.slice(-(Math.max(1, n - 1))).trimStart()}`;
+}
+
+/** Report last-message clip: head 600 + `…` + tail 900. */
+export function clipReportMessage(s: string): string {
+  const t = s.replace(/\s+/g, ' ').trim();
+  if (t.length <= REPORT_HEAD + REPORT_TAIL) return t;
+  return `${t.slice(0, REPORT_HEAD).trimEnd()}…${t.slice(-REPORT_TAIL).trimStart()}`;
 }
 
 function stripDigestTags(s: string): string {
@@ -52,6 +68,7 @@ export function digestEvents(
   const files: string[] = [];
   let lastError = '';
   let lastMessage = '';
+  let lastPrompt = '';
   let currentMsg = '';
   const helpers = new Map<string, string>();
 
@@ -81,6 +98,8 @@ export function digestEvents(
       }
     } else if (e.type === 'error') {
       lastError = String((e.payload as { message?: string }).message ?? '');
+    } else if (e.type === 'prompt') {
+      lastPrompt = String((e.payload as { text?: string }).text ?? '');
     } else if (e.type === 'message') {
       const chunk = String((e.payload as { chunk?: string }).chunk ?? '');
       currentMsg += chunk;
@@ -115,8 +134,14 @@ export function digestEvents(
   }
   if (lastError) lines.push(`error: ${clip(redactAll(lastError), 200)}`);
   if (helpersRunning) lines.push(`helpers running: ${helpersRunning}`);
-  const tail = kind === 'report' ? REPORT_TAIL : MSG_TAIL;
-  if (lastMessage.trim()) lines.push(`last message: ${clip(redactAll(lastMessage), tail)}`);
+  if (lastPrompt.trim()) {
+    lines.push(`last operator prompt: ${clip(redactAll(lastPrompt), PROMPT_CLIP)}`);
+  }
+  if (lastMessage.trim()) {
+    const redacted = redactAll(lastMessage);
+    const clipped = kind === 'report' ? clipReportMessage(redacted) : clipTail(redacted, MSG_TAIL);
+    lines.push(`last message: ${clipped}`);
+  }
 
   return clip(stripDigestTags(redactAll(lines.join('\n'))), CAP);
 }
