@@ -2446,6 +2446,33 @@ export function SettingsModal({
                           <span className="modal-hint">Wait this long after a forward so you can cancel with ✕ or by saying “scratch that”. 0 sends immediately.</span>
                         </div>
                         <div className="modal-field">
+                          <span className="modal-label">Front backend</span>
+                          <SelectDropdown<'session' | 'direct'>
+                            options={[
+                              { value: 'session', label: 'Session (Claude Code Haiku)' },
+                              { value: 'direct', label: 'Direct LLM profile' },
+                            ]}
+                            value={call.backend}
+                            onChange={(val) => saveVoice({ call: { backend: val } })}
+                            placement="bottom"
+                          />
+                          <span className="modal-hint">Direct calls an OpenAI-compatible or Gemini profile from Settings → Direct LLM. Falls back to Session when the profile is unconfigured, and always on Private Assistant / Super chats.</span>
+                        </div>
+                        {call.backend === 'direct' && (
+                          <div className="modal-field">
+                            <span className="modal-label">Direct LLM profile</span>
+                            <SelectDropdown<string>
+                              options={[
+                                { value: '', label: '(none — use Session)' },
+                                ...directProfiles.map((p) => ({ value: p.id, label: `${p.configured ? '●' : '○'} ${p.label}` })),
+                              ]}
+                              value={call.directProfileId}
+                              onChange={(val) => saveVoice({ call: { directProfileId: val } })}
+                              placement="bottom"
+                            />
+                          </div>
+                        )}
+                        <div className="modal-field">
                           <span className="modal-label">Session profile</span>
                           <SelectDropdown<string>
                             options={callSessionProfileOptions}

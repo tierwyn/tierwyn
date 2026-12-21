@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import type { AgentAdapter, SessionConfig } from '@tierwyn/shared';
-import { SessionBackend, agentStatusFromLive } from './backend.js';
+import { DirectBackend, SessionBackend, agentStatusFromLive } from './backend.js';
 import { FRONT_SYSTEM_PROMPT } from './prompt.js';
 
 function holdOpenAdapter(): {
@@ -210,5 +210,55 @@ describe('SessionBackend', () => {
       await backend.close();
       rmSync(cwd, { recursive: true, force: true });
     }
+  });
+});
+
+describe('DirectBackend', () => {
+  const transport = { provider: 'openai' as const, baseUrl: 'http://x/v1', apiKey: 'k', model: 'm', timeoutSecs: 10 };
+  const turn = (utterance: string) => ({ utterance, kind: 'utterance' as const, digest: '', agentStatus: 'idle' as const });
+
+  it('sends the front system prompt, replays capped history, absorbs priming', async () => {
+    const calls: Array<{ system: string; text: string }> = [];
+    const backend = new DirectBackend({
+      transport,
+      complete: async (cfg, text) => { calls.push({ system: cfg.systemPrompt, text }); return `N\nreply ${calls.length}`; },
+    });
+    const ac = new AbortController();
+    for await (const _ of backend.streamReply({ ...turn(''), kind: 'priming', digest: 'You: old\nVoice: older' }, ac.signal)) { /* */ }
+    expect(calls).toHaveLength(0);
+
+    const out: string[] = [];
+    for await (const c of backend.streamReply(turn('first'), ac.signal)) out.push(c);
+    expect(out).toEqual(['N\nreply 1']);
+    expect(calls[0]!.system).toBe(FRONT_SYSTEM_PROMPT);
+    expect(calls[0]!.text).toContain('<call_history>\nYou: old\nVoice: older\n</call_history>');
+    expect(calls[0]!.text).toContain('OPERATOR SAID: "first"');
+
+    // Append-only: each request extends the previous one's history verbatim.
+    for (let i = 0; i < 11; i++) for await (const _ of backend.streamReply(turn(`u${i}`), ac.signal)) { /* */ }
+    const hist = (t: string) => t.slice(0, t.indexOf('</call_history>'));
+    for (let i = 1; i < calls.length; i++) expect(hist(calls[i]!.text).startsWith(hist(calls[i - 1]!.text))).toBe(true);
+    expect(calls.at(-1)!.text).toContain('You: old');
+    expect((calls.at(-1)!.text.match(/^You: /gm) ?? []).length).toBe(12); // seed + first + u0..u9
+
+    // 13th exchange crosses SESSION_ROTATE_AFTER → batch trim to the last 6, seed dropped.
+    for await (const _ of backend.streamReply(turn('u11'), ac.signal)) { /* */ }
+    for await (const _ of backend.streamReply(turn('u12'), ac.signal)) { /* */ }
+    const last = calls.at(-1)!.text;
+    expect(last).not.toContain('You: old');
+    expect(last).not.toContain('You: first');
+    expect((last.match(/^You: /gm) ?? []).length).toBe(6);
+    expect(last).toContain('You: u11\nVoice: N\nreply 13');
+  });
+
+  it('yields nothing once aborted or closed', async () => {
+    const backend = new DirectBackend({ transport, complete: async () => 'N\nhi' });
+    const ac = new AbortController();
+    ac.abort();
+    const out: string[] = [];
+    for await (const c of backend.streamReply(turn('x'), ac.signal)) out.push(c);
+    await backend.close();
+    for await (const c of backend.streamReply(turn('x'), new AbortController().signal)) out.push(c);
+    expect(out).toEqual([]);
   });
 });

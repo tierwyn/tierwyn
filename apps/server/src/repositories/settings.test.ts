@@ -260,12 +260,14 @@ describe('voice settings tts', () => {
     expect(getVoiceSettings(db).call.silenceMs).toBe(2000);
   });
 
-  it('clamps maxUtteranceSec to 5–60 and coerces backend direct to session', () => {
+  it('clamps maxUtteranceSec to 5–60, keeps backend direct, coerces junk to session', () => {
     const db = freshDb();
     updateVoiceSettings(db, { call: { maxUtteranceSec: 120, backend: 'direct' } });
     const s = getVoiceSettings(db).call;
     expect(s.maxUtteranceSec).toBe(60);
-    expect(s.backend).toBe('session');
+    expect(s.backend).toBe('direct');
+    updateVoiceSettings(db, { call: { backend: 'bogus' as never } });
+    expect(getVoiceSettings(db).call.backend).toBe('session');
   });
 
   it('defaults call language to en, vocabulary empty, debugLog on, confirm on', () => {

@@ -1,9 +1,13 @@
 import { randomUUID } from 'crypto';
 import { mkdirSync } from 'fs';
 import { join } from 'path';
-import type { AgentAdapter, AgentStatus, NormalisedEvent } from '@tierwyn/shared';
+import type { AgentAdapter, AgentStatus, LlmCleanupTransport, NormalisedEvent } from '@tierwyn/shared';
 import type { AdapterFactoryOpts } from '../registry.js';
-import { assembleUserMessage, FRONT_SYSTEM_PROMPT } from './prompt.js';
+import { clean } from '../adapters/whisper.js';
+import {
+  assembleUserMessage, capDirectHistory, FRONT_SYSTEM_PROMPT, rotationSeed, SESSION_ROTATE_AFTER,
+  type HistoryTurn,
+} from './prompt.js';
 import type { HelloBrief } from './digest.js';
 
 export interface FrontTurnInput {
@@ -174,6 +178,63 @@ export class SessionBackend implements FrontBackend {
     this.turnBusy = false;
     while (this.turnWait.length) this.turnWait.shift()?.();
     try { await this.adapter.stop(); } catch { /* already gone */ }
+  }
+}
+
+export type DirectTransport = Omit<LlmCleanupTransport, 'systemPrompt'>;
+
+/**
+ * Direct LLM front (backend A): one stateless OpenAI-compatible / Gemini call
+ * per turn through the sidecar `clean()` client, with prior operator exchanges
+ * replayed as <call_history>. History is append-only so the system prompt +
+ * earlier turns stay a byte-identical prefix (provider prompt caching); it is
+ * trimmed to DIRECT_HISTORY_CAP in one batch only past SESSION_ROTATE_AFTER.
+ * ponytail: non-streaming (whole reply yields as one chunk) and the HTTP call is
+ * not cancelled on abort (clean() owns its timeout); add a streaming client if
+ * first-sentence latency matters.
+ */
+export class DirectBackend implements FrontBackend {
+  private history: HistoryTurn[] = [];
+  private seed = '';
+  private closed = false;
+
+  constructor(
+    private readonly opts: {
+      transport: DirectTransport;
+      complete?: (cfg: LlmCleanupTransport, text: string) => Promise<string>;
+    },
+  ) {}
+
+  async *streamReply(input: FrontTurnInput, signal: AbortSignal): AsyncIterable<string> {
+    if (this.closed || signal.aborted) return;
+    if (input.kind === 'priming') {
+      // Rotation seed: keep it as history instead of paying for a discarded reply.
+      this.seed = input.digest.trim();
+      return;
+    }
+    const past = [this.seed, this.history.length ? rotationSeed(this.history, this.history.length) : '']
+      .filter(Boolean).join('\n');
+    const text = past
+      ? `<call_history>\n${past}\n</call_history>\n${assembleUserMessage(input)}`
+      : assembleUserMessage(input);
+    const reply = await (this.opts.complete ?? clean)(
+      { ...this.opts.transport, systemPrompt: FRONT_SYSTEM_PROMPT },
+      text,
+    );
+    if (this.closed || signal.aborted) return;
+    if (input.kind === 'utterance') {
+      this.history.push({ userSaid: input.utterance, spoken: reply });
+      if (this.history.length > SESSION_ROTATE_AFTER) {
+        // Batch trim: one cache miss here instead of one per turn.
+        this.seed = '';
+        this.history = capDirectHistory(this.history);
+      }
+    }
+    yield reply;
+  }
+
+  async close(): Promise<void> {
+    this.closed = true;
   }
 }
 

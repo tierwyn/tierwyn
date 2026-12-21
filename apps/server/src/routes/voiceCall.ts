@@ -13,13 +13,15 @@ import { agentDisplayName, type AgentStatus, type AgentUsageAgentView, type Proj
 import { catalogue } from '../catalogue.js';
 import { registry } from '../registry.js';
 import { rejectBearer } from '../auth/rejectBearer.js';
-import { getVoiceSettings } from '../repositories/settings.js';
+import { getVoiceSettings, listDirectLlmProfiles } from '../repositories/settings.js';
 import { getConversation } from '../repositories/conversations.js';
 import { getProject } from '../repositories/projects.js';
 import { listEventsForConversation } from '../repositories/events.js';
 import { transcribeBuffer } from './transcribe.js';
 import {
   SessionBackend,
+  DirectBackend,
+  type DirectTransport,
   agentStatusFromLive,
   type CreateAdapter,
   type FrontBackend,
@@ -126,6 +128,8 @@ interface CallState {
   idleTimer: ReturnType<typeof setTimeout> | undefined;
   model: string;
   cwd: string;
+  /** Set when the call runs on the Direct LLM front (backend A). */
+  direct?: DirectTransport;
   rotating: boolean;
   pendingConfirm: { text: string; reading?: string; readOnly?: true; btw?: true } | null;
   pendingBtw: Map<string, string>;
@@ -156,6 +160,17 @@ function lastAgentTypeForEvents(events: TranscriptEvent[]): string | undefined {
   return undefined;
 }
 
+/** Direct LLM transport for `backend: 'direct'`, or undefined → session fallback.
+ *  Never on isolated / Super inbox conversations (no cloud front there, Q5). */
+function resolveDirectTransport(db: Database, conversationId: string, projectId: string): DirectTransport | undefined {
+  const settings = getVoiceSettings(db).call;
+  if (settings.backend !== 'direct') return undefined;
+  if (getProject(db, projectId)?.kind === 'isolated' || getSuperByConversationId(db, conversationId)) return undefined;
+  const p = listDirectLlmProfiles(db).find((x) => x.id === settings.directProfileId);
+  if (!p?.configured) return undefined;
+  return { provider: p.provider, baseUrl: p.baseUrl, apiKey: p.apiKey, model: p.model, timeoutSecs: p.timeoutSecs };
+}
+
 function resolveSessionModel(db: Database): { model: string } | { error: string } {
   const settings = getVoiceSettings(db).call;
   if (settings.sessionProfileId) {
@@ -182,8 +197,9 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
   const createAdapter: CreateAdapter = deps.createAdapter
     ?? ((type, opts) => registry.create(type, opts));
   const transcribeFn = deps.transcribe ?? transcribeBuffer;
-  const makeBackend = (model: string, cwd: string): FrontBackend => {
+  const makeBackend = (model: string, cwd: string, direct?: DirectTransport): FrontBackend => {
     if (deps.createBackend) return deps.createBackend({ model, cwd, createAdapter });
+    if (direct) return new DirectBackend({ transport: direct });
     return new SessionBackend({ createAdapter, model, cwd });
   };
 
@@ -227,7 +243,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
     if (call.rotating || call.exchangeCount < limit) return;
     call.rotating = true;
     const seed = rotationSeed(call.history);
-    const next = makeBackend(call.model, call.cwd);
+    const next = makeBackend(call.model, call.cwd, call.direct);
     try {
       await next.prepare?.();
       if (active !== call) {
@@ -273,20 +289,20 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
       res.status(404).json({ error: 'conversation not found' });
       return;
     }
-    // Phase 1 always uses the session backend (settings coerce `direct` away).
-    // Phase 2: refuse a cloud backend on isolated / Super inbox conversations (Q5).
 
     const runStart = async (): Promise<void> => {
       try { sweepVoiceCallLogs(deps.dataDir); } catch { /* best-effort */ }
       await endActive('replaced');
-      const resolved = resolveSessionModel(db);
+      // `direct` with no configured profile (or on an isolated / Super chat) falls back to the session front.
+      const direct = resolveDirectTransport(db, conversationId, conv.projectId);
+      const resolved = direct ? { model: direct.model } : resolveSessionModel(db);
       if ('error' in resolved) {
         if (!res.headersSent) res.status(400).json({ error: resolved.error });
         return;
       }
       const model = resolved.model;
       const cwd = join(deps.dataDir, 'voice-call-cwd');
-      const backend = makeBackend(model, cwd);
+      const backend = makeBackend(model, cwd, direct);
       try {
         await backend.prepare?.();
       } catch (err) {
@@ -315,6 +331,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         idleTimer: undefined,
         model,
         cwd,
+        direct,
         rotating: false,
         pendingConfirm: null,
         pendingBtw: new Map(),
