@@ -5,8 +5,8 @@ import { SIDECAR_SITE_DEFAULT_PROFILE } from '@tierwyn/shared';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
 import { seedDefaultSettings } from '../db/seed.js';
-import { updateSidecarLlmSettings } from '../repositories/settings.js';
-import { directLlmDeps, registerDirectLlmRoutes } from './directLlm.js';
+import { getSidecarLlmSettings, getVoiceSettings, updateSidecarLlmSettings, updateVoiceSettings } from '../repositories/settings.js';
+import { directLlmDeps, listProviderModels, registerDirectLlmRoutes } from './directLlm.js';
 
 describe('direct LLM routes', () => {
   let db: Database.Database;
@@ -154,5 +154,53 @@ describe('direct LLM routes', () => {
     const { status, body } = await request('POST', '/settings/direct-llm/ghost/test', {});
     expect(status).toBe(400);
     expect((body as { error: string }).error).toMatch(/unknown direct llm profile: ghost/);
+  });
+
+  it('GET …/models → 404 for unknown profile', async () => {
+    const { status } = await request('GET', '/settings/direct-llm/ghost/models');
+    expect(status).toBe(404);
+  });
+
+  it('GET …/models returns the provider list via deps', async () => {
+    const orig = directLlmDeps.listProviderModels;
+    directLlmDeps.listProviderModels = async () => ({ models: ['a', 'b'] });
+    try {
+      const { status, body } = await request('GET', '/settings/direct-llm/cleanup/models');
+      expect(status).toBe(200);
+      expect(body).toEqual({ models: ['a', 'b'] });
+    } finally {
+      directLlmDeps.listProviderModels = orig;
+    }
+  });
+
+  it('listProviderModels: openai-compatible sorted ids + bearer; errors never echo the key', async () => {
+    let seenUrl = ''; let seenAuth = '';
+    const ok = (async (url: string, init: RequestInit) => {
+      seenUrl = url; seenAuth = (init.headers as Record<string, string>).authorization ?? '';
+      return new Response(JSON.stringify({ data: [{ id: 'z' }, { id: 'a' }, { id: 'a' }, {}] }));
+    }) as unknown as typeof fetch;
+    const p = { provider: 'openai' as const, baseUrl: 'http://x/v1/', apiKey: 'sk-secret-123' };
+    expect(await listProviderModels(p, ok)).toEqual({ models: ['a', 'z'] });
+    expect(seenUrl).toBe('http://x/v1/models');
+    expect(seenAuth).toBe('Bearer sk-secret-123');
+    const bad = (async () => new Response('sk-secret-123', { status: 401 })) as unknown as typeof fetch;
+    const r1 = await listProviderModels(p, bad);
+    expect(r1).toEqual({ models: [], error: 'HTTP 401' });
+    const boom = (async () => { throw new Error('sk-secret-123 leaked'); }) as unknown as typeof fetch;
+    const r2 = await listProviderModels(p, boom);
+    expect(JSON.stringify(r2)).not.toContain('sk-secret');
+    expect((await listProviderModels({ ...p, provider: 'gemini' }, ok)).models).toEqual([]);
+  });
+
+  it('directModel override persists, clears on blank, and is optional (back-compat)', () => {
+    expect(getVoiceSettings(db).call.directModel).toBeUndefined();
+    expect(updateVoiceSettings(db, { call: { directModel: ' m1 ' } }).call.directModel).toBe('m1');
+    expect(updateVoiceSettings(db, { call: { directModel: '' } }).call.directModel).toBeUndefined();
+    updateSidecarLlmSettings(db, { commit: { backend: 'direct', directModel: 'm2' } }, []);
+    expect(getSidecarLlmSettings(db).commit.directModel).toBe('m2');
+    updateSidecarLlmSettings(db, { commit: { backend: 'direct' } }, []);   // retain on omit
+    expect(getSidecarLlmSettings(db).commit.directModel).toBe('m2');
+    updateSidecarLlmSettings(db, { commit: { backend: 'direct', directModel: '' } }, []);
+    expect(getSidecarLlmSettings(db).commit.directModel).toBeUndefined();
   });
 });

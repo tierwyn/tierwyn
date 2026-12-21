@@ -291,6 +291,45 @@ const SIDECAR_SITE_ROWS: { site: SidecarSite; label: string; blurb: string }[] =
   { site: 'btw', label: 'BTW side question', blurb: 'Answers a side question about the current conversation without interrupting the running agent.' },
 ];
 
+/** Free-text model override with provider `/models` autocomplete (fetched on
+ *  first focus). Blank = the profile's own model, shown as the placeholder. */
+function DirectModelInput({ profile, value, onSave, disabled }: {
+  profile: DirectLlmProfile | undefined;
+  value: string | undefined;
+  onSave: (model: string) => void;
+  disabled?: boolean;
+}) {
+  const [models, setModels] = useState<string[]>([]);
+  const [hint, setHint] = useState('');
+  const loadedFor = useRef<string | null>(null);
+  const listId = `direct-models-${profile?.id ?? 'none'}`;
+  const load = () => {
+    if (!profile || loadedFor.current === profile.id) return;
+    loadedFor.current = profile.id;
+    api.getDirectLlmModels(profile.id)
+      .then((r) => { setModels(r.models); setHint(r.error ? `Model list unavailable (${r.error}); type any model id.` : ''); })
+      .catch(() => setHint('Model list unavailable; type any model id.'));
+  };
+  const commit = (raw: string) => { if (raw.trim() !== (value ?? '')) onSave(raw.trim()); };
+  return (
+    <>
+      <input
+        key={`${profile?.id ?? ''}:${value ?? ''}`}
+        className="modal-input"
+        list={listId}
+        defaultValue={value ?? ''}
+        placeholder={profile?.model ? `${profile.model} (profile default)` : 'Profile default'}
+        disabled={disabled || !profile}
+        onFocus={load}
+        onBlur={(e) => commit(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter') commit(e.currentTarget.value); }}
+      />
+      <datalist id={listId}>{models.map((m) => <option key={m} value={m} />)}</datalist>
+      <span className="modal-hint">{hint || 'Override the profile model for this use only. Leave blank to use the profile default.'}</span>
+    </>
+  );
+}
+
 function sidecarBackendHint(backend: SidecarBackend): string {
   if (backend === 'direct') return 'Calls a Direct LLM HTTP profile (provider, URL, model, and key).';
   if (backend === 'agent_oneshot') return 'Spawns a headless agent with every tool disabled.';
@@ -2472,6 +2511,16 @@ export function SettingsModal({
                             />
                           </div>
                         )}
+                        {call.backend === 'direct' && call.directProfileId && (
+                          <div className="modal-field">
+                            <span className="modal-label">Direct model</span>
+                            <DirectModelInput
+                              profile={directProfiles.find((p) => p.id === call.directProfileId)}
+                              value={call.directModel}
+                              onSave={(directModel) => saveVoice({ call: { directModel } })}
+                            />
+                          </div>
+                        )}
                         <div className="modal-field">
                           <span className="modal-label">Session profile</span>
                           <SelectDropdown<string>
@@ -2872,6 +2921,18 @@ export function SettingsModal({
                                         disabled={route.enabled === false || directProfiles.length === 0}
                                       />
                                       <span className="modal-hint">Which Direct LLM connection this job calls.</span>
+                                    </div>
+                                  )}
+                                  {route.backend === 'direct' && directProfiles.length > 0 && (
+                                    <div className="modal-field">
+                                      <span className="modal-label">Model</span>
+                                      <DirectModelInput
+                                        profile={directProfiles.find((p) => p.id === (route.profile ?? SIDECAR_SITE_DEFAULT_PROFILE[site])) ?? directProfiles[0]}
+                                        value={route.directModel}
+                                        // '' (not undefined) so the key survives JSON and the server clears it
+                                        onSave={(directModel) => persistSidecarSite(site, { ...route, backend: 'direct', directModel })}
+                                        disabled={route.enabled === false}
+                                      />
                                     </div>
                                   )}
                                   {site === 'enhance' && route.backend === 'direct' && (() => {

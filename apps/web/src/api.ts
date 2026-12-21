@@ -44,6 +44,7 @@ import type {
   UpcomingFiresResponse,
   EnhanceSettings, EnhanceMode, EnhanceConfigResponse,
   DirectLlmProfile,
+  DirectLlmModelsResult,
   DirectLlmTestResult,
   SidecarLlmSettings,
   VoiceCleanupProvider,
@@ -1212,6 +1213,8 @@ export const api = {
   deleteDirectLlmProfile: (id: string) =>
     delJson<{ profiles: DirectLlmProfile[]; sidecar: SidecarLlmSettings }>(
       `/settings/direct-llm/${encodeURIComponent(id)}`),
+  getDirectLlmModels: (id: string) =>
+    getJson<DirectLlmModelsResult>(`/settings/direct-llm/${encodeURIComponent(id)}/models`),
   testDirectLlmProfile: (id: string) =>
     postJson<DirectLlmTestResult>(`/settings/direct-llm/${encodeURIComponent(id)}/test`, {})
       .catch((e) => {

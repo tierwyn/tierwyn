@@ -779,6 +779,8 @@ export interface VoiceCallSettings {
   sessionProfileId: string;
   /** Direct LLM profile id for Phase 2 backends A/B. Unused in Phase 1. */
   directProfileId: string;
+  /** Optional model override for the direct profile. Blank = the profile's own model. */
+  directModel?: string;
   whisperModel: WhisperModel;
   /** End-of-turn silence in ms (400–2000). */
   silenceMs: number;
@@ -1122,6 +1124,13 @@ export interface DirectLlmProfile {
   configured: boolean;
 }
 
+/** GET /settings/direct-llm/:id/models result. `models` is empty (plus `error`)
+ *  when the provider has no listing or the call failed; free text still works. */
+export interface DirectLlmModelsResult {
+  models: string[];
+  error?: string;
+}
+
 /** POST /settings/direct-llm/:id/test result. */
 export interface DirectLlmTestResult {
   ok: boolean;
@@ -1154,6 +1163,8 @@ export interface SidecarSiteRoute {
   /** Direct-LLM profile id. Unset/unknown ⇒ SIDECAR_SITE_DEFAULT_PROFILE[site],
    *  then the first available profile, then nothing (zero-profile state). */
   profile?: DirectLlmProfileId;
+  /** `direct` only: model override for this job. Unset/blank ⇒ the profile's model. */
+  directModel?: string;
   adapter?: string;
   model?: string;
   /** Operator kill-switch for this job. Unset ⇒ true. For `transcribe` and

@@ -444,6 +444,7 @@ function normaliseVoiceCall(call: VoiceCallSettings): VoiceCallSettings {
     backend,
     sessionProfileId: typeof call.sessionProfileId === 'string' ? call.sessionProfileId : '',
     directProfileId: typeof call.directProfileId === 'string' ? call.directProfileId : '',
+    ...(typeof call.directModel === 'string' && call.directModel.trim() ? { directModel: call.directModel.trim() } : {}),
     whisperModel,
     silenceMs,
     speculative: call.speculative !== false,
@@ -561,6 +562,7 @@ function sanitiseStoredRoute(site: SidecarSite, raw: unknown, fallback: SidecarS
   }
   const route: SidecarSiteRoute = { backend };
   if (typeof src.profile === 'string' && src.profile.trim()) route.profile = src.profile.trim();
+  if (typeof src.directModel === 'string' && src.directModel.trim()) route.directModel = src.directModel.trim();
   if (typeof src.adapter === 'string' && src.adapter.trim()) route.adapter = src.adapter.trim();
   if (typeof src.model === 'string' && src.model.trim()) route.model = src.model.trim();
   if (typeof src.enabled === 'boolean') route.enabled = src.enabled;
@@ -805,7 +807,7 @@ export function updateSidecarLlmSettings(
     // Retain-on-omit is for `direct` toggles (spec §3.2). Agent patches take
     // adapter/model from the payload only — JSON.stringify drops `undefined`,
     // so an adapter pick arrives with no model key and must clear it.
-    const pickRetain = (key: 'adapter' | 'model' | 'profile'): string | undefined => {
+    const pickRetain = (key: 'adapter' | 'model' | 'profile' | 'directModel'): string | undefined => {
       if (key in incoming) {
         const v = incoming[key];
         return typeof v === 'string' && v.trim() ? v.trim() : undefined;
@@ -821,6 +823,7 @@ export function updateSidecarLlmSettings(
     const adapter = isSidecarAgentBackend(backend) ? pickFromPayload('adapter') : pickRetain('adapter');
     const model = isSidecarAgentBackend(backend) ? pickFromPayload('model') : pickRetain('model');
     const profile = pickRetain('profile');
+    const directModel = pickRetain('directModel');   // '' clears
     if (backend === 'agent_readonly' && !SIDECAR_SITES_WITH_CWD.includes(site)) {
       throw new Error(`sidecar site ${site} does not support read-only mode`);
     }
@@ -835,6 +838,7 @@ export function updateSidecarLlmSettings(
     if (adapter) route.adapter = adapter;
     if (model) route.model = model;
     if (profile) route.profile = profile;
+    if (directModel) route.directModel = directModel;
     const enabled = typeof incoming.enabled === 'boolean' ? incoming.enabled : undefined;
     if (enabled !== undefined) {
       // ponytail: a client PATCHing { transcribe: { backend, enabled: true } } turns

@@ -102,7 +102,7 @@ function directTransportFor(
   if (!p) throw new Error(`No Direct LLM profile available for site ${site}`);
   const fallbackSecs = site === 'describe' && p.id === 'enhancer' ? 30 : p.timeoutSecs;
   return {
-    provider: p.provider, baseUrl: p.baseUrl, apiKey: p.apiKey, model: p.model,
+    provider: p.provider, baseUrl: p.baseUrl, apiKey: p.apiKey, model: route.directModel?.trim() || p.model,
     systemPrompt, timeoutSecs: timeoutSecs ?? fallbackSecs,
   };
 }

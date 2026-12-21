@@ -168,7 +168,10 @@ function resolveDirectTransport(db: Database, conversationId: string, projectId:
   if (getProject(db, projectId)?.kind === 'isolated' || getSuperByConversationId(db, conversationId)) return undefined;
   const p = listDirectLlmProfiles(db).find((x) => x.id === settings.directProfileId);
   if (!p?.configured) return undefined;
-  return { provider: p.provider, baseUrl: p.baseUrl, apiKey: p.apiKey, model: p.model, timeoutSecs: p.timeoutSecs };
+  return {
+    provider: p.provider, baseUrl: p.baseUrl, apiKey: p.apiKey,
+    model: settings.directModel?.trim() || p.model, timeoutSecs: p.timeoutSecs,
+  };
 }
 
 function resolveSessionModel(db: Database): { model: string } | { error: string } {

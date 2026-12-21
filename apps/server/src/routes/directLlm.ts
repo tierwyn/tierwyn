@@ -1,6 +1,8 @@
 import type { Express } from 'express';
 import type { Database } from 'better-sqlite3';
-import { VOICE_PROVIDER_PRESETS, type DirectLlmProfile, type VoiceCleanupProvider } from '@tierwyn/shared';
+import {
+  VOICE_PROVIDER_PRESETS, type DirectLlmModelsResult, type DirectLlmProfile, type VoiceCleanupProvider,
+} from '@tierwyn/shared';
 import { clean } from '../adapters/whisper.js';
 import {
   createDirectLlmProfile,
@@ -10,8 +12,31 @@ import {
 } from '../repositories/settings.js';
 import { assertOperatorEndpointIfPresent, OutboundUrlError } from '../net/outboundUrl.js';
 
+/** OpenAI-compatible `GET {baseUrl}/models` → sorted ids. Gemini has no
+ *  compatible listing → empty. Errors never carry the key: status code only. */
+export async function listProviderModels(
+  p: Pick<DirectLlmProfile, 'provider' | 'baseUrl' | 'apiKey'>,
+  fetchImpl: typeof fetch = fetch,
+): Promise<DirectLlmModelsResult> {
+  if (p.provider === 'gemini') return { models: [], error: 'model listing not supported for gemini' };
+  if (!p.baseUrl.trim()) return { models: [], error: 'base URL not set' };
+  try {
+    // ponytail: same plain fetch as clean(); baseUrl was SSRF-checked on save.
+    const resp = await fetchImpl(`${p.baseUrl.trim().replace(/\/+$/, '')}/models`, {
+      headers: p.apiKey ? { authorization: `Bearer ${p.apiKey}` } : {},
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!resp.ok) return { models: [], error: `HTTP ${resp.status}` };
+    const json = await resp.json().catch(() => null) as { data?: { id?: unknown }[] } | null;
+    const ids = (json?.data ?? []).map((m) => m?.id).filter((id): id is string => typeof id === 'string' && id.length > 0);
+    return { models: [...new Set(ids)].sort() };
+  } catch (e) {
+    return { models: [], error: e instanceof Error && e.name === 'TimeoutError' ? 'timed out' : 'unreachable' };
+  }
+}
+
 /** Injectable for tests, same shape as sidecarDeps. */
-export const directLlmDeps = { clean };
+export const directLlmDeps = { clean, listProviderModels };
 
 function isProvider(v: unknown): v is VoiceCleanupProvider {
   return typeof v === 'string' && v in VOICE_PROVIDER_PRESETS;
@@ -33,6 +58,15 @@ export function registerDirectLlmRoutes(app: Express, getDb: () => Database): vo
     if (isProvider(body.provider)) input.provider = body.provider;
     const result = createDirectLlmProfile(getDb(), input);
     res.json(result);
+  });
+
+  app.get('/settings/direct-llm/:id/models', async (req, res) => {
+    const p = listDirectLlmProfiles(getDb()).find((x) => x.id === req.params.id);
+    if (!p) {
+      res.status(404).json({ models: [], error: `unknown direct llm profile: ${req.params.id}` });
+      return;
+    }
+    res.json(await directLlmDeps.listProviderModels(p));
   });
 
   app.post('/settings/direct-llm/:id/test', async (req, res) => {
