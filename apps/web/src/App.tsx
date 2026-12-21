@@ -11,7 +11,7 @@ import { LoadingScreen } from './components/LoadingScreen.js';
 import { OutputPane } from './components/OutputPane.js';
 import { TranscriptErrorBoundary } from './components/TranscriptErrorBoundary.js';
 import { InputBar, type InputBarHandle } from './components/InputBar.js';
-import { VoiceCallBar } from './components/VoiceCallBar.js';
+import { VoiceCallAwayBanner, VoiceCallBar } from './components/VoiceCallBar.js';
 import { useVoiceCall } from './useVoiceCall.js';
 import { decideCallSend, lastPendingInteraction } from './voiceCall/sendDecision.js';
 import { wrapForwardedText } from './voiceCall/reading.js';
@@ -3239,6 +3239,13 @@ function Shell({ onDeauthenticate }: ShellProps) {
     ttsProvider: tts?.provider ?? 'browser',
   });
   voiceCallBtwHandlerRef.current = voiceCall.onBtwUpdated;
+  // ponytail: a call always starts in the viewed chat, so its title is captured
+  // here; a rename while away shows the old title until you return.
+  const callTitleRef = useRef('');
+  if (voiceCall.active && conversation && conversation.id === voiceCall.callConversationId) {
+    callTitleRef.current = conversation.title;
+  }
+  const callConversationIdLive = voiceCall.active ? voiceCall.callConversationId : null;
 
   // Git LLM ops: same dispatch the composer uses — queue while running, plain
   // send when idle. Cross-conversation dispatch is disabled (a prompt frame to a
@@ -4509,6 +4516,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
         conversationStatuses={conversationStatuses}
         errorRecoveredConversationIds={errorRecoveredConversationIds}
         wsObservedConversationIds={wsObservedConversationIds}
+        callConversationId={callConversationIdLive}
         helpersRunningIds={helpersRunningIds}
         unreadConversationIds={unreadConversationIds}
         clearUnread={clearUnread}
@@ -5001,6 +5009,13 @@ function Shell({ onDeauthenticate }: ShellProps) {
               onToggleInputMode={voiceCall.toggleInputMode}
               onPttDown={voiceCall.pttDown}
               onPttUp={voiceCall.pttUp}
+            />
+          )}
+          {callConversationIdLive && callConversationIdLive !== conversation?.id && (
+            <VoiceCallAwayBanner
+              title={callTitleRef.current || 'another conversation'}
+              onReturn={() => { void selectConversationById(callConversationIdLive); }}
+              onHangup={voiceCall.hangup}
             />
           )}
           <InputBar

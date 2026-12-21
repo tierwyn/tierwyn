@@ -25591,6 +25591,16 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
 .voice-call-btn:hover { border-color: var(--border-hi); color: var(--accent); }
 .voice-call-btn.is-on { color: var(--red, var(--c-red-500)); border-color: var(--red, var(--c-red-500)); }
 .voice-call-hangup { color: var(--red, var(--c-red-500)); }
+.voice-call-away { padding: 4px 10px; }
+.voice-call-away-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .voice-call-error {
   margin-top: 6px;
   font-size: 12px;

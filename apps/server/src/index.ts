@@ -147,7 +147,7 @@ import type {
   RemoteHostView,
   AgentsLoginEvent,
 } from '@tierwyn/shared';
-import { agentSupportsPermissionMode, BUILTIN_DESIGNATIONS, canonicalCapabilityProfileId, FALLBACK_CAPABILITY_PROFILE_ID, isKnownDesignation, normaliseTags, parseOptionalDesignation } from '@tierwyn/shared';
+import { agentSupportsPermissionMode, BUILTIN_DESIGNATIONS, canonicalCapabilityProfileId, FALLBACK_CAPABILITY_PROFILE_ID, isKnownDesignation, normaliseTags, parseOptionalDesignation, steerClass } from '@tierwyn/shared';
 
 const HOST = process.env.HOST ?? '127.0.0.1';
 const PORT = parseInt(process.env.PORT ?? '8787', 10);
@@ -1235,6 +1235,13 @@ registerVoiceCallRoutes(app, {
     : Promise.resolve(undefined)),
   startBtw: (convId, q) => startBtw({ getDb: () => db, sessionManager }, convId, q),
   btwReady: () => btwAvailability(db).ready,
+  sendToConversation: (conversationId, text, voiceCall) => {
+    const live = sessionManager.inFlightSessionForConversation(conversationId);
+    const queued = live
+      ? steerClass(live.agentType, !!catalogue.getProfile(live.profileId)?.steer) !== 'live'
+      : false;
+    return { delivered: sessionManager.autoSendTranscript(conversationId, text, null, voiceCall), queued };
+  },
 });
 registerTtsRoutes(app, () => db);
 registerEnhanceRoutes(

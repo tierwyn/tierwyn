@@ -199,6 +199,8 @@ interface Props {
   wsObservedConversationIds: ReadonlySet<string>;
   /** Conversations whose native CLI helpers are still running (dashed ring). */
   helpersRunningIds?: ReadonlySet<string>;
+  /** Conversation hosting the live voice call (sidebar 📞 badge). */
+  callConversationId?: string | null;
   unreadConversationIds: string[];
   clearUnread: (conversationId: string) => void;
   /** Header-pill badge status for the currently-selected conversation.
@@ -534,6 +536,7 @@ export function Sidebar({
   errorRecoveredConversationIds,
   wsObservedConversationIds,
   helpersRunningIds,
+  callConversationId = null,
   unreadConversationIds,
   clearUnread,
   selectedBadgeStatus,
@@ -4669,6 +4672,7 @@ export function Sidebar({
                             overflowPos={overflow}
                             project={projectFor(c)}
                             isUnread={isUnread}
+                            onCall={callConversationId === c.id}
                             onToggleFold={toggleParentFold}
                             onToggleSelect={toggleSelect}
                             onSelectConversation={selectConversationRow}
@@ -4960,6 +4964,7 @@ export function Sidebar({
                     overflowPos={overflow}
                     project={proj}
                     isUnread={isUnread}
+                    onCall={callConversationId === c.id}
                     onToggleFold={toggleParentFold}
                     onToggleSelect={toggleSelect}
                     onSelectConversation={selectConversationRow}
@@ -5169,6 +5174,7 @@ export function Sidebar({
                               overflowPos={overflow}
                               project={proj}
                               isUnread={isUnread}
+                              onCall={callConversationId === c.id}
                               onToggleFold={toggleParentFold}
                               onToggleSelect={toggleSelect}
                               onSelectConversation={selectConversationRow}

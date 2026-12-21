@@ -9,7 +9,7 @@ import { randomUUID } from 'crypto';
 import { rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { extname, join } from 'path';
-import { agentDisplayName, type AgentStatus, type AgentUsageAgentView, type Project, type TranscriptEvent, type WhisperModel } from '@tierwyn/shared';
+import { agentDisplayName, type AgentStatus, type AgentUsageAgentView, type Project, type VoiceCallFlag, type TranscriptEvent, type WhisperModel } from '@tierwyn/shared';
 import { catalogue } from '../catalogue.js';
 import { registry } from '../registry.js';
 import { rejectBearer } from '../auth/rejectBearer.js';
@@ -40,7 +40,7 @@ import { getBtw } from '../repositories/btw.js';
 import { redactAll } from '../secrets/redactAll.js';
 import type { StartBtwResult } from './btw.js';
 import { clipTail, digestEvents, helloBrief, progressWorthy, stripDigestTags } from '../voiceCall/digest.js';
-import { buildFacts } from '../voiceCall/facts.js';
+import { buildFacts, pendingApprovals } from '../voiceCall/facts.js';
 import { isHallucination } from '../voiceCall/hallucination.js';
 import { buildWhisperPrompt } from '../voiceCall/vocab.js';
 import { joinHeldPrefix } from '../voiceCall/prefixJoin.js';
@@ -94,6 +94,14 @@ export interface VoiceCallRouteDeps {
   factsGit?: (cwd: string, args: readonly string[]) => Promise<string>;
   startBtw?: (conversationId: string, question: string) => StartBtwResult;
   btwReady?: () => boolean;
+  /** Forward a voice prompt into the call's conversation (steer a live turn or
+   *  start one from the last session profile). Used when the operator is viewing
+   *  another chat, so the on-screen composer can't be the dispatch path. */
+  sendToConversation?: (
+    conversationId: string,
+    text: string,
+    voiceCall: VoiceCallFlag,
+  ) => { delivered: 'steered' | 'new_turn' | 'dropped'; queued?: boolean };
 }
 
 type NdjsonLine =
@@ -923,6 +931,31 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
     const queued = call.turnChain.then(run, run);
     call.turnChain = queued.then(() => undefined, () => undefined);
     await queued;
+  });
+
+  // Same notes as the client-side decideCallSend (web voiceCall/sendDecision.ts).
+  app.post('/voice-call/:callId/send', (req: Request, res: Response) => {
+    if (rejectBearer(req, res)) return;
+    const call = requireCall(req, res);
+    if (!call) return;
+    const body = (req.body ?? {}) as { text?: unknown; readOnly?: unknown };
+    const text = typeof body.text === 'string' ? body.text.trim() : '';
+    if (!text) { res.status(400).json({ error: 'text required' }); return; }
+    if (!deps.sendToConversation) { res.status(503).json({ error: 'send unavailable' }); return; }
+    call.lastActivity = now();
+    armIdle(call);
+    if (pendingApprovals(listEventsForConversation(deps.getDb(), call.conversationId)).length) {
+      res.json({ forwarded: false, note: "It's waiting for your approval on screen." });
+      return;
+    }
+    const r = deps.sendToConversation(call.conversationId, text, body.readOnly === true ? 'readonly' : true);
+    if (r.delivered === 'dropped') {
+      res.json({ forwarded: false, note: 'Pick an agent in the app first.' });
+      return;
+    }
+    res.json(r.queued
+      ? { forwarded: true, queued: true, note: "I'll pass it on when it finishes." }
+      : { forwarded: true });
   });
 
   app.post('/voice-call/:callId/end', async (req: Request, res: Response) => {

@@ -70,6 +70,8 @@ export interface SidebarConversationRowProps {
   overflowPos: OverflowPos | null;
   project?: Project;
   isUnread?: boolean;
+  /** A voice call is live in this conversation. */
+  onCall?: boolean;
   onToggleFold?: (id: string) => void;
   onToggleSelect?: (id: string) => void;
   onSelectConversation: (c: Conversation) => void;
@@ -112,6 +114,7 @@ export const SidebarConversationRow = memo(function SidebarConversationRow(
     overflowPos,
     project,
     isUnread = false,
+    onCall = false,
     onToggleFold,
     onToggleSelect,
     onSelectConversation,
@@ -216,6 +219,11 @@ export const SidebarConversationRow = memo(function SidebarConversationRow(
             </span>
           )}
           <span className="conversation-title-text">{c.title}</span>
+          {onCall && (
+            <span className="pin-indicator call-indicator" title="Voice call active" aria-label="Voice call active">
+              📞
+            </span>
+          )}
           {isWaiting && (
             <span className="needs-you-pill" title="Waiting on you">
               needs you

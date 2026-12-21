@@ -163,6 +163,58 @@ describe('voice-call routes', () => {
     }
   });
 
+  it('send forwards into the call conversation, blocks on pending approval, notes drops', async () => {
+    const sent: Array<{ conversationId: string; text: string; voiceCall: unknown }> = [];
+    let delivered: 'steered' | 'new_turn' | 'dropped' = 'steered';
+    const app = appWith(scriptedBackend(['N\nok']), {
+      sendToConversation: (conversationId, text, voiceCall) => {
+        sent.push({ conversationId, text, voiceCall });
+        return { delivered, queued: delivered === 'steered' };
+      },
+    });
+    const { base, close } = await listen(app);
+    const send = (callId: string, body: unknown) => fetch(`${base}/voice-call/${callId}/send`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+
+      expect((await send('nope', { text: 'x' })).status).toBe(404);
+      expect((await send(callId, { text: '  ' })).status).toBe(400);
+
+      expect(await (await send(callId, { text: 'run tests', readOnly: true })).json())
+        .toEqual({ forwarded: true, queued: true, note: "I'll pass it on when it finishes." });
+      expect(sent).toEqual([{ conversationId: cid, text: 'run tests', voiceCall: 'readonly' }]);
+
+      delivered = 'new_turn';
+      expect(await (await send(callId, { text: 'go' })).json()).toEqual({ forwarded: true });
+      expect(sent[1]?.voiceCall).toBe(true);
+
+      delivered = 'dropped';
+      expect((await (await send(callId, { text: 'go' })).json() as { forwarded: boolean }).forwarded).toBe(false);
+
+      createSession(db, { id: 'sess-vc-send', conversationId: cid });
+      appendEvent(db, {
+        sessionId: 'sess-vc-send',
+        type: 'interaction_request',
+        sender: 'agent',
+        payload: { requestId: 'r1', toolName: 'Bash' },
+      });
+      const before = sent.length;
+      expect(await (await send(callId, { text: 'go' })).json())
+        .toEqual({ forwarded: false, note: "It's waiting for your approval on screen." });
+      expect(sent.length).toBe(before);
+    } finally {
+      await close();
+    }
+  });
+
   it('utterance NDJSON order is heard → decision → say → done', async () => {
     const backend = scriptedBackend(['F\nOn it, sending that along now.\n']);
     const app = appWith(backend);

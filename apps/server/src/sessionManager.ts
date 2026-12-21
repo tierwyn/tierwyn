@@ -4237,11 +4237,12 @@ export class SessionManager {
     conversationId: string,
     text: string,
     ctx: { profileId: string; agent: string; model: string } | null,
+    voiceCall?: VoiceCallFlag,
   ): 'steered' | 'new_turn' | 'dropped' {
     // Live turn → steer/queue (D4). steerSession handles both agent classes.
     const live = this.inFlightSessionForConversation(conversationId);
     if (live) {
-      void this.steerSession(live.id, text, undefined, { recall: true });   // no source → normal user turn (D5)
+      void this.steerSession(live.id, text, undefined, { recall: true, ...(voiceCall ? { voiceCall } : {}) });   // no source → normal user turn (D5)
       return 'steered';
     }
 
@@ -4280,6 +4281,7 @@ export class SessionManager {
         profileId: profileId!,
         text,
         source: 'user',            // renders as a normal User message (D5)
+        ...(voiceCall ? { voiceCall } : {}),
       });
     });
     return 'new_turn';

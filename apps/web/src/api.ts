@@ -1112,6 +1112,12 @@ export const api = {
     }
     return fetch(`${base}${path}`, init);
   },
+  /** Forward into the call's own conversation (operator is viewing another chat). */
+  voiceCallSend: (callId: string, text: string, readOnly?: boolean) =>
+    postJson<{ forwarded: boolean; queued?: boolean; note?: string }>(
+      `/voice-call/${encodeURIComponent(callId)}/send`,
+      { text, ...(readOnly ? { readOnly: true } : {}) },
+    ),
   endVoiceCall: async (callId: string): Promise<void> => {
     const r = await fetch(`${base}/voice-call/${encodeURIComponent(callId)}/end`, {
       method: 'POST',

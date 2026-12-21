@@ -52,7 +52,10 @@ Bearer tokens are rejected (`403 { error: 'operator only' }`). Agents cannot sta
 |---|---|---|---|
 | `POST` | `/voice-call/start` | `{ conversationId }` | `{ callId }` |
 | `POST` | `/voice-call/:id/turn` | JSON `{kind:'hello'\|'report'\|'progress'}` **or** `{kind:'flush', prefix}` **or** `{kind:'btw', btwId}` **or** multipart `audio` + optional `prefix` + optional `durationSec` + optional `hold=1` + optional `pendingSend=1` | NDJSON (`heard` → `decision` → `say*` → `done`, or `dropped` / `error`). `decision` may include `readOnly`, `btwId`, `confirm`, or `cancelSend`. |
+| `POST` | `/voice-call/:id/send` | `{ text, readOnly? }` | `{ forwarded, queued?, note? }`. Forwards into the **call's** conversation (steers a live turn, else starts a turn from the last session profile). |
 | `POST` | `/voice-call/:id/end` | — | `204` |
+
+While the call conversation is on screen, forwards go through the composer (its profile, effort and options). While the operator views another chat, the client posts the forward to `/send` instead, so voice never lands in the viewed conversation. That chat shows a slim **On call in … · Return · Hang up** banner, and the call's sidebar row carries a 📞 badge.
 
 After start, the client posts `{kind:'hello'}` so the front session can greet. One in-flight turn per call; a second device's Call ends the first (the first browser should hang up when a later turn returns 404). Idle teardown after 10 minutes of no turns **unless** the conversation's agent is still running or waiting. Audio ≤ 2 MB (about 60 s of 16 kHz PCM16). The sample ring is 65 s so a 60 s utterance still fits. `hold=1` transcribes, then emits `decision {wait:true}` with no front-tier call and no history entry. A trailing unfinished transcript is the same hold. The pending wait prefix is capped at 2500 characters; longer prefixes skip hold so the front model can decide. A flush turn reuses that prefix as `heard` (no audio) and asks the front model to decide F/N. The front session rotates after 12 F/N exchanges and seeds the next session with the last 6.
 

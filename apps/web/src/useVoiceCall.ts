@@ -10,6 +10,7 @@ import { readNdjson, type VoiceCallNdjson } from './voiceCall/ndjson.js';
 import { interactionRequestId, interactionToolName, lastPendingInteraction } from './voiceCall/sendDecision.js';
 import type { VoiceTurnKind } from './voiceCall/turnGate.js';
 import { VoiceTurnQueue, captionAfterPrefix, prefixAtDispatch, type DrainNext } from './voiceCall/turnQueue.js';
+import { wrapForwardedText } from './voiceCall/reading.js';
 import { createFlushTimer } from './voiceCall/flushTimer.js';
 import { clampSendDelayMs, createSendWindow } from './voiceCall/sendWindow.js';
 import {
@@ -370,13 +371,20 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
               delayMs: delay,
               onSend: (pending) => {
                 setPendingSend(null);
+                const report = (result: SendFromCallResult) => {
+                  if (result.note) speak(result.note);
+                  if (result.forwarded) addCaption(result.queued ? 'queued' : 'sent', pending.text);
+                };
+                // Viewing another chat: the composer belongs to that chat, so the
+                // server forwards into the call's own conversation instead.
                 if (callConvRef.current && convRef.current !== callConvRef.current) {
-                  speak('Not sent. Switch back to the call conversation first.');
+                  const id = callIdRef.current;
+                  if (!id) return;
+                  api.voiceCallSend(id, wrapForwardedText(pending.text, pending.reading), pending.readOnly)
+                    .then(report, () => speak('Not sent. Something went wrong.'));
                   return;
                 }
-                const result = sendRef.current(pending.text, pending.reading, pending.readOnly);
-                if (result.note) speak(result.note);
-                if (result.forwarded) addCaption(result.queued ? 'queued' : 'sent', pending.text);
+                report(sendRef.current(pending.text, pending.reading, pending.readOnly));
               },
             });
             if (delay > 0) setPendingSend(line.text);

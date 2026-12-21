@@ -171,3 +171,24 @@ export function VoiceCallBar({
     </div>
   );
 }
+
+/** Slim banner shown while viewing a chat other than the one hosting the call. */
+export function VoiceCallAwayBanner({ title, onReturn, onHangup }: {
+  title: string;
+  onReturn: () => void;
+  onHangup: () => void;
+}) {
+  return (
+    <div className="voice-call-bar voice-call-away" role="status" aria-label="Voice call in another conversation">
+      <div className="voice-call-bar-row">
+        <span className="voice-call-away-text" title={title}>📞 On call in <strong>{title}</strong></span>
+        <button type="button" className="voice-call-btn" onClick={onReturn} title="Go to the call conversation">
+          Return
+        </button>
+        <button type="button" className="voice-call-btn voice-call-hangup" onClick={onHangup} title="Hang up">
+          Hang up
+        </button>
+      </div>
+    </div>
+  );
+}
