@@ -716,6 +716,26 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     ),
   );
 
+function shortPlainProseFromEvents(events: NormalisedEvent[]): string | null {
+  let msg = '';
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!;
+    if (e.type === 'prompt') break;
+    if (e.type === 'message') {
+      const chunk = String((e.payload as { chunk?: string }).chunk ?? '');
+      msg = chunk + msg;
+    }
+  }
+  const trimmed = msg.trim();
+  if (!trimmed || trimmed.length > 280) return null;
+  if (trimmed.includes('```') || /(^|\n)\s*(?:#{1,6}\s|[-*]\s|\d+\.\s|\|)/.test(trimmed)) return null;
+  const clean = trimmed.replace(/`+/g, '').replace(/\*\*|__/g, '').replace(/\s+/g, ' ').trim();
+  if (!clean) return null;
+  const sentences = clean.match(/[^.!?]+[.!?]+/g);
+  if (sentences && sentences.length > 2) return null;
+  return clean;
+}
+
   useEffect(() => {
     if (!active || !callConversationId) {
       sawRunningRef.current = false;
@@ -729,9 +749,16 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     } else if (sawRunningRef.current) {
       sawRunningRef.current = false;
       runningSinceRef.current = null;
+      if (opts.conversationId === callConversationId) {
+        const direct = shortPlainProseFromEvents(opts.events);
+        if (direct) {
+          speak(direct);
+          return;
+        }
+      }
       void postTurn({ kind: 'report' });
     }
-  }, [active, callConversationId, callRunning, postTurn]);
+  }, [active, callConversationId, callRunning, opts.conversationId, opts.events, speak, postTurn]);
 
   useEffect(() => {
     if (!callRunning || !runningSinceRef.current) return;
