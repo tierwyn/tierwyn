@@ -12,13 +12,29 @@ import {
 } from '../repositories/settings.js';
 import { assertOperatorEndpointIfPresent, OutboundUrlError } from '../net/outboundUrl.js';
 
-/** OpenAI-compatible `GET {baseUrl}/models` → sorted ids. Gemini has no
- *  compatible listing → empty. Errors never carry the key: status code only. */
+/** OpenAI-compatible `GET {baseUrl}/models` or Gemini native `v1beta/models` → sorted ids.
+ *  Errors never carry the key: status code only. */
 export async function listProviderModels(
   p: Pick<DirectLlmProfile, 'provider' | 'baseUrl' | 'apiKey'>,
   fetchImpl: typeof fetch = fetch,
 ): Promise<DirectLlmModelsResult> {
-  if (p.provider === 'gemini') return { models: [], error: 'model listing not supported for gemini' };
+  if (p.provider === 'gemini') {
+    if (!p.apiKey) return { models: [], error: 'API key not set' };
+    try {
+      const resp = await fetchImpl('https://generativelanguage.googleapis.com/v1beta/models', {
+        headers: { 'x-goog-api-key': p.apiKey },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!resp.ok) return { models: [], error: `HTTP ${resp.status}` };
+      const json = await resp.json().catch(() => null) as { models?: { name?: unknown }[] } | null;
+      const ids = (json?.models ?? [])
+        .map((m) => (typeof m?.name === 'string' ? m.name.replace(/^models\//, '') : ''))
+        .filter((id) => id.length > 0);
+      return { models: [...new Set(ids)].sort() };
+    } catch (e) {
+      return { models: [], error: e instanceof Error && e.name === 'TimeoutError' ? 'timed out' : 'unreachable' };
+    }
+  }
   if (!p.baseUrl.trim()) return { models: [], error: 'base URL not set' };
   try {
     // ponytail: same plain fetch as clean(); baseUrl was SSRF-checked on save.
