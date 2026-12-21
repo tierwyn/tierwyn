@@ -79,11 +79,11 @@ function formatGitStatus(raw: string): string[] {
   const files: string[] = [];
 
   for (const line of rawLines) {
-    if (line.startsWith('## ')) {
+    if (line.startsWith('## ') && branch === null) {
       branch = parseBranchLine(line);
     } else if (line.length >= 4) {
       const code = line.slice(0, 2).trim();
-      const path = line.slice(3).trim();
+      const path = line.slice(3).replace(/[\r\n]+/g, ' ').trim();
       if (path) files.push(code ? `${code} ${path}` : path);
     }
   }
