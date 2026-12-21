@@ -293,11 +293,15 @@ const SIDECAR_SITE_ROWS: { site: SidecarSite; label: string; blurb: string }[] =
 
 /** Model override picker using the shared SelectDropdown (provider `/models`
  *  fetched when the profile changes). Blank = the profile's own model. */
-function DirectModelInput({ profile, value, onSave, disabled }: {
+/** Model dropdown for a Direct LLM profile (options come from GET /models,
+ *  fetched when the profile changes). In override mode (default), blank = the profile's own model. */
+function DirectModelInput({ profile, value, onSave, disabled, profileMode, refreshKey }: {
   profile: DirectLlmProfile | undefined;
   value: string | undefined;
   onSave: (model: string) => void;
   disabled?: boolean;
+  profileMode?: boolean;
+  refreshKey?: number;
 }) {
   const [models, setModels] = useState<string[]>([]);
   const [hint, setHint] = useState('');
@@ -316,12 +320,32 @@ function DirectModelInput({ profile, value, onSave, disabled }: {
       })
       .catch(() => { if (!cancelled) setHint('Model list unavailable.'); });
     return () => { cancelled = true; };
-  }, [profile?.id]);
-  const options: SelectDropdownOption<string>[] = [
-    { value: '', label: profile?.model ? `Profile default (${profile.model})` : 'Profile default' },
-    ...(value && !models.includes(value) ? [{ value, label: value }] : []),
-    ...models.map((m) => ({ value: m, label: m })),
-  ];
+  }, [profile?.id, refreshKey]);
+  if (profileMode && models.length === 0) {
+    return (
+      <>
+        <input
+          type="text"
+          className="modal-input"
+          defaultValue={value ?? ''}
+          onBlur={(e) => { if (e.target.value !== (value ?? '')) onSave(e.target.value); }}
+          placeholder="e.g. gemma-3-4b-it"
+          disabled={disabled || !profile}
+        />
+        {hint && <span className="modal-hint">{hint}</span>}
+      </>
+    );
+  }
+  const options: SelectDropdownOption<string>[] = profileMode
+    ? [
+        ...(value && !models.includes(value) ? [{ value, label: value }] : []),
+        ...models.map((m) => ({ value: m, label: m })),
+      ]
+    : [
+        { value: '', label: profile?.model ? `Profile default (${profile.model})` : 'Profile default' },
+        ...(value && !models.includes(value) ? [{ value, label: value }] : []),
+        ...models.map((m) => ({ value: m, label: m })),
+      ];
   return (
     <>
       <SelectDropdown<string>
@@ -330,9 +354,11 @@ function DirectModelInput({ profile, value, onSave, disabled }: {
         options={options}
         disabled={disabled || !profile}
         searchable={models.length > 8}
-        placeholder={profile?.model ? `Profile default (${profile.model})` : 'Profile default'}
+        placeholder={profileMode ? 'Select a model' : (profile?.model ? `Profile default (${profile.model})` : 'Profile default')}
       />
-      <span className="modal-hint">{hint || 'Override the profile model for this use only.'}</span>
+      {(hint || !profileMode) && (
+        <span className="modal-hint">{hint || 'Override the profile model for this use only.'}</span>
+      )}
     </>
   );
 }
@@ -2757,12 +2783,12 @@ export function SettingsModal({
                           </div>
                           <div className="modal-field">
                             <span className="modal-label">Model</span>
-                            <input
-                              type="text"
-                              className="modal-input"
-                              defaultValue={selected.model}
-                              onBlur={(e) => { void saveProfile({ model: e.target.value }); }}
-                              placeholder="e.g. gemma-3-4b-it"
+                            <DirectModelInput
+                              profile={selected}
+                              value={selected.model}
+                              onSave={(model) => { void saveProfile({ model }); }}
+                              profileMode
+                              refreshKey={profileRev}
                             />
                           </div>
                           <div className="modal-field">
