@@ -728,19 +728,20 @@ function shortPlainProseFromEvents(events: NormalisedEvent[]): string | null {
   let msg = '';
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]!;
-    if (e.type === 'prompt') break;
+    if (e.type === 'prompt' || e.type === 'tool_call' || e.type === 'tool_result') break;
     if (e.type === 'message') {
       const chunk = String((e.payload as { chunk?: string }).chunk ?? '');
       msg = chunk + msg;
     }
   }
   const trimmed = msg.trim();
-  if (!trimmed || trimmed.length > 280) return null;
+  if (!trimmed || trimmed.length > 360) return null;
   if (trimmed.includes('```') || /(^|\n)\s*(?:#{1,6}\s|[-*]\s|\d+\.\s|\|)/.test(trimmed)) return null;
   const clean = trimmed.replace(/`+/g, '').replace(/\*\*|__/g, '').replace(/\s+/g, ' ').trim();
   if (!clean) return null;
-  const sentences = clean.match(/[^.!?]+[.!?]+/g);
-  if (sentences && sentences.length > 2) return null;
+  // Match sentence-ending punctuation followed by whitespace or end (not dots in filenames like ReportScreen.kt).
+  const sentenceEnds = clean.match(/[.!?]+(?:\s+|$)/g);
+  if (sentenceEnds && sentenceEnds.length > 3) return null;
   return clean;
 }
 
