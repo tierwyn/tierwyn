@@ -52,12 +52,12 @@ describe('digestEvents', () => {
     expect(out).toContain('tools:');
     expect(out).not.toContain('file-0.ts');
     expect(out).toContain('file-11.ts');
-    expect(out.length).toBeLessThanOrEqual(1600);
+    expect(out.length).toBeLessThanOrEqual(3200);
   });
 
-  it('keeps the last 400 chars of an utterance last-message and the ends of a report', () => {
+  it('keeps the last 1200 chars of an utterance last-message and the ends of a report', () => {
     const question = 'should I switch the profile?';
-    const body = `UNIQUEHEADTOKEN ${'z'.repeat(800)}${question}`;
+    const body = `UNIQUEHEADTOKEN ${'z'.repeat(1800)}${question}`;
     const events = [ev({ type: 'message', payload: { chunk: body, final: true }, ts: 1 })];
     const utterance = digestEvents(events, 'utterance');
     const report = digestEvents(events, 'report');
@@ -82,7 +82,7 @@ describe('digestEvents', () => {
   it('clipReportMessage keeps head and tail', () => {
     const head = 'HEADSTART';
     const tail = 'TAILQUESTION?';
-    const long = `${head}${'m'.repeat(2000)}${tail}`;
+    const long = `${head}${'m'.repeat(3200)}${tail}`;
     const out = clipReportMessage(long);
     expect(out.startsWith(head)).toBe(true);
     expect(out.endsWith(tail)).toBe(true);

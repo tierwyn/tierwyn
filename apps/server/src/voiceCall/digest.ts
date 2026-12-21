@@ -2,13 +2,13 @@ import { basename } from 'path';
 import type { TranscriptEvent } from '@tierwyn/shared';
 import { redactAll } from '../secrets/redactAll.js';
 
-const CAP = 1600;
+const CAP = 3200;
 const TOOL_CAP = 8;
 const FILE_CAP = 10;
 const TOOL_TARGET = 60;
-const MSG_TAIL = 400;
-const REPORT_HEAD = 600;
-const REPORT_TAIL = 900;
+const MSG_TAIL = 1200;
+const REPORT_HEAD = 1000;
+const REPORT_TAIL = 1800;
 const PROMPT_CLIP = 200;
 
 export type DigestKind = 'utterance' | 'report' | 'hello' | 'progress';
