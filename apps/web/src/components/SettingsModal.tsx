@@ -291,8 +291,8 @@ const SIDECAR_SITE_ROWS: { site: SidecarSite; label: string; blurb: string }[] =
   { site: 'btw', label: 'BTW side question', blurb: 'Answers a side question about the current conversation without interrupting the running agent.' },
 ];
 
-/** Free-text model override with provider `/models` autocomplete (fetched on
- *  first focus). Blank = the profile's own model, shown as the placeholder. */
+/** Model override picker using the shared SelectDropdown (provider `/models`
+ *  fetched when the profile changes). Blank = the profile's own model. */
 function DirectModelInput({ profile, value, onSave, disabled }: {
   profile: DirectLlmProfile | undefined;
   value: string | undefined;
@@ -301,31 +301,38 @@ function DirectModelInput({ profile, value, onSave, disabled }: {
 }) {
   const [models, setModels] = useState<string[]>([]);
   const [hint, setHint] = useState('');
-  const loadedFor = useRef<string | null>(null);
-  const listId = `direct-models-${profile?.id ?? 'none'}`;
-  const load = () => {
-    if (!profile || loadedFor.current === profile.id) return;
-    loadedFor.current = profile.id;
+  useEffect(() => {
+    if (!profile?.id) {
+      setModels([]);
+      setHint('');
+      return;
+    }
+    let cancelled = false;
     api.getDirectLlmModels(profile.id)
-      .then((r) => { setModels(r.models); setHint(r.error ? `Model list unavailable (${r.error}); type any model id.` : ''); })
-      .catch(() => setHint('Model list unavailable; type any model id.'));
-  };
-  const commit = (raw: string) => { if (raw.trim() !== (value ?? '')) onSave(raw.trim()); };
+      .then((r) => {
+        if (cancelled) return;
+        setModels(r.models);
+        setHint(r.error ? `Model list unavailable (${r.error}).` : '');
+      })
+      .catch(() => { if (!cancelled) setHint('Model list unavailable.'); });
+    return () => { cancelled = true; };
+  }, [profile?.id]);
+  const options: SelectDropdownOption<string>[] = [
+    { value: '', label: profile?.model ? `Profile default (${profile.model})` : 'Profile default' },
+    ...(value && !models.includes(value) ? [{ value, label: value }] : []),
+    ...models.map((m) => ({ value: m, label: m })),
+  ];
   return (
     <>
-      <input
-        key={`${profile?.id ?? ''}:${value ?? ''}`}
-        className="modal-input"
-        list={listId}
-        defaultValue={value ?? ''}
-        placeholder={profile?.model ? `${profile.model} (profile default)` : 'Profile default'}
+      <SelectDropdown<string>
+        value={value ?? ''}
+        onChange={(v) => { if (v !== (value ?? '')) onSave(v); }}
+        options={options}
         disabled={disabled || !profile}
-        onFocus={load}
-        onBlur={(e) => commit(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Enter') commit(e.currentTarget.value); }}
+        searchable={models.length > 8}
+        placeholder={profile?.model ? `Profile default (${profile.model})` : 'Profile default'}
       />
-      <datalist id={listId}>{models.map((m) => <option key={m} value={m} />)}</datalist>
-      <span className="modal-hint">{hint || 'Override the profile model for this use only. Leave blank to use the profile default.'}</span>
+      <span className="modal-hint">{hint || 'Override the profile model for this use only.'}</span>
     </>
   );
 }
