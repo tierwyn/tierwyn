@@ -127,6 +127,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const captionSeq = useRef(0);
   const sawRunningRef = useRef(false);
   const runningSinceRef = useRef<number | null>(null);
+  const lastSpokenMsgTsRef = useRef<number | null>(null);
   const spokenInteractionRef = useRef<string | null>(null);
   const lastSpokenAtRef = useRef<number>(0);
   const sampleRateRef = useRef(48000);
@@ -745,12 +746,28 @@ function shortPlainProseFromEvents(events: NormalisedEvent[]): string | null {
   return clean;
 }
 
+function latestFinalMsgTs(events: NormalisedEvent[]): number | null {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!;
+    if (e.type === 'prompt') return null;
+    if (e.type === 'message' && (e.payload as { final?: boolean }).final !== false) {
+      return typeof e.ts === 'number' ? e.ts : null;
+    }
+  }
+  return null;
+}
+
   useEffect(() => {
     if (!active || !callConversationId) {
       sawRunningRef.current = false;
       runningSinceRef.current = null;
+      lastSpokenMsgTsRef.current = null;
       setAgentElapsedSec(0);
       return;
+    }
+    // Seed on first active render so we never re-speak history from before the call started.
+    if (lastSpokenMsgTsRef.current === null && opts.conversationId === callConversationId) {
+      lastSpokenMsgTsRef.current = latestFinalMsgTs(opts.events) ?? 0;
     }
     if (callRunning) {
       if (!sawRunningRef.current) runningSinceRef.current = Date.now();
@@ -759,6 +776,8 @@ function shortPlainProseFromEvents(events: NormalisedEvent[]): string | null {
       sawRunningRef.current = false;
       runningSinceRef.current = null;
       if (opts.conversationId === callConversationId) {
+        const ts = latestFinalMsgTs(opts.events);
+        if (ts !== null) lastSpokenMsgTsRef.current = ts;
         const direct = shortPlainProseFromEvents(opts.events);
         if (direct) {
           speak(direct);
@@ -766,6 +785,18 @@ function shortPlainProseFromEvents(events: NormalisedEvent[]): string | null {
         }
       }
       void postTurn({ kind: 'report' });
+    } else if (opts.conversationId === callConversationId) {
+      // Catch fast pure-prose replies where callRunning === true was never observed by React.
+      const ts = latestFinalMsgTs(opts.events);
+      if (ts !== null && lastSpokenMsgTsRef.current !== null && ts > lastSpokenMsgTsRef.current) {
+        lastSpokenMsgTsRef.current = ts;
+        const direct = shortPlainProseFromEvents(opts.events);
+        if (direct) {
+          speak(direct);
+          return;
+        }
+        void postTurn({ kind: 'report' });
+      }
     }
   }, [active, callConversationId, callRunning, opts.conversationId, opts.events, speak, postTurn]);
 
