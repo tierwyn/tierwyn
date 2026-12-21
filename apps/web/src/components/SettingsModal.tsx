@@ -2409,6 +2409,24 @@ export function SettingsModal({
                             <span className="toggle-knob" />
                           </button>
                         </div>
+                        <div className="modal-field modal-field-row">
+                          <div>
+                            <div className="modal-label">Headphones mode</div>
+                            <div className="modal-hint">
+                              Relaxes browser echo cancellation and playback boost for cleaner barge-in when using headphones.
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={Boolean(call.headphones)}
+                            className={`toggle-switch${call.headphones ? ' on' : ''}`}
+                            onClick={() => saveVoice({ call: { headphones: !call.headphones } })}
+                            aria-label="Toggle headphones mode"
+                          >
+                            <span className="toggle-knob" />
+                          </button>
+                        </div>
                         <div className="modal-field">
                           <span className="modal-label">Send delay (ms)</span>
                           <input

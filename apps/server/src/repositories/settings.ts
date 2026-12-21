@@ -457,6 +457,7 @@ function normaliseVoiceCall(call: VoiceCallSettings): VoiceCallSettings {
     sendDelayMs: normaliseSendDelayMs(call.sendDelayMs),
     inputMode: call.inputMode === 'push' ? 'push' : 'auto',
     progressUpdates: call.progressUpdates !== false,
+    headphones: Boolean(call.headphones),
   };
 }
 

@@ -553,13 +553,17 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         minVoicedMs: 400,
         preRollMs: 300,
         maxUtteranceSec: Math.min(60, call.maxUtteranceSec),
-        playbackBoost: 1.8,
+        playbackBoost: call.headphones ? 1.0 : 1.8,
         bargeInMinMs: 250,
       });
       vadRef.current = vad;
 
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        audio: {
+          echoCancellation: !call.headphones,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
       });
       streamRef.current = stream;
       const ctx = new AudioContext();

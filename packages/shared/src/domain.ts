@@ -801,6 +801,8 @@ export interface VoiceCallSettings {
   inputMode: VoiceCallInputMode;
   /** Speak sparse mid-turn progress updates while the agent is working. Default true. */
   progressUpdates: boolean;
+  /** Headphones mode: relax browser echo cancellation and VAD playback boost. */
+  headphones: boolean;
 }
 
 export const VOICE_CALL_DEFAULTS: VoiceCallSettings = {
@@ -820,6 +822,7 @@ export const VOICE_CALL_DEFAULTS: VoiceCallSettings = {
   sendDelayMs: 1500,
   inputMode: 'auto',
   progressUpdates: true,
+  headphones: false,
 };
 
 /** Energy-VAD onset ratio for `voice.call.sensitivity`. Offset is 0.6 × onset. */
