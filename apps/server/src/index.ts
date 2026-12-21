@@ -2079,7 +2079,7 @@ socketServer.on('connection', (ws: WebSocket) => {
           ...(frame.handoffOverride === 'fresh' || frame.handoffOverride === 'summary' || frame.handoffOverride === 'transcript'
             ? { handoffOverride: frame.handoffOverride } : {}),
           recall: !frame.commandName,
-          ...(frame.voiceCall ? { voiceCall: true as const } : {}),
+          ...(frame.voiceCall ? { voiceCall: frame.voiceCall } : {}),
         },
       );
       send(ws, {

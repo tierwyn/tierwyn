@@ -2395,7 +2395,7 @@ const TurnBlock = memo(function TurnBlock({
                       </span>
                     )}
                     {turn.prompt.event.type === 'prompt'
-                      && (turn.prompt.event.payload as { voiceCall?: true }).voiceCall && (
+                      && (turn.prompt.event.payload as { voiceCall?: true | 'readonly' }).voiceCall && (
                       <span className="effort-audit-pill" title="Sent from a voice call">
                         📞
                       </span>

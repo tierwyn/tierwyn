@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { joinVoiceFrame, voiceCallAdapterText, VOICE_CALL_FRAME } from './frame.js';
+import { joinVoiceFrame, voiceCallAdapterText, VOICE_CALL_FRAME, VOICE_READONLY_NOTE } from './frame.js';
 
 describe('joinVoiceFrame', () => {
   it('returns the frame alone when voiceCall is set and there is no prior prefix', () => {
@@ -30,5 +30,12 @@ describe('voiceCallAdapterText', () => {
   it('leaves non-voice text unchanged', () => {
     expect(voiceCallAdapterText('run the tests')).toBe('run the tests');
     expect(voiceCallAdapterText('run the tests', false)).toBe('run the tests');
+  });
+
+  it('readonly flag appends the read-only note after the voice frame', () => {
+    expect(voiceCallAdapterText('what branch?', 'readonly'))
+      .toBe(`${VOICE_CALL_FRAME}\n${VOICE_READONLY_NOTE}\n\nwhat branch?`);
+    expect(joinVoiceFrame('rules', 'readonly')).toBe(`rules\n\n${VOICE_CALL_FRAME}\n${VOICE_READONLY_NOTE}`);
+    expect(voiceCallAdapterText('x', true)).toBe(`${VOICE_CALL_FRAME}\n\nx`);
   });
 });

@@ -50,7 +50,7 @@ export interface UseVoiceCallOpts {
   /** Real-time running conversation IDs so the call's conversation reports even when viewing another chat. */
   activeConversationIds?: string[];
   events: NormalisedEvent[];
-  sendFromCall: (text: string, reading?: string) => SendFromCallResult;
+  sendFromCall: (text: string, reading?: string, readOnly?: boolean) => SendFromCallResult;
   ttsProvider: TtsProvider;
 }
 
@@ -352,6 +352,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
             sendWindowRef.current.arm({
               text: line.text,
               reading: line.reading,
+              readOnly: line.readOnly,
               delayMs: delay,
               onSend: (pending) => {
                 setPendingSend(null);
@@ -359,7 +360,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
                   speak('Not sent. Switch back to the call conversation first.');
                   return;
                 }
-                const result = sendRef.current(pending.text, pending.reading);
+                const result = sendRef.current(pending.text, pending.reading, pending.readOnly);
                 if (result.note) speak(result.note);
                 if (result.forwarded) addCaption(result.queued ? 'queued' : 'sent', pending.text);
               },

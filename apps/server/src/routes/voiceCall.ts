@@ -89,7 +89,7 @@ export interface VoiceCallRouteDeps {
 
 type NdjsonLine =
   | { t: 'heard'; text: string }
-  | { t: 'decision'; forward: boolean; text: string; wait?: true; reading?: string; confirm?: true; cancelSend?: true }
+  | { t: 'decision'; forward: boolean; text: string; wait?: true; reading?: string; readOnly?: true; confirm?: true; cancelSend?: true }
   | { t: 'say'; text: string }
   | { t: 'done' }
   | { t: 'dropped' }
@@ -110,7 +110,7 @@ interface CallState {
   model: string;
   cwd: string;
   rotating: boolean;
-  pendingConfirm: { text: string; reading?: string } | null;
+  pendingConfirm: { text: string; reading?: string; readOnly?: true } | null;
 }
 
 function isWhisperModel(v: unknown): v is WhisperModel {
@@ -501,17 +501,19 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             const held = call.pendingConfirm;
             call.pendingConfirm = null;
             const reading = held.reading;
+            const ro = held.readOnly ? { readOnly: true as const } : {};
             writeNdjson(res, {
               t: 'decision',
               forward: true,
               text: held.text,
               ...(reading ? { reading } : {}),
+              ...ro,
             });
             writeNdjson(res, { t: 'done' });
             res.end();
-            emitLog('F', {
+            emitLog(held.readOnly ? 'Q' : 'F', {
               heard: held.text,
-              decision: { forward: true, text: held.text, ...(reading ? { reading } : {}) },
+              decision: { forward: true, text: held.text, ...(reading ? { reading } : {}), ...ro },
               forward: true,
               reading,
             });
@@ -622,6 +624,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         let spoken = '';
         let decisionSent = false;
         let rawReading: string | undefined;
+        let readOnly = false;
         let decidedReading: string | undefined;
         let confirmHeld = false;
         let suppressSay = false;
@@ -635,6 +638,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           const mapped = mapDecision(decision);
           const wait = mapped === 'wait';
           const forward = mapped === 'forward' && Boolean(heard);
+          const ro = forward && readOnly ? { readOnly: true as const } : {};
           decidedReading = readingForDecision({
             raw: rawReading,
             forward,
@@ -648,7 +652,11 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             reading: decidedReading,
             stats: sttStats,
           })) {
-            call.pendingConfirm = { text: heard, ...(decidedReading ? { reading: decidedReading } : {}) };
+            call.pendingConfirm = {
+              text: heard,
+              ...(decidedReading ? { reading: decidedReading } : {}),
+              ...ro,
+            };
             confirmHeld = true;
             suppressSay = true;
             writeNdjson(res, {
@@ -657,6 +665,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
               confirm: true,
               text: heard,
               ...(decidedReading ? { reading: decidedReading } : {}),
+              ...ro,
             });
             const say = confirmPromptSay(heard);
             spoken = say;
@@ -669,6 +678,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             text: forward ? heard : '',
             ...(wait ? { wait: true as const } : {}),
             ...(decidedReading ? { reading: decidedReading } : {}),
+            ...ro,
           });
         };
         const frontStarted = now();
@@ -676,8 +686,9 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           for await (const chunk of call.backend.streamReply(input, ac.signal)) {
             if (ac.signal.aborted) break;
             frontRaw += chunk;
-            const { decision, say, reading } = parser.push(chunk);
+            const { decision, say, reading, readOnly: chunkRo } = parser.push(chunk);
             if (reading) rawReading = reading;
+            if (chunkRo) readOnly = true;
             if (decision) emitDecision(decision);
             if (decision === 'wait' || suppressSay) continue;
             for (const sentence of say) {
@@ -701,6 +712,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         }
         const flushed = parser.flush();
         if (flushed.reading) rawReading = flushed.reading;
+        if (flushed.readOnly) readOnly = true;
         const mappedDecision = mapDecision(flushed.decision);
         emitDecision(mappedDecision);
         if (!suppressSay) {
@@ -717,7 +729,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         const forward = mappedDecision === 'forward' && Boolean(heard) && !confirmHeld;
         const tag: JournalTag = confirmHeld
           ? 'confirm'
-          : mappedDecision === 'forward' ? 'F' : mappedDecision === 'wait' ? 'W' : 'N';
+          : forward && readOnly ? 'Q' : mappedDecision === 'forward' ? 'F' : mappedDecision === 'wait' ? 'W' : 'N';
         emitLog(tag, {
           heard,
           decision: {
@@ -726,6 +738,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             ...(wait ? { wait: true as const } : {}),
             ...(confirmHeld ? { confirm: true } : {}),
             ...(decidedReading ? { reading: decidedReading } : {}),
+            ...(forward && readOnly ? { readOnly: true as const } : {}),
           },
           forward,
           reading: decidedReading,

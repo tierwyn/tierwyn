@@ -18,12 +18,14 @@ export function isScratchThat(text: string): boolean {
 export interface PendingSend {
   text: string;
   reading?: string;
+  readOnly?: true;
 }
 
 export interface SendWindow {
   arm(opts: {
     text: string;
     reading?: string;
+    readOnly?: true;
     delayMs: number;
     onSend: (pending: PendingSend) => void;
   }): void;
@@ -68,7 +70,11 @@ export function createSendWindow(): SendWindow {
     arm(opts) {
       if (pending) fire();
       const delay = clampSendDelayMs(opts.delayMs);
-      const next: PendingSend = { text: opts.text, ...(opts.reading ? { reading: opts.reading } : {}) };
+      const next: PendingSend = {
+        text: opts.text,
+        ...(opts.reading ? { reading: opts.reading } : {}),
+        ...(opts.readOnly ? { readOnly: true as const } : {}),
+      };
       if (delay <= 0) {
         opts.onSend(next);
         return;

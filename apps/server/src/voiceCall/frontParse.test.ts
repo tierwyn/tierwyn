@@ -130,4 +130,25 @@ describe('createFrontParser', () => {
     const p = createFrontParser();
     expect(p.flush()).toEqual({ decision: 'none', say: [], text: '' });
   });
+
+  it('parses Q as a read-only forward', () => {
+    const p = createFrontParser();
+    p.push('Q\nChecking with the agent.\n');
+    expect(p.flush()).toMatchObject({ decision: 'forward', readOnly: true, text: 'Checking with the agent.' });
+  });
+
+  it('Q holds for an R: line like F', () => {
+    const p = createFrontParser();
+    const r = p.push('Q\nR: which branch is checked out\nChecking.\n');
+    expect(r).toMatchObject({ decision: 'forward', readOnly: true, reading: 'which branch is checked out' });
+  });
+
+  it('F is not read-only and "Quick note" is not a tag', () => {
+    const f = createFrontParser();
+    f.push('F\nOn it.\n');
+    expect(f.flush().readOnly).toBeUndefined();
+    const q = createFrontParser();
+    q.push('Quick note, the agent is idle.');
+    expect(q.flush()).toMatchObject({ decision: 'none' });
+  });
 });

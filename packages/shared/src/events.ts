@@ -53,9 +53,12 @@ export interface PromptEvent extends BaseEvent {
     /** Set when a Super work request dispatched this prompt (source stays `'user'`). */
     superRequest?: { workRequestId: string; superId: string; superName: string };
     /** Set when a voice-call forward authored this prompt (source stays `'user'`). */
-    voiceCall?: true;
+    voiceCall?: VoiceCallFlag;
   };
 }
+
+/** Flag carried on voice-call forwarded prompts, steers, and queued items. */
+export type VoiceCallFlag = true | 'readonly';
 
 /** Image (or future file) attachment persisted alongside a prompt event.
  *  `base64` is the raw base64 payload (no data URL prefix). */
@@ -184,7 +187,7 @@ export interface SteerEvent extends BaseEvent {
     text: string;
     attachments?: PromptAttachment[];
     /** Set when a voice-call forward authored this steer. */
-    voiceCall?: true;
+    voiceCall?: VoiceCallFlag;
   };
 }
 

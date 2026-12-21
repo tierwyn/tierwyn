@@ -1230,6 +1230,110 @@ describe('voice-call routes', () => {
     }
   });
 
+  it('Q forwards with readOnly and journals Q', async () => {
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(' '));
+    });
+    const backend = scriptedBackend(['Q\nChecking with the agent.\n']);
+    const app = appWith(backend, {
+      transcribe: async () => ({ text: 'what branch is it on', meanP: 0.95, minP: 0.9, low: false }),
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      const lines = await readNdjson(turn) as Array<Record<string, unknown>>;
+      const decision = lines.find((l) => l.t === 'decision');
+      expect(decision).toMatchObject({
+        t: 'decision',
+        forward: true,
+        readOnly: true,
+        text: 'what branch is it on',
+      });
+      expect(decision).not.toHaveProperty('confirm');
+      const journal = logs.find((l) => l.startsWith('[voice-call]'));
+      expect(journal).toMatch(/tag=Q\b/);
+    } finally {
+      spy.mockRestore();
+      await close();
+    }
+  });
+
+  it('low-confidence Q still confirms and yes forwards read-only', async () => {
+    let callNum = 0;
+    const backend = scriptedBackend(['Q\nChecking with the agent.\n']);
+    const app = appWith(backend, {
+      transcribe: async () => {
+        callNum += 1;
+        if (callNum === 1) return { text: 'what branch is it on', meanP: 0.4, minP: 0.3, low: true };
+        return { text: 'yes', meanP: 0.95, minP: 0.9, low: false };
+      },
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+
+      const fd1 = new FormData();
+      fd1.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u1.wav');
+      const t1 = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd1 });
+      const lines1 = await readNdjson(t1) as Array<Record<string, unknown>>;
+      expect(lines1.find((l) => l.t === 'decision')).toMatchObject({
+        t: 'decision',
+        forward: false,
+        confirm: true,
+        text: 'what branch is it on',
+      });
+
+      const fd2 = new FormData();
+      fd2.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u2.wav');
+      const t2 = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd2 });
+      const lines2 = await readNdjson(t2) as Array<Record<string, unknown>>;
+      expect(lines2.find((l) => l.t === 'decision')).toMatchObject({
+        t: 'decision',
+        forward: true,
+        readOnly: true,
+        text: 'what branch is it on',
+      });
+    } finally {
+      await close();
+    }
+  });
+
+  it('F decision carries no readOnly', async () => {
+    const backend = scriptedBackend(['F\nOn it.\n']);
+    const app = appWith(backend, {
+      transcribe: async () => ({ text: 'run the tests', meanP: 0.95, minP: 0.9, low: false }),
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      const lines = await readNdjson(turn) as Array<Record<string, unknown>>;
+      const decision = lines.find((l) => l.t === 'decision');
+      expect(decision).toMatchObject({ t: 'decision', forward: true, text: 'run the tests' });
+      expect(decision).not.toHaveProperty('readOnly');
+    } finally {
+      await close();
+    }
+  });
+
 });
 
 async function viWait(pred: () => boolean, timeoutMs = 1000): Promise<void> {

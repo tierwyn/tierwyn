@@ -29,6 +29,12 @@ describe('FRONT_SYSTEM_PROMPT', () => {
     expect(FRONT_SYSTEM_PROMPT).toMatch(/Already sent/);
     expect(FRONT_SYSTEM_PROMPT).toMatch(/scratch that/);
   });
+
+  it('defines Q and drops the offer-to-ask rule', () => {
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/^\s+Q\s+–/m);
+    expect(FRONT_SYSTEM_PROMPT).not.toMatch(/offer to ask the agent/);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/executes, installs, edits, commits/);
+  });
 });
 
 describe('assembleUserMessage', () => {

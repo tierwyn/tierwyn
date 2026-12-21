@@ -54,7 +54,7 @@ import { needsYouBadgeCount, needsYouChipLabel } from './superNeedsYou.js';
 import { waitingConversations } from './waitingConversations.js';
 import { MemoriesModal } from './components/MemoriesModal.js';
 import { memoryBadgeCount } from './memories.js';
-import type { MemoryCounts, MemoryDto } from '@tierwyn/shared';
+import type { MemoryCounts, MemoryDto, VoiceCallFlag } from '@tierwyn/shared';
 import { ConnectionModal } from './components/ConnectionModal.js';
 import { GitWorkingTreeModal } from './components/GitWorkingTreeModal.js';
 import { FileBrowserModal } from './components/FileBrowserModal.js';
@@ -2444,7 +2444,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
     text: string, profileId: string, agent: string, model: string,
     attachments: { base64: string; mediaType: string; name?: string }[],
     handoffOverride?: HandoffOverride,
-    voiceCall?: true,
+    voiceCall?: VoiceCallFlag,
   ) => {
     if (!project || !conversation) { showAlert('Select a conversation first', 'Notice'); return false; }
     if (!isSocketOpen()) { notConnectedNotice(); return false; }
@@ -2480,7 +2480,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
       projectId: project.id, conversationId: conversation.id, profileId, agent, model, text, attachments, handoffOverride,
       ...(sentEffort ? { effort: sentEffort } : {}),
       ...(sentOptions ? { options: sentOptions } : {}),
-      ...(voiceCall ? { voiceCall: true as const } : {}),
+      ...(voiceCall ? { voiceCall } : {}),
     })) {
       notConnectedNotice();
       return false;
@@ -3153,7 +3153,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
     intent?: 'auto' | 'queue' | 'force',
     command?: { name: string; args?: string },
     handoffOverride?: HandoffOverride,
-    voiceCall?: true,
+    voiceCall?: VoiceCallFlag,
   ): boolean | void => {
     if (!conversation) return;
     // Parked hold-open after done: isRunning is false while currentSessionId may
@@ -3194,7 +3194,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
       intent,
       ...(command ? { commandName: command.name, commandArgs: command.args } : {}),
       ...(handoffOverride ? { handoffOverride } : {}),
-      ...(voiceCall ? { voiceCall: true as const } : {}),
+      ...(voiceCall ? { voiceCall } : {}),
     });
     if (!ok) {
       notConnectedNotice();
@@ -3208,7 +3208,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
     [events],
   );
 
-  const sendFromCall = useCallback((text: string, reading?: string) => {
+  const sendFromCall = useCallback((text: string, reading?: string, readOnly?: boolean) => {
     const profile = composerProfile;
     const cls = profile ? steerClass(profile.agentType, !!profile.steer) : 'queue';
     const d = decideCallSend({
@@ -3219,10 +3219,11 @@ function Shell({ onDeauthenticate }: ShellProps) {
     });
     if (d.action === 'blocked' || !profile) return { forwarded: false, note: d.note };
     const payload = wrapForwardedText(text, reading);
+    const flag: VoiceCallFlag = readOnly ? 'readonly' : true;
     if (d.action === 'prompt') {
-      dispatchPrompt(payload, profile.id, profile.agentType, profile.model, [], undefined, true);
+      dispatchPrompt(payload, profile.id, profile.agentType, profile.model, [], undefined, flag);
     } else {
-      handleSteer(payload, [], 'auto', undefined, undefined, true);
+      handleSteer(payload, [], 'auto', undefined, undefined, flag);
     }
     return { forwarded: true, queued: Boolean(d.note), note: d.note };
   }, [composerProfile, effectiveStatus, pendingCallInteraction, dispatchPrompt, handleSteer]);

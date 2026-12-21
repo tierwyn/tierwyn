@@ -1,6 +1,6 @@
 import type { AgentProfile, EffortLevel, EffortPreference } from './profiles.js';
 import type { PromptOptions } from './promptOptions.js';
-import type { NormalisedEvent, AgentStatus, PromptAttachment } from './events.js';
+import type { NormalisedEvent, AgentStatus, PromptAttachment, VoiceCallFlag } from './events.js';
 import type { ModelDescriptor, CommandDescriptor, CommandSourceDetail } from './adapter.js';
 import type { Project, Conversation, TranscriptEvent, SessionMeta, CompactionSettings, ResumePlan, ConversationUsage, Workdir, Checkpoint, RunStatus, PublicNotificationSettings, ConversationKind, GrokBotLifecycleStatus, HandoffOverride, InteractionMode, PendingHandoffMode } from './domain.js';
 import type { SandboxPath, SandboxSetting } from './sandbox.js';
@@ -31,7 +31,7 @@ export interface PromptMessage {
    *  NOT persisted and NOT carried into any later turn. */
   options?: PromptOptions;
   /** Set when the composer send was a voice-call forward. */
-  voiceCall?: true;
+  voiceCall?: VoiceCallFlag;
 }
 
 export interface SubscribeMessage {
@@ -64,7 +64,7 @@ export interface SteerMessage {
    *  turn with this resume override (e.g. 'fresh' = clean session). */
   handoffOverride?: HandoffOverride;
   /** Set when the composer send was a voice-call forward. */
-  voiceCall?: true;
+  voiceCall?: VoiceCallFlag;
 }
 
 export interface CommandMessage {
@@ -321,7 +321,7 @@ export interface QueuedMessage {
   /** Opt-in: run keyword recall when this item is delivered. */
   recall?: boolean;
   /** Set when the queued item was a voice-call forward. */
-  voiceCall?: true;
+  voiceCall?: VoiceCallFlag;
 }
 
 export interface SteerQueueFrame {

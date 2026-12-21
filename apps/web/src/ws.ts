@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import type { NormalisedEvent, ServerFrame, ClientFrame, ProfilesResponse, AgentProfile, AgentStatus, QueuedMessage, BtwUpdatedFrame, SpawnRequestUpdatedFrame, CheckpointsUpdatedFrame, DraftUpdatedFrame, GitCommitDraftUpdatedFrame, ScheduleUpdatedFrame, ConversationUpdatedFrame, ConversationsChangedFrame, GrokBotStatusFrame, RemoteHostStatusFrame, GlobalTaskUpdatedFrame, CatalogueUpdatedFrame, MemoryUpdatedFrame, SuperUpdatedFrame, EffortLevel, PromptOptions, HandoffOverride, PendingHandoffMode, SandboxSetting } from '@tierwyn/shared';
+import type { NormalisedEvent, ServerFrame, ClientFrame, ProfilesResponse, AgentProfile, AgentStatus, QueuedMessage, BtwUpdatedFrame, SpawnRequestUpdatedFrame, CheckpointsUpdatedFrame, DraftUpdatedFrame, GitCommitDraftUpdatedFrame, ScheduleUpdatedFrame, ConversationUpdatedFrame, ConversationsChangedFrame, GrokBotStatusFrame, RemoteHostStatusFrame, GlobalTaskUpdatedFrame, CatalogueUpdatedFrame, MemoryUpdatedFrame, SuperUpdatedFrame, EffortLevel, PromptOptions, HandoffOverride, PendingHandoffMode, SandboxSetting, VoiceCallFlag } from '@tierwyn/shared';
 import { applyRecovery } from './statusRecovery.js';
 import { lastPromptKeyForSession } from './groupTurns.js';
 import { terminalAppliesToTrackedSession, sessionEndedApplies } from './liveSession.js';
@@ -68,7 +68,7 @@ export interface UseWsResult {
     /** One-shot per-turn adapter options (client-sanitised; server re-sanitises). */
     options?: PromptOptions;
     /** Voice-call forward — transcript 📞 badge. */
-    voiceCall?: true;
+    voiceCall?: VoiceCallFlag;
   }) => boolean;
   sendCommand: (params: {
     projectId: string; conversationId: string; profileId: string;
@@ -91,7 +91,7 @@ export interface UseWsResult {
     commandArgs?: string;
     handoffOverride?: HandoffOverride;
     /** Voice-call forward — transcript 📞 badge. */
-    voiceCall?: true;
+    voiceCall?: VoiceCallFlag;
   }) => boolean;
   /** Prompt event ids of turns that received Interrupt & Send this page
    *  session — drives the live "Interrupted by operator" divider
@@ -995,7 +995,7 @@ export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtw
       handoffOverride: params.handoffOverride,
       ...(params.effort ? { effort: params.effort } : {}),
       ...(params.options ? { options: params.options } : {}),
-      ...(params.voiceCall ? { voiceCall: true as const } : {}),
+      ...(params.voiceCall ? { voiceCall: params.voiceCall } : {}),
     });
   }, [sendFrame, isSocketOpen]);
 
@@ -1055,7 +1055,7 @@ export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtw
       ...(params.commandName ? { commandName: params.commandName } : {}),
       ...(params.commandArgs !== undefined ? { commandArgs: params.commandArgs } : {}),
       ...(params.handoffOverride ? { handoffOverride: params.handoffOverride } : {}),
-      ...(params.voiceCall ? { voiceCall: true as const } : {}),
+      ...(params.voiceCall ? { voiceCall: params.voiceCall } : {}),
     });
   }, [sendFrame, isSocketOpen]);
 

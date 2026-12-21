@@ -4,31 +4,34 @@ export type FrontDecision = 'forward' | 'none' | 'wait';
 
 const TAG: Record<string, FrontDecision> = {
   F: 'forward',
+  Q: 'forward',
   N: 'none',
   W: 'wait',
 };
 
 export function createFrontParser(): {
-  push(chunk: string): { decision?: FrontDecision; say: string[]; reading?: string };
-  flush(): { decision: FrontDecision; say: string[]; text: string; reading?: string };
+  push(chunk: string): { decision?: FrontDecision; say: string[]; reading?: string; readOnly?: true };
+  flush(): { decision: FrontDecision; say: string[]; text: string; reading?: string; readOnly?: true };
 } {
   let head = '';
   let decided: FrontDecision | undefined;
+  let readOnly = false;
   let body = '';
   let pendingSpeech = '';
   let reading: string | undefined;
   let readingConsumed = false;
   const splitter = createSentenceSplitter();
 
-  /** F / N / W, plus F: / F. / **F** / [F] / "F Okay". Not "For example". */
-  const TAG_LINE = /^\s*[*\[]*([FNW])(?:[\]*.]*)?(?:\s*[:.\-–]\s*|\s+|$)(.*)$/i;
+  /** F / Q / N / W, plus F: / F. / **F** / [F] / "F Okay". Not "For example" or "Quick note". */
+  const TAG_LINE = /^\s*[*\[]*([FNWQ])(?:[\]*.]*)?(?:\s*[:.\-–]\s*|\s+|$)(.*)$/i;
   const READING_LINE = /^\s*R:\s*(.*)$/;
 
-  function parseTagLine(line: string): { tag?: FrontDecision; rest: string } {
+  function parseTagLine(line: string): { tag?: FrontDecision; readOnly?: boolean; rest: string } {
     const m = line.match(TAG_LINE);
     if (!m) return { rest: line };
-    const tag = TAG[m[1]!.toUpperCase()];
-    return { tag, rest: (m[2] ?? '').trimStart() };
+    const letter = m[1]!.toUpperCase();
+    const tag = TAG[letter];
+    return { tag, readOnly: letter === 'Q', rest: (m[2] ?? '').trimStart() };
   }
 
   function takeTag(force: boolean): string {
@@ -39,6 +42,7 @@ export function createFrontParser(): {
       head = head.slice(nl + 1);
       const parsed = parseTagLine(line);
       decided = parsed.tag ?? 'none';
+      readOnly = Boolean(parsed.tag && parsed.readOnly);
       return parsed.tag ? parsed.rest : line;
     }
     if (head.length >= 3 || force) {
@@ -46,6 +50,7 @@ export function createFrontParser(): {
       head = '';
       const parsed = parseTagLine(raw.trim());
       decided = parsed.tag ?? 'none';
+      readOnly = Boolean(parsed.tag && parsed.readOnly);
       return parsed.tag ? parsed.rest : raw;
     }
     return '';
@@ -136,16 +141,17 @@ export function createFrontParser(): {
     decision?: FrontDecision;
     say: string[];
     reading?: string;
+    readOnly?: true;
   } {
     return {
-      ...(decision && released() ? { decision } : {}),
+      ...(decision && released() ? { decision, ...(readOnly ? { readOnly: true as const } : {}) } : {}),
       say,
       ...(reading ? { reading } : {}),
     };
   }
 
   return {
-    push(chunk: string): { decision?: FrontDecision; say: string[]; reading?: string } {
+    push(chunk: string): { decision?: FrontDecision; say: string[]; reading?: string; readOnly?: true } {
       if (!chunk) return { say: [] };
       let speech = '';
       if (!decided) {
@@ -168,7 +174,7 @@ export function createFrontParser(): {
       body += speech;
       return pack(splitter.push(speech), decided);
     },
-    flush(): { decision: FrontDecision; say: string[]; text: string; reading?: string } {
+    flush(): { decision: FrontDecision; say: string[]; text: string; reading?: string; readOnly?: true } {
       const tagRest = takeTag(true);
       const leftover = consumeLines(true, tagRest);
       if (leftover && decided !== 'wait') body += leftover;
@@ -178,6 +184,7 @@ export function createFrontParser(): {
         say,
         text: body.trim(),
         ...(reading ? { reading } : {}),
+        ...(readOnly ? { readOnly: true as const } : {}),
       };
     },
   };
