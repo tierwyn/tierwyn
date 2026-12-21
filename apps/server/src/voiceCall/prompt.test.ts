@@ -35,6 +35,10 @@ describe('FRONT_SYSTEM_PROMPT', () => {
     expect(FRONT_SYSTEM_PROMPT).not.toMatch(/offer to ask the agent/);
     expect(FRONT_SYSTEM_PROMPT).toMatch(/executes, installs, edits, commits/);
   });
+
+  it('documents server facts lines for direct answers', () => {
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/`server facts:`/);
+  });
 });
 
 describe('assembleUserMessage', () => {

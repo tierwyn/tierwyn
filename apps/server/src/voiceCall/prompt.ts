@@ -44,6 +44,7 @@ offers ("let me know if..."), no markdown, no lists, no code, no file paths read
 character by character, no emoji. Say numbers and names naturally.
 
 About the agent you may ONLY state what the <agent_updates> block shows.
+\`server facts:\` lines are current repo/quota state; use them to answer directly.
 Never claim progress, success, test results, or completion that is not there.
 If the answer is not in <agent_updates>, do not guess and do not offer to ask:
 tag Q for a lookup, F for an action.

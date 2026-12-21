@@ -1334,6 +1334,116 @@ describe('voice-call routes', () => {
     }
   });
 
+  it('utterance digest carries server facts for a local project', async () => {
+    const sess = createSession(db, { id: 'sess-vc-facts', conversationId: cid });
+    const claudeProfile = catalogue.listProfiles().find((p) => p.agentType === 'claude-code')!;
+    appendEvent(db, {
+      sessionId: sess.id,
+      type: 'prompt',
+      payload: { text: 'check status' },
+      sender: 'user',
+      agentModelId: claudeProfile.id,
+    });
+    const order: string[] = [];
+    const backend = scriptedBackend(['N\nYou are on main.\n']);
+    const app = appWith(backend, {
+      factsGit: async () => {
+        order.push('git');
+        return '## main\n';
+      },
+      usageForAgent: async (agentType) => ({
+        agentType,
+        label: 'Claude Code',
+        installed: true,
+        groups: [{ id: 'd', label: 'Claude Code', fiveHourPct: 30 }],
+      }),
+      transcribe: async () => {
+        order.push('stt');
+        return { text: 'what branch are we on', meanP: 0.95, minP: 0.9, low: false };
+      },
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(turn.status).toBe(200);
+      await readNdjson(turn);
+      expect(backend.inputs[0]?.digest).toContain('server facts:\nbranch: main');
+      expect(backend.inputs[0]?.digest).toContain('quota: Claude Code 5h 30%');
+      expect(order[0]).toBe('git');
+    } finally {
+      await close();
+    }
+  });
+
+  it('no facts for isolated or remote projects', async () => {
+    db.prepare("UPDATE projects SET kind = 'isolated' WHERE id = (SELECT project_id FROM conversations WHERE id = ?)").run(cid);
+    const factsGit = vi.fn(async () => '## main\n');
+    const backend = scriptedBackend(['N\nHi.\n']);
+    const app = appWith(backend, { factsGit });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      await readNdjson(await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd }));
+      expect(backend.inputs[0]?.digest).not.toContain('server facts:');
+      expect(factsGit).not.toHaveBeenCalled();
+
+      // Also check a remote project
+      db.prepare("INSERT INTO remote_hosts (id, name, status, created_at, updated_at) VALUES ('host-1', 'h1', 'trusted', 0, 0)").run();
+      const remoteProj = createProject(db, { name: 'remote-p', rootPath: '/remote/p', remoteHostId: 'host-1' });
+      const remoteCid = createConversation(db, { projectId: remoteProj.id, title: 'rc' }).id;
+      const { callId: callId2 } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: remoteCid }),
+      })).json() as { callId: string };
+      const fd2 = new FormData();
+      fd2.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u2.wav');
+      await readNdjson(await fetch(`${base}/voice-call/${callId2}/turn`, { method: 'POST', body: fd2 }));
+      expect(backend.inputs[1]?.digest).not.toContain('server facts:');
+      expect(factsGit).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+  });
+
+  it('facts failure does not fail the turn', async () => {
+    const backend = scriptedBackend(['N\nAll good.\n']);
+    const app = appWith(backend, {
+      factsGit: async () => { throw new Error('git crashed'); },
+      usageForAgent: async () => { throw new Error('usage crashed'); },
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(turn.status).toBe(200);
+      const lines = await readNdjson(turn) as Array<Record<string, unknown>>;
+      expect(lines.some((l) => l.t === 'done')).toBe(true);
+      expect(backend.inputs[0]?.digest).not.toContain('server facts:');
+    } finally {
+      await close();
+    }
+  });
+
 });
 
 async function viWait(pred: () => boolean, timeoutMs = 1000): Promise<void> {

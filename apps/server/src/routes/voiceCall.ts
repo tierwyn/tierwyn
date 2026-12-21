@@ -9,7 +9,7 @@ import { randomUUID } from 'crypto';
 import { rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { extname, join } from 'path';
-import { agentDisplayName, type AgentStatus, type WhisperModel } from '@tierwyn/shared';
+import { agentDisplayName, type AgentStatus, type AgentUsageAgentView, type Project, type TranscriptEvent, type WhisperModel } from '@tierwyn/shared';
 import { catalogue } from '../catalogue.js';
 import { registry } from '../registry.js';
 import { rejectBearer } from '../auth/rejectBearer.js';
@@ -37,6 +37,7 @@ import {
 } from '../voiceCall/confidence.js';
 import { getSuperByConversationId } from '../repositories/super.js';
 import { digestEvents, helloBrief, progressWorthy } from '../voiceCall/digest.js';
+import { buildFacts } from '../voiceCall/facts.js';
 import { isHallucination } from '../voiceCall/hallucination.js';
 import { buildWhisperPrompt } from '../voiceCall/vocab.js';
 import { joinHeldPrefix } from '../voiceCall/prefixJoin.js';
@@ -85,6 +86,9 @@ export interface VoiceCallRouteDeps {
   getLiveStatus?: (conversationId: string) => VoiceCallLiveStatus | undefined;
   /** Test seam. Default SESSION_ROTATE_AFTER (12). */
   rotateAfter?: number;
+  usageForAgent?: (agentType: string) => Promise<AgentUsageAgentView | undefined>;
+  /** Test seam forwarded to buildFacts.git. */
+  factsGit?: (cwd: string, args: readonly string[]) => Promise<string>;
 }
 
 type NdjsonLine =
@@ -115,6 +119,27 @@ interface CallState {
 
 function isWhisperModel(v: unknown): v is WhisperModel {
   return v === 'base' || v === 'small' || v === 'medium';
+}
+
+function factsEligible(project: Project | undefined, db: Database, convId: string): project is Project {
+  return Boolean(
+    project
+    && project.rootPath
+    && !project.remoteHostId
+    && project.kind !== 'isolated'
+    && !project.system
+    && !getSuperByConversationId(db, convId),
+  );
+}
+
+function lastAgentTypeForEvents(events: TranscriptEvent[]): string | undefined {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const pid = events[i]?.agentProfileId;
+    if (!pid) continue;
+    const profile = catalogue.getProfile(pid);
+    if (profile?.agentType) return profile.agentType;
+  }
+  return undefined;
 }
 
 function resolveSessionModel(db: Database): { model: string } | { error: string } {
@@ -360,6 +385,23 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         const events = listEventsForConversation(db, call.conversationId);
         const conv = getConversation(db, call.conversationId);
         const project = conv ? getProject(db, conv.projectId) : undefined;
+
+        let factsPromise: Promise<string> | undefined;
+        if (
+          (kind === 'utterance' || kind === 'hello')
+          && factsEligible(project, db, call.conversationId)
+        ) {
+          const agentType = lastAgentTypeForEvents(events);
+          const usage = agentType && deps.usageForAgent
+            ? () => deps.usageForAgent!(agentType)
+            : undefined;
+          factsPromise = buildFacts({
+            root: project.rootPath,
+            events,
+            ...(usage ? { usage } : {}),
+            ...(deps.factsGit ? { git: deps.factsGit } : {}),
+          });
+        }
 
         const emitLog = (tag: JournalTag, extra: {
           heard?: string;
@@ -607,6 +649,10 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             }
           }
           digest = digestEvents(digestWindow, kind, now());
+        }
+        const facts = factsPromise ? await factsPromise : '';
+        if (facts) {
+          digest = `${digest === '(none)' ? '' : digest}\n${facts}`.trim();
         }
         digestLen = digest.length;
 

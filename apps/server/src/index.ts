@@ -51,7 +51,7 @@ import { registerFileRoutes } from './routes/files.js';
 import { registerGitWorkingTreeRoutes } from './routes/gitWorkingTree.js';
 import { registerGeneralSettingsRoutes, registerNotificationSettingsRoutes, registerDecisionSettingsRoutes, registerRetentionPurgeRoute, registerRetentionArchiveRoutes } from './routes/settings.js';
 import { registerBackupRoutes } from './routes/backups.js';
-import { registerAgentUsageRoutes, buildAgentUsageForAgent, buildUnifiedUsage, buildUsageTarget, isBuiltinUsageTarget, type AgentUsageDeps } from './routes/agentUsage.js';
+import { registerAgentUsageRoutes, buildAgentUsageForAgent, buildOneAgentUsage, buildUnifiedUsage, buildUsageTarget, isBuiltinUsageTarget, type AgentUsageDeps, type UsageAgentType } from './routes/agentUsage.js';
 import { discoverInstalledAgents } from './discovery.js';
 import { registerNotificationRoutes } from './routes/notifications.js';
 import { decideThenNotify, judgeInterrupt, notifyOperator, notifierDeps } from './notifications/notifier.js';
@@ -1230,6 +1230,9 @@ registerVoiceCallRoutes(app, {
       ageSec: Math.max(0, (Date.now() - s.lastActivityAt) / 1000),
     };
   },
+  usageForAgent: (t) => (isBuiltinUsageTarget(t)
+    ? buildOneAgentUsage(agentUsageDeps, t as UsageAgentType)
+    : Promise.resolve(undefined)),
 });
 registerTtsRoutes(app, () => db);
 registerEnhanceRoutes(

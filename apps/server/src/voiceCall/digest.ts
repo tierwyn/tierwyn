@@ -147,7 +147,7 @@ export function clipReportMessage(s: string): string {
   return `${t.slice(0, REPORT_HEAD).trimEnd()}…${t.slice(-REPORT_TAIL).trimStart()}`;
 }
 
-function stripDigestTags(s: string): string {
+export function stripDigestTags(s: string): string {
   return s.replace(/<\/?(?:agent_updates|call_history)>/gi, '');
 }
 
