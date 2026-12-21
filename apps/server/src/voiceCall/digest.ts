@@ -30,8 +30,7 @@ export function helloBrief(
   liveStatus: string | undefined,
   now = Date.now(),
 ): HelloBrief {
-  let pendingId: string | undefined;
-  let hasPending = false;
+  const unresolved = new Map<string, number>();
   let lastPromptIdx = -1;
   let currentMsg = '';
   let lastFinalMsg = '';
@@ -44,13 +43,10 @@ export function helloBrief(
     const e = events[i]!;
     if (e.type === 'interaction_resolved') {
       const id = String((e.payload as { requestId?: string }).requestId ?? '');
-      if (id && pendingId === id) {
-        pendingId = undefined;
-        hasPending = false;
-      }
+      if (id) unresolved.delete(id);
     } else if (e.type === 'interaction_request') {
-      pendingId = (e.payload as { requestId?: string }).requestId;
-      hasPending = true;
+      const id = String((e.payload as { requestId?: string }).requestId ?? '');
+      if (id) unresolved.set(id, e.ts);
     } else if (e.type === 'prompt') {
       lastPromptIdx = i;
     } else if (e.type === 'message') {
@@ -71,7 +67,14 @@ export function helloBrief(
     }
   }
 
-  if (hasPending) return 'approval';
+  let hasFreshPending = false;
+  for (const ts of unresolved.values()) {
+    if (liveStatus === 'running' || now - ts <= HELLO_QUESTION_MAX_AGE_MS) {
+      hasFreshPending = true;
+      break;
+    }
+  }
+  if (hasFreshPending) return 'approval';
   if (liveStatus === 'running') return 'running';
   if (
     lastFinalMsgIdx > lastPromptIdx
