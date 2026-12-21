@@ -16,7 +16,10 @@ export function decideIncomingTurn(
   inFlight: VoiceTurnKind | null,
   ttsPlaying: boolean,
 ): TurnGateAction {
-  if (kind === 'report' || kind === 'btw') {
+  if (kind === 'btw') {
+    return inFlight ? 'queue' : 'send';
+  }
+  if (kind === 'report') {
     if (inFlight === 'utterance' || inFlight === 'progress') return 'queue';
     if (inFlight) return 'skip';
     return 'send';

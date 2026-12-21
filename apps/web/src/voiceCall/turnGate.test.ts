@@ -44,11 +44,12 @@ describe('decideIncomingTurn', () => {
     expect(decideIncomingTurn('progress', 'progress', false)).toBe('skip');
   });
 
-  it('handles btw turns like report turns', () => {
+  it('queues btw turns behind any in-flight turn so answers are not dropped', () => {
     expect(decideIncomingTurn('btw', 'utterance', false)).toBe('queue');
     expect(decideIncomingTurn('btw', 'progress', false)).toBe('queue');
+    expect(decideIncomingTurn('btw', 'hello', false)).toBe('queue');
+    expect(decideIncomingTurn('btw', 'report', false)).toBe('queue');
+    expect(decideIncomingTurn('btw', 'flush', false)).toBe('queue');
     expect(decideIncomingTurn('btw', null, false)).toBe('send');
-    expect(decideIncomingTurn('btw', 'hello', false)).toBe('skip');
-    expect(decideIncomingTurn('btw', 'report', false)).toBe('skip');
   });
 });
