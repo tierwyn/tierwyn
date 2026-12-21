@@ -799,6 +799,8 @@ export interface VoiceCallSettings {
   sendDelayMs: number;
   /** `auto` ends a turn on VAD silence; `push` captures while Space / the chip is held. */
   inputMode: VoiceCallInputMode;
+  /** Speak sparse mid-turn progress updates while the agent is working. Default true. */
+  progressUpdates: boolean;
 }
 
 export const VOICE_CALL_DEFAULTS: VoiceCallSettings = {
@@ -817,9 +819,10 @@ export const VOICE_CALL_DEFAULTS: VoiceCallSettings = {
   confirmLowConfidence: true,
   sendDelayMs: 1500,
   inputMode: 'auto',
+  progressUpdates: true,
 };
 
-/** Energy-VAD onset ratio for `voice.call.sensitivity`. Offset is 0.7 × onset. */
+/** Energy-VAD onset ratio for `voice.call.sensitivity`. Offset is 0.6 × onset. */
 export const VOICE_CALL_ONSET_RATIO: Record<VoiceCallSensitivity, number> = {
   low: 4.0,
   medium: 2.8,

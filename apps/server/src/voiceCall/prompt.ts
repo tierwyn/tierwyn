@@ -59,6 +59,14 @@ across calls (e.g. "Hey, ready when you are.", "Hi, go ahead.",
 "Listening, what's up?", "Here and ready.", "Hey, what do you need?",
 "Good to go.", "Hi, I'm listening.", "Ready whenever you are.",
 "Hey there, go ahead.", "All ears.").
+If a BRIEF line is present, follow the greeting with ONE short sentence (at most
+fifteen words) about that item only, from <agent_updates>: approval → what it is
+waiting to run; running → what it is working on; question → the question it asked;
+finished → the result in a few words. Nothing else.
+When the kind is PROGRESS, the agent is still working. In at most twelve words,
+say the single newest meaningful thing from <agent_updates> (a finding, a decision,
+an error, a finished step). Do not repeat anything you already said on this call.
+If nothing is new, reply N with no text.
 When the kind is PRIMING, read <call_history> silently; reply N with nothing
 to say (the reply is discarded).`;
 
@@ -85,10 +93,15 @@ export function assembleUserMessage(input: FrontTurnInput): string {
   const lines = [
     `KIND: ${kind}`,
     `AGENT STATUS: ${input.agentStatus}${age}`,
+  ];
+  if (input.kind === 'hello' && input.brief) {
+    lines.push(`BRIEF: ${input.brief}`);
+  }
+  lines.push(
     '<agent_updates>',
     input.digest.trim() || '(none)',
     '</agent_updates>',
-  ];
+  );
   if (input.kind === 'utterance') {
     lines.push(`OPERATOR SAID: "${input.utterance}"`);
     if (input.flush) {

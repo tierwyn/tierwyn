@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import type { TranscriptEvent } from '@tierwyn/shared';
 import { issueSpawnToken, revokeSpawnTokensForConversation } from '../spawn/tokens.js';
-import { clipReportMessage, clipTail, digestEvents } from './digest.js';
+import { clipReportMessage, clipTail, digestEvents, helloBrief, progressWorthy } from './digest.js';
 
 function ev(over: Partial<TranscriptEvent> & Pick<TranscriptEvent, 'type'>): TranscriptEvent {
   return {
@@ -132,5 +132,125 @@ describe('digestEvents', () => {
       ev({ type: 'helper', payload: { taskId: 'b', status: 'running' } }),
     ], 'utterance');
     expect(out).toContain('helpers running: 1');
+  });
+});
+
+describe('helloBrief', () => {
+  const NOW = 1_000_000_000;
+  const MIN = 60_000;
+
+  it('returns null when there are no events and agent is not running', () => {
+    expect(helloBrief([], undefined, NOW)).toBeNull();
+    expect(helloBrief([], 'idle', NOW)).toBeNull();
+  });
+
+  it('prioritises unresolved approval over running, question, and finished', () => {
+    const events = [
+      ev({ type: 'message', payload: { chunk: 'Should I proceed?', final: true }, ts: NOW - 2 * MIN }),
+      ev({ type: 'status', payload: { status: 'done' }, ts: NOW - 1 * MIN }),
+      ev({ type: 'interaction_request', payload: { requestId: 'r1', toolName: 'Bash' }, ts: NOW - 10_000 }),
+    ];
+    expect(helloBrief(events, 'running', NOW)).toBe('approval');
+  });
+
+  it('ignores a resolved approval and falls through to running', () => {
+    const events = [
+      ev({ type: 'interaction_request', payload: { requestId: 'r1', toolName: 'Bash' }, ts: NOW - 20_000 }),
+      ev({ type: 'interaction_resolved', payload: { requestId: 'r1' }, ts: NOW - 10_000 }),
+    ];
+    expect(helloBrief(events, 'running', NOW)).toBe('running');
+  });
+
+  it('returns question for a recent unanswered final assistant question (≤30 min)', () => {
+    const events = [
+      ev({ type: 'prompt', payload: { text: 'check migrations' }, ts: NOW - 25 * MIN }),
+      ev({ type: 'message', payload: { chunk: 'Should I also migrate X?  ', final: true }, ts: NOW - 20 * MIN }),
+      ev({ type: 'status', payload: { status: 'idle' }, ts: NOW - 20 * MIN }),
+    ];
+    expect(helloBrief(events, 'idle', NOW)).toBe('question');
+  });
+
+  it('returns null when a prompt came after the question', () => {
+    const events = [
+      ev({ type: 'message', payload: { chunk: 'Should I migrate X?', final: true }, ts: NOW - 5 * MIN }),
+      ev({ type: 'prompt', payload: { text: 'yes do it' }, ts: NOW - 4 * MIN }),
+    ];
+    expect(helloBrief(events, 'idle', NOW)).toBeNull();
+  });
+
+  it('returns null when the question is older than 30 min', () => {
+    const events = [
+      ev({ type: 'message', payload: { chunk: 'Should I migrate X?', final: true }, ts: NOW - 31 * MIN }),
+    ];
+    expect(helloBrief(events, 'idle', NOW)).toBeNull();
+  });
+
+  it('returns finished for a recent terminal status (≤10 min) with no prompt after', () => {
+    const events = [
+      ev({ type: 'prompt', payload: { text: 'run tests' }, ts: NOW - 6 * MIN }),
+      ev({ type: 'message', payload: { chunk: 'All 42 tests passed.', final: true }, ts: NOW - 5 * MIN }),
+      ev({ type: 'status', payload: { status: 'done' }, ts: NOW - 5 * MIN }),
+    ];
+    expect(helloBrief(events, 'idle', NOW)).toBe('finished');
+  });
+
+  it('returns null when finished turn is older than 10 min or followed by a prompt', () => {
+    expect(helloBrief([
+      ev({ type: 'status', payload: { status: 'idle' }, ts: NOW - 11 * MIN }),
+    ], 'idle', NOW)).toBeNull();
+
+    expect(helloBrief([
+      ev({ type: 'status', payload: { status: 'error' }, ts: NOW - 3 * MIN }),
+      ev({ type: 'prompt', payload: { text: 'try again' }, ts: NOW - 2 * MIN }),
+    ], 'idle', NOW)).toBeNull();
+  });
+});
+
+describe('progressWorthy', () => {
+  it('rejects short filler messages and tool calls alone', () => {
+    expect(progressWorthy([
+      ev({ type: 'message', payload: { chunk: 'Let me check that file.', final: true } }),
+      ev({ type: 'tool_call', payload: { name: 'Read', input: { file_path: '/a.ts' } } }),
+      ev({ type: 'tool_call', payload: { name: 'Grep', input: { pattern: 'foo' } } }),
+    ])).toBe(false);
+  });
+
+  it('accepts a final assistant message with at least 80 trimmed chars', () => {
+    const body = 'Found the root cause in the VAD state machine: pauseSince stays anchored on short syllables.';
+    expect(body.length).toBeGreaterThanOrEqual(80);
+    expect(progressWorthy([
+      ev({ type: 'message', payload: { chunk: body, final: true } }),
+    ])).toBe(true);
+  });
+
+  it('accepts an error event', () => {
+    expect(progressWorthy([
+      ev({ type: 'error', payload: { message: 'boom' } }),
+    ])).toBe(true);
+  });
+
+  it('accepts a helper reaching completed or failed, but not running', () => {
+    expect(progressWorthy([
+      ev({ type: 'helper', payload: { taskId: 'h1', status: 'running' } }),
+    ])).toBe(false);
+    expect(progressWorthy([
+      ev({ type: 'helper', payload: { taskId: 'h1', status: 'completed' } }),
+    ])).toBe(true);
+    expect(progressWorthy([
+      ev({ type: 'helper', payload: { taskId: 'h2', status: 'failed' } }),
+    ])).toBe(true);
+  });
+
+  it('requires at least 3 distinct file_change paths', () => {
+    expect(progressWorthy([
+      ev({ type: 'file_change', payload: { path: 'a.ts' } }),
+      ev({ type: 'file_change', payload: { path: 'b.ts' } }),
+      ev({ type: 'file_change', payload: { path: 'a.ts' } }),
+    ])).toBe(false);
+    expect(progressWorthy([
+      ev({ type: 'file_change', payload: { path: 'a.ts' } }),
+      ev({ type: 'file_change', payload: { path: 'b.ts' } }),
+      ev({ type: 'file_change', payload: { path: 'c.ts' } }),
+    ])).toBe(true);
   });
 });

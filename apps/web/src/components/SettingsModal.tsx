@@ -2391,6 +2391,24 @@ export function SettingsModal({
                             <span className="toggle-knob" />
                           </button>
                         </div>
+                        <div className="modal-field" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                          <div>
+                            <span className="modal-label">Mid-turn progress updates</span>
+                            <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>
+                              Speak a brief status line during long agent runs when something notable happens.
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={call.progressUpdates !== false}
+                            className={`toggle-switch${call.progressUpdates !== false ? ' on' : ''}`}
+                            onClick={() => saveVoice({ call: { progressUpdates: call.progressUpdates === false } })}
+                            aria-label="Toggle mid-turn progress updates"
+                          >
+                            <span className="toggle-knob" />
+                          </button>
+                        </div>
                         <div className="modal-field">
                           <span className="modal-label">Send delay (ms)</span>
                           <input

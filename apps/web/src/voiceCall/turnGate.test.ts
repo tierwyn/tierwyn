@@ -31,4 +31,12 @@ describe('decideIncomingTurn', () => {
     expect(decideIncomingTurn('flush', 'utterance', false)).toBe('skip');
     expect(decideIncomingTurn('flush', 'hello', false)).toBe('skip');
   });
+
+  it('sends progress when idle and skips it whenever any turn is in flight', () => {
+    expect(decideIncomingTurn('progress', null, false)).toBe('send');
+    expect(decideIncomingTurn('progress', 'utterance', false)).toBe('skip');
+    expect(decideIncomingTurn('progress', 'report', false)).toBe('skip');
+    expect(decideIncomingTurn('progress', 'hello', false)).toBe('skip');
+    expect(decideIncomingTurn('progress', 'progress', false)).toBe('skip');
+  });
 });

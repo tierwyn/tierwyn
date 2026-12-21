@@ -283,6 +283,13 @@ describe('voice settings tts', () => {
     expect(getVoiceSettings(db).call.confirmLowConfidence).toBe(false);
   });
 
+  it('defaults progressUpdates to true and accepts false', () => {
+    const db = freshDb();
+    expect(getVoiceSettings(db).call.progressUpdates).toBe(true);
+    updateVoiceSettings(db, { call: { progressUpdates: false } });
+    expect(getVoiceSettings(db).call.progressUpdates).toBe(false);
+  });
+
   it('defaults sendDelayMs to 1500, allows 0, and clamps to 5000', () => {
     const db = freshDb();
     expect(getVoiceSettings(db).call.sendDelayMs).toBe(1500);

@@ -49,20 +49,35 @@ describe('createVad', () => {
     expect(collect(vad, seq).some((e) => e.type === 'utteranceStart')).toBe(false);
   });
 
-  it('resumes from pause only after 120 ms above offset', () => {
+  it('resumes from pause on choppy syllables via leaky credit, not on a lone 40 ms blip', () => {
     const vad = createVad(cfg);
     const idle = settleThen(0.01, 0.1, 25);
     const afterVoice = idle[idle.length - 1]!.t + 20;
     const pause = frames(Array(10).fill(0.005), afterVoice); // 200 ms
     collect(vad, [...idle, ...pause]);
     expect(vad.getState()).toBe('pause');
+
+    // A lone 40 ms blip followed by silence decays back to zero and does not resume.
     const t0 = pause[pause.length - 1]!.t + 20;
-    const spike = frames(Array(2).fill(0.1), t0); // 40 ms
-    expect(collect(vad, spike).some((e) => e.type === 'resumed')).toBe(false);
+    const lone = [
+      ...frames([0.1, 0.1], t0), // 40 ms on
+      ...frames(Array(6).fill(0.005), t0 + 40), // 120 ms off (credit decays to 0)
+    ];
+    expect(collect(vad, lone).some((e) => e.type === 'resumed')).toBe(false);
     expect(vad.getState()).toBe('pause');
-    const held = frames(Array(6).fill(0.1), spike[spike.length - 1]!.t + 20); // +120 ms
-    expect(collect(vad, held).some((e) => e.type === 'resumed')).toBe(true);
-    expect(vad.getState()).toBe('speaking');
+
+    // Choppy syllables: 40 ms on / 20 ms off × 4 accumulates leaky credit to >= 80 ms.
+    const t1 = lone[lone.length - 1]!.t + 20;
+    const choppyRms: number[] = [];
+    for (let i = 0; i < 4; i++) choppyRms.push(0.1, 0.1, 0.005);
+    let resumedAtSpeaking = false;
+    for (const f of frames(choppyRms, t1)) {
+      const ev = vad.push(f);
+      if (ev.some((e) => e.type === 'resumed')) {
+        resumedAtSpeaking = vad.getState() === 'speaking';
+      }
+    }
+    expect(resumedAtSpeaking).toBe(true);
   });
 
   it('merges a pause/resume before silenceMs', () => {
@@ -147,14 +162,107 @@ describe('createVad', () => {
     expect(collect(vad, long).some((e) => e.type === 'utteranceStart')).toBe(true);
   });
 
-  it('freezes the noise floor while speaking', () => {
+  it('does not raise the floor while speaking', () => {
     const vad = createVad(cfg);
     const idle = settleThen(0.01, 0.1, 20);
     collect(vad, idle);
     expect(vad.getState()).toBe('speaking');
     const floor = vad.getFloor();
     collect(vad, frames(Array(50).fill(0.9), idle[idle.length - 1]!.t + 20));
-    expect(vad.getFloor()).toBeCloseTo(floor, 5);
+    expect(vad.getFloor()).toBeLessThanOrEqual(floor + 1e-6);
+  });
+
+  it('short syllables in a pause reset the silence clock and stay inside the slice', () => {
+    const vad = createVad(cfg);
+    const voiced = settleThen(0.01, 0.1, 25); // 500 ms voiced
+    const t1 = voiced[voiced.length - 1]!.t + 20;
+    const quiet1 = frames(Array(25).fill(0.005), t1); // 500 ms quiet
+    const t2 = quiet1[quiet1.length - 1]!.t + 20;
+    const blip = frames(Array(3).fill(0.1), t2); // 60 ms voiced blip
+    const blipEndT = blip[blip.length - 1]!.t;
+    const t3 = blipEndT + 20;
+    const quiet2 = frames(Array(30).fill(0.005), t3); // 600 ms quiet
+    const ev1 = collect(vad, [...voiced, ...quiet1, ...blip, ...quiet2]);
+    expect(ev1.some((e) => e.type === 'utteranceEnd')).toBe(false);
+
+    const t4 = quiet2[quiet2.length - 1]!.t + 20;
+    const quiet3 = frames(Array(10).fill(0.005), t4); // +200 ms quiet
+    const ev2 = collect(vad, quiet3);
+    const end = ev2.find((e) => e.type === 'utteranceEnd');
+    expect(end).toBeDefined();
+    if (end?.type !== 'utteranceEnd') return;
+    expect(end.endT).toBeGreaterThanOrEqual(blipEndT);
+  });
+
+  it('ignores a single 20 ms click during pause (does not reset silence clock)', () => {
+    const vad = createVad(cfg);
+    const voiced = settleThen(0.01, 0.1, 25); // 500 ms voiced
+    const lastVoicedT = voiced[voiced.length - 1]!.t;
+    const t1 = lastVoicedT + 20;
+    const quiet1 = frames(Array(25).fill(0.005), t1); // 500 ms quiet
+    const t2 = quiet1[quiet1.length - 1]!.t + 20;
+    const click = frames([0.1], t2); // 20 ms single-frame click
+    const t3 = click[click.length - 1]!.t + 20;
+    const quiet2 = frames(Array(15).fill(0.005), t3); // 300 ms more quiet -> 820 ms since lastVoicedT
+    const ev = collect(vad, [...voiced, ...quiet1, ...click, ...quiet2]);
+    const end = ev.find((e) => e.type === 'utteranceEnd');
+    expect(end).toBeDefined();
+    if (end?.type !== 'utteranceEnd') return;
+    expect(end.endT).toBe(lastVoicedT + 150);
+  });
+
+  it('adds a 150 ms tail pad after the last voiced frame on utteranceEnd', () => {
+    const vad = createVad(cfg);
+    const voiced = settleThen(0.01, 0.1, 25);
+    const lastVoicedT = voiced[voiced.length - 1]!.t;
+    const pause = frames(Array(40).fill(0.005), lastVoicedT + 20);
+    const ev = collect(vad, [...voiced, ...pause]);
+    const end = ev.find((e) => e.type === 'utteranceEnd');
+    expect(end).toBeDefined();
+    if (end?.type !== 'utteranceEnd') return;
+    expect(end.endT).toBe(lastVoicedT + 150);
+  });
+
+  it('uses 20th-percentile calibration so an initial loud burst does not poison the floor', () => {
+    const vad = createVad(cfg);
+    // 100 ms at 0.2 (5 frames) + 300 ms at 0.01 (15 frames) + 1 frame to close 400 ms window
+    const calib = frames([...Array(5).fill(0.2), ...Array(16).fill(0.01)], 0);
+    collect(vad, calib);
+    expect(vad.getFloor()).toBeLessThan(0.02);
+    const t0 = calib[calib.length - 1]!.t + 20;
+    const voice = frames(Array(8).fill(0.05), t0); // 160 ms at 0.05
+    expect(collect(vad, voice).some((e) => e.type === 'utteranceStart')).toBe(true);
+  });
+
+  it('lowers the noise floor during quiet pause frames inside an utterance', () => {
+    const vad = createVad(cfg);
+    const highFloor = settleThen(0.05, 0.5, 25); // calibrate at 0.05, speak at 0.5
+    collect(vad, highFloor);
+    expect(vad.getState()).toBe('speaking');
+    const floorBefore = vad.getFloor();
+    expect(floorBefore).toBeGreaterThan(0.04);
+
+    const t0 = highFloor[highFloor.length - 1]!.t + 20;
+    const quietPause = frames(Array(15).fill(0.005), t0); // 300 ms quiet in pause
+    collect(vad, quietPause);
+    expect(vad.getState()).toBe('pause');
+    expect(vad.getFloor()).toBeLessThan(floorBefore);
+  });
+
+  it('caps perpetual noise blips in pause at maxUtteranceSec', () => {
+    const vad = createVad({ ...cfg, maxUtteranceSec: 30 });
+    const voiced = settleThen(0.01, 0.1, 25); // 500 ms voiced
+    let t = voiced[voiced.length - 1]!.t + 20;
+    const blips: VadFrame[] = [];
+    // 60 ms blip (3 frames) every 300 ms (3 on + 12 off) for 35 s
+    const cycles = Math.ceil(35_000 / 300);
+    for (let c = 0; c < cycles; c++) {
+      for (let i = 0; i < 3; i++) { blips.push({ t, rms: 0.1 }); t += 20; }
+      for (let i = 0; i < 12; i++) { blips.push({ t, rms: 0.005 }); t += 20; }
+    }
+    const ev = collect(vad, [...voiced, ...blips]);
+    const capped = ev.find((e) => e.type === 'utteranceEnd' && e.capped);
+    expect(capped).toBeDefined();
   });
 
   it('does not treat ambient noise as speech after a silent first frame', () => {

@@ -18,6 +18,8 @@ describe('FRONT_SYSTEM_PROMPT', () => {
     expect(FRONT_SYSTEM_PROMPT).toMatch(/\bW\b/);
     expect(FRONT_SYSTEM_PROMPT).toMatch(/REPORT/);
     expect(FRONT_SYSTEM_PROMPT).toMatch(/HELLO/);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/BRIEF/);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/PROGRESS/);
     expect(FRONT_SYSTEM_PROMPT).toMatch(/PRIMING/);
     expect(FRONT_SYSTEM_PROMPT).toMatch(/call_history/);
     expect(FRONT_SYSTEM_PROMPT).toMatch(/\bR:/);
@@ -80,7 +82,37 @@ describe('assembleUserMessage', () => {
       agentStatus: 'none',
     });
     expect(hello).toContain('KIND: HELLO');
+    expect(hello).not.toContain('BRIEF:');
+    expect(hello).toContain('<agent_updates>\n(none)\n</agent_updates>');
     expect(hello).not.toContain('OPERATOR SAID');
+  });
+
+  it('includes BRIEF line for HELLO when brief is set', () => {
+    const msg = assembleUserMessage({
+      utterance: '',
+      kind: 'hello',
+      digest: 'waiting for operator approval: Bash `npm test`',
+      agentStatus: 'waiting',
+      brief: 'approval',
+    });
+    expect(msg).toContain('KIND: HELLO');
+    expect(msg).toContain('BRIEF: approval');
+    expect(msg).toContain('waiting for operator approval');
+    expect(msg).not.toContain('OPERATOR SAID');
+  });
+
+  it('renders KIND: PROGRESS without OPERATOR SAID', () => {
+    const msg = assembleUserMessage({
+      utterance: '',
+      kind: 'progress',
+      digest: 'error: build failed',
+      agentStatus: 'running',
+      agentAgeSec: 95,
+    });
+    expect(msg).toContain('KIND: PROGRESS');
+    expect(msg).toContain('AGENT STATUS: running (95 s)');
+    expect(msg).toContain('error: build failed');
+    expect(msg).not.toContain('OPERATOR SAID');
   });
 
   it('wraps rotation seed as trusted call_history on PRIMING', () => {

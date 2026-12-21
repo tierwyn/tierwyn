@@ -36,7 +36,7 @@ import {
   type ConfidenceStats,
 } from '../voiceCall/confidence.js';
 import { getSuperByConversationId } from '../repositories/super.js';
-import { digestEvents } from '../voiceCall/digest.js';
+import { digestEvents, helloBrief, progressWorthy } from '../voiceCall/digest.js';
 import { isHallucination } from '../voiceCall/hallucination.js';
 import { buildWhisperPrompt } from '../voiceCall/vocab.js';
 import { joinHeldPrefix } from '../voiceCall/prefixJoin.js';
@@ -102,6 +102,7 @@ interface CallState {
   history: HistoryTurn[];
   exchangeCount: number;
   lastReportTs: number | null;
+  lastProgressTs: number;
   lastActivity: number;
   turnChain: Promise<void>;
   turnAbort: AbortController | null;
@@ -267,6 +268,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         history: [],
         exchangeCount: 0,
         lastReportTs: null,
+        lastProgressTs: now(),
         lastActivity: now(),
         turnChain: Promise.resolve(),
         turnAbort: null,
@@ -344,7 +346,10 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         const kindRaw = typeof body.kind === 'string' ? body.kind.trim().toLowerCase() : '';
         const isFlush = kindRaw === 'flush';
         const kind: FrontTurnInput['kind'] =
-          kindRaw === 'report' ? 'report' : kindRaw === 'hello' ? 'hello' : 'utterance';
+          kindRaw === 'report' ? 'report'
+            : kindRaw === 'hello' ? 'hello'
+              : kindRaw === 'progress' ? 'progress'
+                : 'utterance';
         const journalKind = isFlush ? 'flush' : kind;
         const prefix = typeof body.prefix === 'string' ? body.prefix : '';
         prefixLen = prefix.length;
@@ -468,6 +473,19 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
 
         if (ac.signal.aborted) return;
 
+        let progressFresh: typeof events | undefined;
+        if (kind === 'progress') {
+          progressFresh = events.filter((e) => e.ts > call.lastProgressTs);
+          if (!progressWorthy(progressFresh)) {
+            res.setHeader('Content-Type', 'application/x-ndjson');
+            writeNdjson(res, { t: 'dropped' });
+            res.end();
+            emitLog('dropped', { decision: { t: 'dropped' } });
+            return;
+          }
+          call.lastProgressTs = progressFresh[progressFresh.length - 1]!.ts;
+        }
+
         const holdRaw = body.hold;
         const hold = holdRaw === true || holdRaw === 1 || holdRaw === '1' || holdRaw === 'true';
 
@@ -548,25 +566,6 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           emitLog('hold', { heard, decision: { forward: false, wait: true }, forward: false });
           return;
         }
-        const since = call.lastReportTs == null
-          ? events.slice(-60)
-          : events.filter((e) => e.ts > call.lastReportTs!);
-        let digestWindow = since;
-        if (kind === 'utterance' && call.lastReportTs != null) {
-          let lastAgent: (typeof events)[number] | undefined;
-          for (let i = events.length - 1; i >= 0; i--) {
-            const e = events[i]!;
-            if (e.type === 'message' && (e.payload as { final?: boolean }).final !== false) {
-              lastAgent = e;
-              break;
-            }
-          }
-          if (lastAgent && lastAgent.ts <= call.lastReportTs && !since.includes(lastAgent)) {
-            digestWindow = [...since, lastAgent];
-          }
-        }
-        const digest = digestEvents(digestWindow, kind, now());
-        digestLen = digest.length;
         const live = deps.getLiveStatus?.(call.conversationId);
         let agentStatus: FrontTurnInput['agentStatus'] = live?.status ?? 'none';
         let agentAgeSec = live?.ageSec;
@@ -583,6 +582,32 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           }
         }
 
+        const brief = kind === 'hello' ? helloBrief(events, live?.status, now()) : null;
+        let digest: string;
+        if (kind === 'hello' && !brief) {
+          digest = '(none)';
+        } else {
+          const since = call.lastReportTs == null
+            ? events.slice(-60)
+            : events.filter((e) => e.ts > call.lastReportTs!);
+          let digestWindow = kind === 'progress' && progressFresh ? progressFresh : since;
+          if (kind === 'utterance' && call.lastReportTs != null) {
+            let lastAgent: (typeof events)[number] | undefined;
+            for (let i = events.length - 1; i >= 0; i--) {
+              const e = events[i]!;
+              if (e.type === 'message' && (e.payload as { final?: boolean }).final !== false) {
+                lastAgent = e;
+                break;
+              }
+            }
+            if (lastAgent && lastAgent.ts <= call.lastReportTs && !since.includes(lastAgent)) {
+              digestWindow = [...since, lastAgent];
+            }
+          }
+          digest = digestEvents(digestWindow, kind, now());
+        }
+        digestLen = digest.length;
+
         const input: FrontTurnInput = {
           utterance: heard,
           kind,
@@ -590,6 +615,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           agentStatus,
           ...(agentAgeSec != null ? { agentAgeSec } : {}),
           ...(isFlush ? { flush: true } : {}),
+          ...(brief ? { brief } : {}),
         };
 
         const parser = createFrontParser();
@@ -655,6 +681,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             if (decision) emitDecision(decision);
             if (decision === 'wait' || suppressSay) continue;
             for (const sentence of say) {
+              if (!sentence.trim()) continue;
               spoken += (spoken ? ' ' : '') + sentence;
               writeNdjson(res, { t: 'say', text: sentence });
             }
@@ -678,6 +705,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         emitDecision(mappedDecision);
         if (!suppressSay) {
           for (const sentence of flushed.say) {
+            if (!sentence.trim()) continue;
             spoken += (spoken ? ' ' : '') + sentence;
             writeNdjson(res, { t: 'say', text: sentence });
           }
@@ -706,9 +734,10 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           call.history.push({ userSaid: heard || kind, spoken: flushed.text || spoken });
           call.exchangeCount += 1;
         }
-        if (kind === 'report') {
+        if (kind === 'report' || kind === 'hello') {
           const last = events[events.length - 1];
           call.lastReportTs = last?.ts ?? now();
+          call.lastProgressTs = Math.max(call.lastProgressTs, call.lastReportTs);
         }
         await rotateIfNeeded(call);
       } finally {

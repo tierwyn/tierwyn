@@ -1053,6 +1053,183 @@ describe('voice-call routes', () => {
     }
   });
 
+  it('hello passes brief when noteworthy and advances lastReportTs', async () => {
+    const sess = createSession(db, { id: 'sess-vc-hello-brief', conversationId: cid });
+    const t0 = 1_700_000_000_000;
+    appendEvent(db, {
+      sessionId: sess.id,
+      type: 'message',
+      payload: { chunk: 'Should I also migrate the old rows?', final: true },
+      sender: 'agent',
+      ts: t0 - 60_000,
+    });
+    const backend = scriptedBackend(['N\nHey, it asked whether to migrate the old rows.\n']);
+    let clock = t0;
+    const app = appWith(backend, { now: () => clock });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+
+      const hello = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'hello' }),
+      });
+      expect(hello.status).toBe(200);
+      await readNdjson(hello);
+      expect(backend.inputs).toHaveLength(1);
+      expect(backend.inputs[0]?.kind).toBe('hello');
+      expect(backend.inputs[0]?.brief).toBe('question');
+      expect(backend.inputs[0]?.digest).toContain('migrate the old rows');
+
+      // Append a new event after hello; report should only see the new event, not the old question.
+      clock = t0 + 10_000;
+      appendEvent(db, {
+        sessionId: sess.id,
+        type: 'message',
+        payload: { chunk: 'Migration finished cleanly.', final: true },
+        sender: 'agent',
+        ts: clock,
+      });
+      const report = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'report' }),
+      });
+      expect(report.status).toBe(200);
+      await readNdjson(report);
+      expect(backend.inputs).toHaveLength(2);
+      expect(backend.inputs[1]?.digest).toContain('Migration finished cleanly');
+      expect(backend.inputs[1]?.digest).not.toContain('migrate the old rows');
+    } finally {
+      await close();
+    }
+  });
+
+  it('hello sends (none) digest and no brief when nothing is noteworthy', async () => {
+    const sess = createSession(db, { id: 'sess-vc-hello-none', conversationId: cid });
+    const t0 = 1_700_000_000_000;
+    appendEvent(db, {
+      sessionId: sess.id,
+      type: 'message',
+      payload: { chunk: 'Old message from an hour ago.', final: true },
+      sender: 'agent',
+      ts: t0 - 60 * 60_000,
+    });
+    const backend = scriptedBackend(['N\nHi, go ahead.\n']);
+    const app = appWith(backend, { now: () => t0 });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      const hello = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'hello' }),
+      });
+      expect(hello.status).toBe(200);
+      await readNdjson(hello);
+      expect(backend.inputs).toHaveLength(1);
+      expect(backend.inputs[0]?.brief).toBeUndefined();
+      expect(backend.inputs[0]?.digest).toBe('(none)');
+    } finally {
+      await close();
+    }
+  });
+
+  it('progress drops without calling backend when nothing worthy happened, and preserves full turn for report', async () => {
+    const sess = createSession(db, { id: 'sess-vc-progress', conversationId: cid });
+    let clock = 1_700_000_000_000;
+    const backend = scriptedBackend(['N\nFound a failing test.\n']);
+    const app = appWith(backend, { now: () => clock });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+
+      // Only a tool call since call start → not worthy → dropped, no LLM call.
+      clock += 5_000;
+      appendEvent(db, {
+        sessionId: sess.id,
+        type: 'tool_call',
+        payload: { name: 'Read', input: { file_path: '/a.ts' } },
+        sender: 'agent',
+        ts: clock,
+      });
+      const p1 = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'progress' }),
+      });
+      expect(p1.status).toBe(200);
+      expect(await readNdjson(p1)).toEqual([{ t: 'dropped' }]);
+      expect(backend.inputs).toHaveLength(0);
+
+      // Now an error arrives → worthy → backend called with kind='progress'.
+      clock += 5_000;
+      appendEvent(db, {
+        sessionId: sess.id,
+        type: 'error',
+        payload: { message: 'test suite failed on vad.test.ts' },
+        sender: 'agent',
+        ts: clock,
+      });
+      const p2 = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'progress' }),
+      });
+      expect(p2.status).toBe(200);
+      const p2Lines = await readNdjson(p2) as Array<Record<string, unknown>>;
+      expect(backend.inputs).toHaveLength(1);
+      expect(backend.inputs[0]?.kind).toBe('progress');
+      expect(backend.inputs[0]?.digest).toContain('test suite failed');
+      expect(p2Lines.some((l) => l.t === 'say' && String(l.text).includes('Found a failing test'))).toBe(true);
+
+      // Immediate second progress with no new events → dropped again.
+      const p3 = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'progress' }),
+      });
+      expect(await readNdjson(p3)).toEqual([{ t: 'dropped' }]);
+      expect(backend.inputs).toHaveLength(1);
+
+      // End-of-turn report still includes the earlier error because lastReportTs was not moved by progress.
+      clock += 5_000;
+      appendEvent(db, {
+        sessionId: sess.id,
+        type: 'message',
+        payload: { chunk: 'Fixed the failure and re-ran.', final: true },
+        sender: 'agent',
+        ts: clock,
+      });
+      const rep = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'report' }),
+      });
+      expect(rep.status).toBe(200);
+      await readNdjson(rep);
+      expect(backend.inputs).toHaveLength(2);
+      expect(backend.inputs[1]?.kind).toBe('report');
+      expect(backend.inputs[1]?.digest).toContain('test suite failed');
+      expect(backend.inputs[1]?.digest).toContain('Fixed the failure');
+    } finally {
+      await close();
+    }
+  });
+
 });
 
 async function viWait(pred: () => boolean, timeoutMs = 1000): Promise<void> {

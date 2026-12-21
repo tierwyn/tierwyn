@@ -456,6 +456,7 @@ function normaliseVoiceCall(call: VoiceCallSettings): VoiceCallSettings {
     confirmLowConfidence: call.confirmLowConfidence !== false,
     sendDelayMs: normaliseSendDelayMs(call.sendDelayMs),
     inputMode: call.inputMode === 'push' ? 'push' : 'auto',
+    progressUpdates: call.progressUpdates !== false,
   };
 }
 

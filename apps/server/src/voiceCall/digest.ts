@@ -11,7 +11,118 @@ const REPORT_HEAD = 600;
 const REPORT_TAIL = 900;
 const PROMPT_CLIP = 200;
 
-export type DigestKind = 'utterance' | 'report' | 'hello';
+export type DigestKind = 'utterance' | 'report' | 'hello' | 'progress';
+
+export type HelloBrief = 'approval' | 'running' | 'question' | 'finished' | null;
+
+const HELLO_QUESTION_MAX_AGE_MS = 30 * 60_000;
+const HELLO_FINISHED_MAX_AGE_MS = 10 * 60_000;
+const PROGRESS_MESSAGE_MIN_CHARS = 80;
+const PROGRESS_FILES_MIN_COUNT = 3;
+
+/**
+ * Pure rule picking at most one notable item for the call-start HELLO greeting.
+ * Priority: pending approval → live running → recent unanswered question (≤30 min)
+ * → recent finished turn with no operator reply (≤10 min) → null (plain greeting).
+ */
+export function helloBrief(
+  events: TranscriptEvent[],
+  liveStatus: string | undefined,
+  now = Date.now(),
+): HelloBrief {
+  let pendingId: string | undefined;
+  let hasPending = false;
+  let lastPromptIdx = -1;
+  let currentMsg = '';
+  let lastFinalMsg = '';
+  let lastFinalMsgTs = 0;
+  let lastFinalMsgIdx = -1;
+  let lastTerminalTs = 0;
+  let lastTerminalIdx = -1;
+
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i]!;
+    if (e.type === 'interaction_resolved') {
+      const id = String((e.payload as { requestId?: string }).requestId ?? '');
+      if (id && pendingId === id) {
+        pendingId = undefined;
+        hasPending = false;
+      }
+    } else if (e.type === 'interaction_request') {
+      pendingId = (e.payload as { requestId?: string }).requestId;
+      hasPending = true;
+    } else if (e.type === 'prompt') {
+      lastPromptIdx = i;
+    } else if (e.type === 'message') {
+      const chunk = String((e.payload as { chunk?: string }).chunk ?? '');
+      currentMsg += chunk;
+      if ((e.payload as { final?: boolean }).final !== false) {
+        lastFinalMsg = currentMsg;
+        lastFinalMsgTs = e.ts;
+        lastFinalMsgIdx = i;
+        currentMsg = '';
+      }
+    } else if (e.type === 'status') {
+      const st = String((e.payload as { status?: string }).status ?? '');
+      if (st === 'idle' || st === 'done' || st === 'error') {
+        lastTerminalTs = e.ts;
+        lastTerminalIdx = i;
+      }
+    }
+  }
+
+  if (hasPending) return 'approval';
+  if (liveStatus === 'running') return 'running';
+  if (
+    lastFinalMsgIdx > lastPromptIdx
+    && now - lastFinalMsgTs <= HELLO_QUESTION_MAX_AGE_MS
+    && lastFinalMsg.trim().endsWith('?')
+  ) {
+    return 'question';
+  }
+  if (
+    lastTerminalIdx > lastPromptIdx
+    && now - lastTerminalTs <= HELLO_FINISHED_MAX_AGE_MS
+  ) {
+    return 'finished';
+  }
+  return null;
+}
+
+/**
+ * Pure server-side gate for mid-turn `progress` updates.
+ * Returns true only when `fresh` events contain something worth interrupting silence for:
+ * - a final assistant message with ≥80 trimmed chars,
+ * - an error event,
+ * - a helper reaching a terminal state (`completed` / `failed`), or
+ * - ≥3 distinct file_change paths.
+ */
+export function progressWorthy(fresh: TranscriptEvent[]): boolean {
+  let currentMsg = '';
+  const files = new Set<string>();
+
+  for (const e of fresh) {
+    if (e.type === 'error') return true;
+    if (e.type === 'helper') {
+      const st = String((e.payload as { status?: string }).status ?? '');
+      if (st === 'completed' || st === 'failed') return true;
+    } else if (e.type === 'file_change') {
+      const p = String((e.payload as { path?: string }).path ?? '').trim();
+      if (p) {
+        files.add(p);
+        if (files.size >= PROGRESS_FILES_MIN_COUNT) return true;
+      }
+    } else if (e.type === 'message') {
+      const chunk = String((e.payload as { chunk?: string }).chunk ?? '');
+      currentMsg += chunk;
+      if ((e.payload as { final?: boolean }).final !== false) {
+        if (currentMsg.trim().length >= PROGRESS_MESSAGE_MIN_CHARS) return true;
+        currentMsg = '';
+      }
+    }
+  }
+  return false;
+}
 
 function clip(s: string, n: number): string {
   const t = s.replace(/\s+/g, ' ').trim();

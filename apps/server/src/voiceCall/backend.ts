@@ -4,16 +4,19 @@ import { join } from 'path';
 import type { AgentAdapter, AgentStatus, NormalisedEvent } from '@tierwyn/shared';
 import type { AdapterFactoryOpts } from '../registry.js';
 import { assembleUserMessage, FRONT_SYSTEM_PROMPT } from './prompt.js';
+import type { HelloBrief } from './digest.js';
 
 export interface FrontTurnInput {
   utterance: string;
-  kind: 'utterance' | 'report' | 'hello' | 'priming';
+  kind: 'utterance' | 'report' | 'hello' | 'priming' | 'progress';
   digest: string;
   agentStatus: 'idle' | 'running' | 'waiting' | 'error' | 'none';
   /** Optional age of the current agent status, seconds. */
   agentAgeSec?: number;
   /** Operator stopped after a W/hold; the prompt must not answer W. */
   flush?: boolean;
+  /** Optional call-start brief category for HELLO turns. */
+  brief?: Exclude<HelloBrief, null>;
 }
 
 export interface FrontBackend {

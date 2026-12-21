@@ -15,7 +15,7 @@ export type VadEvent =
 export interface VadConfig {
   /** RMS must exceed floor × this to start speech. */
   onsetRatio: number;
-  /** RMS must drop below floor × this to leave speaking. Default 0.7 × onset. */
+  /** RMS must drop below floor × this to leave speaking. Default 0.6 × onset. */
   offsetRatio?: number;
   silenceMs: number;
   /** Pause length that emits `tentativeEnd` (Phase 2 speculation). Default 300. */
@@ -28,7 +28,7 @@ export interface VadConfig {
   playbackBoost?: number;
   /** Min voiced ms to barge in during playback. Default 250. */
   bargeInMinMs?: number;
-  /** EMA time constant for the idle noise floor, ms. Default 2000. */
+  /** EMA time constant for the idle noise floor rising, ms. Default 3000. */
   floorTauMs?: number;
 }
 
@@ -40,10 +40,17 @@ export interface VadFrame {
 const DEFAULT_SPECULATIVE_MS = 300;
 const DEFAULT_PLAYBACK_BOOST = 1.8;
 const DEFAULT_BARGE_IN_MS = 250;
-const DEFAULT_FLOOR_TAU_MS = 2000;
+const DEFAULT_FLOOR_TAU_MS = 3000;
+const FLOOR_TAU_DOWN_MS = 300;
 const FLOOR_MIN = 1e-5;
-/** Pause → speaking when rms stays above offset for this long. */
-const PAUSE_RESUME_MS = 120;
+/** Consecutive voiced ms in pause before resetting the silence clock (ignores 20 ms clicks). */
+const VOICED_DEBOUNCE_MS = 40;
+/** Cumulative leaky voiced credit in pause needed to emit `resumed`. */
+const PAUSE_RESUME_MS = 80;
+/** Decay rate of resume credit per ms of unvoiced audio. */
+const RESUME_LEAK = 0.5;
+/** Tail pad added after the last voiced frame on utteranceEnd so trailing stops/fricatives survive. */
+const TAIL_PAD_MS = 150;
 
 export interface Vad {
   push(frame: VadFrame): VadEvent[];
@@ -55,7 +62,7 @@ export interface Vad {
 }
 
 export function createVad(cfg: VadConfig): Vad {
-  const offsetRatio = cfg.offsetRatio ?? cfg.onsetRatio * 0.7;
+  const offsetRatio = cfg.offsetRatio ?? cfg.onsetRatio * 0.6;
   const speculativeMs = cfg.speculativeMs ?? DEFAULT_SPECULATIVE_MS;
   const playbackBoost = cfg.playbackBoost ?? DEFAULT_PLAYBACK_BOOST;
   const bargeInMinMs = cfg.bargeInMinMs ?? DEFAULT_BARGE_IN_MS;
@@ -71,12 +78,12 @@ export function createVad(cfg: VadConfig): Vad {
   let calibrated = false;
   let onsetCandidateSince: number | null = null;
   let startT = 0;
-  let pauseSince = 0;
-  let resumeSince: number | null = null;
+  let lastVoicedT = 0;
+  let voicedRun = 0;
+  let resumeCredit = 0;
   let voicedMs = 0;
   let tentativeEmitted = false;
-  let calibSum = 0;
-  let calibN = 0;
+  let calibValues: number[] = [];
   const calibrateMs = 400;
   const calibrateMaxMs = 1000;
 
@@ -88,14 +95,15 @@ export function createVad(cfg: VadConfig): Vad {
   function reset(): void {
     state = 'idle';
     onsetCandidateSince = null;
-    resumeSince = null;
+    lastVoicedT = 0;
+    voicedRun = 0;
+    resumeCredit = 0;
     voicedMs = 0;
     tentativeEmitted = false;
     lastT = 0;
     firstT = null;
     calibrated = false;
-    calibSum = 0;
-    calibN = 0;
+    calibValues = [];
   }
 
   function push(frame: VadFrame): VadEvent[] {
@@ -109,27 +117,37 @@ export function createVad(cfg: VadConfig): Vad {
 
     if (!calibrated) {
       if (frame.rms >= FLOOR_MIN) {
-        calibSum += frame.rms;
-        calibN += 1;
+        calibValues.push(frame.rms);
       }
       const elapsed = frame.t - firstT;
-      if (elapsed < calibrateMs || (calibN === 0 && elapsed < calibrateMaxMs)) {
+      if (elapsed < calibrateMs || (calibValues.length === 0 && elapsed < calibrateMaxMs)) {
         return events;
       }
-      noiseFloor = calibN > 0
-        ? Math.max(FLOOR_MIN, calibSum / calibN)
-        : 0.01;
+      if (calibValues.length > 0) {
+        const sorted = calibValues.slice().sort((a, b) => a - b);
+        noiseFloor = Math.max(FLOOR_MIN, sorted[Math.floor(sorted.length * 0.2)] ?? 0.01);
+      } else {
+        noiseFloor = 0.01;
+      }
       frozenFloor = noiseFloor;
       calibrated = true;
+      calibValues = [];
+    } else if (!playback && frame.rms < noiseFloor) {
+      // Asymmetric floor tracking: fall fast when not playing back TTS.
+      const alphaDown = 1 - Math.exp(-dt / FLOOR_TAU_DOWN_MS);
+      noiseFloor = Math.max(FLOOR_MIN, noiseFloor + alphaDown * (frame.rms - noiseFloor));
+      frozenFloor = Math.min(frozenFloor, noiseFloor);
     } else if (state === 'idle' && !playback) {
-      const alpha = 1 - Math.exp(-dt / floorTauMs);
-      noiseFloor = Math.max(FLOOR_MIN, noiseFloor + alpha * (frame.rms - noiseFloor));
+      // Rise slowly only when idle and not playing back TTS.
+      const alphaUp = 1 - Math.exp(-dt / floorTauMs);
+      noiseFloor = Math.max(FLOOR_MIN, noiseFloor + alphaUp * (frame.rms - noiseFloor));
       frozenFloor = noiseFloor;
     }
 
     const floor = activeFloor();
-    const onset = floor * cfg.onsetRatio * (playback ? playbackBoost : 1);
-    const offset = floor * offsetRatio;
+    const baseOnset = Math.max(0.003, floor * cfg.onsetRatio);
+    const onset = baseOnset * (playback ? playbackBoost : 1);
+    const offset = Math.max(0.0018, floor * offsetRatio);
     const minOnset = playback ? bargeInMinMs : cfg.minOnsetMs;
 
     switch (state) {
@@ -138,7 +156,10 @@ export function createVad(cfg: VadConfig): Vad {
           if (onsetCandidateSince === null) onsetCandidateSince = frame.t;
           if (frame.t - onsetCandidateSince >= minOnset) {
             startT = onsetCandidateSince - cfg.preRollMs;
+            lastVoicedT = frame.t;
             voicedMs = minOnset;
+            voicedRun = 0;
+            resumeCredit = 0;
             state = 'speaking';
             onsetCandidateSince = null;
             tentativeEmitted = false;
@@ -157,6 +178,7 @@ export function createVad(cfg: VadConfig): Vad {
           }
           // Stay in speaking so the continuation is captured without a new onset.
           startT = frame.t;
+          lastVoicedT = frame.t;
           voicedMs = 0;
           tentativeEmitted = false;
           onsetCandidateSince = null;
@@ -164,38 +186,63 @@ export function createVad(cfg: VadConfig): Vad {
         }
         if (frame.rms < offset) {
           state = 'pause';
-          pauseSince = frame.t;
-          resumeSince = null;
+          voicedRun = 0;
+          resumeCredit = 0;
           tentativeEmitted = false;
+        } else {
+          lastVoicedT = frame.t;
         }
         break;
       }
       case 'pause': {
         if (frame.rms > offset) {
-          if (resumeSince === null) resumeSince = frame.t;
-          if (frame.t - resumeSince >= PAUSE_RESUME_MS) {
+          voicedRun += dt;
+          resumeCredit += dt;
+          if (voicedRun >= VOICED_DEBOUNCE_MS) {
+            lastVoicedT = frame.t;
+            voicedMs += dt;
+            tentativeEmitted = false;
+            if (lastVoicedT - startT >= cfg.maxUtteranceSec * 1000) {
+              if (voicedMs >= cfg.minVoicedMs) {
+                events.push({ type: 'utteranceEnd', startT, endT: frame.t, capped: true });
+              }
+              startT = frame.t;
+              lastVoicedT = frame.t;
+              voicedMs = 0;
+              voicedRun = 0;
+              resumeCredit = 0;
+              tentativeEmitted = false;
+              onsetCandidateSince = null;
+              break;
+            }
+          }
+          if (resumeCredit >= PAUSE_RESUME_MS) {
             events.push({ type: 'resumed' });
             state = 'speaking';
-            resumeSince = null;
+            voicedRun = 0;
+            resumeCredit = 0;
             tentativeEmitted = false;
             break;
           }
         } else {
-          resumeSince = null;
+          voicedRun = 0;
+          resumeCredit = Math.max(0, resumeCredit - dt * RESUME_LEAK);
         }
-        const pauseMs = frame.t - pauseSince;
-        if (!tentativeEmitted && pauseMs >= speculativeMs) {
+        const silentMs = frame.t - lastVoicedT;
+        if (!tentativeEmitted && silentMs >= speculativeMs) {
           tentativeEmitted = true;
-          events.push({ type: 'tentativeEnd', startT, endT: pauseSince });
+          events.push({ type: 'tentativeEnd', startT, endT: lastVoicedT });
         }
-        if (pauseMs >= cfg.silenceMs) {
+        if (silentMs >= cfg.silenceMs) {
           if (voicedMs >= cfg.minVoicedMs) {
-            events.push({ type: 'utteranceEnd', startT, endT: pauseSince });
+            const endT = Math.min(frame.t, lastVoicedT + TAIL_PAD_MS);
+            events.push({ type: 'utteranceEnd', startT, endT });
           }
           state = 'idle';
           voicedMs = 0;
+          voicedRun = 0;
+          resumeCredit = 0;
           onsetCandidateSince = null;
-          resumeSince = null;
         }
         break;
       }

@@ -81,6 +81,9 @@ const RING_SECONDS = 65;
 const MAX_CAPTIONS = 6;
 /** Skip hold=1 when the pending W prefix is already this long. */
 const PREFIX_HOLD_MAX_CHARS = 2500;
+/** Minimum silence gap between spoken voice lines before a mid-turn progress update. */
+const PROGRESS_GAP_MS = 90_000;
+const PROGRESS_CHECK_MS = 15_000;
 
 export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const supported = voiceCallSupported();
@@ -103,6 +106,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const callIdRef = useRef<string | null>(null);
   const convRef = useRef<string | undefined>(opts.conversationId);
   convRef.current = opts.conversationId;
+  const eventsRef = useRef<NormalisedEvent[]>(opts.events);
+  eventsRef.current = opts.events;
   const callConvRef = useRef<string | null>(null);
   const vadRef = useRef<Vad | null>(null);
   const ringRef = useRef<SampleRing | null>(null);
@@ -121,6 +126,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const sawRunningRef = useRef(false);
   const runningSinceRef = useRef<number | null>(null);
   const spokenInteractionRef = useRef<string | null>(null);
+  const lastSpokenAtRef = useRef<number>(0);
   const sampleRateRef = useRef(48000);
   const activeRef = useRef(false);
   const mutedRef = useRef(false);
@@ -148,12 +154,13 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const speak = useCallback((text: string) => {
     const t = text.trim();
     if (!t) return;
+    lastSpokenAtRef.current = Date.now();
     ttsRef.current?.enqueue(t);
     addCaption('voice', t);
   }, [addCaption]);
 
   type PostTurnInit =
-    | { kind: 'hello' | 'report' }
+    | { kind: 'hello' | 'report' | 'progress' }
     | { kind: 'flush'; prefix: string }
     | { audio: Blob; durationSec?: number; hold?: boolean; releaseSend?: boolean };
   const postTurnRef = useRef<(init: PostTurnInit) => Promise<void>>(async () => {});
@@ -230,6 +237,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     pttHoldRef.current = null;
     setHolding(false);
     spokenInteractionRef.current = null;
+    lastSpokenAtRef.current = 0;
     callConvRef.current = null;
     if (id) {
       void api.endVoiceCall(id).catch(() => {});
@@ -588,6 +596,11 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       try {
         window.sessionStorage.setItem('tierwyn.voiceCall.active', JSON.stringify({ callId, conversationId }));
       } catch { /* ignore */ }
+      const pending = lastPendingInteraction(eventsRef.current);
+      spokenInteractionRef.current = pending && pending.type === 'interaction_request'
+        ? (interactionRequestId(pending.payload) ?? null)
+        : null;
+      lastSpokenAtRef.current = Date.now();
       activeRef.current = true;
       setActive(true);
       setMuted(false);
@@ -701,6 +714,20 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     const tick = () => setAgentElapsedSec(Math.max(0, Math.round((Date.now() - (runningSinceRef.current ?? Date.now())) / 1000)));
     tick();
     const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [callRunning]);
+
+  useEffect(() => {
+    if (!callRunning) return;
+    const id = window.setInterval(() => {
+      if (!activeRef.current) return;
+      if (settingsRef.current.progressUpdates === false) return;
+      if (ttsRef.current?.playing || thinkingRef.current || turnQueueRef.current.inFlightKind) return;
+      if (vadRef.current?.getState() !== 'idle' || pttHoldRef.current) return;
+      if (sendWindowRef.current.pending || pendingPrefixRef.current.trim()) return;
+      if (Date.now() - lastSpokenAtRef.current < PROGRESS_GAP_MS) return;
+      void postTurnRef.current({ kind: 'progress' });
+    }, PROGRESS_CHECK_MS);
     return () => window.clearInterval(id);
   }, [callRunning]);
 
