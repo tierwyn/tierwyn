@@ -427,13 +427,15 @@ function Shell({ onDeauthenticate }: ShellProps) {
   }
   const [catalogueVersion, setCatalogueVersion] = useState(0);
   const remoteDeletedRef = useRef<(ids: string[]) => void>(() => {});
+  const voiceCallBtwHandlerRef = useRef<((frame: BtwUpdatedFrame) => void) | null>(null);
   const sidebarBumpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { connState, profiles, profilesLoaded, events, activeConversationIds, conversationStatuses, liveActivityAt, errorRecoveredConversationIds, wsObservedConversationIds, unreadConversationIds, clearUnread, acknowledgeConversationError, setEvents, flushEvents, isSocketOpen, refreshProfiles, subscribe, sendPrompt, sendCommand, sendSteer, steerQueueLengths, steerQueues, cancelSteer, editSteer, currentSessionId, requestStop, stopSessionById, pendingPromptConversationId, stopResult, clearStopResult, sendInteractionResponse, forceInterruptedPromptIds, forceSteerToast, clearForceSteerToast, pingOnce, helpersRunningIds, stopHelper, backgroundHelper, commandsRev } = useWs({
     enabled: true,
     onUnauthorized: onDeauthenticate,
     onExternalSessionStarted: () => setSidebarRefetchTrigger((prev) => prev + 1),
     // ponytail: btw_updated = side-channel signal; refetch the btw list without touching parent state
-    onBtwUpdated: (_frame: BtwUpdatedFrame) => {
+    onBtwUpdated: (frame: BtwUpdatedFrame) => {
+      voiceCallBtwHandlerRef.current?.(frame);
       const convId = btwConversationIdRef.current;
       if (!convId) return;
       api.listBtw(convId).then(setBtwQueries).catch(() => {});
@@ -3236,6 +3238,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
     sendFromCall,
     ttsProvider: tts?.provider ?? 'browser',
   });
+  voiceCallBtwHandlerRef.current = voiceCall.onBtwUpdated;
 
   // Git LLM ops: same dispatch the composer uses — queue while running, plain
   // send when idle. Cross-conversation dispatch is disabled (a prompt frame to a

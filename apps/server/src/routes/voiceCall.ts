@@ -36,7 +36,10 @@ import {
   type ConfidenceStats,
 } from '../voiceCall/confidence.js';
 import { getSuperByConversationId } from '../repositories/super.js';
-import { digestEvents, helloBrief, progressWorthy } from '../voiceCall/digest.js';
+import { getBtw } from '../repositories/btw.js';
+import { redactAll } from '../secrets/redactAll.js';
+import type { StartBtwResult } from './btw.js';
+import { clipTail, digestEvents, helloBrief, progressWorthy, stripDigestTags } from '../voiceCall/digest.js';
 import { buildFacts } from '../voiceCall/facts.js';
 import { isHallucination } from '../voiceCall/hallucination.js';
 import { buildWhisperPrompt } from '../voiceCall/vocab.js';
@@ -89,11 +92,13 @@ export interface VoiceCallRouteDeps {
   usageForAgent?: (agentType: string) => Promise<AgentUsageAgentView | undefined>;
   /** Test seam forwarded to buildFacts.git. */
   factsGit?: (cwd: string, args: readonly string[]) => Promise<string>;
+  startBtw?: (conversationId: string, question: string) => StartBtwResult;
+  btwReady?: () => boolean;
 }
 
 type NdjsonLine =
   | { t: 'heard'; text: string }
-  | { t: 'decision'; forward: boolean; text: string; wait?: true; reading?: string; readOnly?: true; confirm?: true; cancelSend?: true }
+  | { t: 'decision'; forward: boolean; text: string; wait?: true; reading?: string; readOnly?: true; btwId?: string; confirm?: true; cancelSend?: true }
   | { t: 'say'; text: string }
   | { t: 'done' }
   | { t: 'dropped' }
@@ -114,7 +119,8 @@ interface CallState {
   model: string;
   cwd: string;
   rotating: boolean;
-  pendingConfirm: { text: string; reading?: string; readOnly?: true } | null;
+  pendingConfirm: { text: string; reading?: string; readOnly?: true; btw?: true } | null;
+  pendingBtw: Map<string, string>;
 }
 
 function isWhisperModel(v: unknown): v is WhisperModel {
@@ -194,6 +200,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
     active = null;
     if (!call) return;
     if (call.idleTimer) clearTimeout(call.idleTimer);
+    call.pendingBtw.clear();
     call.turnAbort?.abort();
     try { await call.backend.close(); } catch { /* already gone */ }
   }
@@ -302,6 +309,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         cwd,
         rotating: false,
         pendingConfirm: null,
+        pendingBtw: new Map(),
       };
       active = call;
       armIdle(call);
@@ -374,7 +382,8 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           kindRaw === 'report' ? 'report'
             : kindRaw === 'hello' ? 'hello'
               : kindRaw === 'progress' ? 'progress'
-                : 'utterance';
+                : kindRaw === 'btw' ? 'btw'
+                  : 'utterance';
         const journalKind = isFlush ? 'flush' : kind;
         const prefix = typeof body.prefix === 'string' ? body.prefix : '';
         prefixLen = prefix.length;
@@ -528,6 +537,60 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           call.lastProgressTs = progressFresh[progressFresh.length - 1]!.ts;
         }
 
+        let btwQuestion: string | undefined;
+        let btwAnswer: string | undefined;
+        if (kind === 'btw') {
+          const btwId = typeof body.btwId === 'string' ? body.btwId.trim() : '';
+          if (!btwId || !call.pendingBtw.has(btwId)) {
+            res.setHeader('Content-Type', 'application/x-ndjson');
+            writeNdjson(res, { t: 'dropped' });
+            res.end();
+            emitLog('dropped', { decision: { t: 'dropped' } });
+            return;
+          }
+          btwQuestion = call.pendingBtw.get(btwId)!;
+          call.pendingBtw.delete(btwId);
+          const row = getBtw(db, btwId);
+          if (!row || row.parentConvId !== call.conversationId) {
+            res.setHeader('Content-Type', 'application/x-ndjson');
+            writeNdjson(res, { t: 'dropped' });
+            res.end();
+            emitLog('dropped', { decision: { t: 'dropped' } });
+            return;
+          }
+          if (row.status === 'error' || !row.answer?.trim()) {
+            const apology = "I couldn't check that, sorry.";
+            res.setHeader('Content-Type', 'application/x-ndjson');
+            res.setHeader('Cache-Control', 'no-cache');
+            res.flushHeaders?.();
+            writeNdjson(res, { t: 'say', text: apology });
+            writeNdjson(res, { t: 'done' });
+            res.end();
+            emitLog('N', {
+              heard: btwQuestion,
+              decision: { forward: false, text: '' },
+              forward: false,
+            });
+            call.history.push({ userSaid: btwQuestion, spoken: apology });
+            call.exchangeCount += 1;
+            await rotateIfNeeded(call);
+            return;
+          }
+          btwAnswer = row.answer;
+          heardForLog = btwQuestion;
+        }
+
+        const tryStartBtw = (questionText: string): { ok: true; btwId: string } | { ok: false } => {
+          if (deps.btwReady?.() && deps.startBtw) {
+            const started = deps.startBtw(call.conversationId, questionText);
+            if (started.ok) {
+              call.pendingBtw.set(started.btwId, questionText);
+              return { ok: true, btwId: started.btwId };
+            }
+          }
+          return { ok: false };
+        };
+
         const holdRaw = body.hold;
         const hold = holdRaw === true || holdRaw === 1 || holdRaw === '1' || holdRaw === 'true';
 
@@ -543,7 +606,27 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             const held = call.pendingConfirm;
             call.pendingConfirm = null;
             const reading = held.reading;
-            const ro = held.readOnly ? { readOnly: true as const } : {};
+            if (held.btw) {
+              const started = tryStartBtw(reading ?? held.text);
+              if (started.ok) {
+                const ack = 'Let me check.';
+                writeNdjson(res, { t: 'decision', forward: false, text: '', btwId: started.btwId });
+                writeNdjson(res, { t: 'say', text: ack });
+                writeNdjson(res, { t: 'done' });
+                res.end();
+                emitLog('B', {
+                  heard: held.text,
+                  decision: { forward: false, text: '', btwId: started.btwId },
+                  forward: false,
+                  reading,
+                });
+                call.history.push({ userSaid: held.text, spoken: ack });
+                call.exchangeCount += 1;
+                await rotateIfNeeded(call);
+                return;
+              }
+            }
+            const ro = held.readOnly || held.btw ? { readOnly: true as const } : {};
             writeNdjson(res, {
               t: 'decision',
               forward: true,
@@ -553,7 +636,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             });
             writeNdjson(res, { t: 'done' });
             res.end();
-            emitLog(held.readOnly ? 'Q' : 'F', {
+            emitLog(held.readOnly || held.btw ? 'Q' : 'F', {
               heard: held.text,
               decision: { forward: true, text: held.text, ...(reading ? { reading } : {}), ...ro },
               forward: true,
@@ -628,7 +711,9 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
 
         const brief = kind === 'hello' ? helloBrief(events, live?.status, now()) : null;
         let digest: string;
-        if (kind === 'hello' && !brief) {
+        if (kind === 'btw') {
+          digest = stripDigestTags(redactAll(clipTail(btwAnswer ?? '', 1200)));
+        } else if (kind === 'hello' && !brief) {
           digest = '(none)';
         } else {
           const since = call.lastReportTs == null
@@ -664,6 +749,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           ...(agentAgeSec != null ? { agentAgeSec } : {}),
           ...(isFlush ? { flush: true } : {}),
           ...(brief ? { brief } : {}),
+          ...(kind === 'btw' && btwQuestion ? { question: btwQuestion } : {}),
         };
 
         const parser = createFrontParser();
@@ -671,6 +757,8 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         let decisionSent = false;
         let rawReading: string | undefined;
         let readOnly = false;
+        let isBtw = false;
+        let startedBtwId: string | undefined;
         let decidedReading: string | undefined;
         let confirmHeld = false;
         let suppressSay = false;
@@ -684,7 +772,6 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           const mapped = mapDecision(decision);
           const wait = mapped === 'wait';
           const forward = mapped === 'forward' && Boolean(heard);
-          const ro = forward && readOnly ? { readOnly: true as const } : {};
           decidedReading = readingForDecision({
             raw: rawReading,
             forward,
@@ -698,10 +785,13 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             reading: decidedReading,
             stats: sttStats,
           })) {
+            const ro = readOnly ? { readOnly: true as const } : {};
+            const btwFlag = isBtw ? { btw: true as const } : {};
             call.pendingConfirm = {
               text: heard,
               ...(decidedReading ? { reading: decidedReading } : {}),
               ...ro,
+              ...btwFlag,
             };
             confirmHeld = true;
             suppressSay = true;
@@ -718,6 +808,22 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             writeNdjson(res, { t: 'say', text: say });
             return;
           }
+          if (forward && isBtw) {
+            const started = tryStartBtw(decidedReading ?? heard);
+            if (started.ok) {
+              startedBtwId = started.btwId;
+              writeNdjson(res, {
+                t: 'decision',
+                forward: false,
+                text: '',
+                btwId: started.btwId,
+              });
+              return;
+            }
+            // BTW unavailable or failed to start: fall back seamlessly to Q (read-only forward).
+            readOnly = true;
+          }
+          const ro = forward && readOnly ? { readOnly: true as const } : {};
           writeNdjson(res, {
             t: 'decision',
             forward,
@@ -732,9 +838,10 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           for await (const chunk of call.backend.streamReply(input, ac.signal)) {
             if (ac.signal.aborted) break;
             frontRaw += chunk;
-            const { decision, say, reading, readOnly: chunkRo } = parser.push(chunk);
+            const { decision, say, reading, readOnly: chunkRo, btw: chunkBtw } = parser.push(chunk);
             if (reading) rawReading = reading;
             if (chunkRo) readOnly = true;
+            if (chunkBtw) isBtw = true;
             if (decision) emitDecision(decision);
             if (decision === 'wait' || suppressSay) continue;
             for (const sentence of say) {
@@ -759,6 +866,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         const flushed = parser.flush();
         if (flushed.reading) rawReading = flushed.reading;
         if (flushed.readOnly) readOnly = true;
+        if (flushed.btw) isBtw = true;
         const mappedDecision = mapDecision(flushed.decision);
         emitDecision(mappedDecision);
         if (!suppressSay) {
@@ -772,12 +880,12 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         res.end();
 
         const wait = mappedDecision === 'wait' && !confirmHeld;
-        const forward = mappedDecision === 'forward' && Boolean(heard) && !confirmHeld;
+        const forward = mappedDecision === 'forward' && Boolean(heard) && !confirmHeld && !startedBtwId;
         const tag: JournalTag = confirmHeld
           ? 'confirm'
-          : forward && readOnly ? 'Q' : mappedDecision === 'forward' ? 'F' : mappedDecision === 'wait' ? 'W' : 'N';
+          : startedBtwId ? 'B' : forward && readOnly ? 'Q' : mappedDecision === 'forward' ? 'F' : mappedDecision === 'wait' ? 'W' : 'N';
         emitLog(tag, {
-          heard,
+          heard: heard || btwQuestion,
           decision: {
             forward,
             text: confirmHeld ? heard : (forward ? heard : ''),
@@ -785,12 +893,13 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             ...(confirmHeld ? { confirm: true } : {}),
             ...(decidedReading ? { reading: decidedReading } : {}),
             ...(forward && readOnly ? { readOnly: true as const } : {}),
+            ...(startedBtwId ? { btwId: startedBtwId } : {}),
           },
           forward,
           reading: decidedReading,
         });
         if (!wait && !confirmHeld) {
-          call.history.push({ userSaid: heard || kind, spoken: flushed.text || spoken });
+          call.history.push({ userSaid: heard || btwQuestion || kind, spoken: flushed.text || spoken });
           call.exchangeCount += 1;
         }
         if (kind === 'report' || kind === 'hello') {

@@ -29,6 +29,11 @@ Every reply starts with ONE tag line, then the spoken text:
        "Let me ask.", "One sec, asking."). The R: rules of F apply.
        Anything that executes, installs, edits, commits, or takes time
        ("run the tests and tell me") is F, not Q. When unsure, F.
+  B  – a question about what was said or done EARLIER in this conversation
+       that <agent_updates> does not cover ("what did it say about the cache",
+       "which file did it change for the login bug"). Answered on the side
+       without bothering the agent; say only "Let me check." or similar.
+       Current repo state questions are Q, not B.
   N  – no forwarding: chit-chat, a question about status, or a question you can
        answer from the agent updates below.
   W  – the operator may not have finished. Output only "W" when the text ends
@@ -76,7 +81,9 @@ say the single newest meaningful thing from <agent_updates> (a finding, a decisi
 an error, a finished step). Do not repeat anything you already said on this call.
 If nothing is new, reply N with no text.
 When the kind is PRIMING, read <call_history> silently; reply N with nothing
-to say (the reply is discarded).`;
+to say (the reply is discarded).
+When the kind is BTW, <agent_updates> holds the side answer to QUESTION. Say it in
+at most two short sentences, tag N. If it does not answer the question, say so.`;
 
 export const DIRECT_HISTORY_CAP = 6;
 export const SESSION_ROTATE_AFTER = 12;
@@ -104,6 +111,9 @@ export function assembleUserMessage(input: FrontTurnInput): string {
   ];
   if (input.kind === 'hello' && input.brief) {
     lines.push(`BRIEF: ${input.brief}`);
+  }
+  if (input.kind === 'btw' && input.question) {
+    lines.push(`QUESTION: "${input.question}"`);
   }
   lines.push(
     '<agent_updates>',

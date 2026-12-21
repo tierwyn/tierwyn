@@ -5,33 +5,35 @@ export type FrontDecision = 'forward' | 'none' | 'wait';
 const TAG: Record<string, FrontDecision> = {
   F: 'forward',
   Q: 'forward',
+  B: 'forward',
   N: 'none',
   W: 'wait',
 };
 
 export function createFrontParser(): {
-  push(chunk: string): { decision?: FrontDecision; say: string[]; reading?: string; readOnly?: true };
-  flush(): { decision: FrontDecision; say: string[]; text: string; reading?: string; readOnly?: true };
+  push(chunk: string): { decision?: FrontDecision; say: string[]; reading?: string; readOnly?: true; btw?: true };
+  flush(): { decision: FrontDecision; say: string[]; text: string; reading?: string; readOnly?: true; btw?: true };
 } {
   let head = '';
   let decided: FrontDecision | undefined;
   let readOnly = false;
+  let btw = false;
   let body = '';
   let pendingSpeech = '';
   let reading: string | undefined;
   let readingConsumed = false;
   const splitter = createSentenceSplitter();
 
-  /** F / Q / N / W, plus F: / F. / **F** / [F] / "F Okay". Not "For example" or "Quick note". */
-  const TAG_LINE = /^\s*[*\[]*([FNWQ])(?:[\]*.]*)?(?:\s*[:.\-–]\s*|\s+|$)(.*)$/i;
+  /** F / Q / B / N / W, plus F: / F. / **F** / [F] / "F Okay". Not "For example", "Quick note", or "Before". */
+  const TAG_LINE = /^\s*[*\[]*([FNWQB])(?:[\]*.]*)?(?:\s*[:.\-–]\s*|\s+|$)(.*)$/i;
   const READING_LINE = /^\s*R:\s*(.*)$/;
 
-  function parseTagLine(line: string): { tag?: FrontDecision; readOnly?: boolean; rest: string } {
+  function parseTagLine(line: string): { tag?: FrontDecision; readOnly?: boolean; btw?: boolean; rest: string } {
     const m = line.match(TAG_LINE);
     if (!m) return { rest: line };
     const letter = m[1]!.toUpperCase();
     const tag = TAG[letter];
-    return { tag, readOnly: letter === 'Q', rest: (m[2] ?? '').trimStart() };
+    return { tag, readOnly: letter === 'Q', btw: letter === 'B', rest: (m[2] ?? '').trimStart() };
   }
 
   function takeTag(force: boolean): string {
@@ -43,6 +45,7 @@ export function createFrontParser(): {
       const parsed = parseTagLine(line);
       decided = parsed.tag ?? 'none';
       readOnly = Boolean(parsed.tag && parsed.readOnly);
+      btw = Boolean(parsed.tag && parsed.btw);
       return parsed.tag ? parsed.rest : line;
     }
     if (head.length >= 3 || force) {
@@ -51,6 +54,7 @@ export function createFrontParser(): {
       const parsed = parseTagLine(raw.trim());
       decided = parsed.tag ?? 'none';
       readOnly = Boolean(parsed.tag && parsed.readOnly);
+      btw = Boolean(parsed.tag && parsed.btw);
       return parsed.tag ? parsed.rest : raw;
     }
     return '';
@@ -142,16 +146,23 @@ export function createFrontParser(): {
     say: string[];
     reading?: string;
     readOnly?: true;
+    btw?: true;
   } {
     return {
-      ...(decision && released() ? { decision, ...(readOnly ? { readOnly: true as const } : {}) } : {}),
+      ...(decision && released()
+        ? {
+          decision,
+          ...(readOnly ? { readOnly: true as const } : {}),
+          ...(btw ? { btw: true as const } : {}),
+        }
+        : {}),
       say,
       ...(reading ? { reading } : {}),
     };
   }
 
   return {
-    push(chunk: string): { decision?: FrontDecision; say: string[]; reading?: string; readOnly?: true } {
+    push(chunk: string): { decision?: FrontDecision; say: string[]; reading?: string; readOnly?: true; btw?: true } {
       if (!chunk) return { say: [] };
       let speech = '';
       if (!decided) {
@@ -174,7 +185,7 @@ export function createFrontParser(): {
       body += speech;
       return pack(splitter.push(speech), decided);
     },
-    flush(): { decision: FrontDecision; say: string[]; text: string; reading?: string; readOnly?: true } {
+    flush(): { decision: FrontDecision; say: string[]; text: string; reading?: string; readOnly?: true; btw?: true } {
       const tagRest = takeTag(true);
       const leftover = consumeLines(true, tagRest);
       if (leftover && decided !== 'wait') body += leftover;
@@ -185,6 +196,7 @@ export function createFrontParser(): {
         text: body.trim(),
         ...(reading ? { reading } : {}),
         ...(readOnly ? { readOnly: true as const } : {}),
+        ...(btw ? { btw: true as const } : {}),
       };
     },
   };

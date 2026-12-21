@@ -58,7 +58,7 @@ import { decideThenNotify, judgeInterrupt, notifyOperator, notifierDeps } from '
 import { listPushSubscriptions, deletePushSubscription } from './repositories/pushSubscriptions.js';
 import { registerSummaryRoutes } from './routes/summaries.js';
 import { registerHandoffRoutes } from './routes/handoffs.js';
-import { registerBtwRoutes, btwAvailability } from './routes/btw.js';
+import { registerBtwRoutes, btwAvailability, startBtw } from './routes/btw.js';
 import { registerConversationTimerRoutes, registerAgentSelfTimerRoutes } from './routes/conversationTimers.js';
 import { registerAgentGlobalTaskRoutes, registerGlobalTaskRoutes } from './routes/globalTasks.js';
 import { registerAgentMemoryRoutes, registerOperatorMemoryRoutes } from './routes/memories.js';
@@ -1233,6 +1233,8 @@ registerVoiceCallRoutes(app, {
   usageForAgent: (t) => (isBuiltinUsageTarget(t)
     ? buildOneAgentUsage(agentUsageDeps, t as UsageAgentType)
     : Promise.resolve(undefined)),
+  startBtw: (convId, q) => startBtw({ getDb: () => db, sessionManager }, convId, q),
+  btwReady: () => btwAvailability(db).ready,
 });
 registerTtsRoutes(app, () => db);
 registerEnhanceRoutes(

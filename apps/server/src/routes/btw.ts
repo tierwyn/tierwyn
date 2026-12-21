@@ -182,68 +182,90 @@ function forkBtwToConversation(db: Database, btw: BtwQuery): Conversation {
   })();
 }
 
+export type StartBtwResult =
+  | { ok: true; btwId: string }
+  | { ok: false; status: 400 | 404 | 503; error: string };
+
+export function startBtw(
+  deps: { getDb: () => Database; sessionManager: SessionManager },
+  parentId: string,
+  question: string,
+): StartBtwResult {
+  const { getDb, sessionManager } = deps;
+  const db = getDb();
+
+  if (typeof question !== 'string' || !question.trim()) {
+    return { ok: false, status: 400, error: 'question is required' };
+  }
+  const budget = effectiveBtwBudget(getSidecarLlmSettings(db).btw);
+  if (!btwQuestionFitsBudget(question, budget)) {
+    return {
+      ok: false,
+      status: 400,
+      error: `question is too long for the BTW input budget (max ~${budget} characters; raise it in Settings → Sidecar LLMs → BTW side question)`,
+    };
+  }
+  const parent = getConversation(db, parentId);
+  if (!parent) return { ok: false, status: 404, error: 'conversation not found' };
+  const project = getProject(db, parent.projectId);
+  if (!project) return { ok: false, status: 400, error: 'project not found' };
+
+  const availability = btwAvailability(db);
+  if (!availability.ready) {
+    return { ok: false, status: 503, error: availability.reason ?? 'BTW unavailable' };
+  }
+
+  const route = getSidecarLlmSettings(db).btw;
+  const activeSession = sessionManager.activeSessionForConversation(parentId);
+  const inflightId = activeSession?.id;
+  const settings = getBtwSettings(db);
+
+  const btwId = randomUUID();
+  insertBtw(db, {
+    id: btwId,
+    parentConvId: parentId,
+    question,
+    agentId: route.backend === 'direct' ? 'direct' : route.adapter!,
+    model: route.model,
+  });
+
+  void runBtwJob({
+    getDb,
+    parentId, btwId, question,
+    projectRoot: project.rootPath,
+    inflightId, primingMode: settings.primingMode,
+    primingMaxBytes: btwPrimingMaxBytes(question, budget),
+    remoteHostId: project.remoteHostId ?? null,
+    isolated: project.kind === 'isolated',
+  }).catch((err: unknown) => {
+    console.warn('[btw] background job failed:', err);
+    try { failBtw(getDb(), btwId, err instanceof Error ? err.message : String(err)); } catch { /* */ }
+    sessionHub.broadcast(parentId, {
+      type: 'btw_updated', conversationId: parentId, btwId, status: 'error',
+    });
+  });
+
+  return { ok: true, btwId };
+}
+
 export function registerBtwRoutes(app: Express, deps: Deps): void {
   app.post('/conversations/:id/btw', async (req, res) => {
-    const { getDb, sessionManager } = deps;
-    const db = getDb();
-    const parentId = req.params.id;
-
     if (!deps.isAuthed(req)) {
       res.status(401).json({ error: 'btw requires an operator session' }); return;
     }
 
     const { question } = req.body as { question?: string };
-    if (!question?.trim()) {
-      res.status(400).json({ error: 'question is required' }); return;
-    }
-    const budget = effectiveBtwBudget(getSidecarLlmSettings(db).btw);
-    if (!btwQuestionFitsBudget(question, budget)) {
-      res.status(400).json({
-        error: `question is too long for the BTW input budget (max ~${budget} characters; raise it in Settings → Sidecar LLMs → BTW side question)`,
-      }); return;
-    }
-    const parent = getConversation(db, parentId);
-    if (!parent) { res.status(404).json({ error: 'conversation not found' }); return; }
-    const project = getProject(db, parent.projectId);
-    if (!project) { res.status(400).json({ error: 'project not found' }); return; }
-
-    const availability = btwAvailability(db);
-    if (!availability.ready) {
-      const reason = availability.reason ?? 'BTW unavailable';
-      res.status(503).json({ error: reason, reason }); return;
+    const result = startBtw(deps, req.params.id, question ?? '');
+    if (!result.ok) {
+      res.status(result.status).json(
+        result.status === 503
+          ? { error: result.error, reason: result.error }
+          : { error: result.error },
+      );
+      return;
     }
 
-    const route = getSidecarLlmSettings(db).btw;
-    const activeSession = sessionManager.activeSessionForConversation(parentId);
-    const inflightId = activeSession?.id;
-    const settings = getBtwSettings(db);
-
-    const btwId = randomUUID();
-    insertBtw(db, {
-      id: btwId,
-      parentConvId: parentId,
-      question,
-      agentId: route.backend === 'direct' ? 'direct' : route.adapter!,
-      model: route.model,
-    });
-
-    res.json({ id: btwId });
-
-    void runBtwJob({
-      getDb,
-      parentId, btwId, question,
-      projectRoot: project.rootPath,
-      inflightId, primingMode: settings.primingMode,
-      primingMaxBytes: btwPrimingMaxBytes(question, budget),
-      remoteHostId: project.remoteHostId ?? null,
-      isolated: project.kind === 'isolated',
-    }).catch((err: unknown) => {
-      console.warn('[btw] background job failed:', err);
-      try { failBtw(getDb(), btwId, err instanceof Error ? err.message : String(err)); } catch { /* */ }
-      sessionHub.broadcast(parentId, {
-        type: 'btw_updated', conversationId: parentId, btwId, status: 'error',
-      });
-    });
+    res.json({ id: result.btwId });
   });
 
   app.post('/conversations/:id/btw/:btwId/fork', (req, res) => {

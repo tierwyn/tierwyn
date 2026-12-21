@@ -11,7 +11,8 @@ export interface QueuedUtterance<TAudio> {
 
 export type DrainNext<TAudio> =
   | { kind: 'utterance'; item: QueuedUtterance<TAudio> }
-  | { kind: 'report' };
+  | { kind: 'report' }
+  | { kind: 'btw'; btwId: string };
 
 export interface OfferResult {
   action: TurnGateAction;
@@ -29,13 +30,14 @@ export class VoiceTurnQueue<TAudio = Blob> {
   private inFlight: { token: number; kind: VoiceTurnKind } | null = null;
   private audio: QueuedUtterance<TAudio>[] = [];
   private report = false;
+  private btwIds: string[] = [];
 
   get inFlightKind(): VoiceTurnKind | null {
     return this.inFlight?.kind ?? null;
   }
 
   get pendingCount(): number {
-    return this.audio.length + (this.report ? 1 : 0);
+    return this.audio.length + (this.report ? 1 : 0) + this.btwIds.length;
   }
 
   offer(kind: VoiceTurnKind, ttsPlaying: boolean): OfferResult {
@@ -57,6 +59,10 @@ export class VoiceTurnQueue<TAudio = Blob> {
 
   enqueueReport(): void {
     this.report = true;
+  }
+
+  enqueueBtw(btwId: string): void {
+    if (!this.btwIds.includes(btwId)) this.btwIds.push(btwId);
   }
 
   /**
@@ -84,6 +90,7 @@ export class VoiceTurnQueue<TAudio = Blob> {
     this.invalidate();
     this.audio = [];
     this.report = false;
+    this.btwIds = [];
   }
 
   private invalidate(): void {
@@ -104,6 +111,8 @@ export class VoiceTurnQueue<TAudio = Blob> {
       this.report = false;
       return { kind: 'report' };
     }
+    const btwId = this.btwIds.shift();
+    if (btwId) return { kind: 'btw', btwId };
     return null;
   }
 }

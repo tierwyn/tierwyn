@@ -8,7 +8,7 @@ import type { HelloBrief } from './digest.js';
 
 export interface FrontTurnInput {
   utterance: string;
-  kind: 'utterance' | 'report' | 'hello' | 'priming' | 'progress';
+  kind: 'utterance' | 'report' | 'hello' | 'priming' | 'progress' | 'btw';
   digest: string;
   agentStatus: 'idle' | 'running' | 'waiting' | 'error' | 'none';
   /** Optional age of the current agent status, seconds. */
@@ -17,6 +17,8 @@ export interface FrontTurnInput {
   flush?: boolean;
   /** Optional call-start brief category for HELLO turns. */
   brief?: Exclude<HelloBrief, null>;
+  /** Operator question for BTW turns. */
+  question?: string;
 }
 
 export interface FrontBackend {

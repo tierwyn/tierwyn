@@ -39,6 +39,11 @@ describe('FRONT_SYSTEM_PROMPT', () => {
   it('documents server facts lines for direct answers', () => {
     expect(FRONT_SYSTEM_PROMPT).toMatch(/`server facts:`/);
   });
+
+  it('defines B and BTW kind', () => {
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/^\s+B\s+–/m);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/When the kind is BTW/);
+  });
 });
 
 describe('assembleUserMessage', () => {
@@ -136,6 +141,20 @@ describe('assembleUserMessage', () => {
     expect(msg).toContain('<call_history>');
     expect(msg).toContain('You: hi');
     expect(msg).not.toContain('<agent_updates>');
+    expect(msg).not.toContain('OPERATOR SAID');
+  });
+
+  it('formats KIND: BTW with QUESTION and no OPERATOR SAID', () => {
+    const msg = assembleUserMessage({
+      utterance: '',
+      kind: 'btw',
+      question: 'what about the cache',
+      digest: 'it said LRU',
+      agentStatus: 'idle',
+    });
+    expect(msg).toContain('KIND: BTW');
+    expect(msg).toContain('QUESTION: "what about the cache"');
+    expect(msg).toContain('<agent_updates>\nit said LRU\n</agent_updates>');
     expect(msg).not.toContain('OPERATOR SAID');
   });
 });

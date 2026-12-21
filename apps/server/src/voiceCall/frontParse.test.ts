@@ -151,4 +151,20 @@ describe('createFrontParser', () => {
     q.push('Quick note, the agent is idle.');
     expect(q.flush()).toMatchObject({ decision: 'none' });
   });
+
+  it('parses B as a btw decision', () => {
+    const p = createFrontParser();
+    p.push('B\nLet me check.\n');
+    const out = p.flush();
+    expect(out).toMatchObject({ decision: 'forward', btw: true, text: 'Let me check.' });
+    expect(out.readOnly).toBeUndefined();
+  });
+
+  it('"Before" is not a tag', () => {
+    const p = createFrontParser();
+    p.push('Before we continue, the agent is idle.');
+    const out = p.flush();
+    expect(out).toMatchObject({ decision: 'none' });
+    expect(out.btw).toBeUndefined();
+  });
 });

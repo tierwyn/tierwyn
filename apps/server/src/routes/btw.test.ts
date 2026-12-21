@@ -33,7 +33,7 @@ vi.mock('../spawn/tokens.js', async (importOriginal) => {
   return { ...actual, issueSpawnToken };
 });
 
-import { registerBtwRoutes } from './btw.js';
+import { registerBtwRoutes, startBtw } from './btw.js';
 
 const handlePrompt = vi.fn(async () => {});
 
@@ -332,6 +332,31 @@ describe('POST /conversations/:id/btw/:btwId/fork', () => {
     });
     const res = await request(app, 'POST', `/conversations/${parentId}/btw/${btw.id}/fork`, {});
     expect(res.status).toBe(409);
+  });
+});
+
+describe('startBtw', () => {
+  it('returns 503 with the availability reason when BTW is disabled', () => {
+    const { db, parentId } = boot();
+    updateSidecarLlmSettings(db, {
+      btw: { backend: 'agent_readonly', adapter: 'claude-code', model: 'claude-haiku-4-5', enabled: false },
+    }, [{ type: 'claude-code', supportsToolsOff: true, supportsReadOnly: true }]);
+    const res = startBtw(
+      { getDb: () => db, sessionManager: { activeSessionForConversation: () => undefined } as never },
+      parentId,
+      'what did it say earlier?',
+    );
+    expect(res).toEqual({ ok: false, status: 503, error: 'BTW is disabled in Settings' });
+  });
+
+  it('404s an unknown conversation', () => {
+    const { db } = boot();
+    const res = startBtw(
+      { getDb: () => db, sessionManager: { activeSessionForConversation: () => undefined } as never },
+      'no-such-conversation',
+      'what did it say earlier?',
+    );
+    expect(res).toEqual({ ok: false, status: 404, error: 'conversation not found' });
   });
 });
 

@@ -42,6 +42,17 @@ describe('VoiceTurnQueue', () => {
     expect(next).toEqual({ kind: 'report' });
   });
 
+  it('a btw turn queued behind an utterance drains after the utterance finishes', () => {
+    const q = new VoiceTurnQueue<string>();
+    const first = q.offer('utterance', false);
+    expect(q.offer('btw', false).action).toBe('queue');
+    q.enqueueBtw('b1');
+    expect(q.pendingCount).toBe(1);
+    const next = q.finish(first.token!);
+    expect(next).toEqual({ kind: 'btw', btwId: 'b1' });
+    expect(q.pendingCount).toBe(0);
+  });
+
   it('an aborted token does not drain later (the abort already cleared in-flight)', () => {
     const q = new VoiceTurnQueue<string>();
     const first = q.offer('utterance', false);

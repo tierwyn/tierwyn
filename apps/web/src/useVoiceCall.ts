@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AgentStatus, NormalisedEvent, TtsProvider, VoiceCallInputMode, VoiceCallSettings } from '@tierwyn/shared';
+import type { AgentStatus, BtwUpdatedFrame, NormalisedEvent, TtsProvider, VoiceCallInputMode, VoiceCallSettings } from '@tierwyn/shared';
 import { VOICE_CALL_DEFAULTS, VOICE_CALL_ONSET_RATIO } from '@tierwyn/shared';
 import { api } from './api.js';
 import { createVad, type Vad, type VadEvent } from './voiceCall/vad.js';
@@ -75,6 +75,7 @@ export interface UseVoiceCallResult {
   toggleInputMode: () => void;
   pttDown: () => void;
   pttUp: () => void;
+  onBtwUpdated: (frame: BtwUpdatedFrame) => void;
 }
 
 const RING_SECONDS = 65;
@@ -145,6 +146,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const inputModeRef = useRef<VoiceCallInputMode>('auto');
   const lastAudioTRef = useRef<number | null>(null);
   const pttHoldRef = useRef<PttHold | null>(null);
+  const pendingBtwRef = useRef<Set<string>>(new Set());
 
   const addCaption = useCallback((kind: VoiceCallCaptionKind, text: string) => {
     const id = ++captionSeq.current;
@@ -162,6 +164,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   type PostTurnInit =
     | { kind: 'hello' | 'report' | 'progress' }
     | { kind: 'flush'; prefix: string }
+    | { kind: 'btw'; btwId: string }
     | { audio: Blob; durationSec?: number; hold?: boolean; releaseSend?: boolean };
   const postTurnRef = useRef<(init: PostTurnInit) => Promise<void>>(async () => {});
 
@@ -172,6 +175,10 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     }
     if (next?.kind === 'report') {
       void postTurnRef.current({ kind: 'report' });
+      return;
+    }
+    if (next?.kind === 'btw') {
+      void postTurnRef.current({ kind: 'btw', btwId: next.btwId });
       return;
     }
     if (!turnQueueRef.current.inFlightKind) {
@@ -238,6 +245,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     setHolding(false);
     spokenInteractionRef.current = null;
     lastSpokenAtRef.current = 0;
+    pendingBtwRef.current.clear();
     callConvRef.current = null;
     if (id) {
       void api.endVoiceCall(id).catch(() => {});
@@ -254,6 +262,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     if (action === 'skip') return;
     if (action === 'queue') {
       if (kind === 'report') turnQueueRef.current.enqueueReport();
+      else if ('kind' in init && init.kind === 'btw') turnQueueRef.current.enqueueBtw(init.btwId);
       else if ('audio' in init) {
         turnQueueRef.current.enqueueAudio({ audio: init.audio, durationSec: init.durationSec, hold: init.hold, releaseSend: init.releaseSend });
       }
@@ -294,6 +303,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
           prefix: init.prefix,
           ...(sendWindowRef.current.pending ? { pendingSend: true } : {}),
         }, ac.signal);
+      } else if (init.kind === 'btw') {
+        res = await api.voiceCallTurn(callId, { kind: 'btw', btwId: init.btwId }, ac.signal);
       } else {
         res = await api.voiceCallTurn(callId, { kind: init.kind }, ac.signal);
       }
@@ -345,6 +356,9 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
           if (line.cancelSend) {
             sendWindowRef.current.cancel();
             setPendingSend(null);
+          }
+          if (line.btwId) {
+            pendingBtwRef.current.add(line.btwId);
           }
           if (line.forward && line.text.trim()) {
             forwarded = true;
@@ -628,6 +642,15 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     if (sendWindowRef.current.cancel()) setPendingSend(null);
   }, []);
 
+  const onBtwUpdated = useCallback((frame: BtwUpdatedFrame) => {
+    if (!activeRef.current || !callConvRef.current) return;
+    if (frame.conversationId !== callConvRef.current) return;
+    if (frame.status !== 'done' && frame.status !== 'error') return;
+    if (!pendingBtwRef.current.has(frame.btwId)) return;
+    pendingBtwRef.current.delete(frame.btwId);
+    void postTurnRef.current({ kind: 'btw', btwId: frame.btwId });
+  }, []);
+
   useEffect(() => {
     if (!active) return;
     const onDown = (e: KeyboardEvent) => {
@@ -787,5 +810,6 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     toggleInputMode,
     pttDown,
     pttUp,
+    onBtwUpdated,
   };
 }

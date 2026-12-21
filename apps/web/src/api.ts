@@ -1101,7 +1101,7 @@ export const api = {
     postJson<{ settings: VoiceSettings }>('/settings/voice', patch).then((r) => r.settings),
   startVoiceCall: (conversationId: string) =>
     postJson<{ callId: string }>('/voice-call/start', { conversationId }),
-  voiceCallTurn: (callId: string, body: FormData | { kind: 'hello' | 'report' | 'progress' } | { kind: 'flush'; prefix: string; pendingSend?: boolean }, signal?: AbortSignal) => {
+  voiceCallTurn: (callId: string, body: FormData | { kind: 'hello' | 'report' | 'progress' } | { kind: 'flush'; prefix: string; pendingSend?: boolean } | { kind: 'btw'; btwId: string }, signal?: AbortSignal) => {
     const path = `/voice-call/${encodeURIComponent(callId)}/turn`;
     const init: RequestInit = { method: 'POST', credentials: 'include', signal };
     if (body instanceof FormData) {
