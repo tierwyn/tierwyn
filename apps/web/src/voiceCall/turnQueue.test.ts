@@ -70,6 +70,13 @@ describe('VoiceTurnQueue', () => {
     expect(barged.token).toBeDefined();
     expect(q.inFlightKind).toBe('utterance');
   });
+
+  it('a queued utterance keeps its guard', () => {
+    const q = new VoiceTurnQueue<string>();
+    const { token } = q.offer('report', false);
+    q.enqueueAudio({ audio: 'a', guard: true });
+    expect(q.finish(token!)).toEqual({ kind: 'utterance', item: { audio: 'a', durationSec: undefined, guard: true } });
+  });
 });
 
 describe('queued capped segment', () => {

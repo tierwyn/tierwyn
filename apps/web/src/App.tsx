@@ -3250,6 +3250,13 @@ function Shell({ onDeauthenticate }: ShellProps) {
     sendFromCall,
     ttsProvider: tts?.provider ?? 'browser',
     onNotice: showToast,
+    projectNameFor: (conversationId) => {
+      const { projects, conversations } = directoryRef.current;
+      for (const p of projects) {
+        if ((conversations[p.id] ?? []).some((c) => c.id === conversationId)) return p.name;
+      }
+      return undefined;
+    },
   });
   const callHereLive = voiceCall.active && voiceCall.callConversationId === conversation?.id;
   const heldConversationIds = useMemo(

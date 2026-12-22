@@ -1106,7 +1106,7 @@ export const api = {
       ...(o?.resume ? { resume: o.resume } : {}),
       ...(o?.keep ? { keep: o.keep } : {}),
     }),
-  voiceCallTurn: (callId: string, body: FormData | { kind: 'hello' | 'report' | 'progress'; ifFresh?: true; heardTs?: number; replay?: true } | { kind: 'flush'; prefix: string; pendingSend?: boolean } | { kind: 'btw'; btwId: string }, signal?: AbortSignal) => {
+  voiceCallTurn: (callId: string, body: FormData | { kind: 'hello' | 'report' | 'progress'; ifFresh?: true; heardTs?: number; replay?: true } | { kind: 'flush'; prefix: string; pendingSend?: boolean; guard?: boolean } | { kind: 'btw'; btwId: string }, signal?: AbortSignal) => {
     const path = `/voice-call/${encodeURIComponent(callId)}/turn`;
     const init: RequestInit = { method: 'POST', credentials: 'include', signal };
     if (body instanceof FormData) {

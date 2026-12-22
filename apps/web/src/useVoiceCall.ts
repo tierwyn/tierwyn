@@ -24,6 +24,14 @@ import {
   type HeldCall,
 } from './voiceCall/heldCalls.js';
 import { isCallRunning } from './voiceCall/callRunning.js';
+import {
+  announcementText,
+  announceChime,
+  canAnnounce,
+  nextAnnouncement,
+  replyGuarded,
+  settleAnnouncement,
+} from './voiceCall/announce.js';
 import { IDLE_TURN_WATCH, stepTurnWatch } from './voiceCall/turnWatch.js';
 import { clampSendDelayMs } from './voiceCall/sendWindow.js';
 import {
@@ -73,6 +81,7 @@ export interface UseVoiceCallOpts {
   sendFromCall: (text: string, reading?: string, readOnly?: boolean) => SendFromCallResult;
   ttsProvider: TtsProvider;
   onNotice: (text: string) => void;
+  projectNameFor: (conversationId: string) => string | undefined;
 }
 
 export interface UseVoiceCallResult {
@@ -171,6 +180,16 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const inputModeRef = useRef<VoiceCallInputMode>('auto');
   const lastAudioTRef = useRef<number | null>(null);
   const pttHoldRef = useRef<PttHold | null>(null);
+  const announcingRef = useRef<{ conversationId: string; at: number } | null>(null);
+  const announceEndedAtRef = useRef<number | null>(null);
+  const speechGuardRef = useRef(false);
+  const lastSoundAtRef = useRef(Date.now());
+  const hearingRef = useRef(false);
+  const statusesSyncedRef = useRef(opts.statusesSynced);
+  statusesSyncedRef.current = opts.statusesSynced;
+  const projectNameForRef = useRef(opts.projectNameFor);
+  projectNameForRef.current = opts.projectNameFor;
+  const tryAnnounceRef = useRef<() => void>(() => {});
 
   const persistCalls = () => {
     const line = lineRef.current;
@@ -207,8 +226,17 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     const t = text.trim();
     if (!t || line.ended) return;
     line.lastSpokenAt = Date.now();
-    if (lineRef.current === line) ttsRef.current?.enqueue(t);
-    else {
+    if (lineRef.current === line) {
+      const tts = ttsRef.current;
+      if (tts) {
+        line.speaking += 1;
+        tts.enqueue(t, {
+          onEnd: () => {
+            line.speaking = Math.max(0, line.speaking - 1);
+          },
+        });
+      }
+    } else {
       updateHeld(heldRef.current.map((r) => (
         r.conversationId === line.conversationId ? { ...r, replay: true } : r
       )));
@@ -220,12 +248,18 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     | { kind: 'hello' | 'report' | 'progress' }
     | { kind: 'flush'; prefix: string }
     | { kind: 'btw'; btwId: string }
-    | { audio: Blob; durationSec?: number; hold?: boolean; releaseSend?: boolean };
+    | { audio: Blob; durationSec?: number; hold?: boolean; releaseSend?: boolean; guard?: boolean };
   const postTurnRef = useRef<(line: CallLine, init: PostTurnInit) => Promise<void>>(async () => {});
 
   const drainNext = (line: CallLine, next: DrainNext<Blob> | null) => {
     if (next?.kind === 'utterance') {
-      void postTurnRef.current(line, { audio: next.item.audio, durationSec: next.item.durationSec, hold: next.item.hold, releaseSend: next.item.releaseSend });
+      void postTurnRef.current(line, {
+        audio: next.item.audio,
+        durationSec: next.item.durationSec,
+        hold: next.item.hold,
+        releaseSend: next.item.releaseSend,
+        guard: next.item.guard,
+      });
       return;
     }
     if (next?.kind === 'report') {
@@ -286,7 +320,10 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     setActive(false);
     setMuted(false);
     mutedRef.current = false;
+    hearingRef.current = false;
     setHearing(false);
+    announcingRef.current = null;
+    announceEndedAtRef.current = null;
     setThinking(false);
     thinkingRef.current = false;
     setTtsPlaying(false);
@@ -309,13 +346,19 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     if (!callId) return;
     const attached = () => lineRef.current === line;
     const kind: VoiceTurnKind = 'audio' in init ? 'utterance' : init.kind;
-    const { action, token } = line.turnQueue.offer(kind, attached() && Boolean(ttsRef.current?.playing));
+    const { action, token } = line.turnQueue.offer(kind, attached() && Boolean(ttsRef.current?.playing) && line.speaking > 0);
     if (action === 'skip') return;
     if (action === 'queue') {
       if (kind === 'report') line.turnQueue.enqueueReport();
       else if ('kind' in init && init.kind === 'btw') line.turnQueue.enqueueBtw(init.btwId);
       else if ('audio' in init) {
-        line.turnQueue.enqueueAudio({ audio: init.audio, durationSec: init.durationSec, hold: init.hold, releaseSend: init.releaseSend });
+        line.turnQueue.enqueueAudio({
+          audio: init.audio,
+          durationSec: init.durationSec,
+          hold: init.hold,
+          releaseSend: init.releaseSend,
+          guard: init.guard,
+        });
       }
       return;
     }
@@ -335,6 +378,11 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     const watchdog = startTurnWatchdog(ac);
     let sentPrefix: string | undefined;
     let sentFlush = false;
+    const guard = 'audio' in init
+      ? Boolean(init.guard || line.guardNext)
+      : init.kind === 'flush'
+        ? Boolean(line.guardNext)
+        : false;
     try {
       let res: Response;
       if ('audio' in init) {
@@ -348,6 +396,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         }
         if (init.hold) fd.append('hold', '1');
         if (line.sendWindow.pending) fd.append('pendingSend', '1');
+        if (guard) fd.append('guard', '1');
         res = await api.voiceCallTurn(callId, fd, ac.signal);
       } else if (init.kind === 'flush') {
         sentFlush = true;
@@ -356,6 +405,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
           kind: 'flush',
           prefix: init.prefix,
           ...(line.sendWindow.pending ? { pendingSend: true } : {}),
+          ...(guard ? { guard: true } : {}),
         }, ac.signal);
       } else if (init.kind === 'btw') {
         res = await api.voiceCallTurn(callId, { kind: 'btw', btwId: init.btwId }, ac.signal);
@@ -401,6 +451,9 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         }
         if (nd.t === 'decision') {
           waited = !!nd.wait;
+          line.guardNext = guard && Boolean(nd.wait || nd.confirm);
+          line.confirming = nd.confirm === true;
+          if (nd.confirm && !attached()) markHeldError(line, `Not sent to "${line.title}": it needed a confirmation`);
           if (nd.wait) {
             // Server already concatenates the previous prefix into `heard`.
             line.prefix = heard;
@@ -520,7 +573,24 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     }
     const wav = sliceAndEncodeWav(samples, sampleRateRef.current);
     const durationSec = samples.length / sampleRateRef.current;
-    void postTurn(line, { audio: wav, durationSec, hold, ...(releaseSend ? { releaseSend: true } : {}) });
+    void postTurn(line, {
+      audio: wav,
+      durationSec,
+      hold,
+      ...(releaseSend ? { releaseSend: true } : {}),
+      ...(speechGuardRef.current ? { guard: true } : {}),
+    });
+  };
+
+  const markSpeechStart = (line: CallLine) => {
+    speechGuardRef.current = replyGuarded({
+      announcing: Boolean(announcingRef.current && ttsRef.current?.playing),
+      endedAt: announceEndedAtRef.current,
+      now: Date.now(),
+    });
+    if (announcingRef.current && !ttsRef.current?.playing && line.speaking === 0) {
+      ttsRef.current?.stop();
+    }
   };
 
   const handleVad = (e: VadEvent) => {
@@ -529,21 +599,29 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     if (e.type === 'utteranceStart') {
       line.flushTimer.cancel();
       if (line.sendWindow.pause()) line.sendHeld = true;
+      markSpeechStart(line);
       const playing = ttsRef.current?.playing;
       if (playing && !bargeInRef.current) return;
       if (playing) {
+        const talking = line.speaking > 0;
         ttsRef.current?.stop();
-        abortTurn(line);
+        if (talking) abortTurn(line);
       }
+      hearingRef.current = true;
       setHearing(true);
       return;
     }
     if (e.type === 'resumed') {
+      hearingRef.current = true;
       setHearing(true);
       return;
     }
     if (e.type === 'utteranceEnd') {
-      if (!e.capped) setHearing(false);
+      lastSoundAtRef.current = Date.now();
+      if (!e.capped) {
+        hearingRef.current = false;
+        setHearing(false);
+      }
       const hold = Boolean(e.capped) && line.prefix.length <= PREFIX_HOLD_MAX_CHARS;
       postSlice(e.startT, e.endT, hold);
     }
@@ -556,7 +634,9 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     const hold = pttHoldRef.current;
     pttHoldRef.current = null;
     setHolding(false);
+    hearingRef.current = false;
     setHearing(false);
+    lastSoundAtRef.current = Date.now();
     const seg = endT == null ? null : endPtt(hold, endT);
     if (!seg) {
       if (line && line.sendHeld) { line.sendHeld = false; line.sendWindow.flush(); }
@@ -578,10 +658,13 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     setError(null);
     line.flushTimer.cancel();
     if (line.sendWindow.pause()) line.sendHeld = true;
+    markSpeechStart(line);
     if (ttsRef.current?.playing) {
+      const talking = line.speaking > 0;
       ttsRef.current.stop();
-      abortTurn(line);
+      if (talking) abortTurn(line);
     }
+    hearingRef.current = true;
     setHearing(true);
     setHolding(true);
   }, []);
@@ -605,10 +688,11 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const holdCurrent = useCallback(() => {
     finishPtt(lastAudioTRef.current);
     vadRef.current?.reset();
+    hearingRef.current = false;
     setHearing(false);
     const line = lineRef.current;
     if (!line || line.ended) return;
-    const row = holdLine(line, Boolean(ttsRef.current?.playing));
+    const row = holdLine(line, line.speaking > 0);
     heldLinesRef.current.set(line.conversationId, line);
     lineRef.current = null;
     updateHeld([...heldRef.current.filter((r) => r.conversationId !== line.conversationId), row]);
@@ -626,6 +710,47 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     });
     ttsRef.current?.stop();
   }, []);
+
+  const tryAnnounce = () => {
+    if (!activeRef.current) return;
+    if (!heldRef.current.some((r) => r.news)) return;
+    if (announcingRef.current) return;
+    const row = nextAnnouncement(heldRef.current);
+    if (!row?.news) return;
+    const line = lineRef.current;
+    const tts = ttsRef.current;
+    if (!line || line.ended || !tts) return;
+    const now = Date.now();
+    if (!canAnnounce({
+      synced: statusesSyncedRef.current,
+      speaking: Boolean(tts.playing) || line.speaking > 0,
+      turnInFlight: thinkingRef.current || Boolean(line.turnQueue.inFlightKind),
+      vadIdle: (vadRef.current?.getState() ?? 'idle') === 'idle' && !hearingRef.current,
+      pttHeld: Boolean(pttHoldRef.current),
+      sendPending: Boolean(line.sendWindow.pending),
+      prefix: line.prefix,
+      confirming: line.confirming,
+      sinceSoundMs: now - lastSoundAtRef.current,
+      waitedMs: now - row.news.at,
+    })) return;
+    const at = row.news.at;
+    const others = [
+      ...heldRef.current.filter((r) => r.conversationId !== row.conversationId),
+      { conversationId: line.conversationId, title: line.title },
+    ];
+    const text = announcementText(row, others, (id) => projectNameForRef.current(id));
+    announcingRef.current = { conversationId: row.conversationId, at };
+    addCaption(line, 'voice', text);
+    tts.enqueue(text, {
+      lead: announceChime(),
+      onEnd: (r) => {
+        announcingRef.current = null;
+        if (r !== 'unheard') announceEndedAtRef.current = Date.now();
+        updateHeld(settleAnnouncement(heldRef.current, row.conversationId, at, r));
+      },
+    });
+  };
+  tryAnnounceRef.current = tryAnnounce;
 
   const openMedia = async () => {
     const settings = await api.getVoiceSettings();
@@ -698,6 +823,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     tts.onPlayingChange = (on) => {
       setTtsPlaying(on);
       vad.setPlayback(on);
+      if (!on) lastSoundAtRef.current = Date.now();
     };
     tts.onIdle = () => vad.setPlayback(false);
     tts.unlock();
@@ -714,6 +840,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     if (startingRef.current) return;
     const row = heldRef.current.find((r) => r.conversationId === target.conversationId) ?? null;
     if (lineRef.current) holdCurrent();
+    announcingRef.current = null;
+    announceEndedAtRef.current = null;
     startingRef.current = true;
     setStarting(true);
     const startAc = new AbortController();
@@ -761,6 +889,10 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
           : null;
       }
       line.lastSpokenAt = Date.now();
+      line.guardNext = false;
+      line.confirming = false;
+      line.speaking = 0;
+      lastSoundAtRef.current = Date.now();
       updateHeld(heldRef.current.filter((r) => r.conversationId !== target.conversationId));
       lineRef.current = line;
       setCallConversationId(target.conversationId);
@@ -1059,6 +1191,13 @@ function latestFinalMsgTs(events: NormalisedEvent[]): number | null {
     });
     if (next !== heldRef.current) updateHeld(next);
   }, [opts.conversationStatuses, opts.statusesSynced, held, opts.conversationId]);
+
+  useEffect(() => {
+    if (!active) return;
+    if (!held.some((r) => r.news)) return;
+    const id = window.setInterval(() => tryAnnounceRef.current(), 500);
+    return () => window.clearInterval(id);
+  }, [active, held]);
 
   // Keep the call alive when switching to another conversation; it stays bound
   // to the attached line and is still active when the operator switches back.

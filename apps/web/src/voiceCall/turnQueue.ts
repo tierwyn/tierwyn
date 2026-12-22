@@ -7,6 +7,8 @@ export interface QueuedUtterance<TAudio> {
   hold?: boolean;
   /** This utterance decides a send held by `SendWindow.pause()`. */
   releaseSend?: boolean;
+  /** Confirm the reply target after an announcement (or a follow-up to one). */
+  guard?: boolean;
 }
 
 export type DrainNext<TAudio> =
@@ -54,6 +56,7 @@ export class VoiceTurnQueue<TAudio = Blob> {
       durationSec: item.durationSec,
       ...(item.hold ? { hold: true } : {}),
       ...(item.releaseSend ? { releaseSend: true } : {}),
+      ...(item.guard ? { guard: true } : {}),
     });
   }
 

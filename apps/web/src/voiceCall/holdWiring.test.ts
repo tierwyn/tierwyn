@@ -41,3 +41,41 @@ describe('hold wiring', () => {
     expect(app).toContain('convId !== frame.conversationId');
   });
 });
+
+const fn = (start: string, end: string) => {
+  const i = src.indexOf(start);
+  expect(i).toBeGreaterThan(-1);
+  return src.slice(i, src.indexOf(end, i));
+};
+describe('announcement wiring', () => {
+  const vad = () => fn('const handleVad = ', 'handleVadRef.current = handleVad');
+  it('the guard is read when speech starts, before anything is stopped', () => {
+    for (const b of [vad(), body('pttDown')]) {
+      expect(b.indexOf('markSpeechStart(')).toBeGreaterThan(-1);
+      expect(b.indexOf('markSpeechStart(')).toBeLessThan(b.indexOf('.stop()'));
+    }
+  });
+  it('barge-in aborts the turn only when the line itself was talking', () => {
+    for (const b of [vad(), body('pttDown')]) expect(b).toMatch(/if \(talking\) abortTurn\(line\)/);
+  });
+  it('audio and flush turns both carry the guard; a wait or a confirmation keeps it', () => {
+    const b = fn('const postTurn = async', 'postTurnRef.current = postTurn');
+    expect(b).toContain("fd.append('guard', '1')");
+    expect(b).toMatch(/kind: 'flush'[\s\S]{0,200}guard: true/);
+    expect(b).toContain('line.guardNext = guard && Boolean(nd.wait || nd.confirm)');
+  });
+  it('a confirmation nobody can answer is reported, not dropped', () => {
+    expect(src).toMatch(/nd\.confirm && !attached\(\)[\s\S]{0,80}markHeldError\(/);
+  });
+  it('switching calls clears the guard after push-to-talk has been posted', () => {
+    const b = body('startCall');
+    expect(b.indexOf('announceEndedAtRef.current = null')).toBeGreaterThan(b.indexOf('holdCurrent('));
+  });
+  it('announcing goes through the quiet rule and never through speak()', () => {
+    const b = fn('const tryAnnounce = ', '\n  };');
+    expect(b).toContain('canAnnounce(');
+    expect(b).toContain('settleAnnouncement(');
+    expect(b).not.toContain('speak(');
+    expect(b).not.toContain('postTurn');
+  });
+});

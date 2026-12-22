@@ -25,6 +25,10 @@ export interface CallLine {
   spokenInteraction: string | null;
   lastSpokenAt: number;
   pickup: PickupReport | null;
+  /** Line speech jobs not yet ended (announcements do not increment this). */
+  speaking: number;
+  guardNext: boolean;
+  confirming: boolean;
 }
 
 export function createCallLine(i: { callId: string; conversationId: string; title: string }): CallLine {
@@ -47,6 +51,9 @@ export function createCallLine(i: { callId: string; conversationId: string; titl
     spokenInteraction: null,
     lastSpokenAt: 0,
     pickup: null,
+    speaking: 0,
+    guardNext: false,
+    confirming: false,
   };
 }
 
