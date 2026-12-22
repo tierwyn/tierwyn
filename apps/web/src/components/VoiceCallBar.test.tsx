@@ -1,8 +1,8 @@
 import React from 'react';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
-import { HeldCallRows, VoiceCallBar } from './VoiceCallBar.js';
+import { HeldCallRows, VoiceCallBar, attachLongPressBlocker, createTapHandlers } from './VoiceCallBar.js';
 import type { HeldCall } from '../voiceCall/heldCalls.js';
 import { IDLE_TURN_WATCH } from '../voiceCall/turnWatch.js';
 
@@ -106,6 +106,78 @@ describe('VoiceCallBar locked recording', () => {
       expect(out).not.toContain('is-ptt');
       expect(out).not.toContain('>Mute<');
     }
+  });
+});
+
+describe('VoiceCallBar touch discard/send reliability', () => {
+  const ptr = (overrides: Partial<{ pointerId: number; pointerType: string; button: number }> = {}) => ({
+    pointerId: 1,
+    pointerType: 'touch',
+    button: 0,
+    ...overrides,
+  });
+
+  it('fires on touch pointerdown + pointerup even when synthetic click is suppressed', () => {
+    const onCancel = vi.fn();
+    const handlers = createTapHandlers(onCancel);
+    handlers.onPointerDown(ptr());
+    handlers.onPointerUp(ptr());
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('deduplicates the trailing synthetic click after pointerup', () => {
+    const onCancel = vi.fn();
+    const handlers = createTapHandlers(onCancel);
+    handlers.onPointerDown(ptr());
+    handlers.onPointerUp(ptr());
+    handlers.onClick();
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a stray pointerup without a matching pointerdown (e.g. finger lift after swipe-to-lock)', () => {
+    const onCancel = vi.fn();
+    const handlers = createTapHandlers(onCancel);
+    handlers.onPointerUp(ptr({ pointerId: 7 }));
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it('does not fire after pointercancel or right-click mouse down', () => {
+    const onCancel = vi.fn();
+    const handlers = createTapHandlers(onCancel);
+    handlers.onPointerDown(ptr());
+    handlers.onPointerCancel();
+    handlers.onPointerUp(ptr());
+    handlers.onPointerDown(ptr({ pointerType: 'mouse', button: 2 }));
+    handlers.onPointerUp(ptr({ pointerType: 'mouse', button: 2 }));
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it('still fires on keyboard or programmatic click without pointer events', () => {
+    const onSend = vi.fn();
+    const handlers = createTapHandlers(onSend);
+    handlers.onClick();
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('attachLongPressBlocker prevents touchstart while active and cleans up on unmount', () => {
+    const target = new EventTarget();
+    const cleanup = attachLongPressBlocker(target);
+    const ev1 = new Event('touchstart', { cancelable: true });
+    target.dispatchEvent(ev1);
+    expect(ev1.defaultPrevented).toBe(true);
+
+    cleanup();
+    const ev2 = new Event('touchstart', { cancelable: true });
+    target.dispatchEvent(ev2);
+    expect(ev2.defaultPrevented).toBe(false);
+  });
+
+  it('keeps distinct React keys for push vs locked cancel buttons and releases pointer capture on lock', () => {
+    const src = readFileSync(new URL('./VoiceCallBar.tsx', import.meta.url), 'utf8');
+    expect(src).toContain('key="ptt-cancel"');
+    expect(src).toContain('key="ptt-hold"');
+    expect(src).toContain('key="ptt-send"');
+    expect(src).toContain('releasePointerCapture');
   });
 });
 

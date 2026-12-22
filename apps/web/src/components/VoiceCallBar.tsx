@@ -57,10 +57,49 @@ function formatElapsed(sec: number): string {
 }
 
 /** iOS selects nearby text on a long press even when the button itself is unselectable.
- *  React's touchstart is passive, so this has to be a native listener. */
-const blockLongPress = (el: HTMLButtonElement | null) => {
-  el?.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
-};
+ *  React's touchstart is passive, so this has to be a native listener — and must be
+ *  removed on cleanup so a reused/unmounted button never leaks click-suppressing preventDefault. */
+export function attachLongPressBlocker(el: EventTarget): () => void {
+  const block = (e: Event) => e.preventDefault();
+  el.addEventListener('touchstart', block, { passive: false });
+  return () => el.removeEventListener('touchstart', block);
+}
+
+interface TapPointerEvent {
+  pointerId: number;
+  pointerType: string;
+  button: number;
+}
+
+/** Dispatches reliably on touch (pointerdown + pointerup) even if a mobile browser suppresses
+ *  synthetic click, deduplicates the trailing click, ignores stray pointerup without matching
+ *  pointerdown (e.g. finger lift after swipe-to-lock), and still supports keyboard click. */
+export function createTapHandlers(onAction?: () => void) {
+  let downPointerId: number | null = null;
+  let handledAt = 0;
+  return {
+    onPointerDown(e: TapPointerEvent) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      downPointerId = e.pointerId;
+    },
+    onPointerUp(e: TapPointerEvent) {
+      if (downPointerId !== e.pointerId) return;
+      downPointerId = null;
+      handledAt = Date.now();
+      onAction?.();
+    },
+    onPointerCancel() {
+      downPointerId = null;
+    },
+    onClick() {
+      if (handledAt && Date.now() - handledAt < 400) {
+        handledAt = 0;
+        return;
+      }
+      onAction?.();
+    },
+  };
+}
 
 function captionPrefix(kind: VoiceCallCaption['kind']): string {
   if (kind === 'you') return 'You:';
@@ -182,11 +221,24 @@ export function VoiceCallBar({
   awayTitle, onReturn, heldCount = 0,
 }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const pttBtnRef = useRef<HTMLButtonElement>(null);
   const pressYRef = useRef(0);
   const push = inputMode === 'push';
   const locked = lockedSec != null;
   const [expanded, setExpanded] = useState(() => defaultExpanded ?? narrowScreen());
   const showCaptions = !stripOnly && expanded && captions.length > 0;
+
+  const cancelActionRef = useRef(onPttCancel);
+  cancelActionRef.current = onPttCancel;
+  const sendActionRef = useRef(onPttSend);
+  sendActionRef.current = onPttSend;
+  const cancelTapHandlers = useRef(createTapHandlers(() => cancelActionRef.current?.())).current;
+  const sendTapHandlers = useRef(createTapHandlers(() => sendActionRef.current?.())).current;
+
+  useEffect(() => {
+    if (!push || locked || !pttBtnRef.current) return;
+    return attachLongPressBlocker(pttBtnRef.current);
+  }, [push, locked]);
 
   useEffect(() => {
     // Inside the mobile sheet, focus belongs to the textarea (keyboard stays up).
@@ -221,9 +273,10 @@ export function VoiceCallBar({
         {locked ? (
           <>
             <button
+              key="ptt-cancel"
               type="button"
               className="voice-call-btn voice-call-rec-btn"
-              onClick={onPttCancel}
+              {...cancelTapHandlers}
               title="Discard recording"
               aria-label="Discard recording"
             >
@@ -237,7 +290,8 @@ export function VoiceCallBar({
         ) : push ? (
           <>
             <button
-              ref={blockLongPress}
+              key="ptt-hold"
+              ref={pttBtnRef}
               type="button"
               className={`voice-call-chip voice-call-chip-${chip} is-ptt${holding ? ' is-held' : ''}`}
               aria-pressed={holding}
@@ -252,7 +306,12 @@ export function VoiceCallBar({
               }}
               onPointerMove={(e) => {
                 // Touch and pen only: a mouse hold keeps its plain press/release meaning.
-                if (holding && e.pointerType !== 'mouse' && swipedToLock(pressYRef.current, e.clientY)) onPttLock?.();
+                if (holding && e.pointerType !== 'mouse' && swipedToLock(pressYRef.current, e.clientY)) {
+                  if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                  onPttLock?.();
+                }
               }}
               onPointerUp={() => onPttUp?.()}
               onPointerCancel={() => onPttUp?.()}
@@ -304,9 +363,10 @@ export function VoiceCallBar({
         </span>
         {locked ? (
           <button
+            key="ptt-send"
             type="button"
             className="voice-call-btn voice-call-rec-btn voice-call-rec-send"
-            onClick={onPttSend}
+            {...sendTapHandlers}
             title="Recording locked — tap to send"
             aria-label="Recording locked — tap to send"
           >

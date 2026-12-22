@@ -25651,6 +25651,7 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
   min-height: 40px;
   padding: 6px;
   border-radius: 999px;
+  touch-action: manipulation;
 }
 .voice-call-btn.voice-call-rec-send { color: var(--accent); border-color: var(--accent); }
 .voice-call-meter {
