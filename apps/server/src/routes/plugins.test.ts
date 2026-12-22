@@ -539,7 +539,7 @@ describe('GET /agent/usage (builtin quota projection)', () => {
     expect(res.status).toBe(401);
   });
 
-  it('200s with a spawn-scoped token and returns 5 builtin agents in order', async () => {
+  it('200s with a spawn-scoped token and returns 7 builtin agents in order', async () => {
     const tok = issueSpawnToken('conv-u', 'sess-u', 'spawn');
     const res = await fetch(agentUsageUrl(), { headers: { Authorization: `Bearer ${tok}` } });
     expect(res.status).toBe(200);
@@ -549,7 +549,7 @@ describe('GET /agent/usage (builtin quota projection)', () => {
       providers: unknown[];
       updatedAt: number;
     };
-    expect(body.builtins.map((a) => a.agentType)).toEqual(['claude-code', 'codex', 'antigravity', 'grok-build', 'kiro', 'copilot']);
+    expect(body.builtins.map((a) => a.agentType)).toEqual(['claude-code', 'codex', 'antigravity', 'grok-build', 'grok-bot', 'kiro', 'copilot']);
     // Deprecated alias kept for older consumers.
     expect(body.agents).toEqual(body.builtins);
     expect(Array.isArray(body.providers)).toBe(true);
@@ -573,7 +573,7 @@ describe('GET /agent/usage (builtin quota projection)', () => {
     const res = await fetch(agentUsageUrl(), { headers: { Cookie: 'tierwyn=fake' } });
     expect(res.status).toBe(200);
     const body = (await res.json()) as { builtins: unknown[] };
-    expect(body.builtins).toHaveLength(6);
+    expect(body.builtins).toHaveLength(7);
   });
 
   it('body is agent-safe: allowlisted keys only, no provider card, insights never called', async () => {
@@ -587,7 +587,7 @@ describe('GET /agent/usage (builtin quota projection)', () => {
     for (const entry of body.builtins) {
       expect(Object.keys(entry).every((k) => allow.includes(k))).toBe(true);
     }
-    expect(body.builtins.map((a) => a.agentType)).toEqual(['claude-code', 'codex', 'antigravity', 'grok-build', 'kiro', 'copilot']);
+    expect(body.builtins.map((a) => a.agentType)).toEqual(['claude-code', 'codex', 'antigravity', 'grok-build', 'grok-bot', 'kiro', 'copilot']);
     const raw = JSON.stringify(body);
     expect(raw).not.toContain('pluginId');
     expect(raw).not.toContain('installHint');
