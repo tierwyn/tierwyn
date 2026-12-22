@@ -43,7 +43,7 @@ import { getBtw } from '../repositories/btw.js';
 import { redactAll } from '../secrets/redactAll.js';
 import type { StartBtwResult } from './btw.js';
 import { clipTail, digestEvents, helloBrief, progressWorthy, stripDigestTags } from '../voiceCall/digest.js';
-import { buildFacts, pendingApprovals } from '../voiceCall/facts.js';
+import { buildFacts, kickUsageFetch, pendingApprovals, type UsageCache } from '../voiceCall/facts.js';
 import { pickupWindow } from '../voiceCall/pickup.js';
 import { isHallucination } from '../voiceCall/hallucination.js';
 import { buildWhisperPrompt, isLowYieldTranscript } from '../voiceCall/vocab.js';
@@ -143,6 +143,8 @@ interface CallState {
   pendingConfirm: { text: string; reading?: string; readOnly?: true; btw?: true } | null;
   pendingBtw: Map<string, string>;
   cold: boolean;
+  /** Per-call quota snapshot; filled by a background fetch, never awaited on the turn. */
+  usageCache: UsageCache;
 }
 
 function isWhisperModel(v: unknown): v is WhisperModel {
@@ -442,6 +444,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         pendingConfirm: null,
         pendingBtw: new Map(),
         cold: false,
+        usageCache: {},
       };
       calls.set(call.callId, call);
       armIdle(call);
@@ -533,13 +536,17 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           && factsEligible(project, db, call.conversationId)
         ) {
           const agentType = lastAgentTypeForEvents(events);
-          const usage = agentType && deps.usageForAgent
-            ? () => deps.usageForAgent!(agentType)
-            : undefined;
+          if (agentType && deps.usageForAgent) {
+            kickUsageFetch(
+              call.usageCache,
+              () => deps.usageForAgent!(agentType),
+              now,
+            );
+          }
           factsPromise = buildFacts({
             root: project.rootPath,
             events,
-            ...(usage ? { usage } : {}),
+            usageView: call.usageCache.view,
             ...(deps.factsGit ? { git: deps.factsGit } : {}),
           });
         }

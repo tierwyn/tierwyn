@@ -1774,8 +1774,12 @@ describe('voice-call routes', () => {
       expect(turn.status).toBe(200);
       await readNdjson(turn);
       expect(backend.inputs[0]?.digest).toContain('server facts:\nbranch: main');
-      expect(backend.inputs[0]?.digest).toContain('quota: Claude Code 5h 30%');
+      expect(backend.inputs[0]?.digest).not.toContain('quota:');
       expect(order[0]).toBe('git');
+      const fd2 = new FormData();
+      fd2.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u2.wav');
+      await readNdjson(await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd2 }));
+      expect(backend.inputs[1]?.digest).toContain('quota: Claude Code 5h 30%');
     } finally {
       await close();
     }
@@ -1838,6 +1842,164 @@ describe('voice-call routes', () => {
       const lines = await readNdjson(turn) as Array<Record<string, unknown>>;
       expect(lines.some((l) => l.t === 'done')).toBe(true);
       expect(backend.inputs[0]?.digest).not.toContain('server facts:');
+    } finally {
+      await close();
+    }
+  });
+
+  it('slow usage fetch is started on turn 1, not abandoned, and lands on turn 2', async () => {
+    const sess = createSession(db, { id: 'sess-vc-usage-async', conversationId: cid });
+    const claudeProfile = catalogue.listProfiles().find((p) => p.agentType === 'claude-code')!;
+    appendEvent(db, {
+      sessionId: sess.id,
+      type: 'prompt',
+      payload: { text: 'check quota' },
+      sender: 'user',
+      agentModelId: claudeProfile.id,
+    });
+    let usageCalls = 0;
+    let release!: (view: {
+      agentType: string;
+      label: string;
+      installed: boolean;
+      groups: { id: string; label: string; fiveHourPct: number }[];
+    }) => void;
+    const gate = new Promise<Parameters<typeof release>[0]>((r) => { release = r; });
+    const backend = scriptedBackend(['N\nLater.\n']);
+    const app = appWith(backend, {
+      factsGit: async () => '## main\n',
+      usageForAgent: async (agentType) => {
+        usageCalls += 1;
+        const view = await gate;
+        return { ...view, agentType };
+      },
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await startCall(base, { conversationId: cid });
+      const hello1 = await readNdjson(await turn(base, callId, { kind: 'hello' }));
+      expect(hello1.some((l) => (l as { t: string }).t === 'done')).toBe(true);
+      expect(backend.inputs[0]?.digest).not.toContain('quota:');
+      expect(usageCalls).toBe(1);
+
+      const hello2 = await readNdjson(await turn(base, callId, { kind: 'hello' }));
+      expect(hello2.some((l) => (l as { t: string }).t === 'done')).toBe(true);
+      expect(backend.inputs[1]?.digest).not.toContain('quota:');
+      expect(usageCalls).toBe(1);
+
+      release({
+        agentType: 'claude-code',
+        label: 'Claude Code',
+        installed: true,
+        groups: [{ id: 'd', label: 'Claude Code', fiveHourPct: 30 }],
+      });
+      await viWait(() => usageCalls === 1 && Boolean(backend.inputs[1]));
+      await new Promise((r) => setTimeout(r, 20));
+
+      await readNdjson(await turn(base, callId, { kind: 'hello' }));
+      expect(usageCalls).toBe(1);
+      expect(backend.inputs[2]?.digest).toContain('quota: Claude Code 5h 30%');
+    } finally {
+      await close();
+    }
+  });
+
+  it('stale usage cache (>60s) triggers a refresh fetch that lands on the next turn', async () => {
+    const sess = createSession(db, { id: 'sess-vc-usage-stale', conversationId: cid });
+    const claudeProfile = catalogue.listProfiles().find((p) => p.agentType === 'claude-code')!;
+    appendEvent(db, {
+      sessionId: sess.id,
+      type: 'prompt',
+      payload: { text: 'check quota' },
+      sender: 'user',
+      agentModelId: claudeProfile.id,
+    });
+    let t = 1_000_000;
+    let pct = 10;
+    let usageCalls = 0;
+    const backend = scriptedBackend(['N\nOk.\n']);
+    const app = appWith(backend, {
+      now: () => t,
+      factsGit: async () => '## main\n',
+      usageForAgent: async (agentType) => {
+        usageCalls += 1;
+        return {
+          agentType,
+          label: 'Claude Code',
+          installed: true,
+          groups: [{ id: 'd', label: 'Claude Code', fiveHourPct: pct }],
+        };
+      },
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await startCall(base, { conversationId: cid });
+      await readNdjson(await turn(base, callId, { kind: 'hello' }));
+      await new Promise((r) => setTimeout(r, 20));
+      await readNdjson(await turn(base, callId, { kind: 'hello' }));
+      expect(backend.inputs[1]?.digest).toContain('quota: Claude Code 5h 10%');
+      expect(usageCalls).toBe(1);
+
+      t += 61_000;
+      pct = 90;
+      await readNdjson(await turn(base, callId, { kind: 'hello' }));
+      expect(backend.inputs[2]?.digest).toContain('quota: Claude Code 5h 10%');
+      expect(usageCalls).toBe(2);
+      await new Promise((r) => setTimeout(r, 20));
+      await readNdjson(await turn(base, callId, { kind: 'hello' }));
+      expect(backend.inputs[3]?.digest).toContain('quota: Claude Code 5h 90%');
+    } finally {
+      await close();
+    }
+  });
+
+  it('usage fetch failure leaves the cache intact and never fails the turn', async () => {
+    const sess = createSession(db, { id: 'sess-vc-usage-fail', conversationId: cid });
+    const claudeProfile = catalogue.listProfiles().find((p) => p.agentType === 'claude-code')!;
+    appendEvent(db, {
+      sessionId: sess.id,
+      type: 'prompt',
+      payload: { text: 'check quota' },
+      sender: 'user',
+      agentModelId: claudeProfile.id,
+    });
+    let t = 1_000_000;
+    let shouldThrow = false;
+    const backend = scriptedBackend(['N\nOk.\n']);
+    const app = appWith(backend, {
+      now: () => t,
+      factsGit: async () => '## main\n',
+      usageForAgent: async (agentType) => {
+        if (shouldThrow) throw new Error('probe failed');
+        return {
+          agentType,
+          label: 'Claude Code',
+          installed: true,
+          groups: [{ id: 'd', label: 'Claude Code', fiveHourPct: 30 }],
+        };
+      },
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await startCall(base, { conversationId: cid });
+      const first = await turn(base, callId, { kind: 'hello' });
+      expect(first.status).toBe(200);
+      await readNdjson(first);
+      await new Promise((r) => setTimeout(r, 20));
+      await readNdjson(await turn(base, callId, { kind: 'hello' }));
+      expect(backend.inputs[1]?.digest).toContain('quota: Claude Code 5h 30%');
+
+      t += 61_000;
+      shouldThrow = true;
+      const stale = await turn(base, callId, { kind: 'hello' });
+      expect(stale.status).toBe(200);
+      await readNdjson(stale);
+      expect(backend.inputs[2]?.digest).toContain('quota: Claude Code 5h 30%');
+      await new Promise((r) => setTimeout(r, 20));
+      const afterFail = await turn(base, callId, { kind: 'hello' });
+      expect(afterFail.status).toBe(200);
+      await readNdjson(afterFail);
+      expect(backend.inputs[3]?.digest).toContain('quota: Claude Code 5h 30%');
     } finally {
       await close();
     }

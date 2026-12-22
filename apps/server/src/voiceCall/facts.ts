@@ -6,13 +6,55 @@ import { stripDigestTags } from './digest.js';
 export const FACTS_CAP = 400;
 const DEFAULT_TIMEOUT_MS = 300;
 const MAX_LISTED_FILES = 2;
+/** Voice-call quota snapshot TTL; a stale entry is still shown this turn while a refresh runs. */
+export const USAGE_CACHE_TTL_MS = 60_000;
+
+export interface UsageCache {
+  view?: AgentUsageAgentView;
+  fetchedAt?: number;
+  inFlight?: Promise<void>;
+}
 
 export interface FactsInput {
   root: string;
   events: TranscriptEvent[];
+  /** Cached snapshot — used immediately, never waited on. Wins over `usage`. */
+  usageView?: AgentUsageAgentView;
   usage?: () => Promise<AgentUsageAgentView | undefined>;
   git?: (cwd: string, args: readonly string[]) => Promise<string>;
   timeoutMs?: number;
+}
+
+/**
+ * Start a background usage probe if the cache is empty or older than USAGE_CACHE_TTL_MS.
+ * Never abandons an in-flight fetch; failures leave the previous snapshot in place.
+ */
+export function kickUsageFetch(
+  cache: UsageCache,
+  fetch: () => Promise<AgentUsageAgentView | undefined>,
+  nowMs: () => number,
+): void {
+  const t = nowMs();
+  const fresh = cache.view != null
+    && cache.fetchedAt != null
+    && (t - cache.fetchedAt) <= USAGE_CACHE_TTL_MS;
+  if (fresh) return;
+  if (cache.inFlight) return;
+  const run = (async () => {
+    try {
+      const view = await fetch();
+      if (view !== undefined) {
+        cache.view = view;
+        cache.fetchedAt = nowMs();
+      }
+    } catch {
+      /* leave cache intact */
+    }
+  })();
+  cache.inFlight = run;
+  void run.finally(() => {
+    if (cache.inFlight === run) cache.inFlight = undefined;
+  });
 }
 
 /** Tool names of unresolved interaction_request events, newest last. */
@@ -143,12 +185,14 @@ export async function buildFacts(input: FactsInput): Promise<string> {
       )
     : Promise.resolve(undefined);
 
-  const usagePromise = input.usage
-    ? withTimeout(
-        Promise.resolve().then(() => input.usage!()).catch(() => undefined),
-        timeoutMs,
-      )
-    : Promise.resolve(undefined);
+  const usagePromise = Object.prototype.hasOwnProperty.call(input, 'usageView')
+    ? Promise.resolve(input.usageView)
+    : input.usage
+      ? withTimeout(
+          Promise.resolve().then(() => input.usage!()).catch(() => undefined),
+          timeoutMs,
+        )
+      : Promise.resolve(undefined);
 
   const [gitRes, usageRes] = await Promise.allSettled([gitPromise, usagePromise]);
   const gitRaw = gitRes.status === 'fulfilled' ? gitRes.value : undefined;

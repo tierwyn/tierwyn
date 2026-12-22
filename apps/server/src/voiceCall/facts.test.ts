@@ -1,6 +1,20 @@
 import { describe, it, expect } from 'vitest';
-import type { TranscriptEvent } from '@tierwyn/shared';
-import { buildFacts, pendingApprovals, FACTS_CAP } from './facts.js';
+import type { AgentUsageAgentView, TranscriptEvent } from '@tierwyn/shared';
+import {
+  buildFacts,
+  pendingApprovals,
+  FACTS_CAP,
+  USAGE_CACHE_TTL_MS,
+  kickUsageFetch,
+  type UsageCache,
+} from './facts.js';
+
+const quotaView = (pct: number): AgentUsageAgentView => ({
+  agentType: 'claude-code',
+  label: 'Claude Code',
+  installed: true,
+  groups: [{ id: 'd', label: 'Claude Code', fiveHourPct: pct }],
+});
 
 function ev(type: TranscriptEvent['type'], payload: Record<string, unknown>, seq = 1): TranscriptEvent {
   return {
@@ -122,5 +136,63 @@ describe('buildFacts', () => {
       git: async () => `## ${longName}\n`,
     });
     expect(capped.length).toBeLessThanOrEqual(FACTS_CAP);
+  });
+
+  it('uses a supplied usageView immediately and does not call usage', async () => {
+    let called = 0;
+    const out = await buildFacts({
+      root: '/repo',
+      events: [],
+      git: async () => '## main\n',
+      usageView: quotaView(30),
+      usage: async () => {
+        called += 1;
+        return quotaView(99);
+      },
+    });
+    expect(called).toBe(0);
+    expect(out).toContain('quota: Claude Code 5h 30%');
+  });
+});
+
+describe('kickUsageFetch', () => {
+  it('does not start a second fetch while one is in flight', async () => {
+    const cache: UsageCache = {};
+    let n = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const fetch = async () => {
+      n += 1;
+      await gate;
+      return quotaView(40);
+    };
+    kickUsageFetch(cache, fetch, () => 0);
+    kickUsageFetch(cache, fetch, () => 0);
+    expect(n).toBe(1);
+    expect(cache.view).toBeUndefined();
+    release();
+    await cache.inFlight;
+    expect(cache.view?.groups[0]?.fiveHourPct).toBe(40);
+  });
+
+  it('refreshes when the cache is older than the TTL', async () => {
+    const cache: UsageCache = { view: quotaView(10), fetchedAt: 0 };
+    let n = 0;
+    kickUsageFetch(cache, async () => {
+      n += 1;
+      return quotaView(90);
+    }, () => USAGE_CACHE_TTL_MS + 1);
+    expect(n).toBe(1);
+    await cache.inFlight;
+    expect(cache.view?.groups[0]?.fiveHourPct).toBe(90);
+  });
+
+  it('leaves the cache intact when the fetch throws', async () => {
+    const cache: UsageCache = { view: quotaView(30), fetchedAt: 0 };
+    kickUsageFetch(cache, async () => {
+      throw new Error('probe failed');
+    }, () => USAGE_CACHE_TTL_MS + 1);
+    await cache.inFlight;
+    expect(cache.view?.groups[0]?.fiveHourPct).toBe(30);
   });
 });
