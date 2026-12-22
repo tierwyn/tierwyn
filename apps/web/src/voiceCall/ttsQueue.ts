@@ -8,8 +8,10 @@ import type { TtsProvider } from '@tierwyn/shared';
 const SILENT_WAV =
   'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=';
 
+export type SpeechOutcome = 'played' | 'cut' | 'unheard';
+
 export interface TtsQueue {
-  enqueue(text: string): void;
+  enqueue(text: string, o?: { lead?: Blob; onEnd?: (r: SpeechOutcome) => void }): void;
   stop(): void;
   unlock(): void;
   readonly playing: boolean;
@@ -40,6 +42,9 @@ interface Job {
   ready: boolean;
   browser: boolean;
   fetching: boolean;
+  lead?: Blob;
+  onEnd?: (r: SpeechOutcome) => void;
+  started: boolean;
 }
 
 export function createTtsQueue(opts: TtsQueueOpts): TtsQueue {
@@ -54,7 +59,7 @@ export function createTtsQueue(opts: TtsQueueOpts): TtsQueue {
   let settlePlay: (() => void) | null = null;
 
   const queue: TtsQueue = {
-    enqueue(text: string) {
+    enqueue(text: string, o?: { lead?: Blob; onEnd?: (r: SpeechOutcome) => void }) {
       const t = text.trim();
       if (!t) return;
       jobs.push({
@@ -63,11 +68,15 @@ export function createTtsQueue(opts: TtsQueueOpts): TtsQueue {
         ready: opts.provider === 'browser',
         browser: opts.provider === 'browser',
         fetching: false,
+        ...(o?.lead ? { lead: o.lead } : {}),
+        ...(o?.onEnd ? { onEnd: o.onEnd } : {}),
+        started: false,
       });
       void fillAhead();
       void pump();
     },
     stop() {
+      const pending = jobs.slice();
       gen += 1;
       jobs.length = 0;
       for (const c of fetchAbort) c.abort();
@@ -87,6 +96,10 @@ export function createTtsQueue(opts: TtsQueueOpts): TtsQueue {
       pumping = false;
       setPlaying(false);
       queue.onIdle?.();
+      for (let i = 0; i < pending.length; i++) {
+        const job = pending[i]!;
+        job.onEnd?.(job.started && i === 0 ? 'cut' : 'unheard');
+      }
     },
     unlock() {
       if (typeof Audio === 'undefined') return;
@@ -173,10 +186,16 @@ export function createTtsQueue(opts: TtsQueueOpts): TtsQueue {
           if (!job.ready) break;
         }
         setPlaying(true);
+        job.started = true;
+        if (job.lead) {
+          await playBlob(job.lead);
+          if (myGen !== gen) return;
+        }
         if (job.browser || !job.blob) await playBrowser(job.text);
         else await playBlob(job.blob);
         if (myGen !== gen) return;
         jobs.shift();
+        job.onEnd?.('played');
         void fillAhead();
       }
     } finally {

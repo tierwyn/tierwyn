@@ -131,4 +131,26 @@ describe('createTtsQueue', () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(q.playing).toBe(false);
   });
+
+  it('plays the lead first and reports each outcome once', async () => {
+    const audio = new FakeAudio();
+    const AudioCtor = function AudioCtor() { return audio; } as unknown as { new (src?: string): HTMLAudioElement };
+    const q = createTtsQueue({ provider: 'kokoro', synthesize: async () => blobOf(8), AudioCtor });
+    const log: string[] = [];
+    const tick = () => new Promise((r) => setTimeout(r, 10));
+    q.enqueue('Billing refactor finished.', { lead: blobOf(4), onEnd: (r) => log.push(`a:${r}`) });
+    await tick();
+    audio.onended?.();               // lead done
+    await tick();
+    expect(log).toEqual([]);         // text still playing
+    audio.onended?.();
+    await tick();
+    expect(log).toEqual(['a:played']);
+    q.enqueue('one', { onEnd: (r) => log.push(`b:${r}`) });
+    q.enqueue('two', { onEnd: (r) => log.push(`c:${r}`) });
+    await tick();
+    q.stop();
+    await tick();
+    expect(log).toEqual(['a:played', 'b:cut', 'c:unheard']);
+  });
 });
