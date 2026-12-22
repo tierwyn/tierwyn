@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import type { TranscriptEvent } from '@tierwyn/shared';
 import { issueSpawnToken, revokeSpawnTokensForConversation } from '../spawn/tokens.js';
-import { buildWhisperPrompt } from './vocab.js';
+import { buildWhisperPrompt, isLowYieldTranscript } from './vocab.js';
 
 function ev(over: Partial<TranscriptEvent> & Pick<TranscriptEvent, 'type'>): TranscriptEvent {
   return {
@@ -50,12 +50,22 @@ describe('buildWhisperPrompt', () => {
     expect(out.startsWith('Tierwyn')).toBe(true);
   });
 
-  it('caps at 800 characters without splitting a later token in', () => {
+  it('caps at 200 characters without splitting a later token in', () => {
     const vocabulary = Array.from({ length: 80 }, (_, i) => `Name${String(i).padStart(2, '0')}xx`).join(', ');
     const out = buildWhisperPrompt({ vocabulary });
-    expect(out.length).toBeLessThanOrEqual(800);
+    expect(out.length).toBeLessThanOrEqual(200);
+    expect(out.length).toBeGreaterThan(180);
     expect(out.endsWith(',')).toBe(false);
     expect(out).toContain('Name00xx');
+    expect(out).not.toContain('Name79xx');
+  });
+
+  it('may drop the held prefix when earlier tokens fill the cap', () => {
+    const vocabulary = Array.from({ length: 40 }, (_, i) => `Name${String(i).padStart(2, '0')}xx`).join(', ');
+    const prefix = 'I want you to check the weather in';
+    const out = buildWhisperPrompt({ vocabulary, prefix });
+    expect(out.length).toBeLessThanOrEqual(200);
+    expect(out).not.toContain(prefix);
   });
 
   it('includes file basenames and tool targets from events', () => {
@@ -154,6 +164,15 @@ describe('buildWhisperPrompt', () => {
     });
     expect(out.startsWith('Acme')).toBe(true);
     expect(out.endsWith('I want you to check the weather in')).toBe(true);
+  });
+
+  it('flags a long clip with fewer than 2.5 characters per second', () => {
+    expect(isLowYieldTranscript('and', 8)).toBe(true);
+    expect(isLowYieldTranscript('and end.', 4)).toBe(true);
+    expect(isLowYieldTranscript('0123456789', 4)).toBe(false);
+    expect(isLowYieldTranscript('and', 3.9)).toBe(false);
+    expect(isLowYieldTranscript('', 8)).toBe(true);
+    expect(isLowYieldTranscript('and', undefined)).toBe(false);
   });
 
   it('redacts secrets before they can land in argv', () => {

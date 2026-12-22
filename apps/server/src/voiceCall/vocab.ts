@@ -2,7 +2,19 @@ import { basename } from 'path';
 import type { TranscriptEvent } from '@tierwyn/shared';
 import { redactAll } from '../secrets/redactAll.js';
 
-const PROMPT_CAP = 800;
+/** Whisper continues a long initial prompt on quiet speech; keep this short. */
+export const PROMPT_CAP = 200;
+/** Retry unprompted when a clip this long (or longer) yields almost no text. */
+export const LOW_YIELD_MIN_SEC = 4;
+export const LOW_YIELD_CHARS_PER_SEC = 2.5;
+
+/** True when a long clip produced too few characters (typical prompt-continuation). */
+export function isLowYieldTranscript(text: string, durationSec: number | undefined): boolean {
+  if (durationSec == null || !Number.isFinite(durationSec) || durationSec < LOW_YIELD_MIN_SEC) {
+    return false;
+  }
+  return text.trim().length < durationSec * LOW_YIELD_CHARS_PER_SEC;
+}
 
 export interface WhisperPromptInput {
   vocabulary?: string;

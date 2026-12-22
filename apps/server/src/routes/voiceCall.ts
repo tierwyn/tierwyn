@@ -46,7 +46,7 @@ import { clipTail, digestEvents, helloBrief, progressWorthy, stripDigestTags } f
 import { buildFacts, pendingApprovals } from '../voiceCall/facts.js';
 import { pickupWindow } from '../voiceCall/pickup.js';
 import { isHallucination } from '../voiceCall/hallucination.js';
-import { buildWhisperPrompt } from '../voiceCall/vocab.js';
+import { buildWhisperPrompt, isLowYieldTranscript } from '../voiceCall/vocab.js';
 import { joinHeldPrefix } from '../voiceCall/prefixJoin.js';
 import {
   SESSION_ROTATE_AFTER,
@@ -202,6 +202,21 @@ function resolveSessionModel(db: Database): { model: string } | { error: string 
 function writeNdjson(res: Response, line: NdjsonLine): void {
   if (res.writableEnded) return;
   res.write(`${JSON.stringify(line)}\n`);
+}
+
+function sttStatsFrom(result: {
+  minP?: number;
+  meanP?: number;
+  lowTokens?: string[];
+  low?: boolean;
+}): ConfidenceStats {
+  return {
+    minP: result.minP,
+    meanP: result.meanP,
+    lowTokens: result.lowTokens ?? [],
+    low: result.low === true || (result.lowTokens?.length ?? 0) > 0
+      || (result.meanP != null && result.meanP < 0.55),
+  };
 }
 
 export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps): void {
@@ -600,36 +615,42 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             prefix,
           });
           vocabLen = whisperPrompt.length;
+          durationSec = typeof body.durationSec === 'number'
+            ? body.durationSec
+            : typeof body.durationSec === 'string'
+              ? Number(body.durationSec)
+              : undefined;
+          const clipSec = Number.isFinite(durationSec) ? durationSec : undefined;
           const sttStarted = now();
           try {
-            const result = await transcribeFn({
+            const transcribeOnce = (prompt?: string) => transcribeFn({
               inputPath: file.path,
               model,
               language: callSettings.language,
-              prompt: whisperPrompt,
+              ...(prompt ? { prompt } : {}),
               jsonFull: confirmEnabled,
               signal: ac.signal,
             });
+            const result = await transcribeOnce(whisperPrompt);
             heard = result.text.trim();
-            sttStats = {
-              minP: result.minP,
-              meanP: result.meanP,
-              lowTokens: result.lowTokens ?? [],
-              low: result.low === true || (result.lowTokens?.length ?? 0) > 0
-                || (result.meanP != null && result.meanP < 0.55),
-            };
+            sttStats = sttStatsFrom(result);
+            if (whisperPrompt && isLowYieldTranscript(heard, clipSec)) {
+              try {
+                const retry = await transcribeOnce();
+                heard = retry.text.trim();
+                sttStats = sttStatsFrom(retry);
+              } catch {
+                if (ac.signal.aborted) return;
+                // Keep the first-pass transcript rather than failing the turn.
+              }
+            }
           } catch (err) {
             if (ac.signal.aborted) return;
             res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
             return;
           }
           sttMs = now() - sttStarted;
-          durationSec = typeof body.durationSec === 'number'
-            ? body.durationSec
-            : typeof body.durationSec === 'string'
-              ? Number(body.durationSec)
-              : undefined;
-          if (isHallucination(heard, Number.isFinite(durationSec) ? durationSec : undefined, whisperPrompt)) {
+          if (isHallucination(heard, clipSec, whisperPrompt)) {
             res.setHeader('Content-Type', 'application/x-ndjson');
             writeNdjson(res, { t: 'dropped' });
             res.end();

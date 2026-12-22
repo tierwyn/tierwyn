@@ -670,7 +670,175 @@ describe('voice-call routes', () => {
       expect(seen[0]?.language).toBe('en');
       expect(seen[0]?.prompt).toContain('Bristol');
       expect(seen[0]?.prompt).toContain('Tierwyn');
-      expect(seen[0]?.prompt).toContain('and then');
+      expect(seen[0]?.prompt?.length).toBeLessThanOrEqual(200);
+    } finally {
+      await close();
+    }
+  });
+
+  it('retries Whisper unprompted when a ≥4s clip yields under 2.5 chars/s', async () => {
+    // Repro first-pass: Whisper continued the vocab prompt ("and") on an 8s quiet clip.
+    const calls: Array<{ prompt?: string }> = [];
+    const backend = scriptedBackend(['F\nOn it.\n']);
+    const retryText = 'whether the call on hold will speak when the agent finishes';
+    const app = appWith(backend, {
+      transcribe: async (opts) => {
+        calls.push({ prompt: opts.prompt });
+        if (opts.prompt) {
+          return { text: 'and', low: true, meanP: 0.12, minP: 0.05, lowTokens: ['and'] };
+        }
+        return { text: retryText, low: false, meanP: 0.95, minP: 0.9, lowTokens: [] };
+      },
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await startCall(base, { conversationId: cid });
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      fd.append('durationSec', '8');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(turn.status).toBe(200);
+      expect(calls).toHaveLength(2);
+      expect(calls[0]?.prompt).toBeTruthy();
+      expect(calls[1]?.prompt).toBeFalsy();
+      expect(await readNdjson(turn)).toEqual([
+        { t: 'heard', text: retryText },
+        { t: 'decision', forward: true, text: retryText },
+        { t: 'say', text: 'On it.' },
+        { t: 'done' },
+      ]);
+    } finally {
+      await close();
+    }
+  });
+
+  it('retry text and confidence replace the first pass (no confirm from the low-yield scores)', async () => {
+    const backend = scriptedBackend(['F\nOn it.\n']);
+    const retryText = 'I was speaking for at least ten seconds';
+    const app = appWith(backend, {
+      transcribe: async (opts) => {
+        if (opts.prompt) {
+          return { text: 'file,', low: true, meanP: 0.1, minP: 0.04, lowTokens: ['file'] };
+        }
+        return { text: retryText, low: false, meanP: 0.94, minP: 0.88, lowTokens: [] };
+      },
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await startCall(base, { conversationId: cid });
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      fd.append('durationSec', '11');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      const lines = await readNdjson(turn) as Array<Record<string, unknown>>;
+      expect(lines.find((l) => l.t === 'heard')).toEqual({ t: 'heard', text: retryText });
+      expect(lines.find((l) => l.t === 'decision')).toEqual({
+        t: 'decision',
+        forward: true,
+        text: retryText,
+      });
+      expect(lines.find((l) => l.t === 'decision')).not.toHaveProperty('confirm');
+    } finally {
+      await close();
+    }
+  });
+
+  it('retries empty first-pass results before the hallucination drop', async () => {
+    const retryText = 'can you look at the logs from the last call';
+    const backend = scriptedBackend(['N\nSure.\n']);
+    const app = appWith(backend, {
+      transcribe: async (opts) => {
+        if (opts.prompt) return { text: '   ' };
+        return { text: retryText, meanP: 0.9, minP: 0.8, low: false };
+      },
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await startCall(base, { conversationId: cid });
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      fd.append('durationSec', '8');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      const lines = await readNdjson(turn);
+      expect(lines).not.toEqual([{ t: 'dropped' }]);
+      expect(lines[0]).toEqual({ t: 'heard', text: retryText });
+    } finally {
+      await close();
+    }
+  });
+
+  it('does not retry clips under 4s even when the transcript is tiny', async () => {
+    let n = 0;
+    const backend = scriptedBackend(['N\nok']);
+    const app = appWith(backend, {
+      transcribe: async () => {
+        n += 1;
+        return { text: 'and' };
+      },
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await startCall(base, { conversationId: cid });
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      fd.append('durationSec', '3.9');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(turn.status).toBe(200);
+      expect(n).toBe(1);
+      const lines = await readNdjson(turn) as Array<Record<string, unknown>>;
+      expect(lines.find((l) => l.t === 'heard')).toEqual({ t: 'heard', text: 'and' });
+    } finally {
+      await close();
+    }
+  });
+
+  it('does not retry when yield is at least 2.5 characters per second', async () => {
+    let n = 0;
+    const backend = scriptedBackend(['F\nOn it.\n']);
+    const app = appWith(backend, {
+      transcribe: async () => {
+        n += 1;
+        return { text: '0123456789', meanP: 0.9, minP: 0.8, low: false };
+      },
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await startCall(base, { conversationId: cid });
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      fd.append('durationSec', '4');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(turn.status).toBe(200);
+      expect(n).toBe(1);
+      const lines = await readNdjson(turn) as Array<Record<string, unknown>>;
+      expect(lines.find((l) => l.t === 'heard')).toEqual({ t: 'heard', text: '0123456789' });
+    } finally {
+      await close();
+    }
+  });
+
+  it('retries a 4s clip that yields under 2.5 chars/s (9 characters)', async () => {
+    const calls: Array<{ prompt?: string }> = [];
+    const backend = scriptedBackend(['F\nOn it.\n']);
+    const retryText = 'please run the tests now';
+    const app = appWith(backend, {
+      transcribe: async (opts) => {
+        calls.push({ prompt: opts.prompt });
+        if (opts.prompt) return { text: 'and end.' };
+        return { text: retryText, meanP: 0.9, minP: 0.8, low: false };
+      },
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await startCall(base, { conversationId: cid });
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      fd.append('durationSec', '4');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(calls).toHaveLength(2);
+      expect(calls[1]?.prompt).toBeFalsy();
+      const lines = await readNdjson(turn) as Array<Record<string, unknown>>;
+      expect(lines.find((l) => l.t === 'heard')).toEqual({ t: 'heard', text: retryText });
     } finally {
       await close();
     }
