@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { VoiceCallInputMode } from '@tierwyn/shared';
 import type { VoiceCallCaption, VoiceCallChip } from '../useVoiceCall.js';
 
@@ -18,6 +18,16 @@ interface Props {
   onToggleInputMode?: () => void;
   onPttDown?: () => void;
   onPttUp?: () => void;
+  /** Render only the indicator + controls row (used inside the open mobile composer sheet). */
+  stripOnly?: boolean;
+  /** Initial transcript visibility; defaults to expanded on narrow (mobile) screens only. */
+  defaultExpanded?: boolean;
+}
+
+/** Desktop composer is always open, so the transcript starts collapsed there.
+ *  On mobile this bar only shows while the composer sheet is closed, so it starts expanded. */
+function narrowScreen(): boolean {
+  return typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 768px)').matches;
 }
 
 const CHIP_LABEL: Record<VoiceCallChip, string> = {
@@ -53,13 +63,17 @@ export function VoiceCallBar({
   chip, level, muted, captions, error, agentElapsedSec, pendingSend,
   inputMode = 'auto', holding = false,
   onMute, onHangup, onCancelSend, onToggleInputMode, onPttDown, onPttUp,
+  stripOnly = false, defaultExpanded,
 }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const push = inputMode === 'push';
+  const [expanded, setExpanded] = useState(() => defaultExpanded ?? narrowScreen());
+  const showCaptions = !stripOnly && expanded && captions.length > 0;
 
   useEffect(() => {
-    rootRef.current?.focus();
-  }, []);
+    // Inside the mobile sheet, focus belongs to the textarea (keyboard stays up).
+    if (!stripOnly) rootRef.current?.focus();
+  }, [stripOnly]);
 
   const chipText = chip === 'agent'
     ? `${CHIP_LABEL[chip]} (${formatElapsed(agentElapsedSec)})`
@@ -68,7 +82,7 @@ export function VoiceCallBar({
   return (
     <div
       ref={rootRef}
-      className="voice-call-bar"
+      className={`voice-call-bar${stripOnly ? ' is-strip' : ''}`}
       tabIndex={0}
       role="region"
       aria-label="Voice call"
@@ -141,6 +155,18 @@ export function VoiceCallBar({
         >
           Hang up
         </button>
+        {!stripOnly && captions.length > 0 && (
+          <button
+            type="button"
+            className="voice-call-btn voice-call-toggle"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            title={expanded ? 'Hide transcript' : 'Show transcript'}
+            aria-label={expanded ? 'Hide transcript' : 'Show transcript'}
+          >
+            {expanded ? '▾' : '▸'}
+          </button>
+        )}
       </div>
       {error && <div className="voice-call-error" role="alert">{error}</div>}
       {pendingSend && (
@@ -157,7 +183,7 @@ export function VoiceCallBar({
           </button>
         </div>
       )}
-      {captions.length > 0 && (
+      {showCaptions && (
         <ul className="voice-call-captions">
           {captions.map((c) => (
             <li key={c.id} className={`voice-call-caption voice-call-caption-${c.kind}`}>

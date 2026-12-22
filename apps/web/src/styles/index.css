@@ -25546,7 +25546,11 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
   font-weight: 600;
   color: var(--text-1);
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+.voice-call-btn { flex-shrink: 0; }
 .voice-call-chip-hearing,
 .voice-call-chip-thinking,
 .voice-call-chip-speaking { color: var(--accent); }
@@ -25614,6 +25618,16 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
   color: var(--text-2);
 }
 .voice-call-caption { margin: 2px 0; }
+.voice-call-captions { max-height: 30vh; overflow-y: auto; }
+/* Strip inside the open mobile composer sheet: flush, top of the sheet. */
+.mobile-input-sheet > .voice-call-bar.is-strip { margin: 0; padding: 6px 8px; }
+@media (max-width: 640px) {
+  .voice-call-bar { margin: 0 8px 6px; padding: 6px 8px; }
+  .voice-call-bar-row { gap: 6px; }
+  .voice-call-btn { padding: 4px 6px; }
+  .voice-call-meter { min-width: 24px; }
+  .voice-call-captions { max-height: 25vh; }
+}
 .voice-call-caption-sent,
 .voice-call-caption-queued { color: var(--accent); }
 .voice-call-sending {

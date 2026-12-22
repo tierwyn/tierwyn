@@ -383,6 +383,8 @@ interface Props {
   commandsRev?: number;
   /** Low-profile sandbox info bar kept attached to the top of the mobile sheet while editing. */
   sandboxInfoBar?: ReactNode;
+  /** Live voice-call indicator strip pinned to the top of the open mobile sheet. */
+  callStrip?: ReactNode;
 }
 
 /** Imperative handle so the parent can push text into the draft (e.g. "repeat
@@ -404,7 +406,7 @@ export interface InputBarHandle {
   applyRemoteDraft: (frame: DraftUpdatedFrame) => void;
 }
 
-export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ resolvedProfile, profiles, profilesLoaded = false, unavailable, selectedProfileId, onProfileChange, onSend, disabled, isRunning, onSteer, onEditSteer, steerQueueLength = 0, steerQueue = [], onCancelSteer, onStop, stopDisabled, showStop, wrappingUp = false, conversationId, projectId, isScheduleHome = false, onBtw, btwDisabledReason, onBtwQuestion, onOpenFile, effort, effectiveEffort, effortLevels = [], effortSessionState = 'immediate', onEffortChange, permissionMode, permissionDefaultMode = 'bypass', permissionCapable = true, onPermissionModeChange, sandbox, sandboxState, onSandboxChange, roles, conversationTitle, isSidebarOpen = false, onCloseSidebar, promptOptionDescriptors = [], promptOptions = {}, promptOptionCount, promptOptionsError = null, promptOptionsSticky = false, onPromptOptionsApply, onPromptOptionsClear, lastSessionProfileId, pendingSessionAction = null, onSessionActionChange, sessionActionsDisabled = false, grokBotBanner, onGrokBotAction, grokBotInputDisabled = false, liveAgentType, hasLiveSession, onMcpServersChange, isSuper = false, isIsolated = false, lockedProfileLabel, onOpenRules, commandsRev = 0, sandboxInfoBar, callSupported = false, callActive = false, callStarting = false, callDisabledReason, onCallClick }, ref) {
+export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ resolvedProfile, profiles, profilesLoaded = false, unavailable, selectedProfileId, onProfileChange, onSend, disabled, isRunning, onSteer, onEditSteer, steerQueueLength = 0, steerQueue = [], onCancelSteer, onStop, stopDisabled, showStop, wrappingUp = false, conversationId, projectId, isScheduleHome = false, onBtw, btwDisabledReason, onBtwQuestion, onOpenFile, effort, effectiveEffort, effortLevels = [], effortSessionState = 'immediate', onEffortChange, permissionMode, permissionDefaultMode = 'bypass', permissionCapable = true, onPermissionModeChange, sandbox, sandboxState, onSandboxChange, roles, conversationTitle, isSidebarOpen = false, onCloseSidebar, promptOptionDescriptors = [], promptOptions = {}, promptOptionCount, promptOptionsError = null, promptOptionsSticky = false, onPromptOptionsApply, onPromptOptionsClear, lastSessionProfileId, pendingSessionAction = null, onSessionActionChange, sessionActionsDisabled = false, grokBotBanner, onGrokBotAction, grokBotInputDisabled = false, liveAgentType, hasLiveSession, onMcpServersChange, isSuper = false, isIsolated = false, lockedProfileLabel, onOpenRules, commandsRev = 0, sandboxInfoBar, callStrip, callSupported = false, callActive = false, callStarting = false, callDisabledReason, onCallClick }, ref) {
   const isRemoteAgents = projectId === REMOTE_AGENTS_PROJECT_ID;
   const isRemoteAgentsRef = useRef(isRemoteAgents);
   isRemoteAgentsRef.current = isRemoteAgents;
@@ -2828,6 +2830,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
             }}
             onClick={e => e.stopPropagation()}
           >
+            {callStrip}
             {sandboxInfoBar}
             {showResizeHandle && (
               <div

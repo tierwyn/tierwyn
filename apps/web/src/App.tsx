@@ -3239,6 +3239,24 @@ function Shell({ onDeauthenticate }: ShellProps) {
     sendFromCall,
     ttsProvider: tts?.provider ?? 'browser',
   });
+  const callHereLive = voiceCall.active && voiceCall.callConversationId === conversation?.id;
+  const voiceCallBarProps = {
+    chip: voiceCall.chip,
+    level: voiceCall.level,
+    muted: voiceCall.muted,
+    captions: voiceCall.captions,
+    error: voiceCall.error,
+    agentElapsedSec: voiceCall.agentElapsedSec,
+    onMute: voiceCall.toggleMute,
+    onHangup: voiceCall.hangup,
+    pendingSend: voiceCall.pendingSend,
+    onCancelSend: voiceCall.cancelPendingSend,
+    inputMode: voiceCall.inputMode,
+    holding: voiceCall.holding,
+    onToggleInputMode: voiceCall.toggleInputMode,
+    onPttDown: voiceCall.pttDown,
+    onPttUp: voiceCall.pttUp,
+  };
   voiceCallBtwHandlerRef.current = voiceCall.onBtwUpdated;
   // ponytail: a call always starts in the viewed chat, so its title is captured
   // here; a rename while away shows the old title until you return.
@@ -4993,24 +5011,8 @@ function Shell({ onDeauthenticate }: ShellProps) {
             </>
           )}
           {sandboxInfoBar}
-          {voiceCall.active && voiceCall.callConversationId === conversation?.id && (
-            <VoiceCallBar
-              chip={voiceCall.chip}
-              level={voiceCall.level}
-              muted={voiceCall.muted}
-              captions={voiceCall.captions}
-              error={voiceCall.error}
-              agentElapsedSec={voiceCall.agentElapsedSec}
-              onMute={voiceCall.toggleMute}
-              onHangup={voiceCall.hangup}
-              pendingSend={voiceCall.pendingSend}
-              onCancelSend={voiceCall.cancelPendingSend}
-              inputMode={voiceCall.inputMode}
-              holding={voiceCall.holding}
-              onToggleInputMode={voiceCall.toggleInputMode}
-              onPttDown={voiceCall.pttDown}
-              onPttUp={voiceCall.pttUp}
-            />
+          {callHereLive && (
+            <VoiceCallBar {...voiceCallBarProps} />
           )}
           {callConversationIdLive && callConversationIdLive !== conversation?.id && (
             <VoiceCallAwayBanner
@@ -5102,6 +5104,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
             onOpenRules={conversation && project && !project.system ? () => setRulesTarget({ kind: 'conversation', conversation, project }) : undefined}
             commandsRev={commandsRev}
             sandboxInfoBar={sandboxInfoBar}
+            callStrip={callHereLive ? <VoiceCallBar {...voiceCallBarProps} stripOnly /> : undefined}
           />
           </>
         )}
