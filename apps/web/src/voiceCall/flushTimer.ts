@@ -6,8 +6,16 @@ export function flushDelayMs(silenceMs: number): number {
   return Math.max(4000, 3 * ms);
 }
 
+export interface FlushTimerOpts {
+  prefix: string;
+  silenceMs: number;
+  /** Checked when the delay ends: true waits another delay instead of firing. */
+  busy?: () => boolean;
+  onFire: (prefix: string) => void;
+}
+
 export interface FlushTimer {
-  arm(opts: { prefix: string; silenceMs: number; onFire: (prefix: string) => void }): void;
+  arm(opts: FlushTimerOpts): void;
   cancel(): void;
   readonly pending: boolean;
 }
@@ -24,7 +32,7 @@ export function createFlushTimer(): FlushTimer {
     }
   }
 
-  function arm(opts: { prefix: string; silenceMs: number; onFire: (prefix: string) => void }): void {
+  function arm(opts: FlushTimerOpts): void {
     cancel();
     const prefix = opts.prefix.trim();
     if (!prefix) return;
@@ -32,6 +40,10 @@ export function createFlushTimer(): FlushTimer {
     handle = setTimeout(() => {
       handle = undefined;
       if (token !== generation) return;
+      if (opts.busy?.()) {
+        arm(opts);
+        return;
+      }
       opts.onFire(prefix);
     }, flushDelayMs(opts.silenceMs));
   }

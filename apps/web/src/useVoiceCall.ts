@@ -278,6 +278,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   };
 
   const abortTurn = (line: CallLine) => {
+    // Barge-in silences the reply; it never throws away words still being transcribed.
+    if (line.turnQueue.holdsSpeech) return;
     line.abort?.abort();
     line.abort = null;
     if (lineRef.current === line) {
@@ -454,6 +456,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
           if (fresh) addCaption(line, 'you', fresh);
         }
         if (nd.t === 'decision') {
+          line.turnQueue.markDecided(token);
           waited = !!nd.wait;
           line.guardNext = guard && Boolean(nd.wait || nd.confirm);
           line.confirming = nd.confirm === true;
@@ -465,9 +468,13 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
             line.flushTimer.arm({
               prefix: heard,
               silenceMs: settingsRef.current.silenceMs,
+              // Still talking, or a turn is running: the next utterance normally takes the
+              // prefix with it. Keep waiting in case it comes back empty.
+              busy: () => !line.ended && (Boolean(line.turnQueue.inFlightKind)
+                || (attached() && inputModeRef.current === 'auto'
+                  && (vadRef.current?.getState() ?? 'idle') !== 'idle')),
               onFire: (prefix) => {
                 if (line.ended) return;
-                if (line.turnQueue.inFlightKind) return;
                 const live = line.prefix.trim() || prefix;
                 if (!live.trim()) return;
                 void postTurnRef.current(line, { kind: 'flush', prefix: live });
@@ -604,7 +611,6 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     const line = lineRef.current;
     if (!line || line.ended) return;
     if (e.type === 'utteranceStart') {
-      line.flushTimer.cancel();
       if (line.sendWindow.pause()) line.sendHeld = true;
       markSpeechStart(line);
       const playing = ttsRef.current?.playing;

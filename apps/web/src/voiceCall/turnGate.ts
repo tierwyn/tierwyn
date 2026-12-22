@@ -9,7 +9,8 @@ export type TurnGateAction = 'send' | 'queue' | 'skip' | 'barge';
  * Progress updates skip whenever any turn is in flight (a stale progress line
  * is worthless and the end-of-turn report will cover it).
  * A new utterance while one is in flight is queued so a short pause + more
- * speech keeps both halves. Barge-in (TTS playing) aborts the spoken reply.
+ * speech keeps both halves. Barge-in (TTS playing) aborts the spoken reply;
+ * VoiceTurnQueue.offer() rules it out while an utterance is still undecided.
  */
 export function decideIncomingTurn(
   kind: VoiceTurnKind,

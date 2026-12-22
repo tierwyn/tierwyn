@@ -29,7 +29,7 @@ export interface OfferResult {
  */
 export class VoiceTurnQueue<TAudio = Blob> {
   private generation = 0;
-  private inFlight: { token: number; kind: VoiceTurnKind } | null = null;
+  private inFlight: { token: number; kind: VoiceTurnKind; decided?: boolean } | null = null;
   private audio: QueuedUtterance<TAudio>[] = [];
   private report = false;
   private btwIds: string[] = [];
@@ -38,12 +38,25 @@ export class VoiceTurnQueue<TAudio = Blob> {
     return this.inFlight?.kind ?? null;
   }
 
+  /**
+   * The turn in flight carries operator audio the server has not decided on
+   * yet. Aborting it would lose those words, so a barge-in must not.
+   */
+  get holdsSpeech(): boolean {
+    return this.inFlight?.kind === 'utterance' && !this.inFlight.decided;
+  }
+
+  /** The decision for this turn arrived: only its spoken reply is left to abort. */
+  markDecided(token: number): void {
+    if (this.inFlight?.token === token) this.inFlight.decided = true;
+  }
+
   get pendingCount(): number {
     return this.audio.length + (this.report ? 1 : 0) + this.btwIds.length;
   }
 
   offer(kind: VoiceTurnKind, ttsPlaying: boolean): OfferResult {
-    const action = decideIncomingTurn(kind, this.inFlightKind, ttsPlaying);
+    const action = decideIncomingTurn(kind, this.inFlightKind, ttsPlaying && !this.holdsSpeech);
     if (action === 'skip' || action === 'queue') return { action };
     if (action === 'barge') this.invalidate();
     const token = this.begin(kind);
