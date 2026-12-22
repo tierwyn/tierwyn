@@ -69,6 +69,14 @@ async function readNdjson(res: Response): Promise<unknown[]> {
   return text.trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as unknown);
 }
 
+const post = (url: string, body: unknown) => fetch(url, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+});
+const startCall = async (base: string, body: Record<string, unknown>) =>
+  (await (await post(`${base}/voice-call/start`, body)).json()) as { callId: string; resumed: boolean };
+const turn = (base: string, callId: string, body: Record<string, unknown> = { kind: 'hello' }) =>
+  post(`${base}/voice-call/${callId}/turn`, body);
+
 describe('voice-call routes', () => {
   let db: Database.Database;
   let dataDir: string;
@@ -1700,6 +1708,89 @@ describe('voice-call routes', () => {
     } finally {
       await close();
     }
+  });
+
+  describe('several calls', () => {
+    let c1: string;
+    let c2: string;
+    let c3: string;
+    let c4: string;
+    let base: string;
+    let close: () => Promise<void>;
+    let made: ReturnType<typeof scriptedBackend>[];
+    let failNextPrepare = false;
+
+    beforeEach(async () => {
+      const project = createProject(db, { name: 'multi', rootPath: '/tmp/multi' });
+      c1 = createConversation(db, { projectId: project.id, title: 'c1' }).id;
+      c2 = createConversation(db, { projectId: project.id, title: 'c2' }).id;
+      c3 = createConversation(db, { projectId: project.id, title: 'c3' }).id;
+      c4 = createConversation(db, { projectId: project.id, title: 'c4' }).id;
+      made = [];
+      failNextPrepare = false;
+      const app = express();
+      app.use(express.json());
+      registerVoiceCallRoutes(app, {
+        getDb: () => db,
+        dataDir,
+        createBackend: () => {
+          const b = scriptedBackend(['N\nhi']);
+          made.push(b);
+          if (failNextPrepare) {
+            failNextPrepare = false;
+            return { ...b, prepare: async () => { throw new Error('boom'); } };
+          }
+          return b;
+        },
+      });
+      const srv = await listen(app);
+      base = srv.base;
+      close = srv.close;
+    });
+
+    afterEach(async () => {
+      await close();
+    });
+
+    it('keep preserves listed calls and ends the rest', async () => {
+      const a = await startCall(base, { conversationId: c1 });
+      const b = await startCall(base, { conversationId: c2, keep: [a.callId] });
+      const c = await startCall(base, { conversationId: c3, keep: [b.callId] });
+      expect((await turn(base, a.callId)).status).toBe(404);
+      expect(made[0]!.closed).toBe(true);
+      expect((await turn(base, b.callId)).status).toBe(200);
+      expect((await turn(base, c.callId)).status).toBe(200);
+    });
+    it('a fourth call gets 409 and ends nothing', async () => {
+      const a = await startCall(base, { conversationId: c1 });
+      const b = await startCall(base, { conversationId: c2, keep: [a.callId] });
+      const c = await startCall(base, { conversationId: c3, keep: [a.callId, b.callId] });
+      const res = await post(`${base}/voice-call/start`, { conversationId: c4, keep: [a.callId, b.callId, c.callId] });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: 'call_limit' });
+      for (const x of [a, b, c]) expect((await turn(base, x.callId)).status).toBe(200);
+    });
+    it('unknown keep ids do not count towards the cap', async () => {
+      const res = await post(`${base}/voice-call/start`, { conversationId: c1, keep: ['x', 'y', 'z'] });
+      expect(res.status).toBe(200);
+    });
+    it('a new call in a conversation ends the kept call of that same conversation', async () => {
+      const a = await startCall(base, { conversationId: c1 });
+      await startCall(base, { conversationId: c1, keep: [a.callId] });
+      expect((await turn(base, a.callId)).status).toBe(404);
+    });
+    it('end on one call leaves the other working', async () => {
+      const a = await startCall(base, { conversationId: c1 });
+      const b = await startCall(base, { conversationId: c2, keep: [a.callId] });
+      expect((await post(`${base}/voice-call/${a.callId}/end`, {})).status).toBe(204);
+      expect((await turn(base, b.callId)).status).toBe(200);
+    });
+    it('a failed start ends nothing', async () => {
+      const a = await startCall(base, { conversationId: c1 });
+      failNextPrepare = true;
+      expect((await post(`${base}/voice-call/start`, { conversationId: c2 })).status).toBe(502);
+      expect((await turn(base, a.callId)).status).toBe(200);
+    });
   });
 
 });

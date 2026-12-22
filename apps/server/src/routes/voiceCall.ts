@@ -1,6 +1,6 @@
 /**
  * Voice-call REST: cookie-only start / turn / end.
- * One in-memory call per process. NDJSON per turn. No DB rows.
+ * Up to three in-memory calls per process (one live + held). NDJSON per turn. No DB rows.
  */
 import type { Express, Request, Response, NextFunction } from 'express';
 import type { Database } from 'better-sqlite3';
@@ -59,6 +59,7 @@ import {
 
 const MAX_AUDIO_BYTES = 2 * 1024 * 1024;
 export const VOICE_CALL_IDLE_MS = 10 * 60_000;
+export const MAX_VOICE_CALLS = 3;
 
 const upload = multer({
   storage: multer.diskStorage({
@@ -206,8 +207,12 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
     return new SessionBackend({ createAdapter, model, cwd });
   };
 
-  let active: CallState | null = null;
+  const calls = new Map<string, CallState>();
   let startChain: Promise<void> = Promise.resolve();
+
+  function isLive(call: CallState): boolean {
+    return calls.get(call.callId) === call;
+  }
 
   function armIdle(call: CallState): void {
     if (call.idleTimer) clearTimeout(call.idleTimer);
@@ -217,15 +222,13 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         armIdle(call);
         return;
       }
-      void endActive('idle');
+      void endCall(call);
     }, idleMs);
     call.idleTimer.unref?.();
   }
 
-  async function endActive(_reason?: string): Promise<void> {
-    const call = active;
-    active = null;
-    if (!call) return;
+  async function endCall(call: CallState): Promise<void> {
+    if (calls.get(call.callId) === call) calls.delete(call.callId);
     if (call.idleTimer) clearTimeout(call.idleTimer);
     call.pendingBtw.clear();
     call.turnAbort?.abort();
@@ -234,11 +237,12 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
 
   function requireCall(req: Request, res: Response): CallState | undefined {
     const callId = String(req.params.callId ?? '');
-    if (!active || active.callId !== callId) {
+    const call = calls.get(callId);
+    if (!call) {
       res.status(404).json({ error: 'no active call' });
       return undefined;
     }
-    return active;
+    return call;
   }
 
   async function rotateIfNeeded(call: CallState): Promise<void> {
@@ -249,7 +253,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
     const next = makeBackend(call.model, call.cwd, call.direct);
     try {
       await next.prepare?.();
-      if (active !== call) {
+      if (!isLive(call)) {
         try { await next.close(); } catch { /* */ }
         return;
       }
@@ -262,7 +266,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
       }, ac.signal)) {
         /* discard priming reply */
       }
-      if (active !== call) {
+      if (!isLive(call)) {
         try { await next.close(); } catch { /* */ }
         return;
       }
@@ -295,7 +299,19 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
 
     const runStart = async (): Promise<void> => {
       try { sweepVoiceCallLogs(deps.dataDir); } catch { /* best-effort */ }
-      await endActive('replaced');
+      const keepRaw = req.body?.keep;
+      const keepIds = Array.isArray(keepRaw)
+        ? keepRaw.filter((x): x is string => typeof x === 'string')
+        : [];
+      const kept = [...calls.values()].filter(
+        (c) => keepIds.includes(c.callId) && c.conversationId !== conversationId,
+      );
+      if (kept.length + 1 > MAX_VOICE_CALLS) {
+        if (!res.headersSent) {
+          res.status(409).json({ error: 'Three calls are already open.', code: 'call_limit' });
+        }
+        return;
+      }
       // `direct` with no configured profile (or on an isolated / Super chat) falls back to the session front.
       const direct = resolveDirectTransport(db, conversationId, conv.projectId);
       const resolved = direct ? { model: direct.model } : resolveSessionModel(db);
@@ -319,7 +335,10 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         try { await backend.close(); } catch { /* */ }
         return;
       }
-      if (active) await endActive('replaced');
+      const keptIds = new Set(kept.map((c) => c.callId));
+      for (const existing of [...calls.values()]) {
+        if (!keptIds.has(existing.callId)) await endCall(existing);
+      }
       const call: CallState = {
         callId: randomUUID(),
         conversationId,
@@ -339,9 +358,9 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         pendingConfirm: null,
         pendingBtw: new Map(),
       };
-      active = call;
+      calls.set(call.callId, call);
       armIdle(call);
-      res.json({ callId: call.callId });
+      res.json({ callId: call.callId, resumed: false });
     };
 
     const queued = startChain.then(runStart, runStart);
@@ -380,7 +399,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
     req.on('aborted', markDisconnected);
 
     const run = async (): Promise<void> => {
-      if (disconnected || res.destroyed || req.aborted || active !== call) return;
+      if (disconnected || res.destroyed || req.aborted || !isLive(call)) return;
       const ac = new AbortController();
       call.turnAbort = ac;
       const onDisconnect = () => { if (!res.writableEnded) ac.abort(); };
@@ -982,7 +1001,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
     if (rejectBearer(req, res)) return;
     const call = requireCall(req, res);
     if (!call) return;
-    await endActive('end');
+    await endCall(call);
     res.status(204).end();
   });
 }
