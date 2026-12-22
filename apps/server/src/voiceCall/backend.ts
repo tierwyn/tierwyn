@@ -23,6 +23,8 @@ export interface FrontTurnInput {
   brief?: Exclude<HelloBrief, null>;
   /** Operator question for BTW turns. */
   question?: string;
+  /** Current project and conversation name; omitted on priming. */
+  context?: string;
 }
 
 export interface FrontBackend {

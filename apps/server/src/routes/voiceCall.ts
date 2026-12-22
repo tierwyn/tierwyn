@@ -50,6 +50,7 @@ import { buildWhisperPrompt } from '../voiceCall/vocab.js';
 import { joinHeldPrefix } from '../voiceCall/prefixJoin.js';
 import {
   SESSION_ROTATE_AFTER,
+  callContextLine,
   rotationSeed,
   type HistoryTurn,
 } from '../voiceCall/prompt.js';
@@ -900,6 +901,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         }
         digestLen = digest.length;
 
+        const context = callContextLine(project?.name, conv?.title);
         const input: FrontTurnInput = {
           utterance: heard,
           kind,
@@ -909,6 +911,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           ...(isFlush ? { flush: true } : {}),
           ...(brief ? { brief } : {}),
           ...(kind === 'btw' && btwQuestion ? { question: btwQuestion } : {}),
+          ...(context ? { context } : {}),
         };
 
         const parser = createFrontParser();

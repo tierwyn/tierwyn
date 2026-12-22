@@ -34,6 +34,8 @@ Cloud Direct-LLM backends (A/B) are not implemented yet. Stored `backend: 'direc
 
 If the conversation's agent is a non-Anthropic or local model, the redacted activity digest still goes to Anthropic through the Haiku front session.
 
+Each turn carries the current project and conversation name, so the voice can answer "which project is this?" itself.
+
 ---
 
 ## What is stored

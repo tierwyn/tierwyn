@@ -1783,6 +1783,19 @@ describe('voice-call routes', () => {
     }
   });
 
+  it('every turn carries the current project and conversation name', async () => {
+    const backend = scriptedBackend(['N\nHello there, ready.\n']);
+    const { base, close } = await listen(appWith(backend));
+    try {
+      const { callId } = await startCall(base, { conversationId: cid });
+      await readNdjson(await turn(base, callId));
+      expect(backend.inputs.at(-1)!.context).toBe('Project: p · Conversation: c');
+      db.prepare('UPDATE conversations SET title = ? WHERE id = ?').run('Renamed', cid);
+      await readNdjson(await turn(base, callId, { kind: 'flush', prefix: 'what project is this' }));
+      expect(backend.inputs.at(-1)!.context).toBe('Project: p · Conversation: Renamed');
+    } finally { await close(); }
+  });
+
   it('an unfinished btw is dropped but stays pending', async () => {
     const row = insertBtw(db, { parentConvId: cid, question: 'what about the cache', agentId: 'claude-code', model: 'claude-haiku-4-5' });
     const backend = scriptedBackend((i) => (i.kind === 'btw' ? ['N\nIt is an LRU.\n'] : ['B\nLet me check.\n']));
