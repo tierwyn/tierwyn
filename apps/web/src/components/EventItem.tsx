@@ -811,5 +811,24 @@ export function EventItem({
     );
   }
 
+  if (event.type === 'compaction') {
+    let caption: string;
+    switch (event.payload.status) {
+      case 'started':
+        caption = 'Compacting context…';
+        break;
+      case 'done':
+        caption = 'Context compacted';
+        break;
+      case 'failed':
+        caption = event.payload.message ?? 'Compaction failed';
+        break;
+      case 'aborted':
+        caption = 'Compaction cancelled';
+        break;
+    }
+    return <div className="interaction-resolved">{caption}</div>;
+  }
+
   return null;
 }
