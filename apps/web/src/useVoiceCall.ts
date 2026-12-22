@@ -13,7 +13,7 @@ import { captionAfterPrefix, prefixAtDispatch, type DrainNext } from './voiceCal
 import { startTurnWatchdog } from './voiceCall/turnWatchdog.js';
 import { deriveChip } from './voiceCall/chip.js';
 import { wrapForwardedText } from './voiceCall/reading.js';
-import { createCallLine, endLine, forwardRoute, settleLine, type CallLine } from './voiceCall/callLine.js';
+import { createCallLine, discardRecording, endLine, forwardRoute, settleLine, startSegment, type CallLine } from './voiceCall/callLine.js';
 import {
   answerHeld,
   holdLine,
@@ -42,9 +42,9 @@ import {
   hasSpeech,
   isActivateTarget,
   isTypingTarget,
-  PTT_MAX_LOCKED_SEC,
   pttAction,
   spaceStartsPtt,
+  stepRecording,
   type PttHold,
 } from './voiceCall/pushToTalk.js';
 import { VOICE_CALL_WORKLET_NAME, VOICE_CALL_WORKLET_SOURCE, voiceCallSupported } from './voiceCall/captureWorklet.js';
@@ -63,6 +63,8 @@ export interface VoiceCallCaption {
   id: number;
   kind: VoiceCallCaptionKind;
   text: string;
+  /** Spoken in this push-to-talk recording, which may still be cancelled. */
+  rec?: number;
 }
 
 export interface SendFromCallResult {
@@ -181,6 +183,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const mutedRef = useRef(false);
   const thinkingRef = useRef(false);
   const handleVadRef = useRef<(e: VadEvent) => void>(() => {});
+  const tickRecordingRef = useRef<(t: number) => void>(() => {});
   const startingRef = useRef(false);
   const startAbortRef = useRef<AbortController | null>(null);
   const lastLevelRef = useRef(0);
@@ -224,9 +227,9 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     )));
   };
 
-  const addCaption = (line: CallLine, kind: VoiceCallCaptionKind, text: string) => {
+  const addCaption = (line: CallLine, kind: VoiceCallCaptionKind, text: string, rec?: number) => {
     const id = ++captionSeq.current;
-    const next = [...line.captions, { id, kind, text }].slice(-MAX_CAPTIONS);
+    const next = [...line.captions, { id, kind, text, ...(rec != null ? { rec } : {}) }].slice(-MAX_CAPTIONS);
     line.captions = next;
     if (lineRef.current === line) setCaptions(next);
   };
@@ -257,7 +260,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     | { kind: 'hello' | 'report' | 'progress' }
     | { kind: 'flush'; prefix: string }
     | { kind: 'btw'; btwId: string }
-    | { audio: Blob; durationSec?: number; hold?: boolean; releaseSend?: boolean; guard?: boolean };
+    | { audio: Blob; durationSec?: number; hold?: boolean; releaseSend?: boolean; guard?: boolean; rec?: number };
   const postTurnRef = useRef<(line: CallLine, init: PostTurnInit) => Promise<void>>(async () => {});
 
   const drainNext = (line: CallLine, next: DrainNext<Blob> | null) => {
@@ -268,6 +271,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         hold: next.item.hold,
         releaseSend: next.item.releaseSend,
         guard: next.item.guard,
+        rec: next.item.rec,
       });
       return;
     }
@@ -352,6 +356,36 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
 
   hangupRef.current = hangup;
 
+  /** Judge the held words if nothing more is said. */
+  const armFlush = (line: CallLine) => {
+    const attached = () => lineRef.current === line;
+    line.flushTimer.arm({
+      prefix: line.prefix,
+      silenceMs: settingsRef.current.silenceMs,
+      // Still talking, or a turn is running: the next utterance normally takes the
+      // prefix with it. Keep waiting in case it comes back empty.
+      busy: () => !line.ended && (Boolean(line.turnQueue.inFlightKind)
+        || (attached() && (pttHoldRef.current != null
+          || (inputModeRef.current === 'auto' && (vadRef.current?.getState() ?? 'idle') !== 'idle')))),
+      onFire: (prefix) => {
+        if (line.ended) return;
+        const live = line.prefix.trim() || prefix;
+        if (!live.trim()) return;
+        void postTurnRef.current(line, { kind: 'flush', prefix: live });
+      },
+    });
+  };
+
+  /** The last clip had nothing in it: send the words already held. False if there are none. */
+  const flushHeld = (line: CallLine): boolean => {
+    // A segment still being transcribed arms the flush timer when it lands.
+    if (line.inFlightRec != null) return true;
+    if (!line.prefix.trim()) return false;
+    if (line.turnQueue.inFlightKind) armFlush(line);
+    else void postTurnRef.current(line, { kind: 'flush', prefix: line.prefix });
+    return true;
+  };
+
   const postTurn = async (line: CallLine, init: PostTurnInit) => {
     if (line.ended) return;
     const callId = line.callId;
@@ -370,6 +404,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
           hold: init.hold,
           releaseSend: init.releaseSend,
           guard: init.guard,
+          rec: init.rec,
         });
       }
       return;
@@ -387,6 +422,9 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       thinkingRef.current = true;
       setThinking(true);
     }
+    const rec = 'audio' in init ? init.rec : undefined;
+    if (rec != null) startSegment(line, rec);
+    else line.inFlightRec = undefined;
     const watchdog = startTurnWatchdog(ac);
     let sentPrefix: string | undefined;
     let sentFlush = false;
@@ -462,7 +500,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
           heard = nd.text;
           if (attached()) setError(null);
           const fresh = captionAfterPrefix(nd.text, sentPrefix, sentFlush);
-          if (fresh) addCaption(line, 'you', fresh);
+          if (fresh) addCaption(line, 'you', fresh, rec);
         }
         if (nd.t === 'decision') {
           line.turnQueue.markDecided(token);
@@ -474,21 +512,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
             // Server already concatenates the previous prefix into `heard`.
             line.prefix = heard;
             if (!attached()) return;
-            line.flushTimer.arm({
-              prefix: heard,
-              silenceMs: settingsRef.current.silenceMs,
-              // Still talking, or a turn is running: the next utterance normally takes the
-              // prefix with it. Keep waiting in case it comes back empty.
-              busy: () => !line.ended && (Boolean(line.turnQueue.inFlightKind)
-                || (attached() && inputModeRef.current === 'auto'
-                  && (vadRef.current?.getState() ?? 'idle') !== 'idle')),
-              onFire: (prefix) => {
-                if (line.ended) return;
-                const live = line.prefix.trim() || prefix;
-                if (!live.trim()) return;
-                void postTurnRef.current(line, { kind: 'flush', prefix: live });
-              },
-            });
+            armFlush(line);
             return;
           }
           line.prefix = '';
@@ -561,6 +585,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       if (watchdog.stalled && attached()) setError('No reply from the voice assistant. Please say that again.');
       if (line.abort === ac) {
         line.abort = null;
+        line.inFlightRec = undefined;
       }
       // A held send (operator spoke during the window) is decided by this
       // utterance: cancelSend already cancelled it, anything else releases it.
@@ -576,7 +601,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
 
   postTurnRef.current = postTurn;
 
-  const postSlice = (startT: number, endT: number, hold: boolean) => {
+  const postSlice = (startT: number, endT: number, hold: boolean, rec?: number) => {
     const line = lineRef.current;
     if (!line || line.ended) return;
     // A capped (hold) segment keeps the send held for the continuation.
@@ -586,12 +611,14 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     const samples = ring ? ring.slice(startT, endT) : null;
     if (!samples || samples.length < 1600) { // < ~100 ms at 16 kHz after downsample; VAD already gated
       if (releaseSend) line.sendWindow.flush();
+      if (inputModeRef.current === 'push' && rec == null) flushHeld(line);
       return;
     }
     if (inputModeRef.current === 'push'
       && !hasSpeech(samples, ring!.slice(startT - SPEECH_HISTORY_MS, startT), sampleRateRef.current)) {
       if (releaseSend) line.sendWindow.flush();
-      setError('No speech heard. Talk while it is recording, or check your microphone.');
+      // A quiet minute inside a recording is skipped, not reported.
+      if (rec == null && !flushHeld(line)) setError('No speech heard. Talk while it is recording, or check your microphone.');
       return;
     }
     const wav = sliceAndEncodeWav(samples, sampleRateRef.current);
@@ -602,6 +629,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       hold,
       ...(releaseSend ? { releaseSend: true } : {}),
       ...(speechGuardRef.current ? { guard: true } : {}),
+      ...(rec != null ? { rec } : {}),
     });
   };
 
@@ -661,7 +689,13 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     setHearing(false);
     lastSoundAtRef.current = Date.now();
     const seg = endT == null ? null : endPtt(hold, endT);
+    if (hold && line && endT == null) {
+      const next = discardRecording(line, hold.pressT);
+      setCaptions(line.captions);
+      drainNext(line, next);
+    }
     if (!seg) {
+      if (hold && line?.prefix.trim()) armFlush(line);
       if (line && line.sendHeld) { line.sendHeld = false; line.sendWindow.flush(); }
       return;
     }
@@ -711,9 +745,20 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     if (pttAction(pttHoldRef.current, 'cancel') === 'discard') finishPtt(null);
   }, [finishPtt]);
 
-  useEffect(() => {
-    if (lockedSec != null && lockedSec >= PTT_MAX_LOCKED_SEC) pttSend();
-  }, [lockedSec, pttSend]);
+  /** Runs on the audio clock, so a throttled or busy page cannot overrun the ring. */
+  const tickRecording = (t: number) => {
+    const hold = pttHoldRef.current;
+    if (!hold) return;
+    if (hold.locked) setLockedSec(Math.floor((t - hold.pressT) / 1000));
+    const act = stepRecording(hold, t);
+    if (act === 'send') finishPtt(t);
+    if (act !== 'segment') return;
+    const seg = endPtt(hold, t);
+    pttHoldRef.current = { ...hold, segT: t };
+    // Always held, whatever the prefix length: a recording is one turn.
+    if (seg) postSlice(seg.startT, seg.endT, true, hold.pressT);
+  };
+  tickRecordingRef.current = tickRecording;
 
   const toggleInputMode = useCallback(() => {
     const next: VoiceCallInputMode = inputModeRef.current === 'push' ? 'auto' : 'push';
@@ -840,8 +885,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       const { t, samples, rms } = ev.data;
       lastAudioTRef.current = t;
       ringRef.current?.push(t, samples);
-      const hold = pttHoldRef.current;
-      if (hold?.locked) setLockedSec(Math.floor((t - hold.pressT) / 1000));
+      tickRecordingRef.current(t);
       const nextLevel = Math.min(1, rms / 0.08);
       if (t - lastLevelTsRef.current >= 100 || Math.abs(nextLevel - lastLevelRef.current) >= 0.08) {
         lastLevelTsRef.current = t;

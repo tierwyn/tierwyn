@@ -56,6 +56,18 @@ describe('locked recording wiring', () => {
     expect(body('pttSend')).toContain('finishPtt(lastAudioTRef.current)');
     expect(body('pttCancel')).toContain('finishPtt(null)');
   });
+  it('segments are always held turns: a long prefix must not submit half a recording', () => {
+    const b = fn('const tickRecording = ', '\n  };');
+    expect(b).toContain('postSlice(seg.startT, seg.endT, true, hold.pressT)');
+    expect(b).not.toContain('PREFIX_HOLD_MAX_CHARS');
+  });
+  it('held words are not flushed as a turn while the recording continues', () => {
+    expect(fn('line.flushTimer.arm(', 'onFire:')).toContain('pttHoldRef.current');
+  });
+  it('cancel discards the recording; a silent last clip still sends the earlier segments', () => {
+    expect(fn('const finishPtt = ', '\n  };')).toContain('discardRecording(line, hold.pressT)');
+    expect(fn('const postSlice = ', '\n  };')).toContain('flushHeld(line)');
+  });
 });
 describe('announcement wiring', () => {
   const vad = () => fn('const handleVad = ', 'handleVadRef.current = handleVad');

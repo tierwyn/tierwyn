@@ -5,6 +5,7 @@ import {
   PTT_MAX_LOCKED_SEC,
   PTT_MIN_MS,
   PTT_PRE_ROLL_MS,
+  PTT_SEGMENT_MS,
   beginPtt,
   endPtt,
   hasSpeech,
@@ -13,6 +14,7 @@ import {
   normaliseInputMode,
   pttAction,
   spaceStartsPtt,
+  stepRecording,
   swipedToLock,
   toggleInputMode,
 } from './pushToTalk.js';
@@ -124,9 +126,62 @@ describe('pttAction: hold, swipe up to lock, then send or cancel', () => {
     expect(swipedToLock(500, 600)).toBe(false);
   });
 
-  it('the longest locked clip fits the server upload limit (2 MB of 16 kHz PCM16)', () => {
-    const sec = PTT_MAX_LOCKED_SEC + 1 + PTT_PRE_ROLL_MS / 1000;
+  it('the longest segment fits the server upload limit (2 MB of 16 kHz PCM16) and the 65 s ring', () => {
+    const sec = PTT_SEGMENT_MS / 1000 + 1 + PTT_PRE_ROLL_MS / 1000;
+    expect(sec).toBeLessThan(65);
     expect(sec * 16000 * 2 + 44).toBeLessThan(2 * 1024 * 1024);
+  });
+});
+
+describe('stepRecording: 60 s segments up to three minutes', () => {
+  /** Drive the 20 ms audio clock the way the worklet does; returns every clip. */
+  const run = (ms: number, locked = true) => {
+    const T0 = 5000;
+    let hold: { pressT: number; segT?: number; locked?: boolean } | null = { pressT: T0, locked };
+    const clips: { from: number; to: number; hold: boolean }[] = [];
+    let t = T0;
+    for (; hold && t <= T0 + ms; t += 20) {
+      const act = stepRecording(hold, t);
+      if (!act) continue;
+      const seg = endPtt(hold, t)!;
+      clips.push({ from: seg.startT - T0, to: seg.endT - T0, hold: act === 'segment' });
+      hold = act === 'segment' ? { ...hold, segT: t } : null;
+    }
+    if (hold) {
+      const seg = endPtt(hold, T0 + ms)!;
+      clips.push({ from: seg.startT - T0, to: seg.endT - T0, hold: false });
+    }
+    return clips;
+  };
+
+  it('under 60 s it is one ordinary clip', () => {
+    expect(run(59_900)).toEqual([{ from: -300, to: 59_900, hold: false }]);
+  });
+
+  it('segments join with no gap and no overlap, and only the last one is a turn', () => {
+    expect(run(130_000)).toEqual([
+      { from: -300, to: 60_000, hold: true },
+      { from: 60_000, to: 120_000, hold: true },
+      { from: 120_000, to: 130_000, hold: false },
+    ]);
+  });
+
+  it('sends itself at 3:00', () => {
+    expect(PTT_MAX_LOCKED_SEC).toBe(180);
+    expect(run(200_000)).toEqual([
+      { from: -300, to: 60_000, hold: true },
+      { from: 60_000, to: 120_000, hold: true },
+      { from: 120_000, to: 180_000, hold: false },
+    ]);
+  });
+
+  it('a long unlocked hold is segmented too, but only the release sends it', () => {
+    expect(run(190_000, false).map((c) => c.hold)).toEqual([true, true, true, false]);
+  });
+
+  it('a send just after a boundary still closes the recording', () => {
+    expect(endPtt({ pressT: 0, segT: 60_000 }, 60_020)).toEqual({ startT: 60_000, endT: 60_020 });
+    expect(endPtt({ pressT: 0, segT: 60_000 }, 60_000)).toBeNull();
   });
 });
 

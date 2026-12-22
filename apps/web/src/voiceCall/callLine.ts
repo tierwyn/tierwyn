@@ -1,5 +1,5 @@
 import type { VoiceCallCaption } from '../useVoiceCall.js';
-import { VoiceTurnQueue } from './turnQueue.js';
+import { VoiceTurnQueue, type DrainNext } from './turnQueue.js';
 import { createFlushTimer, type FlushTimer } from './flushTimer.js';
 import { createSendWindow, type SendWindow } from './sendWindow.js';
 import { IDLE_TURN_WATCH, type TurnWatch } from './turnWatch.js';
@@ -14,6 +14,10 @@ export interface CallLine {
   turnQueue: VoiceTurnQueue<Blob>;
   abort: AbortController | null;
   prefix: string;
+  /** Recording whose segment is in flight. */
+  inFlightRec: number | undefined;
+  /** The prefix as it was before this recording added to it. */
+  recBase: { rec: number; prefix: string } | null;
   flushTimer: FlushTimer;
   sendWindow: SendWindow;
   sendHeld: boolean;
@@ -42,6 +46,8 @@ export function createCallLine(i: { callId: string; conversationId: string; titl
     turnQueue: new VoiceTurnQueue<Blob>(),
     abort: null,
     prefix: '',
+    inFlightRec: undefined,
+    recBase: null,
     flushTimer: createFlushTimer(),
     sendWindow: createSendWindow(),
     sendHeld: false,
@@ -64,6 +70,31 @@ export function forwardRoute(line: CallLine, viewedConversationId: string | unde
   { via: 'composer' } | { via: 'server'; callId: string } {
   if (line.conversationId === viewedConversationId) return { via: 'composer' };
   return { via: 'server', callId: line.callId };
+}
+
+/** Call as a held recording segment is posted. */
+export function startSegment(line: CallLine, rec: number): void {
+  line.inFlightRec = rec;
+  if (line.recBase?.rec !== rec) line.recBase = { rec, prefix: line.prefix };
+}
+
+/**
+ * Cancel a recording. Its segments are only transcribed so far (hold=1 reaches
+ * neither the front model nor the agent), so all of it can still be dropped.
+ */
+export function discardRecording(line: CallLine, rec: number): DrainNext<Blob> | null {
+  line.turnQueue.dropRecording(rec);
+  if (line.recBase?.rec === rec) {
+    line.prefix = line.recBase.prefix;
+    line.recBase = null;
+    line.flushTimer.cancel();
+  }
+  line.captions = line.captions.filter((c) => c.rec !== rec);
+  if (line.inFlightRec !== rec) return null;
+  line.inFlightRec = undefined;
+  line.abort?.abort();
+  line.abort = null;
+  return line.turnQueue.abort();
 }
 
 /** Deliver what the operator already said. Safe to call repeatedly. */

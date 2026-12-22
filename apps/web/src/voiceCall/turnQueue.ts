@@ -9,6 +9,8 @@ export interface QueuedUtterance<TAudio> {
   releaseSend?: boolean;
   /** Confirm the reply target after an announcement (or a follow-up to one). */
   guard?: boolean;
+  /** Held segment of this push-to-talk recording, so a cancel can drop it. */
+  rec?: number;
 }
 
 export type DrainNext<TAudio> =
@@ -70,7 +72,12 @@ export class VoiceTurnQueue<TAudio = Blob> {
       ...(item.hold ? { hold: true } : {}),
       ...(item.releaseSend ? { releaseSend: true } : {}),
       ...(item.guard ? { guard: true } : {}),
+      ...(item.rec != null ? { rec: item.rec } : {}),
     });
+  }
+
+  dropRecording(rec: number): void {
+    this.audio = this.audio.filter((a) => a.rec !== rec);
   }
 
   enqueueReport(): void {

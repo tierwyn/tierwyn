@@ -54,16 +54,26 @@ export interface PttHold {
   pressT: number;
   /** Swiped up: capture continues after the finger lifts, until send or cancel. */
   locked?: boolean;
+  /** Start of the current segment; unset until the first one has been posted. */
+  segT?: number;
 }
 
 /** Upward finger travel that locks a held recording. */
 export const PTT_LOCK_SWIPE_PX = 48;
+/** A locked recording is sent when it gets this long. */
+export const PTT_MAX_LOCKED_SEC = 180;
 /**
- * A locked recording is sent when it gets this long.
- * ponytail: one clip, bounded by the 65 s ring and the 2 MB upload; longer
- * recordings would need segments posted with hold=1, as auto mode does.
+ * Longest single clip: the ring keeps 65 s and an upload may be 2 MB.
+ * ponytail: cuts on the clock, so a word can be split; cut at the quietest
+ * frame of the last few seconds if that shows up in transcripts.
  */
-export const PTT_MAX_LOCKED_SEC = 60;
+export const PTT_SEGMENT_MS = 60_000;
+
+/** What a recording owes at audio time `t`: post a held segment, send itself, or nothing. */
+export function stepRecording(hold: PttHold, t: number): 'segment' | 'send' | null {
+  if (hold.locked && t - hold.pressT >= PTT_MAX_LOCKED_SEC * 1000) return 'send';
+  return t - (hold.segT ?? hold.pressT) >= PTT_SEGMENT_MS ? 'segment' : null;
+}
 
 export function swipedToLock(startY: number, y: number): boolean {
   return startY - y >= PTT_LOCK_SWIPE_PX;
@@ -97,7 +107,8 @@ export function endPtt(
   opts?: { preRollMs?: number; minMs?: number },
 ): PttSegment | null {
   if (!hold) return null;
-  if (!Number.isFinite(endT) || endT <= hold.pressT) return null;
+  if (!Number.isFinite(endT) || endT <= (hold.segT ?? hold.pressT)) return null;
+  if (hold.segT != null) return { startT: hold.segT, endT };
   const minMs = opts?.minMs ?? PTT_MIN_MS;
   if (endT - hold.pressT < minMs) return null;
   const preRoll = opts?.preRollMs ?? PTT_PRE_ROLL_MS;
