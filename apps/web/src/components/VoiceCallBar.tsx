@@ -69,11 +69,108 @@ function captionPrefix(kind: VoiceCallCaption['kind']): string {
   return '→ queued for agent';
 }
 
-function chipLabel(chip: VoiceCallChip, inputMode: VoiceCallInputMode, holding: boolean): string {
-  if (inputMode === 'push' && (chip === 'listening' || chip === 'hearing')) {
-    return holding ? 'Hearing…' : 'Hold to talk';
-  }
-  return CHIP_LABEL[chip];
+function MicIcon({ filled = false }: { filled?: boolean }) {
+  return (
+    <svg
+      className={`voice-call-icon voice-call-icon-mic${filled ? ' is-filled' : ''}`}
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" fill={filled ? 'currentColor' : 'none'} />
+      <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+      <line x1="12" x2="12" y1="19" y2="22" />
+    </svg>
+  );
+}
+
+function ChevronUpIcon() {
+  return (
+    <svg
+      className="voice-call-icon voice-call-icon-chevron"
+      width="10"
+      height="10"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="m18 15-6-6-6 6" />
+    </svg>
+  );
+}
+
+function LockIcon() {
+  return (
+    <svg
+      className="voice-call-icon voice-call-icon-lock"
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect width="14" height="10" x="5" y="11" rx="2" />
+      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+    </svg>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <svg
+      className="voice-call-icon voice-call-icon-send"
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M20 6 9 17l-5-5" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg
+      className="voice-call-icon voice-call-icon-cancel"
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M18 6 6 18" />
+      <path d="m6 6 12 12" />
+    </svg>
+  );
 }
 
 export function VoiceCallBar({
@@ -99,7 +196,11 @@ export function VoiceCallBar({
 
   const chipText = chip === 'agent'
     ? `${CHIP_LABEL[chip]} (${formatElapsed(agentElapsedSec)})`
-    : chipLabel(chip, inputMode, holding);
+    : CHIP_LABEL[chip];
+  const pttLabel = holding
+    ? 'Recording — release to send, slide up to lock'
+    : 'Hold to record — slide up to lock';
+  const showPushStatusChip = push && !locked && chip !== 'listening' && chip !== 'hearing';
 
   return (
     <div
@@ -123,56 +224,69 @@ export function VoiceCallBar({
               type="button"
               className="voice-call-btn voice-call-rec-btn"
               onClick={onPttCancel}
-              title="Cancel recording"
-              aria-label="Cancel recording"
+              title="Discard recording"
+              aria-label="Discard recording"
             >
-              ✕
+              <CloseIcon />
             </button>
             <span className="voice-call-rec-time" role="timer" aria-label="Recording">
+              <LockIcon />
               {formatElapsed(lockedSec)} / {formatElapsed(lockLimitSec)}
             </span>
           </>
         ) : push ? (
-          <button
-            ref={blockLongPress}
-            type="button"
-            className={`voice-call-chip voice-call-chip-${chip} is-ptt${holding ? ' is-held' : ''}`}
-            aria-pressed={holding}
-            title="Hold to talk"
-            onPointerDown={(e) => {
-              if (e.button !== 0) return;
-              e.preventDefault();
-              e.currentTarget.setPointerCapture(e.pointerId);
-              pressYRef.current = e.clientY;
-              onPttDown?.();
-            }}
-            onPointerMove={(e) => {
-              // Touch and pen only: a mouse hold keeps its plain press/release meaning.
-              if (holding && e.pointerType !== 'mouse' && swipedToLock(pressYRef.current, e.clientY)) onPttLock?.();
-            }}
-            onPointerUp={() => onPttUp?.()}
-            onPointerCancel={() => onPttUp?.()}
-            onContextMenu={(e) => e.preventDefault()}
-            onKeyDown={(e) => {
-              if (e.key !== ' ' && e.key !== 'Spacebar') return;
-              e.preventDefault();
-              if (!e.repeat) onPttDown?.();
-            }}
-            onKeyUp={(e) => {
-              if (e.key !== ' ' && e.key !== 'Spacebar') return;
-              e.preventDefault();
-              onPttUp?.();
-            }}
-          >
-            {chipText}
-          </button>
+          <>
+            <button
+              ref={blockLongPress}
+              type="button"
+              className={`voice-call-chip voice-call-chip-${chip} is-ptt${holding ? ' is-held' : ''}`}
+              aria-pressed={holding}
+              aria-label={pttLabel}
+              title={pttLabel}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                e.preventDefault();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                pressYRef.current = e.clientY;
+                onPttDown?.();
+              }}
+              onPointerMove={(e) => {
+                // Touch and pen only: a mouse hold keeps its plain press/release meaning.
+                if (holding && e.pointerType !== 'mouse' && swipedToLock(pressYRef.current, e.clientY)) onPttLock?.();
+              }}
+              onPointerUp={() => onPttUp?.()}
+              onPointerCancel={() => onPttUp?.()}
+              onContextMenu={(e) => e.preventDefault()}
+              onKeyDown={(e) => {
+                if (e.key !== ' ' && e.key !== 'Spacebar') return;
+                e.preventDefault();
+                if (!e.repeat) onPttDown?.();
+              }}
+              onKeyUp={(e) => {
+                if (e.key !== ' ' && e.key !== 'Spacebar') return;
+                e.preventDefault();
+                onPttUp?.();
+              }}
+            >
+              {holding && <ChevronUpIcon />}
+              <MicIcon filled={holding} />
+            </button>
+            {showPushStatusChip && (
+              <span className={`voice-call-chip voice-call-chip-${chip}`}>
+                {chipText}
+              </span>
+            )}
+          </>
         ) : (
           <span className={`voice-call-chip voice-call-chip-${chip}`}>
             {chipText}
           </span>
         )}
         {push && holding && !locked && (
-          <span className="voice-call-lock-hint">↑ Slide up to lock</span>
+          <span className="voice-call-lock-hint">
+            <LockIcon />
+            Slide up to lock
+          </span>
         )}
         {awayTitle && (
           <span className="voice-call-away-text" title={awayTitle}>{awayTitle}</span>
@@ -193,10 +307,10 @@ export function VoiceCallBar({
             type="button"
             className="voice-call-btn voice-call-rec-btn voice-call-rec-send"
             onClick={onPttSend}
-            title="Send recording"
-            aria-label="Send recording"
+            title="Recording locked — tap to send"
+            aria-label="Recording locked — tap to send"
           >
-            ✓
+            <CheckIcon />
           </button>
         ) : (
           <>

@@ -43,22 +43,66 @@ describe('VoiceCallBar transcript collapse', () => {
   });
 });
 
+describe('VoiceCallBar push-to-talk icon states', () => {
+  it('idle push button renders an outline mic icon with accessible label and no "Hold to talk" text', () => {
+    const out = html({ inputMode: 'push', holding: false, lockedSec: null });
+    expect(out).toContain('is-ptt');
+    expect(out).toContain('voice-call-icon-mic');
+    expect(out).not.toContain('is-filled');
+    expect(out).not.toContain('voice-call-icon-chevron');
+    expect(out).toContain('aria-label="Hold to record — slide up to lock"');
+    expect(out).toContain('title="Hold to record — slide up to lock"');
+    expect(out).toContain('aria-pressed="false"');
+    expect(out).not.toContain('Hold to talk');
+    expect(out).not.toContain('Slide up to lock');
+  });
+
+  it('held push button renders a filled mic icon, up-chevron affordance, and lock hint', () => {
+    const out = html({ inputMode: 'push', chip: 'hearing', holding: true, lockedSec: null });
+    expect(out).toContain('is-ptt is-held');
+    expect(out).toContain('voice-call-icon-mic is-filled');
+    expect(out).toContain('voice-call-icon-chevron');
+    expect(out).toContain('voice-call-icon-lock');
+    expect(out).toContain('Slide up to lock');
+    expect(out).toContain('aria-label="Recording — release to send, slide up to lock"');
+    expect(out).toContain('title="Recording — release to send, slide up to lock"');
+    expect(out).toContain('aria-pressed="true"');
+    expect(out).not.toContain('Hold to talk');
+    expect(out).not.toContain('Hearing…');
+    expect(out).not.toContain('Recording locked — tap to send');
+  });
+
+  it('push mode keeps non-capture status chips (thinking, agent) visible beside the mic button', () => {
+    const thinking = html({ inputMode: 'push', chip: 'thinking' });
+    expect(thinking).toContain('voice-call-icon-mic');
+    expect(thinking).toContain('Thinking…');
+    const agent = html({ inputMode: 'push', chip: 'agent', agentElapsedSec: 12 });
+    expect(agent).toContain('voice-call-icon-mic');
+    expect(agent).toContain('Agent working (0:12)');
+  });
+});
+
 describe('VoiceCallBar locked recording', () => {
   const push = { inputMode: 'push' as const, holding: true };
   it('a plain hold keeps the talk button and shows the lock hint', () => {
     const out = html({ ...push, lockedSec: null });
     expect(out).toContain('is-ptt');
     expect(out).toContain('Slide up to lock');
-    expect(out).not.toContain('Send recording');
+    expect(out).not.toContain('Recording locked — tap to send');
     expect(html({ inputMode: 'push' })).not.toContain('Slide up to lock');
   });
-  it('locked shows time, cancel and send in both the page bar and the sheet strip', () => {
+  it('locked shows time, lock icon, and SVG cancel/send icon buttons in both the page bar and the sheet strip', () => {
     for (const stripOnly of [false, true]) {
       const out = html({ ...push, lockedSec: 65, stripOnly });
       expect(out).toContain('1:05 / 3:00');
       expect(html({ ...push, lockedSec: 65, lockLimitSec: 90, stripOnly })).toContain('1:05 / 1:30');
-      expect(out).toContain('aria-label="Cancel recording"');
-      expect(out).toContain('aria-label="Send recording"');
+      expect(out).toContain('voice-call-icon-lock');
+      expect(out).toContain('voice-call-icon-cancel');
+      expect(out).toContain('voice-call-icon-send');
+      expect(out).toContain('aria-label="Discard recording"');
+      expect(out).toContain('title="Discard recording"');
+      expect(out).toContain('aria-label="Recording locked — tap to send"');
+      expect(out).toContain('title="Recording locked — tap to send"');
       expect(out).not.toContain('is-ptt');
       expect(out).not.toContain('>Mute<');
     }

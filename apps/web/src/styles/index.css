@@ -25562,11 +25562,24 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
 .voice-call-chip-thinking,
 .voice-call-chip-speaking { color: var(--accent); }
 .voice-call-chip-muted { color: var(--text-3); }
+.voice-call-icon {
+  display: block;
+  flex-shrink: 0;
+  pointer-events: none;
+}
 .voice-call-chip.is-ptt {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 6px;
+  overflow: visible;
   cursor: pointer;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 4px 8px;
+  border-radius: 999px;
   background: transparent;
   font: inherit;
   color: inherit;
@@ -25575,13 +25588,40 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.voice-call-chip.is-ptt:hover {
+  border-color: var(--border-hi);
+  color: var(--accent);
 }
 .voice-call-chip.is-ptt.is-held {
-  color: var(--accent);
-  border-color: var(--accent);
+  padding: 3px 6px 4px;
+  color: var(--red, var(--c-red-500));
+  border-color: var(--red, var(--c-red-500));
+  background: color-mix(in srgb, var(--red, var(--c-red-500)) 14%, transparent);
+  animation: voice-call-ptt-pulse 1.2s ease-in-out infinite;
+}
+.voice-call-chip.is-ptt.is-held .voice-call-icon-chevron {
+  margin-bottom: -2px;
+  opacity: 0.85;
+  animation: voice-call-chevron-nudge 1s ease-in-out infinite;
+}
+@keyframes voice-call-ptt-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--red, var(--c-red-500)) 32%, transparent); }
+  50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--red, var(--c-red-500)) 0%, transparent); }
+}
+@keyframes voice-call-chevron-nudge {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-call-chip.is-ptt.is-held,
+  .voice-call-chip.is-ptt.is-held .voice-call-icon-chevron { animation: none; }
 }
 .voice-call-lock-hint {
   display: none;
+  align-items: center;
+  gap: 4px;
   flex-shrink: 0;
   font-size: 12px;
   color: var(--text-2);
@@ -25589,17 +25629,29 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
 }
 /* Touch hold: the other controls are out of reach anyway, so the hint takes their place. */
 @media (pointer: coarse) {
-  .voice-call-bar.is-holding .voice-call-lock-hint { display: inline; }
+  .voice-call-chip.is-ptt { min-width: 40px; min-height: 40px; }
+  .voice-call-bar.is-holding .voice-call-lock-hint { display: inline-flex; }
   .voice-call-bar.is-holding .voice-call-bar-row > .voice-call-btn { display: none; }
 }
 .voice-call-rec-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   flex-shrink: 0;
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--red, var(--c-red-500));
 }
-.voice-call-btn.voice-call-rec-btn { min-width: 44px; min-height: 40px; font-size: 16px; }
+.voice-call-btn.voice-call-rec-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 40px;
+  padding: 6px;
+  border-radius: 999px;
+}
 .voice-call-btn.voice-call-rec-send { color: var(--accent); border-color: var(--accent); }
 .voice-call-meter {
   flex: 1;
