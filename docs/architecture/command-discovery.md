@@ -11,7 +11,7 @@ touching code. For feasibility notes and per-CLI discovery paths, see
 |---|---|---|---|---|
 | **claude-code** | `apps/server/agent-commands.json`; filtered by `agentType==='claude-code'` (6 entries) | `listCommands()` scans `~/.claude/skills/` + plugin cache | Built-ins: file-driven; skills: live scan | `seed` / `discovered` |
 | **opencode** | `agent-commands.json`; filtered by `agentType==='opencode'` (6 entries) | `listCommands()` scans `~/.config/opencode/skills/` + `command/` templates | Built-ins: file-driven; skills: live scan | `seed` / `discovered` |
-| **pi** | None; no built-in verbs in JSON | `listCommands()` scans `~/.pi/agent/skills/` + `~/.agents/skills/` | Yes; live filesystem scan | `discovered` |
+| **pi** | `compact` in `agent-commands.json` | `listCommands()` scans `~/.pi/agent/skills/` + `~/.agents/skills/` | Yes; live filesystem scan | `seed` / `discovered` |
 | **antigravity** | None; agy exposes no enumerable built-in verbs | `listCommands()` scans `~/.gemini/skills/` | Yes; live filesystem scan | `discovered` |
 
 **Summary:** claude-code and opencode merge a static built-in table
@@ -99,7 +99,14 @@ Per-adapter invocation:
 |---|---|
 | **opencode** | `opencode run --command <name> --format json` (native flag) |
 | **claude-code / antigravity** | `sendPrompt('/<name> [args]')` passthrough |
-| **pi** | `sendPrompt('/skill:<name> [args]')` passthrough |
+| **pi** | `compact` → Pi's `compact` RPC request, with any arguments as summary instructions; every other name → `sendPrompt('/skill:<name> [args]')` passthrough |
+
+**`/compact` on Pi** summarises older messages and keeps recent ones, in the same
+session. The transcript shows "Compacting context…" and then "Context compacted",
+or Pi's reason when there is nothing to compact. Sent during a turn, the command
+waits for the turn to end. A message sent during compaction runs right after it.
+Automatic compaction shows the same captions. A Pi skill named `compact` cannot be
+started from Tierwyn, because the built-in command takes the name.
 
 **Backward compatible:** clients that only send `prompt` frames keep working.
 Adapters that already interpreted leading-`/` text natively behave the same;

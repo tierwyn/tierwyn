@@ -14,6 +14,8 @@
     { "agentType": "opencode", "name": "compact", "label": "Compact", "description": "Compact conversation context", "sourceDetail": "builtin" },
     { "agentType": "opencode", "name": "agents", "label": "Agents", "description": "Manage agents", "sourceDetail": "builtin" },
     { "agentType": "opencode", "name": "models", "label": "Models", "description": "List or switch models", "sourceDetail": "builtin" },
-    { "agentType": "opencode", "name": "share", "label": "Share", "description": "Share session", "sourceDetail": "builtin" }
+    { "agentType": "opencode", "name": "share", "label": "Share", "description": "Share session", "sourceDetail": "builtin" },
+
+    { "agentType": "pi", "name": "compact", "label": "Compact", "description": "Compact conversation context", "sourceDetail": "builtin" }
   ]
 }

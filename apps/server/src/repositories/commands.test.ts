@@ -7,6 +7,7 @@ import {
   normaliseCommandName,
 } from './commands.js';
 import { ensureAgent } from './models.js';
+import { seedCatalogue, enableAllAgents, seedCommands } from '../db/seed.js';
 
 function freshDb() {
   const db = new Database(':memory:');
@@ -113,5 +114,16 @@ describe('commands repo', () => {
     expect(normaliseCommandName('')).toBeNull();
     expect(normaliseCommandName('-x')).toBeNull();
     expect(normaliseCommandName('skill:foo')).toBe('skill:foo');
+  });
+
+  it('seeds /compact for pi', () => {
+    const db = freshDb();
+    seedCatalogue(db);
+    enableAllAgents(db);
+    seedCommands(db);
+    const row = db.prepare(
+      "SELECT id, source, source_detail AS sourceDetail FROM agent_commands WHERE id = 'pi:compact'",
+    ).get() as { id: string; source: string; sourceDetail: string } | undefined;
+    expect(row).toMatchObject({ id: 'pi:compact', source: 'seed', sourceDetail: 'builtin' });
   });
 });
