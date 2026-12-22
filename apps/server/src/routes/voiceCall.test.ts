@@ -1758,6 +1758,19 @@ describe('voice-call routes', () => {
     }
   });
 
+  it('an unfinished btw is dropped but stays pending', async () => {
+    const row = insertBtw(db, { parentConvId: cid, question: 'what about the cache', agentId: 'claude-code', model: 'claude-haiku-4-5' });
+    const backend = scriptedBackend((i) => (i.kind === 'btw' ? ['N\nIt is an LRU.\n'] : ['B\nLet me check.\n']));
+    const { base, close } = await listen(appWith(backend, { btwReady: () => true, startBtw: () => ({ ok: true as const, btwId: row.id }) }));
+    try {
+      const { callId } = await startCall(base, { conversationId: cid });
+      await readNdjson(await turn(base, callId, { kind: 'flush', prefix: 'what did it say about the cache' }));
+      expect(await readNdjson(await turn(base, callId, { kind: 'btw', btwId: row.id }))).toEqual([{ t: 'dropped' }]);
+      completeBtw(db, row.id, { answer: 'It is an LRU.' });
+      expect(await readNdjson(await turn(base, callId, { kind: 'btw', btwId: row.id }))).toContainEqual({ t: 'say', text: 'It is an LRU.' });
+    } finally { await close(); }
+  });
+
   describe('reply guard', () => {
     async function guarded(script: Parameters<typeof scriptedBackend>[0]) {
       const backend = scriptedBackend(script);

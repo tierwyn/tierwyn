@@ -683,10 +683,9 @@ export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtw
             console.warn('interaction rejected', frame.reason, frame.message);
           }
         } else if (frame.type === 'btw_updated') {
-          // ponytail: carries no answer text — client refetches the btw list on receipt.
-          if (frame.conversationId === subscribedRef.current) {
-            onBtwUpdatedRef.current?.(frame);
-          }
+          // Operator-global: voice calls listen from any chat; App refetches
+          // the btw list only for the conversation on screen.
+          onBtwUpdatedRef.current?.(frame);
         } else if (frame.type === 'spawn_request_updated') {
           // Operator-global signal: the approval queue lives across ALL
           // conversations, so this frame is delivered regardless of which

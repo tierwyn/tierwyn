@@ -33,4 +33,11 @@ describe('hold wiring', () => {
     expect(body('startCall')).toContain("err.code === 'call_limit'");
     expect(app).toContain('onNotice: showToast');
   });
+  it('btw frames reach the call from any chat, and only refetch the list on screen', () => {
+    const ws = readFileSync(new URL('../ws.ts', import.meta.url), 'utf8');
+    const branch = ws.slice(ws.indexOf("frame.type === 'btw_updated'"), ws.indexOf("frame.type === 'spawn_request_updated'"));
+    expect(branch).toContain('onBtwUpdatedRef.current?.(frame)');
+    expect(branch).not.toContain('subscribedRef');
+    expect(app).toContain('convId !== frame.conversationId');
+  });
 });

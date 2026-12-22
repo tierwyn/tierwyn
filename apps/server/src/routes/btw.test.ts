@@ -34,6 +34,7 @@ vi.mock('../spawn/tokens.js', async (importOriginal) => {
 });
 
 import { registerBtwRoutes, startBtw } from './btw.js';
+import { sessionHub } from '../sessionHub.js';
 
 const handlePrompt = vi.fn(async () => {});
 
@@ -88,6 +89,31 @@ describe('POST /conversations/:id/btw', () => {
     expect(res.body.childConversationId).toBeUndefined();
     const row = db.prepare('SELECT status FROM btw_queries WHERE id = ?').get(res.body.id) as { status: string };
     expect(row.status).toBe('asking');
+  });
+
+  it('btw_updated reaches every client', async () => {
+    const spy = vi.spyOn(sessionHub, 'broadcastAll');
+    try {
+      const res = await request(app, 'POST', `/conversations/${parentId}/btw`, { question: 'why is the sky blue?' });
+      expect(res.status).toBe(200);
+      await vi.waitFor(() => {
+        expect(spy).toHaveBeenCalledWith(expect.objectContaining({ type: 'btw_updated', status: 'done' }));
+      });
+    } finally {
+      spy.mockRestore();
+    }
+
+    sidecarComplete.mockRejectedValue(new Error('boom'));
+    const errorSpy = vi.spyOn(sessionHub, 'broadcastAll');
+    try {
+      const res = await request(app, 'POST', `/conversations/${parentId}/btw`, { question: 'q' });
+      expect(res.status).toBe(200);
+      await vi.waitFor(() => {
+        expect(errorSpy).toHaveBeenCalledWith(expect.objectContaining({ type: 'btw_updated', status: 'error' }));
+      });
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it('happy path: sidecarComplete answers, no session, no token, no child conversation', async () => {

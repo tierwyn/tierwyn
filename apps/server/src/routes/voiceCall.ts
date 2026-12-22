@@ -688,15 +688,23 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             return;
           }
           btwQuestion = call.pendingBtw.get(btwId)!;
-          call.pendingBtw.delete(btwId);
           const row = getBtw(db, btwId);
           if (!row || row.parentConvId !== call.conversationId) {
+            call.pendingBtw.delete(btwId);
             res.setHeader('Content-Type', 'application/x-ndjson');
             writeNdjson(res, { t: 'dropped' });
             res.end();
             emitLog('dropped', { decision: { t: 'dropped' } });
             return;
           }
+          if (row.status === 'asking') {
+            res.setHeader('Content-Type', 'application/x-ndjson');
+            writeNdjson(res, { t: 'dropped' });
+            res.end();
+            emitLog('dropped', { decision: { t: 'dropped' } });
+            return;
+          }
+          call.pendingBtw.delete(btwId);
           if (row.status === 'error' || !row.answer?.trim()) {
             const apology = "I couldn't check that, sorry.";
             res.setHeader('Content-Type', 'application/x-ndjson');

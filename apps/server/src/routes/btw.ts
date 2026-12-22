@@ -90,7 +90,7 @@ async function runBtwJob(job: BtwJob): Promise<void> {
 
   const emit = (status: BtwUpdatedFrame['status']): void => {
     const frame: BtwUpdatedFrame = { type: 'btw_updated', conversationId: parentId, btwId, status };
-    sessionHub.broadcast(parentId, frame);
+    sessionHub.broadcastAll(frame);
   };
 
   let primingPrompt = '';
@@ -240,7 +240,7 @@ export function startBtw(
   }).catch((err: unknown) => {
     console.warn('[btw] background job failed:', err);
     try { failBtw(getDb(), btwId, err instanceof Error ? err.message : String(err)); } catch { /* */ }
-    sessionHub.broadcast(parentId, {
+    sessionHub.broadcastAll({
       type: 'btw_updated', conversationId: parentId, btwId, status: 'error',
     });
   });

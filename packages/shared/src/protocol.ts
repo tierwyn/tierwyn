@@ -339,11 +339,12 @@ export interface InteractionResultFrame {
   message?: string;
 }
 
-/** Broadcast to the parent conversation's subscribers when a /btw answer completes
- *  or errors. Carries no answer text — client refetches the btw list on receipt. */
+/** Operator-global: every client when a /btw answer completes or errors.
+ *  Carries no answer text — the on-screen chat refetches the btw list; voice
+ *  calls listen regardless of which conversation is open. */
 export interface BtwUpdatedFrame {
   type: 'btw_updated';
-  /** Parent conversation id — used to scope delivery to the right subscribers. */
+  /** Parent conversation id — refetch the list only when this chat is on screen. */
   conversationId: string;
   btwId: string;
   status: BtwStatus;

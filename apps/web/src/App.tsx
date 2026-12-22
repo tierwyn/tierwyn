@@ -439,7 +439,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
     onBtwUpdated: (frame: BtwUpdatedFrame) => {
       voiceCallBtwHandlerRef.current?.(frame);
       const convId = btwConversationIdRef.current;
-      if (!convId) return;
+      if (!convId || convId !== frame.conversationId) return;
       api.listBtw(convId).then(setBtwQueries).catch(() => {});
     },
     // spawn_request_updated = operator-global signal (fires regardless of which

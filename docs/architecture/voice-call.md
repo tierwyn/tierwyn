@@ -102,7 +102,7 @@ TTS voice and provider inherit Settings → Voice → Read aloud. A stored `back
 
 - Front session is tool-free; digest of agent activity is redacted (`redactAll`) and wrapped as untrusted.
 - **Q** read-only forwarding uses a hidden adapter-only note (persisted prompt/steer text stays verbatim); the low-confidence confirm gate still applies, and misclassification is bounded by the read-only note plus the agent's own sandbox.
-- **B** side-question answers are delivered over the conversation-scoped `btw_updated` WebSocket frame: the client only speaks the answer while viewing the call conversation. If the operator navigates to another conversation before BTW finishes, the answer is not spoken aloud but remains available in the BTW panel. The server drops any `{ kind: 'btw', btwId }` turn whose `btwId` is not owned by the live call.
+- **B** side-question answers are delivered over the operator-global `btw_updated` WebSocket frame so a call can hear them from any chat. The on-screen BTW panel still refetches only for the open conversation. An unfinished `{ kind: 'btw' }` turn is dropped and stays pending until the answer is ready. The server drops any `{ kind: 'btw', btwId }` turn whose `btwId` is not owned by that call.
 - Private Assistant / Super inbox conversations use the session backend only (Phase 1).
 - `getUserMedia` constraints request echoCancellation, noiseSuppression, and autoGainControl. While TTS plays, onset is raised ×1.8 and barge-in needs ≥ 250 ms of voiced audio.
 
