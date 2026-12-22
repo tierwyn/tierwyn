@@ -25524,6 +25524,13 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
 }
 
 /* Voice call bar — docked above the composer while a call is live. */
+.voice-call-settings-group {
+  margin: 16px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+.voice-call-settings-group:first-child { margin-top: 0; }
 .voice-call-bar {
   flex-shrink: 0;
   margin: 0 12px 8px;

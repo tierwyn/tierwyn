@@ -2341,6 +2341,7 @@ export function SettingsModal({
                         </div>
                       </div>
                       <div className="settings-card-body">
+                        <h4 className="voice-call-settings-group">Capture</h4>
                         <div className="modal-field">
                           <span className="modal-label">End-of-turn silence (ms)</span>
                           <input
@@ -2352,7 +2353,7 @@ export function SettingsModal({
                             value={call.silenceMs}
                             onChange={(e) => setVoice((v) => v ? { ...v, call: { ...call, silenceMs: Number(e.target.value) } } : v)}
                             onBlur={(e) => {
-                              const n = Math.min(2000, Math.max(400, Number(e.target.value) || 700));
+                              const n = Math.min(2000, Math.max(400, Number(e.target.value) || VOICE_CALL_DEFAULTS.silenceMs));
                               saveVoice({ call: { silenceMs: n } });
                             }}
                           />
@@ -2377,20 +2378,37 @@ export function SettingsModal({
                           />
                           <span className="modal-hint">Push to talk: hold Space or the call chip. On a touch screen, slide up while holding to lock the recording, then tap ✓ to send or ✕ to cancel. VAD still drives the level meter but does not end the turn.</span>
                         </div>
-                        <div className="modal-field" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                        <div className="modal-field">
+                          <span className="modal-label">Longest hands-free utterance (seconds)</span>
+                          <input
+                            type="number"
+                            className="modal-input"
+                            min={5}
+                            max={60}
+                            step={5}
+                            value={call.maxUtteranceSec}
+                            onChange={(e) => setVoice((v) => v ? { ...v, call: { ...call, maxUtteranceSec: Number(e.target.value) } } : v)}
+                            onBlur={(e) => {
+                              const n = Math.min(60, Math.max(5, Math.round(Number(e.target.value)) || VOICE_CALL_DEFAULTS.maxUtteranceSec));
+                              saveVoice({ call: { maxUtteranceSec: n } });
+                            }}
+                          />
+                          <span className="modal-hint">Hands-free speech longer than this is transcribed in parts and joined, not cut off (5–60).</span>
+                        </div>
+                        <div className="modal-field modal-field-row">
                           <div>
-                            <span className="modal-label">Barge-in</span>
-                            <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>
-                              Talking while the voice is speaking interrupts it. Off waits until playback ends.
+                            <div className="modal-label">Headphones mode</div>
+                            <div className="modal-hint">
+                              Relaxes browser echo cancellation and playback boost for cleaner barge-in when using headphones.
                             </div>
                           </div>
                           <button
                             type="button"
                             role="switch"
-                            aria-checked={call.bargeIn}
-                            className={`toggle-switch${call.bargeIn ? ' on' : ''}`}
-                            onClick={() => saveVoice({ call: { bargeIn: !call.bargeIn } })}
-                            aria-label="Toggle barge-in"
+                            aria-checked={Boolean(call.headphones)}
+                            className={`toggle-switch${call.headphones ? ' on' : ''}`}
+                            onClick={() => saveVoice({ call: { headphones: !call.headphones } })}
+                            aria-label="Toggle headphones mode"
                           >
                             <span className="toggle-knob" />
                           </button>
@@ -2427,24 +2445,7 @@ export function SettingsModal({
                           />
                           <span className="modal-hint">Comma or newline separated. Bias Whisper toward these names (up to 1000 characters).</span>
                         </div>
-                        <div className="modal-field" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-                          <div>
-                            <span className="modal-label">Keep a local log of call turns for 48 h</span>
-                            <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>
-                              Writes redacted JSONL under the data directory. Turn off on a shared install.
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={call.debugLog !== false}
-                            className={`toggle-switch${call.debugLog !== false ? ' on' : ''}`}
-                            onClick={() => saveVoice({ call: { debugLog: call.debugLog === false } })}
-                            aria-label="Toggle call-turn log"
-                          >
-                            <span className="toggle-knob" />
-                          </button>
-                        </div>
+                        <h4 className="voice-call-settings-group">Forwarding</h4>
                         <div className="modal-field" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
                           <div>
                             <span className="modal-label">Confirm unclear transcripts</span>
@@ -2459,42 +2460,6 @@ export function SettingsModal({
                             className={`toggle-switch${call.confirmLowConfidence !== false ? ' on' : ''}`}
                             onClick={() => saveVoice({ call: { confirmLowConfidence: call.confirmLowConfidence === false } })}
                             aria-label="Toggle low-confidence confirm"
-                          >
-                            <span className="toggle-knob" />
-                          </button>
-                        </div>
-                        <div className="modal-field" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-                          <div>
-                            <span className="modal-label">Mid-turn progress updates</span>
-                            <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>
-                              Speak a brief status line during long agent runs when something notable happens.
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={call.progressUpdates !== false}
-                            className={`toggle-switch${call.progressUpdates !== false ? ' on' : ''}`}
-                            onClick={() => saveVoice({ call: { progressUpdates: call.progressUpdates === false } })}
-                            aria-label="Toggle mid-turn progress updates"
-                          >
-                            <span className="toggle-knob" />
-                          </button>
-                        </div>
-                        <div className="modal-field modal-field-row">
-                          <div>
-                            <div className="modal-label">Headphones mode</div>
-                            <div className="modal-hint">
-                              Relaxes browser echo cancellation and playback boost for cleaner barge-in when using headphones.
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={Boolean(call.headphones)}
-                            className={`toggle-switch${call.headphones ? ' on' : ''}`}
-                            onClick={() => saveVoice({ call: { headphones: !call.headphones } })}
-                            aria-label="Toggle headphones mode"
                           >
                             <span className="toggle-knob" />
                           </button>
@@ -2517,6 +2482,44 @@ export function SettingsModal({
                           />
                           <span className="modal-hint">Wait this long after a forward so you can cancel with ✕ or by saying “scratch that”. 0 sends immediately.</span>
                         </div>
+                        <h4 className="voice-call-settings-group">Spoken replies</h4>
+                        <div className="modal-field" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                          <div>
+                            <span className="modal-label">Barge-in</span>
+                            <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>
+                              Talking while the voice is speaking interrupts it. Off waits until playback ends.
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={call.bargeIn}
+                            className={`toggle-switch${call.bargeIn ? ' on' : ''}`}
+                            onClick={() => saveVoice({ call: { bargeIn: !call.bargeIn } })}
+                            aria-label="Toggle barge-in"
+                          >
+                            <span className="toggle-knob" />
+                          </button>
+                        </div>
+                        <div className="modal-field" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                          <div>
+                            <span className="modal-label">Mid-turn progress updates</span>
+                            <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>
+                              Speak a brief status line during long agent runs when something notable happens.
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={call.progressUpdates !== false}
+                            className={`toggle-switch${call.progressUpdates !== false ? ' on' : ''}`}
+                            onClick={() => saveVoice({ call: { progressUpdates: call.progressUpdates === false } })}
+                            aria-label="Toggle mid-turn progress updates"
+                          >
+                            <span className="toggle-knob" />
+                          </button>
+                        </div>
+                        <h4 className="voice-call-settings-group">Assistant</h4>
                         <div className="modal-field">
                           <span className="modal-label">Front backend</span>
                           <SelectDropdown<'session' | 'direct'>
@@ -2563,6 +2566,24 @@ export function SettingsModal({
                             placement="bottom"
                           />
                           <span className="modal-hint">Held-open Claude Code Haiku session that talks during the call. Uses your Claude plan allowance.</span>
+                        </div>
+                        <div className="modal-field" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                          <div>
+                            <span className="modal-label">Keep a local log of call turns for 48 h</span>
+                            <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>
+                              Writes redacted JSONL under the data directory. Turn off on a shared install.
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={call.debugLog !== false}
+                            className={`toggle-switch${call.debugLog !== false ? ' on' : ''}`}
+                            onClick={() => saveVoice({ call: { debugLog: call.debugLog === false } })}
+                            aria-label="Toggle call-turn log"
+                          >
+                            <span className="toggle-knob" />
+                          </button>
                         </div>
                       </div>
                     </div>
