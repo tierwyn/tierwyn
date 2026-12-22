@@ -72,6 +72,32 @@ describe('mapPiEvent', () => {
   it('ignores frames it does not model', () => {
     expect(mapPiEvent({ type: 'queue_update', steering: [], followUp: [] })).toEqual([]);
   });
+
+  it('maps compaction_start', () => {
+    expect(mapPiEvent({ type: 'compaction_start', reason: 'threshold' }))
+      .toEqual([{ type: 'compaction', payload: { status: 'started', reason: 'threshold' } }]);
+  });
+
+  it('maps a successful compaction_end without leaking the summary', () => {
+    const out = mapPiEvent({
+      type: 'compaction_end', reason: 'manual', aborted: false, willRetry: false,
+      result: { summary: 'SECRET', firstKeptEntryId: 'x', tokensBefore: 174735, estimatedTokensAfter: 40556 },
+    });
+    expect(out).toEqual([{ type: 'compaction', payload: {
+      status: 'done', reason: 'manual', tokensBefore: 174735, tokensAfter: 40556 } }]);
+  });
+
+  it('maps a failed compaction_end', () => {
+    expect(mapPiEvent({ type: 'compaction_end', reason: 'manual', aborted: false, willRetry: false,
+      errorMessage: 'Compaction failed: Already compacted' }))
+      .toEqual([{ type: 'compaction', payload: {
+        status: 'failed', reason: 'manual', message: 'Compaction failed: Already compacted' } }]);
+  });
+
+  it('maps an aborted compaction_end', () => {
+    expect(mapPiEvent({ type: 'compaction_end', reason: 'manual', aborted: true, willRetry: false }))
+      .toEqual([{ type: 'compaction', payload: { status: 'aborted', reason: 'manual' } }]);
+  });
 });
 
 describe('flattenActiveThread', () => {

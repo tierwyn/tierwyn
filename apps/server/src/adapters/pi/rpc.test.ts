@@ -70,6 +70,91 @@ describe('PiRpc transport', () => {
     expect(events).toEqual([{ type: 'agent_start' }]);
   });
 
+  it('compact() sends customInstructions', async () => {
+    const child = fakeChild();
+    const rpc = new PiRpc({ spawnFn: () => child as never });
+    rpc.start({ cwd: '/tmp', args: [] });
+    child.stdout.write('{"type":"ready"}\n');
+    await rpc.ready();
+
+    const writes: string[] = [];
+    child.stdin.on('data', (d) => writes.push(d.toString()));
+
+    const pending = rpc.compact('keep auth');
+    const sent = JSON.parse(writes[0]);
+    expect(sent.type).toBe('compact');
+    expect(sent.customInstructions).toBe('keep auth');
+    child.stdout.write(JSON.stringify({
+      type: 'response', id: sent.id, command: 'compact', success: true, data: {},
+    }) + '\n');
+    await pending;
+  });
+
+  it('compact() omits blank instructions', async () => {
+    const child = fakeChild();
+    const rpc = new PiRpc({ spawnFn: () => child as never });
+    rpc.start({ cwd: '/tmp', args: [] });
+    child.stdout.write('{"type":"ready"}\n');
+    await rpc.ready();
+
+    const writes: string[] = [];
+    child.stdin.on('data', (d) => writes.push(d.toString()));
+
+    const pending = rpc.compact('  ');
+    const sent = JSON.parse(writes[0]);
+    expect(sent.type).toBe('compact');
+    expect('customInstructions' in sent).toBe(false);
+    child.stdout.write(JSON.stringify({
+      type: 'response', id: sent.id, command: 'compact', success: true, data: {},
+    }) + '\n');
+    await pending;
+  });
+
+  it('compact() rejects when pi refuses', async () => {
+    const child = fakeChild();
+    const rpc = new PiRpc({ spawnFn: () => child as never });
+    rpc.start({ cwd: '/tmp', args: [] });
+    child.stdout.write('{"type":"ready"}\n');
+    await rpc.ready();
+
+    const writes: string[] = [];
+    child.stdin.on('data', (d) => writes.push(d.toString()));
+
+    const pending = rpc.compact();
+    const sent = JSON.parse(writes[0]);
+    child.stdout.write(JSON.stringify({
+      type: 'response', id: sent.id, command: 'compact', success: false, error: 'Already compacted',
+    }) + '\n');
+    await expect(pending).rejects.toThrow('Already compacted');
+  });
+
+  it('compact() refuses while a turn is in flight', async () => {
+    const child = fakeChild();
+    const rpc = new PiRpc({ spawnFn: () => child as never });
+    rpc.start({ cwd: '/tmp', args: [] });
+    child.stdout.write('{"type":"ready"}\n');
+    await rpc.ready();
+
+    const writes: string[] = [];
+    child.stdin.on('data', (d) => writes.push(d.toString()));
+
+    child.stdout.write('{"type":"agent_start"}\n');
+    await expect(rpc.compact()).rejects.toThrow('Cannot compact while a turn is in progress');
+    expect(writes).toHaveLength(0);
+
+    child.stdout.write('{"type":"agent_end"}\n');
+    await expect(rpc.compact()).rejects.toThrow('Cannot compact while a turn is in progress');
+    expect(writes).toHaveLength(0);
+
+    child.stdout.write('{"type":"agent_settled"}\n');
+    const pending = rpc.compact();
+    const sent = JSON.parse(writes[0]);
+    child.stdout.write(JSON.stringify({
+      type: 'response', id: sent.id, command: 'compact', success: true, data: {},
+    }) + '\n');
+    await pending;
+  });
+
   it('handles CRLF and rejects pending requests on early exit', async () => {
     const child = fakeChild();
     const rpc = new PiRpc({ spawnFn: () => child as never });

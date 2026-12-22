@@ -83,6 +83,29 @@ export function mapPiEvent(frame: Record<string, unknown>): PartialEvent[] {
       return [{ type: 'error', payload: { message: String(errMsg ?? 'pi turn ended with an error') } }];
     }
 
+    case 'compaction_start': {
+      const reason = frame.reason as 'manual' | 'threshold' | 'overflow';
+      return [{ type: 'compaction', payload: { status: 'started', reason } }];
+    }
+
+    case 'compaction_end': {
+      const reason = frame.reason as 'manual' | 'threshold' | 'overflow';
+      if (frame.aborted) {
+        return [{ type: 'compaction', payload: { status: 'aborted', reason } }];
+      }
+      const result = frame.result as { tokensBefore?: number; estimatedTokensAfter?: number } | undefined;
+      if (result) {
+        const payload: { status: 'done'; reason: typeof reason; tokensBefore?: number; tokensAfter?: number } = {
+          status: 'done', reason,
+        };
+        if (result.tokensBefore != null) payload.tokensBefore = result.tokensBefore;
+        if (result.estimatedTokensAfter != null) payload.tokensAfter = result.estimatedTokensAfter;
+        return [{ type: 'compaction', payload }];
+      }
+      const message = (frame.errorMessage as string | undefined) ?? 'Compaction failed';
+      return [{ type: 'compaction', payload: { status: 'failed', reason, message } }];
+    }
+
     case 'permission_request': {
       const requestId = String(frame.id ?? '');
       const toolName = String(frame.toolName ?? 'tool');
@@ -102,7 +125,7 @@ export function mapPiEvent(frame: Record<string, unknown>): PartialEvent[] {
     }
 
     default:
-      return []; // turn_start/queue_update/compaction_*/etc. are not surfaced to the UI directly
+      return []; // turn_start/queue_update/etc. are not surfaced to the UI directly
   }
 }
 

@@ -35,6 +35,7 @@ export class PiRpc extends EventEmitter {
   private readyReject: ((e: Error) => void) | null = null;
   private readyPromise: Promise<void>;
   private exited = false;
+  private turnActive = false;
 
   constructor(private opts: PiRpcOptions = {}) {
     super();
@@ -91,6 +92,9 @@ export class PiRpc extends EventEmitter {
 
     if (frame.type === 'ready') { this.settleReady(); return; }
 
+    if (frame.type === 'agent_start') this.turnActive = true;
+    if (frame.type === 'agent_settled') this.turnActive = false;
+
     if (frame.type === 'response') {
       const res = frame as unknown as RpcResponse;
       if (res.id && this.pending.has(res.id)) {
@@ -106,6 +110,20 @@ export class PiRpc extends EventEmitter {
   /** Fire-and-forget write (no response expected), e.g. abort. */
   notify(cmd: Record<string, unknown>): void {
     this.write(cmd);
+  }
+
+  async compact(customInstructions?: string): Promise<RpcResponse> {
+    if (this.turnActive) {
+      return Promise.reject(new Error('Cannot compact while a turn is in progress'));
+    }
+    const trimmed = customInstructions?.trim();
+    const cmd: Record<string, unknown> = { type: 'compact' };
+    if (trimmed) cmd.customInstructions = trimmed;
+    const res = await this.request(cmd);
+    if (!res.success) {
+      throw new Error(res.error ?? 'Compaction failed');
+    }
+    return res;
   }
 
   /** Send a command and await its correlated response. */
