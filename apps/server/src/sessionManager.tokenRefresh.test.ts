@@ -218,6 +218,26 @@ describe('SessionManager spawn token refresh', () => {
     expect((await (mgr as any).pullNextSteer('sess-slash')).text).toBe('/compact');
   });
 
+  it.each([['typed', undefined], ['voice', true]] as const)(
+    '%s input queued behind a running turn slides the live token on arrival',
+    async (_label, voiceCall) => {
+      vi.useFakeTimers();
+      const t0 = Date.now();
+      const token = issueSpawnToken(convId, 'sess-busy', 'spawn');
+      const other = issueSpawnToken('other-conv', 'sess-other', 'spawn');
+      (mgr as any).sessions.set('sess-busy', {
+        id: 'sess-busy', conversationId: convId, agentType: 'claude-code', profileId,
+        injectable: false, abortController: new AbortController(), attachmentTempFiles: [],
+        steerQueue: [], lastStatus: 'running', started: true,
+      });
+      vi.setSystemTime(t0 + 29 * 60_000);
+      expect(mgr.autoSendTranscript(convId, 'also do this', null, voiceCall)).toBe('steered');
+      vi.setSystemTime(t0 + 31 * 60_000);
+      expect(validateSpawnToken(token, convId)).toBe(true);
+      expect(peekSpawnToken(other)).toBeUndefined(); // no other conversation is touched
+    },
+  );
+
   it('live token on subagent_notify wake at minute 29 slides expiry and names it without a full stub', async () => {
     vi.useFakeTimers();
     const t0 = Date.now();

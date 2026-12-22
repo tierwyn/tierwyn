@@ -3256,6 +3256,8 @@ export class SessionManager {
     if (record.abortController.signal.aborted) {
       return { mode: 'ending', queueLength: record.steerQueue.length };
     }
+    // Slide on arrival, not only at drain: a message can sit queued past the TTL.
+    touchSpawnTokensForSession(sessionId);
 
     const intent = meta?.intent ?? 'auto';
     const adapterPrefix = joinVoiceFrame(meta?.adapterPrefix, meta?.voiceCall);
