@@ -287,6 +287,32 @@ describe('PiAdapter', () => {
     expect(last?.type === 'status' && last.payload.contextWindowPct).toBe(20);
   });
 
+  it('context percentage is undefined without an estimate, never 0', async () => {
+    const child = scriptedChild((cmd, { stdout, ok }) => {
+      if (cmd.type === 'compact') {
+        stdout.write(JSON.stringify({ type: 'compaction_start', reason: 'manual' }) + '\n');
+        stdout.write(JSON.stringify({
+          type: 'compaction_end', reason: 'manual', aborted: false, willRetry: false,
+          result: { summary: 'x', tokensBefore: 100, estimatedTokensAfter: undefined },
+        }) + '\n');
+        ok({});
+        return true;
+      }
+      if (cmd.type === 'get_session_stats') {
+        ok({ contextUsage: { tokens: null, contextWindow: 200000, percent: null } });
+        return true;
+      }
+      return false;
+    });
+    const adapter = new PiAdapter({ spawnFn: () => child });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e) => events.push(e));
+    await startPi(adapter, child);
+    await adapter.runCommand('compact');
+    const last = [...events].reverse().find((e) => e.type === 'status' && e.payload.status === 'done');
+    expect(last?.type === 'status' && last.payload.contextWindowPct).toBeUndefined();
+  });
+
   it('nothing to compact ends cleanly', async () => {
     const child = scriptedChild((cmd, { stdout, fail }) => {
       if (cmd.type === 'compact') {
@@ -367,7 +393,63 @@ describe('PiAdapter', () => {
     const prompts = writes.join('').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l)).filter((c) => c.type === 'prompt');
     expect(prompts).toHaveLength(1);
     expect(prompts[0].message).toBe('next question');
+    const statusSeq = events.filter((e) => e.type === 'status').map((e) => (e as { payload: { status: string } }).payload.status);
+    const compactDoneIdx = events.findIndex((e) => e.type === 'compaction' && e.payload.status === 'done');
+    const doneIdx = statusSeq.lastIndexOf('done');
+    expect(compactDoneIdx).toBeGreaterThanOrEqual(0);
+    expect(doneIdx).toBeGreaterThanOrEqual(0);
+    expect(events.filter((e) => e.type === 'status' && e.payload.status === 'done').length).toBeGreaterThanOrEqual(1);
     expect(endCount).toBe(1);
+  });
+
+  it('holds steers while manual compaction is open before compaction_start', async () => {
+    let steerCalls = 0;
+    let releaseSteer: () => void;
+    const steerGate = new Promise<void>((r) => { releaseSteer = r; });
+    const getNextSteer = async () => {
+      await steerGate;
+      if (steerCalls++ > 0) return null;
+      return { text: 'queued early' };
+    };
+    const child = scriptedChild((cmd, { stdout, ok }) => {
+      if (cmd.type === 'compact') return true;
+      if (cmd.type === 'prompt') {
+        stdout.write('{"type":"agent_start"}\n');
+        stdout.write(JSON.stringify({ type: 'agent_end', messages: [] }) + '\n');
+        ok({});
+        return true;
+      }
+      return false;
+    });
+    const writes: string[] = [];
+    (child as unknown as { stdin: PassThrough }).stdin.on('data', (d) => writes.push(d.toString()));
+    const adapter = new PiAdapter({ spawnFn: () => child });
+    await adapter.start({
+      sessionId: 'sx', conversationId: 'c', cwd: '/tmp', model: 'anthropic/claude-sonnet-4-6',
+      getNextSteer,
+    });
+    (child as unknown as { stdout: PassThrough }).stdout.write('{"type":"ready"}\n');
+    await new Promise((r) => setTimeout(r, 15));
+    const out = (child as unknown as { stdout: PassThrough }).stdout;
+    const done = adapter.runCommand('compact');
+    await new Promise((r) => setTimeout(r, 10));
+    releaseSteer!();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(writes.join('').includes('queued early')).toBe(false);
+    out.write(JSON.stringify({ type: 'compaction_start', reason: 'manual' }) + '\n');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(writes.join('').includes('queued early')).toBe(false);
+    out.write(JSON.stringify({
+      type: 'compaction_end', reason: 'manual', aborted: false, willRetry: false,
+      result: { summary: 'x', tokensBefore: 1, estimatedTokensAfter: 1 },
+    }) + '\n');
+    const compactLine = writes.join('').split('\n').find((l) => l.includes('"compact"'));
+    const compactId = compactLine ? JSON.parse(compactLine).id : '';
+    out.write(JSON.stringify({ type: 'response', id: compactId, command: 'compact', success: true, data: {} }) + '\n');
+    await done;
+    await new Promise((r) => setTimeout(r, 30));
+    const prompts = writes.join('').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l)).filter((c) => c.type === 'prompt');
+    expect(prompts.map((p) => p.message)).toEqual(['queued early']);
   });
 
   it('stop during compaction', async () => {
@@ -437,8 +519,136 @@ describe('PiAdapter', () => {
       result: { summary: 'x', tokensBefore: 10, estimatedTokensAfter: 5 },
     }) + '\n');
     await done;
-    expect(events.filter((e) => e.type === 'compaction').map((e) => (e as { payload: { status: string } }).payload.status)).toContain('done');
+    const compactionDoneIdx = events.findIndex((e) => e.type === 'compaction' && e.payload.status === 'done');
+    const doneStatusIdx = events.findIndex((e) => e.type === 'status' && e.payload.status === 'done');
+    expect(compactionDoneIdx).toBeGreaterThanOrEqual(0);
+    expect(doneStatusIdx).toBeGreaterThan(compactionDoneIdx);
     expect(endCount).toBe(1);
+  });
+
+  it('waits for overflow retry after compaction before finishing when the first run errored', async () => {
+    let statsCalls = 0;
+    const child = scriptedChild((cmd, { stdout, ok }) => {
+      if (cmd.type === 'prompt') {
+        stdout.write('{"type":"agent_start"}\n');
+        stdout.write(JSON.stringify({
+          type: 'message_end',
+          message: { role: 'assistant', stopReason: 'error', errorMessage: 'context overflow' },
+        }) + '\n');
+        stdout.write(JSON.stringify({ type: 'agent_end', messages: [] }) + '\n');
+        ok({});
+        return true;
+      }
+      if (cmd.type === 'get_session_stats') {
+        if (statsCalls++ === 0) {
+          stdout.write(JSON.stringify({ type: 'compaction_start', reason: 'overflow' }) + '\n');
+        }
+        ok({ contextUsage: { percent: 90 } });
+        return true;
+      }
+      return false;
+    });
+    const adapter = new PiAdapter({ spawnFn: () => child });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e) => events.push(e));
+    await startPi(adapter, child);
+    const out = (child as unknown as { stdout: PassThrough }).stdout;
+    const done = adapter.sendPrompt('hello');
+    await new Promise((r) => setTimeout(r, 40));
+    out.write(JSON.stringify({
+      type: 'compaction_end', reason: 'overflow', aborted: false, willRetry: true,
+      result: { summary: 'x', tokensBefore: 10, estimatedTokensAfter: 5 },
+    }) + '\n');
+    await new Promise((r) => setTimeout(r, 10));
+    out.write('{"type":"agent_start"}\n');
+    out.write(JSON.stringify({ type: 'agent_end', messages: [] }) + '\n');
+    await done;
+    const statuses = events.filter((e) => e.type === 'status').map((e) => (e as { payload: { status: string } }).payload.status);
+    expect(statuses[statuses.length - 1]).toBe('done');
+    expect(statuses.lastIndexOf('running')).toBeLessThan(statuses.lastIndexOf('done'));
+  });
+
+  it('emits done when a held prompt succeeds after an error and compaction', async () => {
+    let statsCalls = 0;
+    let releaseSteer: () => void;
+    const steerGate = new Promise<void>((r) => { releaseSteer = r; });
+    let steerCalls = 0;
+    const getNextSteer = async () => {
+      await steerGate;
+      if (steerCalls++ > 0) return null;
+      return { text: 'recovery question' };
+    };
+    const child = scriptedChild((cmd, { stdout, ok }) => {
+      if (cmd.type === 'prompt') {
+        stdout.write('{"type":"agent_start"}\n');
+        if (cmd.message === 'hello') {
+          stdout.write(JSON.stringify({
+            type: 'message_end',
+            message: { role: 'assistant', stopReason: 'error', errorMessage: 'rate limited' },
+          }) + '\n');
+        }
+        stdout.write(JSON.stringify({ type: 'agent_end', messages: [] }) + '\n');
+        ok({});
+        return true;
+      }
+      if (cmd.type === 'get_session_stats') {
+        if (statsCalls++ === 0) {
+          stdout.write(JSON.stringify({ type: 'compaction_start', reason: 'threshold' }) + '\n');
+        }
+        ok({ contextUsage: { percent: 5 } });
+        return true;
+      }
+      return false;
+    });
+    const adapter = new PiAdapter({ spawnFn: () => child });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e) => events.push(e));
+    await adapter.start({
+      sessionId: 'sx', conversationId: 'c', cwd: '/tmp', model: 'anthropic/claude-sonnet-4-6',
+      getNextSteer,
+    });
+    (child as unknown as { stdout: PassThrough }).stdout.write('{"type":"ready"}\n');
+    await new Promise((r) => setTimeout(r, 15));
+    const out = (child as unknown as { stdout: PassThrough }).stdout;
+    const done = adapter.sendPrompt('hello');
+    await new Promise((r) => setTimeout(r, 30));
+    releaseSteer!();
+    await new Promise((r) => setTimeout(r, 40));
+    out.write(JSON.stringify({
+      type: 'compaction_end', reason: 'threshold', aborted: false, willRetry: false,
+      result: { summary: 'x', tokensBefore: 10, estimatedTokensAfter: 5 },
+    }) + '\n');
+    await done;
+    const statuses = events.filter((e) => e.type === 'status').map((e) => (e as { payload: { status: string } }).payload.status);
+    expect(statuses).toContain('error');
+    expect(statuses[statuses.length - 1]).toBe('done');
+  });
+
+  it('surfaces Message not delivered when Pi rejects a steer prompt', async () => {
+    let steerCalls = 0;
+    const getNextSteer = async () => {
+      if (steerCalls++ > 0) return null;
+      return { text: 'mid-turn nudge' };
+    };
+    const child = scriptedChild((cmd, { fail }) => {
+      if (cmd.type === 'prompt' && cmd.streamingBehavior === 'steer') {
+        fail('Cannot submit a prompt while compaction is in progress');
+        return true;
+      }
+      return false;
+    });
+    const adapter = new PiAdapter({ spawnFn: () => child });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e) => events.push(e));
+    await adapter.start({
+      sessionId: 'sx', conversationId: 'c', cwd: '/tmp', model: 'anthropic/claude-sonnet-4-6',
+      getNextSteer,
+    });
+    (child as unknown as { stdout: PassThrough }).stdout.write('{"type":"ready"}\n');
+    await new Promise((r) => setTimeout(r, 50));
+    const err = events.find((e) => e.type === 'error');
+    expect(err?.type === 'error' && err.payload.message).toContain('Message not delivered:');
+    expect(err?.payload.message).toContain('Cannot submit a prompt while compaction is in progress');
   });
 
   it('a message sent during automatic compaction runs in the same turn', async () => {
