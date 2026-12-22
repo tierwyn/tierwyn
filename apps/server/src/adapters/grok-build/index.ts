@@ -62,7 +62,7 @@ import {
   type ProbeSpawn,
 } from './modelsProbe.js';
 import type { RequestId, GrokPromptResult, GrokSessionNewResult } from './protocol.js';
-import { mapAcpUpdate } from './mapping.js';
+import { mapAcpUpdate, type HeldToolCalls } from './mapping.js';
 import { GrokHelperTracker } from './helpers.js';
 import { AcpSubagentTracker } from '../acp/subagents.js';
 import { pickAcpAutoAllow } from '../acp/permissions.js';
@@ -124,6 +124,8 @@ export class GrokBuildAdapter implements AgentAdapter {
   /** True while ACP session/set_mode was switched to 'plan' for the current turn. */
   private _acpModeOverridden = false;
   private _seq = 0;
+  /** `agent acp` tool calls waiting for their final args / result. */
+  private _heldTools: HeldToolCalls = new Map();
   private _accepting = false; // true only after sendPrompt(); suppresses session/load replays
   private _sawMessageChunk = false;
   /** Builtin slash (e.g. /compact) that legitimately returns no assistant text. */
@@ -212,6 +214,7 @@ export class GrokBuildAdapter implements AgentAdapter {
     this._resumeSessionId = safeNativeSessionId(config.nativeSessionId) ?? '';
     this._nativeSessionId = '';
     this._seq = 0;
+    this._heldTools.clear();
     this._accepting = false;
     this._sawMessageChunk = false;
     this._usage = {};
@@ -296,7 +299,7 @@ export class GrokBuildAdapter implements AgentAdapter {
       // (turn_completed) AND the session/prompt result _meta. We capture both.
       if (this._accepting) {
         if (this._subagents?.observe(update)) return;
-        for (const partial of mapAcpUpdate(update)) {
+        for (const partial of mapAcpUpdate(update, this._heldTools)) {
           if (partial.type === 'message' && (partial.payload as { chunk?: string }).chunk) {
             this._sawMessageChunk = true;
           }
