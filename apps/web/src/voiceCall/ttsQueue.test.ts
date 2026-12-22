@@ -175,4 +175,60 @@ describe('createTtsQueue', () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(q.playing).toBe(false);
   });
+
+  // Per the HTML spec, play() on an element without a src stays pending and
+  // resolves when the NEXT source starts, so its handler can hit a real clip.
+  class SpecAudio extends FakeAudio {
+    paused = true;
+    private waiting: Array<() => void> = [];
+    pause(): void { this.paused = true; }
+    play(): Promise<void> {
+      this.paused = false;
+      return new Promise((resolve) => {
+        this.waiting.push(resolve);
+        if (this.src) for (const r of this.waiting.splice(0)) r();
+      });
+    }
+  }
+
+  it('speaks the first line after a hold/switch (stop, then unlock)', async () => {
+    const audio = new SpecAudio();
+    const AudioCtor = function AudioCtor() { return audio; } as unknown as { new (src?: string): HTMLAudioElement };
+    const q = createTtsQueue({ provider: 'kokoro', synthesize: async () => blobOf(8), AudioCtor });
+    const tick = () => new Promise((r) => setTimeout(r, 10));
+    const log: string[] = [];
+    q.unlock();
+    await tick();
+    expect(audio.paused).toBe(true);
+
+    q.stop();   // holdCurrent
+    q.unlock(); // startCall
+    q.enqueue('Billing refactor. The tests passed.', { onEnd: (r) => log.push(r) });
+    await tick();
+    expect(audio.src).toBe('blob:fake-tts');
+    expect(audio.paused).toBe(false);
+    audio.onended?.();
+    await tick();
+    expect(log).toEqual(['played']);
+    expect(q.playing).toBe(false);
+  });
+
+  it('unlock never interrupts a clip that is playing', async () => {
+    const audio = new SpecAudio();
+    const AudioCtor = function AudioCtor() { return audio; } as unknown as { new (src?: string): HTMLAudioElement };
+    const q = createTtsQueue({ provider: 'kokoro', synthesize: async () => blobOf(8), AudioCtor });
+    q.enqueue('Still talking.');
+    await new Promise((r) => setTimeout(r, 10));
+    q.unlock();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(audio.src).toBe('blob:fake-tts');
+    expect(audio.paused).toBe(false);
+  });
+
+  it('settles a line that sanitises to nothing, so callers do not wait on it', () => {
+    const q = createTtsQueue({ provider: 'kokoro', synthesize: async () => blobOf(8) });
+    const log: string[] = [];
+    q.enqueue('1e03ee1d-d6a2-4a47-8b2a-1234567890ab', { onEnd: (r) => log.push(r) });
+    expect(log).toEqual(['played']);
+  });
 });

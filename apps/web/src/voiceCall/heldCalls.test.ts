@@ -132,6 +132,11 @@ describe('heldCalls', () => {
       expect(step(done, 'done', 6, { onScreen: 'a' })[0]).toMatchObject({ fact: 'finished', news: null });
       expect(step(done, 'done', 6, { onScreen: 'b' })).toBe(done);
     });
+    it('opening the chat before resuming still leaves a pickup report to speak', () => {
+      const held = step([row('a', { watch: running, heardTs: 3 })], 'done', 5);
+      const viewed = step(held, 'done', 6, { onScreen: 'a' })[0]!;
+      expect(pickupFor(viewed)).toEqual({ ifFresh: true, heardTs: 3 });
+    });
     it('a socket drop makes no news', () => {
       expect(step([row('a', { watch: running })], null, 5, { synced: false })[0]!.news).toBeNull();
     });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { spokenFriendly } from '../speak.js';
 import { IDLE_TURN_WATCH } from './turnWatch.js';
 import type { HeldCall } from './heldCalls.js';
 import {
@@ -35,6 +36,11 @@ describe('announce', () => {
     expect(pick(row('f', { fact: 'finished', news: news(1) }), row('n', { fact: 'answer', news: news(9) }))).toBe('n');
     expect(pick(row('x', { fact: 'finished', news: news(5) }), row('y', { fact: 'finished', news: news(3) }))).toBe('y');
     expect(pick(row('a', { fact: 'finished' }), row('b', { replay: true }))).toBeNull();
+  });
+  it('survives speech clean-up, even when the title is only an id', () => {
+    const say = (title: string) => spokenFriendly(announcementText(row('a', { title, fact: 'finished' }), [], () => undefined));
+    expect(say('Fix apps/web/src/report.tsx')).toMatch(/report.* finished\.$/);
+    expect(say('1e03ee1d-d6a2-4a47-8b2a-1234567890ab')).toContain('finished');
   });
   it('uses the exact copy', () => {
     const say = (fact: HeldCall['fact']) => announcementText(row('a', { title: 'Billing refactor', fact }), [], () => undefined);

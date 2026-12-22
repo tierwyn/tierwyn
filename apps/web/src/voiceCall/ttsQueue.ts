@@ -49,6 +49,7 @@ interface Job {
 }
 
 export function createTtsQueue(opts: TtsQueueOpts): TtsQueue {
+  const Ctor = opts.AudioCtor ?? (typeof Audio !== 'undefined' ? Audio : undefined);
   const jobs: Job[] = [];
   const fetchAbort = new Set<AbortController>();
   let playing = false;
@@ -62,7 +63,7 @@ export function createTtsQueue(opts: TtsQueueOpts): TtsQueue {
   const queue: TtsQueue = {
     enqueue(text: string, o?: { lead?: Blob; onEnd?: (r: SpeechOutcome) => void }) {
       const t = spokenFriendly(text);
-      if (!t) return;
+      if (!t) { o?.onEnd?.('played'); return; }
       jobs.push({
         text: t,
         blob: null,
@@ -103,10 +104,17 @@ export function createTtsQueue(opts: TtsQueueOpts): TtsQueue {
       }
     },
     unlock() {
-      if (typeof Audio === 'undefined') return;
-      if (!audio) audio = new Audio(SILENT_WAV);
-      void audio.play().then(() => {
-        try { audio!.pause(); audio!.currentTime = 0; } catch { /* ignore */ }
+      if (!Ctor) return;
+      if (playing) return;
+      if (!audio) audio = new Ctor();
+      const el = audio;
+      // stop() strips src, and play() without one stays pending until the next
+      // real clip starts, so the pause below would silence that clip. Always
+      // unlock on the silent source, and only ever pause that source.
+      el.src = SILENT_WAV;
+      void el.play().then(() => {
+        if (el.src !== SILENT_WAV) return;
+        try { el.pause(); el.currentTime = 0; } catch { /* ignore */ }
       }).catch(() => { /* autoplay blocked until a later gesture */ });
     },
     get playing() { return playing; },
@@ -231,7 +239,6 @@ export function createTtsQueue(opts: TtsQueueOpts): TtsQueue {
   }
 
   function playBlob(blob: Blob): Promise<void> {
-    const Ctor = opts.AudioCtor ?? (typeof Audio !== 'undefined' ? Audio : undefined);
     if (!Ctor) return Promise.resolve();
     return new Promise((resolve) => {
       revoke();
