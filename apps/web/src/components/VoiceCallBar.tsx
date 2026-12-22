@@ -65,42 +65,6 @@ export function attachLongPressBlocker(el: EventTarget): () => void {
   return () => el.removeEventListener('touchstart', block);
 }
 
-interface TapPointerEvent {
-  pointerId: number;
-  pointerType: string;
-  button: number;
-}
-
-/** Dispatches reliably on touch (pointerdown + pointerup) even if a mobile browser suppresses
- *  synthetic click, deduplicates the trailing click, ignores stray pointerup without matching
- *  pointerdown (e.g. finger lift after swipe-to-lock), and still supports keyboard click. */
-export function createTapHandlers(onAction?: () => void) {
-  let downPointerId: number | null = null;
-  let handledAt = 0;
-  return {
-    onPointerDown(e: TapPointerEvent) {
-      if (e.pointerType === 'mouse' && e.button !== 0) return;
-      downPointerId = e.pointerId;
-    },
-    onPointerUp(e: TapPointerEvent) {
-      if (downPointerId !== e.pointerId) return;
-      downPointerId = null;
-      handledAt = Date.now();
-      onAction?.();
-    },
-    onPointerCancel() {
-      downPointerId = null;
-    },
-    onClick() {
-      if (handledAt && Date.now() - handledAt < 400) {
-        handledAt = 0;
-        return;
-      }
-      onAction?.();
-    },
-  };
-}
-
 function captionPrefix(kind: VoiceCallCaption['kind']): string {
   if (kind === 'you') return 'You:';
   if (kind === 'voice') return 'Voice:';
@@ -228,13 +192,6 @@ export function VoiceCallBar({
   const [expanded, setExpanded] = useState(() => defaultExpanded ?? narrowScreen());
   const showCaptions = !stripOnly && expanded && captions.length > 0;
 
-  const cancelActionRef = useRef(onPttCancel);
-  cancelActionRef.current = onPttCancel;
-  const sendActionRef = useRef(onPttSend);
-  sendActionRef.current = onPttSend;
-  const cancelTapHandlers = useRef(createTapHandlers(() => cancelActionRef.current?.())).current;
-  const sendTapHandlers = useRef(createTapHandlers(() => sendActionRef.current?.())).current;
-
   useEffect(() => {
     if (!push || locked || !pttBtnRef.current) return;
     return attachLongPressBlocker(pttBtnRef.current);
@@ -276,7 +233,7 @@ export function VoiceCallBar({
               key="ptt-cancel"
               type="button"
               className="voice-call-btn voice-call-rec-btn"
-              {...cancelTapHandlers}
+              onClick={onPttCancel}
               title="Discard recording"
               aria-label="Discard recording"
             >
@@ -366,7 +323,7 @@ export function VoiceCallBar({
             key="ptt-send"
             type="button"
             className="voice-call-btn voice-call-rec-btn voice-call-rec-send"
-            {...sendTapHandlers}
+            onClick={onPttSend}
             title="Recording locked — tap to send"
             aria-label="Recording locked — tap to send"
           >
@@ -375,6 +332,7 @@ export function VoiceCallBar({
         ) : (
           <>
             <button
+              key="ptt-mode"
               type="button"
               className={`voice-call-btn${push ? ' is-on' : ''}`}
               onClick={onToggleInputMode}
@@ -384,6 +342,7 @@ export function VoiceCallBar({
               {push ? 'Push' : 'Auto'}
             </button>
             <button
+              key="ptt-mute"
               type="button"
               className={`voice-call-btn${muted ? ' is-on' : ''}`}
               onClick={onMute}
@@ -393,6 +352,7 @@ export function VoiceCallBar({
               {muted ? 'Unmute' : 'Mute'}
             </button>
             <button
+              key="ptt-hangup"
               type="button"
               className="voice-call-btn voice-call-hangup"
               onClick={onHangup}

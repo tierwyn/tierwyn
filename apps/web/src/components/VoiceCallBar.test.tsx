@@ -1,8 +1,8 @@
 import React from 'react';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
-import { HeldCallRows, VoiceCallBar, attachLongPressBlocker, createTapHandlers } from './VoiceCallBar.js';
+import { HeldCallRows, VoiceCallBar, attachLongPressBlocker } from './VoiceCallBar.js';
 import type { HeldCall } from '../voiceCall/heldCalls.js';
 import { IDLE_TURN_WATCH } from '../voiceCall/turnWatch.js';
 
@@ -110,55 +110,6 @@ describe('VoiceCallBar locked recording', () => {
 });
 
 describe('VoiceCallBar touch discard/send reliability', () => {
-  const ptr = (overrides: Partial<{ pointerId: number; pointerType: string; button: number }> = {}) => ({
-    pointerId: 1,
-    pointerType: 'touch',
-    button: 0,
-    ...overrides,
-  });
-
-  it('fires on touch pointerdown + pointerup even when synthetic click is suppressed', () => {
-    const onCancel = vi.fn();
-    const handlers = createTapHandlers(onCancel);
-    handlers.onPointerDown(ptr());
-    handlers.onPointerUp(ptr());
-    expect(onCancel).toHaveBeenCalledTimes(1);
-  });
-
-  it('deduplicates the trailing synthetic click after pointerup', () => {
-    const onCancel = vi.fn();
-    const handlers = createTapHandlers(onCancel);
-    handlers.onPointerDown(ptr());
-    handlers.onPointerUp(ptr());
-    handlers.onClick();
-    expect(onCancel).toHaveBeenCalledTimes(1);
-  });
-
-  it('ignores a stray pointerup without a matching pointerdown (e.g. finger lift after swipe-to-lock)', () => {
-    const onCancel = vi.fn();
-    const handlers = createTapHandlers(onCancel);
-    handlers.onPointerUp(ptr({ pointerId: 7 }));
-    expect(onCancel).not.toHaveBeenCalled();
-  });
-
-  it('does not fire after pointercancel or right-click mouse down', () => {
-    const onCancel = vi.fn();
-    const handlers = createTapHandlers(onCancel);
-    handlers.onPointerDown(ptr());
-    handlers.onPointerCancel();
-    handlers.onPointerUp(ptr());
-    handlers.onPointerDown(ptr({ pointerType: 'mouse', button: 2 }));
-    handlers.onPointerUp(ptr({ pointerType: 'mouse', button: 2 }));
-    expect(onCancel).not.toHaveBeenCalled();
-  });
-
-  it('still fires on keyboard or programmatic click without pointer events', () => {
-    const onSend = vi.fn();
-    const handlers = createTapHandlers(onSend);
-    handlers.onClick();
-    expect(onSend).toHaveBeenCalledTimes(1);
-  });
-
   it('attachLongPressBlocker prevents touchstart while active and cleans up on unmount', () => {
     const target = new EventTarget();
     const cleanup = attachLongPressBlocker(target);
@@ -172,12 +123,24 @@ describe('VoiceCallBar touch discard/send reliability', () => {
     expect(ev2.defaultPrevented).toBe(false);
   });
 
-  it('keeps distinct React keys for push vs locked cancel buttons and releases pointer capture on lock', () => {
+  it('keeps distinct React keys across locked/unlocked controls and releases pointer capture on lock', () => {
     const src = readFileSync(new URL('./VoiceCallBar.tsx', import.meta.url), 'utf8');
     expect(src).toContain('key="ptt-cancel"');
     expect(src).toContain('key="ptt-hold"');
     expect(src).toContain('key="ptt-send"');
+    expect(src).toContain('key="ptt-hangup"');
     expect(src).toContain('releasePointerCapture');
+  });
+
+  it('dispatches locked discard/send on click (not pointerup) so a trailing mobile click never hits Hang up', () => {
+    const src = readFileSync(new URL('./VoiceCallBar.tsx', import.meta.url), 'utf8');
+    const cancelBtn = src.match(/<button\b[^>]*key="ptt-cancel"[^>]*>/)?.[0] ?? '';
+    const sendBtn = src.match(/<button\b[^>]*key="ptt-send"[^>]*>/)?.[0] ?? '';
+    expect(cancelBtn).toContain('onClick={onPttCancel}');
+    expect(sendBtn).toContain('onClick={onPttSend}');
+    expect(cancelBtn).not.toContain('onPointerUp');
+    expect(sendBtn).not.toContain('onPointerUp');
+    expect(src).not.toContain('createTapHandlers');
   });
 });
 
