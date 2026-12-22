@@ -12,9 +12,17 @@ import type { VoiceTurnKind } from './voiceCall/turnGate.js';
 import { captionAfterPrefix, prefixAtDispatch, type DrainNext } from './voiceCall/turnQueue.js';
 import { startTurnWatchdog } from './voiceCall/turnWatchdog.js';
 import { deriveChip } from './voiceCall/chip.js';
-import { resolveStart } from './voiceCall/callButton.js';
 import { wrapForwardedText } from './voiceCall/reading.js';
-import { createCallLine, endLine, forwardRoute, type CallLine } from './voiceCall/callLine.js';
+import { createCallLine, endLine, forwardRoute, settleLine, type CallLine } from './voiceCall/callLine.js';
+import {
+  holdLine,
+  loadCalls,
+  pickupFor,
+  planCallPress,
+  saveCalls,
+  stepHeldCalls,
+  type HeldCall,
+} from './voiceCall/heldCalls.js';
 import { isCallRunning } from './voiceCall/callRunning.js';
 import { IDLE_TURN_WATCH, stepTurnWatch } from './voiceCall/turnWatch.js';
 import { clampSendDelayMs } from './voiceCall/sendWindow.js';
@@ -77,8 +85,13 @@ export interface UseVoiceCallResult {
   captions: VoiceCallCaption[];
   error: string | null;
   agentElapsedSec: number;
-  start: () => Promise<void>;
+  callTitle: string;
+  held: HeldCall[];
+  pressCall: (target: { conversationId: string; title: string }) => void;
   hangup: () => void;
+  hangupHeld: (callId: string) => void;
+  renameCall: (conversationId: string, title: string) => void;
+  dropCalls: (conversationIds: string[]) => void;
   toggleMute: () => void;
   pendingSend: string | null;
   cancelPendingSend: () => void;
@@ -115,8 +128,16 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const [inputMode, setInputModeState] = useState<VoiceCallInputMode>('auto');
   const [holding, setHolding] = useState(false);
   const [callConversationId, setCallConversationId] = useState<string | null>(null);
+  const [callTitle, setCallTitle] = useState('');
+  const loadedCalls = useRef((() => {
+    try { return loadCalls(window.sessionStorage); } catch { return { held: [] as HeldCall[], rejoin: null }; }
+  })());
+  const [held, setHeld] = useState<HeldCall[]>(loadedCalls.current.held);
 
   const lineRef = useRef<CallLine | null>(null);
+  const heldRef = useRef<HeldCall[]>(loadedCalls.current.held);
+  const heldLinesRef = useRef(new Map<string, CallLine>());
+  const rejoinRef = useRef<string | null>(loadedCalls.current.rejoin);
   const convRef = useRef<string | undefined>(opts.conversationId);
   convRef.current = opts.conversationId;
   const eventsRef = useRef<NormalisedEvent[]>(opts.events);
@@ -142,10 +163,34 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const startAbortRef = useRef<AbortController | null>(null);
   const lastLevelRef = useRef(0);
   const lastLevelTsRef = useRef(0);
-  const hangupRef = useRef<() => void>(() => {});
+  const hangupRef = useRef<(opts?: { skipEnd?: boolean }) => void>(() => {});
   const inputModeRef = useRef<VoiceCallInputMode>('auto');
   const lastAudioTRef = useRef<number | null>(null);
   const pttHoldRef = useRef<PttHold | null>(null);
+
+  const persistCalls = () => {
+    const line = lineRef.current;
+    try {
+      saveCalls(
+        window.sessionStorage,
+        line ? { callId: line.callId, conversationId: line.conversationId, title: line.title } : null,
+        heldRef.current,
+      );
+    } catch { /* ignore */ }
+  };
+
+  const updateHeld = (next: HeldCall[]) => {
+    heldRef.current = next;
+    setHeld(next);
+    persistCalls();
+  };
+
+  const markHeldError = (line: CallLine, message: string) => {
+    setError(message);
+    updateHeld(heldRef.current.map((r) => (
+      r.conversationId === line.conversationId ? { ...r, fact: 'error' as const } : r
+    )));
+  };
 
   const addCaption = (line: CallLine, kind: VoiceCallCaptionKind, text: string) => {
     const id = ++captionSeq.current;
@@ -159,6 +204,11 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     if (!t || line.ended) return;
     line.lastSpokenAt = Date.now();
     if (lineRef.current === line) ttsRef.current?.enqueue(t);
+    else {
+      updateHeld(heldRef.current.map((r) => (
+        r.conversationId === line.conversationId ? { ...r, replay: true } : r
+      )));
+    }
     addCaption(line, 'voice', t);
   };
 
@@ -213,7 +263,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     vadRef.current?.reset();
   }, []);
 
-  const hangup = useCallback(() => {
+  const hangup = useCallback((opts?: { skipEnd?: boolean }) => {
     startAbortRef.current?.abort();
     startAbortRef.current = null;
     startingRef.current = false;
@@ -223,15 +273,18 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     const id = line?.callId;
     if (line) endLine(line);
     setCallConversationId(null);
-    try { window.sessionStorage.removeItem('tierwyn.voiceCall.active'); } catch { /* ignore */ }
+    setCallTitle('');
+    persistCalls();
     activeRef.current = false;
     ttsRef.current?.stop();
+    ttsRef.current = null;
     teardownMedia();
     setActive(false);
     setMuted(false);
     mutedRef.current = false;
     setHearing(false);
     setThinking(false);
+    thinkingRef.current = false;
     setTtsPlaying(false);
     setCaptions([]);
     setChip('listening');
@@ -239,7 +292,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     setPendingSend(null);
     pttHoldRef.current = null;
     setHolding(false);
-    if (id) {
+    if (id && !opts?.skipEnd) {
       void api.endVoiceCall(id).catch(() => {});
     }
   }, [teardownMedia]);
@@ -302,12 +355,21 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         }, ac.signal);
       } else if (init.kind === 'btw') {
         res = await api.voiceCallTurn(callId, { kind: 'btw', btwId: init.btwId }, ac.signal);
+      } else if (init.kind === 'report') {
+        const pickup = line.pickup;
+        line.pickup = null;
+        res = await api.voiceCallTurn(callId, pickup ? { kind: 'report', ...pickup } : { kind: 'report' }, ac.signal);
       } else {
         res = await api.voiceCallTurn(callId, { kind: init.kind }, ac.signal);
       }
       if (line.ended) return;
       if (res.status === 404) {
-        if (attached()) hangupRef.current();
+        if (attached()) hangupRef.current({ skipEnd: true });
+        else {
+          updateHeld(heldRef.current.map((r) => (
+            r.conversationId === line.conversationId ? { ...r, fact: 'error' as const } : r
+          )));
+        }
         return;
       }
       if (!res.ok) {
@@ -338,6 +400,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
           if (nd.wait) {
             // Server already concatenates the previous prefix into `heard`.
             line.prefix = heard;
+            if (!attached()) return;
             line.flushTimer.arm({
               prefix: heard,
               silenceMs: settingsRef.current.silenceMs,
@@ -362,7 +425,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
           }
           if (nd.forward && nd.text.trim()) {
             forwarded = true;
-            const delay = clampSendDelayMs(settingsRef.current.sendDelayMs);
+            const delay = attached() ? clampSendDelayMs(settingsRef.current.sendDelayMs) : 0;
             line.sendWindow.arm({
               text: nd.text,
               reading: nd.reading,
@@ -378,7 +441,20 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
                 const route = forwardRoute(line, convRef.current);
                 if (route.via === 'server') {
                   api.voiceCallSend(route.callId, wrapForwardedText(pending.text, pending.reading), pending.readOnly)
-                    .then(report, () => speak(line, 'Not sent. Something went wrong.'));
+                    .then((result) => {
+                      if (!attached() && !result.forwarded) {
+                        markHeldError(line, `Not sent to "${line.title}": ${result.note ?? 'not forwarded'}`);
+                        return;
+                      }
+                      report(result);
+                    }, (err) => {
+                      if (!attached()) {
+                        const text = err instanceof Error ? err.message : String(err);
+                        markHeldError(line, `Not sent to "${line.title}": ${text}`);
+                        return;
+                      }
+                      speak(line, 'Not sent. Something went wrong.');
+                    });
                   return;
                 }
                 report(sendRef.current(pending.text, pending.reading, pending.readOnly));
@@ -410,6 +486,11 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       // utterance: cancelSend already cancelled it, anything else releases it.
       if ('audio' in init && init.releaseSend) line.sendWindow.flush();
       drainNext(line, line.turnQueue.finish(token));
+      if (lineRef.current !== line) {
+        settleLine(line, (prefix) => {
+          void postTurnRef.current(line, { kind: 'flush', prefix });
+        });
+      }
     }
   };
 
@@ -517,134 +598,181 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     void api.updateVoiceSettings({ call: { inputMode: next } }).catch(() => {});
   }, [finishPtt]);
 
-  const start = useCallback(async () => {
+  const holdCurrent = useCallback(() => {
+    finishPtt(lastAudioTRef.current);
+    vadRef.current?.reset();
+    setHearing(false);
+    const line = lineRef.current;
+    if (!line || line.ended) return;
+    const row = holdLine(line, Boolean(ttsRef.current?.playing));
+    heldLinesRef.current.set(line.conversationId, line);
+    lineRef.current = null;
+    updateHeld([...heldRef.current.filter((r) => r.conversationId !== line.conversationId), row]);
+    setCallConversationId(null);
+    setCallTitle('');
+    setCaptions([]);
+    setPendingSend(null);
+    setThinking(false);
+    thinkingRef.current = false;
+    setAgentElapsedSec(0);
+    activeRef.current = false;
+    setActive(false);
+    settleLine(line, (prefix) => {
+      void postTurnRef.current(line, { kind: 'flush', prefix });
+    });
+    ttsRef.current?.stop();
+  }, []);
+
+  const openMedia = async () => {
+    const settings = await api.getVoiceSettings();
+    const call = settings.call ?? VOICE_CALL_DEFAULTS;
+    settingsRef.current = call;
+    bargeInRef.current = call.bargeIn;
+    const mode: VoiceCallInputMode = call.inputMode === 'push' ? 'push' : 'auto';
+    inputModeRef.current = mode;
+    setInputModeState(mode);
+    lastAudioTRef.current = null;
+    pttHoldRef.current = null;
+    setHolding(false);
+    const onsetRatio = VOICE_CALL_ONSET_RATIO[call.sensitivity] ?? VOICE_CALL_ONSET_RATIO.medium;
+    const vad = createVad({
+      onsetRatio,
+      silenceMs: call.silenceMs,
+      minOnsetMs: 100,
+      minVoicedMs: 400,
+      preRollMs: 300,
+      maxUtteranceSec: Math.min(60, call.maxUtteranceSec),
+      playbackBoost: call.headphones ? 1.0 : 1.8,
+      bargeInMinMs: 250,
+    });
+    vadRef.current = vad;
+
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: !call.headphones,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    });
+    streamRef.current = stream;
+    const ctx = new AudioContext();
+    ctxRef.current = ctx;
+    sampleRateRef.current = ctx.sampleRate;
+    ringRef.current = new SampleRing(RING_SECONDS, ctx.sampleRate);
+    const blob = new Blob([VOICE_CALL_WORKLET_SOURCE], { type: 'text/javascript' });
+    const url = URL.createObjectURL(blob);
+    workletUrlRef.current = url;
+    await ctx.audioWorklet.addModule(url);
+    const node = new AudioWorkletNode(ctx, VOICE_CALL_WORKLET_NAME);
+    workletRef.current = node;
+    node.port.onmessage = (ev: MessageEvent<{ t: number; samples: Float32Array; rms: number }>) => {
+      const { t, samples, rms } = ev.data;
+      lastAudioTRef.current = t;
+      ringRef.current?.push(t, samples);
+      const nextLevel = Math.min(1, rms / 0.08);
+      if (t - lastLevelTsRef.current >= 100 || Math.abs(nextLevel - lastLevelRef.current) >= 0.08) {
+        lastLevelTsRef.current = t;
+        lastLevelRef.current = nextLevel;
+        setLevel(nextLevel);
+      }
+      if (!activeRef.current || mutedRef.current) return;
+      if (inputModeRef.current === 'push') return;
+      for (const e of vad.push({ t, rms })) {
+        handleVadRef.current(e);
+      }
+    };
+    const source = ctx.createMediaStreamSource(stream);
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    source.connect(node);
+    node.connect(mute);
+    mute.connect(ctx.destination);
+    if (ctx.state === 'suspended') await ctx.resume();
+
+    const provider: TtsProvider = settings.tts?.provider ?? 'browser';
+    const tts = createTtsQueue({ provider });
+    tts.onPlayingChange = (on) => {
+      setTtsPlaying(on);
+      vad.setPlayback(on);
+    };
+    tts.onIdle = () => vad.setPlayback(false);
+    tts.unlock();
+    ttsRef.current = tts;
+    setMuted(false);
+    mutedRef.current = false;
+  };
+
+  const startCall = useCallback(async (target: { conversationId: string; title: string }) => {
     if (!supported) {
       setError('Voice call needs a microphone and AudioWorklet.');
       return;
     }
     if (startingRef.current) return;
-    const conversationId = convRef.current;
-    const decision = resolveStart({
-      active: activeRef.current,
-      callConversationId: lineRef.current?.conversationId ?? null,
-      conversationId,
-      confirm: () => window.confirm(
-        'A voice call is already active in another conversation.\n\nEnd the previous call and start a new call here?',
-      ),
-    });
-    if (decision === 'ignore') return;
-    if (decision === 'replace') hangupRef.current();
-    if (!conversationId) {
-      setError('Open a conversation first.');
-      return;
-    }
+    const row = heldRef.current.find((r) => r.conversationId === target.conversationId) ?? null;
+    if (lineRef.current) holdCurrent();
     startingRef.current = true;
     setStarting(true);
     const startAc = new AbortController();
     startAbortRef.current = startAc;
     setError(null);
-    ttsRef.current?.unlock();
     try {
-      const settings = await api.getVoiceSettings();
-      const call = settings.call ?? VOICE_CALL_DEFAULTS;
-      settingsRef.current = call;
-      bargeInRef.current = call.bargeIn;
-      const mode: VoiceCallInputMode = call.inputMode === 'push' ? 'push' : 'auto';
-      inputModeRef.current = mode;
-      setInputModeState(mode);
-      lastAudioTRef.current = null;
-      pttHoldRef.current = null;
-      setHolding(false);
-      const onsetRatio = VOICE_CALL_ONSET_RATIO[call.sensitivity] ?? VOICE_CALL_ONSET_RATIO.medium;
-      const vad = createVad({
-        onsetRatio,
-        silenceMs: call.silenceMs,
-        minOnsetMs: 100,
-        minVoicedMs: 400,
-        preRollMs: 300,
-        maxUtteranceSec: Math.min(60, call.maxUtteranceSec),
-        playbackBoost: call.headphones ? 1.0 : 1.8,
-        bargeInMinMs: 250,
-      });
-      vadRef.current = vad;
-
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: !call.headphones,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
-      streamRef.current = stream;
-      const ctx = new AudioContext();
-      ctxRef.current = ctx;
-      sampleRateRef.current = ctx.sampleRate;
-      ringRef.current = new SampleRing(RING_SECONDS, ctx.sampleRate);
-      const blob = new Blob([VOICE_CALL_WORKLET_SOURCE], { type: 'text/javascript' });
-      const url = URL.createObjectURL(blob);
-      workletUrlRef.current = url;
-      await ctx.audioWorklet.addModule(url);
-      const node = new AudioWorkletNode(ctx, VOICE_CALL_WORKLET_NAME);
-      workletRef.current = node;
-      node.port.onmessage = (ev: MessageEvent<{ t: number; samples: Float32Array; rms: number }>) => {
-        const { t, samples, rms } = ev.data;
-        lastAudioTRef.current = t;
-        ringRef.current?.push(t, samples);
-        const nextLevel = Math.min(1, rms / 0.08);
-        if (t - lastLevelTsRef.current >= 100 || Math.abs(nextLevel - lastLevelRef.current) >= 0.08) {
-          lastLevelTsRef.current = t;
-          lastLevelRef.current = nextLevel;
-          setLevel(nextLevel);
-        }
-        if (!activeRef.current || mutedRef.current) return;
-        if (inputModeRef.current === 'push') return;
-        for (const e of vad.push({ t, rms })) {
-          handleVadRef.current(e);
-        }
-      };
-      const source = ctx.createMediaStreamSource(stream);
-      const mute = ctx.createGain();
-      mute.gain.value = 0;
-      source.connect(node);
-      node.connect(mute);
-      mute.connect(ctx.destination);
-      if (ctx.state === 'suspended') await ctx.resume();
-
-      const provider: TtsProvider = settings.tts?.provider ?? 'browser';
-      const tts = createTtsQueue({ provider });
-      tts.onPlayingChange = (on) => {
-        setTtsPlaying(on);
-        vad.setPlayback(on);
-      };
-      tts.onIdle = () => vad.setPlayback(false);
-      tts.unlock();
-      ttsRef.current = tts;
-
-      const { callId } = await api.startVoiceCall(conversationId);
+      if (!streamRef.current) await openMedia();
+      else ttsRef.current?.unlock();
       if (startAc.signal.aborted) {
-        void api.endVoiceCall(callId).catch(() => {});
+        teardownMedia();
+        return;
+      }
+      const keep = heldRef.current
+        .filter((r) => r.conversationId !== target.conversationId)
+        .map((r) => r.callId);
+      const started = await api.startVoiceCall(target.conversationId, { resume: row?.callId, keep });
+      if (startAc.signal.aborted) {
+        if (started.resumed && row) {
+          const heldLine = heldLinesRef.current.get(target.conversationId);
+          if (heldLine) heldLine.callId = started.callId;
+          updateHeld(heldRef.current.map((r) => (
+            r.conversationId === target.conversationId ? { ...r, callId: started.callId } : r
+          )));
+        } else {
+          void api.endVoiceCall(started.callId).catch(() => {});
+        }
         teardownMedia();
         ttsRef.current?.stop();
         ttsRef.current = null;
         return;
       }
-      const line = createCallLine({ callId, conversationId, title: conversationId });
-      const pending = lastPendingInteraction(eventsRef.current);
-      line.spokenInteraction = pending && pending.type === 'interaction_request'
-        ? (interactionRequestId(pending.payload) ?? null)
-        : null;
+      let line = heldLinesRef.current.get(target.conversationId) ?? null;
+      if (line) heldLinesRef.current.delete(target.conversationId);
+      else line = createCallLine({ callId: started.callId, conversationId: target.conversationId, title: target.title });
+      line.callId = started.callId;
+      line.title = target.title;
+      line.watch = IDLE_TURN_WATCH;
+      line.runningSince = null;
+      line.lastSpokenMsgTs = null;
+      line.spokenInteraction = null;
+      if (convRef.current === target.conversationId) {
+        const pending = lastPendingInteraction(eventsRef.current);
+        line.spokenInteraction = pending && pending.type === 'interaction_request'
+          ? (interactionRequestId(pending.payload) ?? null)
+          : null;
+      }
       line.lastSpokenAt = Date.now();
+      updateHeld(heldRef.current.filter((r) => r.conversationId !== target.conversationId));
       lineRef.current = line;
-      setCallConversationId(conversationId);
-      try {
-        window.sessionStorage.setItem('tierwyn.voiceCall.active', JSON.stringify({ callId, conversationId }));
-      } catch { /* ignore */ }
+      setCallConversationId(target.conversationId);
+      setCallTitle(line.title);
+      setCaptions(line.captions);
       activeRef.current = true;
       setActive(true);
-      setMuted(false);
-      mutedRef.current = false;
-      setCaptions([]);
-      void postTurn(line, { kind: 'hello' });
+      persistCalls();
+      if (started.resumed && row) {
+        line.pickup = pickupFor(row);
+        void postTurn(line, { kind: 'report' });
+      } else if (row && (row.fact || row.replay)) {
+        void postTurn(line, { kind: 'report' });
+      } else {
+        void postTurn(line, { kind: 'hello' });
+      }
     } catch (err) {
       teardownMedia();
       ttsRef.current?.stop();
@@ -659,7 +787,53 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       startingRef.current = false;
       setStarting(false);
     }
-  }, [supported, teardownMedia]);
+  }, [supported, teardownMedia, holdCurrent]);
+
+  const hangupHeld = useCallback((callId: string) => {
+    const row = heldRef.current.find((r) => r.callId === callId);
+    if (!row) return;
+    const heldLine = heldLinesRef.current.get(row.conversationId);
+    if (heldLine) {
+      endLine(heldLine);
+      heldLinesRef.current.delete(row.conversationId);
+    }
+    updateHeld(heldRef.current.filter((r) => r.callId !== callId));
+    void api.endVoiceCall(callId).catch(() => {});
+  }, []);
+
+  const renameCall = useCallback((conversationId: string, title: string) => {
+    const line = lineRef.current;
+    if (line && line.conversationId === conversationId) {
+      line.title = title;
+      setCallTitle(title);
+      persistCalls();
+    }
+    const next = heldRef.current.map((r) => (r.conversationId === conversationId ? { ...r, title } : r));
+    if (next.some((r, i) => r !== heldRef.current[i])) updateHeld(next);
+  }, []);
+
+  const dropCalls = useCallback((conversationIds: string[]) => {
+    if (!conversationIds.length) return;
+    const line = lineRef.current;
+    if (line && conversationIds.includes(line.conversationId)) hangup();
+    for (const id of conversationIds) {
+      const row = heldRef.current.find((r) => r.conversationId === id);
+      if (row) hangupHeld(row.callId);
+    }
+  }, [hangup, hangupHeld]);
+
+  const pressCall = useCallback((target: { conversationId: string; title: string }) => {
+    rejoinRef.current = null;
+    const action = planCallPress({
+      conversationId: target.conversationId,
+      lineConversationId: lineRef.current?.conversationId ?? null,
+      starting: startingRef.current,
+      held: heldRef.current,
+    });
+    if (action === 'hangup') hangup();
+    else if (action === 'full') setError('Three calls are open. Hang up one, then press Call again.');
+    else void startCall(target);
+  }, [hangup, startCall]);
 
   const cancelPendingSend = useCallback(() => {
     const line = lineRef.current;
@@ -667,9 +841,10 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   }, []);
 
   const onBtwUpdated = useCallback((frame: BtwUpdatedFrame) => {
-    const line = lineRef.current;
-    if (!line || line.ended || !activeRef.current) return;
-    if (frame.conversationId !== line.conversationId) return;
+    const line = (lineRef.current?.conversationId === frame.conversationId ? lineRef.current : null)
+      ?? heldLinesRef.current.get(frame.conversationId)
+      ?? null;
+    if (!line || line.ended) return;
     if (frame.status !== 'done' && frame.status !== 'error') return;
     if (!line.pendingBtw.has(frame.btwId)) return;
     line.pendingBtw.delete(frame.btwId);
@@ -862,16 +1037,21 @@ function latestFinalMsgTs(events: NormalisedEvent[]): number | null {
   const autoRejoinTriedRef = useRef(false);
   useEffect(() => {
     if (autoRejoinTriedRef.current || active || starting || !opts.conversationId) return;
-    let saved: { callId?: string; conversationId?: string } | null = null;
-    try {
-      const raw = window.sessionStorage.getItem('tierwyn.voiceCall.active');
-      saved = raw ? (JSON.parse(raw) as { callId?: string; conversationId?: string }) : null;
-    } catch { /* ignore */ }
-    if (saved?.conversationId === opts.conversationId) {
-      autoRejoinTriedRef.current = true;
-      void start();
-    }
-  }, [opts.conversationId, active, starting, start]);
+    if (rejoinRef.current !== opts.conversationId) return;
+    autoRejoinTriedRef.current = true;
+    rejoinRef.current = null;
+    const row = heldRef.current.find((r) => r.conversationId === opts.conversationId);
+    if (!row) return;
+    void startCall({ conversationId: row.conversationId, title: row.title });
+  }, [opts.conversationId, active, starting, startCall]);
+
+  useEffect(() => {
+    const next = stepHeldCalls(heldRef.current, {
+      statuses: opts.conversationStatuses ?? {},
+      synced: opts.statusesSynced,
+    });
+    if (next !== heldRef.current) updateHeld(next);
+  }, [opts.conversationStatuses, opts.statusesSynced]);
 
   // Keep the call alive when switching to another conversation; it stays bound
   // to the attached line and is still active when the operator switches back.
@@ -879,7 +1059,7 @@ function latestFinalMsgTs(events: NormalisedEvent[]): number | null {
   // call; closed tabs are still reaped by the server idle timeout.
   useEffect(() => {
     return () => {
-      if (activeRef.current) hangup();
+      if (activeRef.current || startingRef.current) hangup();
     };
   }, [hangup]);
 
@@ -887,6 +1067,8 @@ function latestFinalMsgTs(events: NormalisedEvent[]): number | null {
     supported,
     active,
     callConversationId,
+    callTitle,
+    held,
     starting,
     chip,
     level,
@@ -894,8 +1076,11 @@ function latestFinalMsgTs(events: NormalisedEvent[]): number | null {
     captions,
     error,
     agentElapsedSec,
-    start,
+    pressCall,
     hangup,
+    hangupHeld,
+    renameCall,
+    dropCalls,
     toggleMute,
     pendingSend,
     cancelPendingSend,

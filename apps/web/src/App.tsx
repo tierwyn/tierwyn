@@ -15,7 +15,6 @@ import { VoiceCallAwayBanner, VoiceCallBar } from './components/VoiceCallBar.js'
 import { useVoiceCall } from './useVoiceCall.js';
 import { decideCallSend, lastPendingInteraction } from './voiceCall/sendDecision.js';
 import { wrapForwardedText } from './voiceCall/reading.js';
-import { callButtonAction } from './voiceCall/callButton.js';
 import { Sidebar } from './components/Sidebar.js';
 import { ScheduleBrowser } from './components/ScheduleBrowser.js';
 import { ScheduleCalendarPane } from './components/ScheduleCalendarPane.js';
@@ -429,6 +428,8 @@ function Shell({ onDeauthenticate }: ShellProps) {
   const [catalogueVersion, setCatalogueVersion] = useState(0);
   const remoteDeletedRef = useRef<(ids: string[]) => void>(() => {});
   const voiceCallBtwHandlerRef = useRef<((frame: BtwUpdatedFrame) => void) | null>(null);
+  const voiceCallRenameRef = useRef<(conversationId: string, title: string) => void>(() => {});
+  const voiceCallDropRef = useRef<(conversationIds: string[]) => void>(() => {});
   const sidebarBumpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { connState, profiles, profilesLoaded, events, activeConversationIds, conversationStatuses, statusesSynced, liveActivityAt, errorRecoveredConversationIds, wsObservedConversationIds, unreadConversationIds, clearUnread, acknowledgeConversationError, setEvents, flushEvents, isSocketOpen, refreshProfiles, subscribe, sendPrompt, sendCommand, sendSteer, steerQueueLengths, steerQueues, cancelSteer, editSteer, currentSessionId, requestStop, stopSessionById, pendingPromptConversationId, stopResult, clearStopResult, sendInteractionResponse, forceInterruptedPromptIds, forceSteerToast, clearForceSteerToast, pingOnce, helpersRunningIds, stopHelper, backgroundHelper, commandsRev } = useWs({
     enabled: true,
@@ -514,6 +515,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
       }
     },
     onConversationMeta: (meta) => {
+      if (meta.title !== undefined) voiceCallRenameRef.current(meta.conversationId, meta.title);
       setLiveConversationMeta(meta);
       setSelection((cur) => {
         if (cur?.type !== 'conversation') return cur;
@@ -537,6 +539,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
     },
     onConversationsChanged: (frame: ConversationsChangedFrame) => {
       if (frame.deletedIds?.length) {
+        voiceCallDropRef.current(frame.deletedIds);
         remoteDeletedRef.current(frame.deletedIds);
         setPruneConversationIds(frame.deletedIds);
       }
@@ -1955,6 +1958,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
   };
 
   const onConversationRenamed = useCallback((updated: Conversation) => {
+    voiceCallRenameRef.current(updated.id, updated.title);
     // Patch the selected conversation in place — no transcript refetch,
     // no event clearing. Title in the header reads from selection.conversation.
     // FW-10 follow-up: a cross-project move must also rebind selection.project.
@@ -3260,12 +3264,8 @@ function Shell({ onDeauthenticate }: ShellProps) {
     onPttUp: voiceCall.pttUp,
   };
   voiceCallBtwHandlerRef.current = voiceCall.onBtwUpdated;
-  // ponytail: a call always starts in the viewed chat, so its title is captured
-  // here; a rename while away shows the old title until you return.
-  const callTitleRef = useRef('');
-  if (voiceCall.active && conversation && conversation.id === voiceCall.callConversationId) {
-    callTitleRef.current = conversation.title;
-  }
+  voiceCallRenameRef.current = voiceCall.renameCall;
+  voiceCallDropRef.current = voiceCall.dropCalls;
   const callConversationIdLive = voiceCall.active ? voiceCall.callConversationId : null;
 
   // Git LLM ops: same dispatch the composer uses — queue while running, plain
@@ -5018,7 +5018,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
           )}
           {callConversationIdLive && callConversationIdLive !== conversation?.id && (
             <VoiceCallAwayBanner
-              title={callTitleRef.current || 'another conversation'}
+              title={voiceCall.callTitle || 'another conversation'}
               onReturn={() => { void selectConversationById(callConversationIdLive); }}
               onHangup={voiceCall.hangup}
             />
@@ -5039,8 +5039,8 @@ function Shell({ onDeauthenticate }: ShellProps) {
             callDisabledReason={!composerProfile ? 'Select an agent first' : undefined}
             onCallClick={() => {
               ensureUnlockedAudio();
-              if (callButtonAction({ hereLive: callHereLive, starting: voiceCall.starting }) === 'hangup') voiceCall.hangup();
-              else void voiceCall.start();
+              if (!conversation) return;
+              voiceCall.pressCall({ conversationId: conversation.id, title: conversation.title });
             }}
             onEditSteer={handleEditSteer}
             isRunning={isRunning}

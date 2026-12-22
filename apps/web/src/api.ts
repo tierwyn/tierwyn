@@ -1100,9 +1100,13 @@ export const api = {
     getJson<{ settings: VoiceSettings }>('/settings/voice').then((r) => r.settings),
   updateVoiceSettings: (patch: { cleanup?: Partial<VoiceSettings['cleanup']>; tts?: Partial<VoiceSettings['tts']>; call?: Partial<VoiceSettings['call']> }) =>
     postJson<{ settings: VoiceSettings }>('/settings/voice', patch).then((r) => r.settings),
-  startVoiceCall: (conversationId: string) =>
-    postJson<{ callId: string }>('/voice-call/start', { conversationId }),
-  voiceCallTurn: (callId: string, body: FormData | { kind: 'hello' | 'report' | 'progress' } | { kind: 'flush'; prefix: string; pendingSend?: boolean } | { kind: 'btw'; btwId: string }, signal?: AbortSignal) => {
+  startVoiceCall: (conversationId: string, o?: { resume?: string; keep?: string[] }) =>
+    postJson<{ callId: string; resumed?: boolean }>('/voice-call/start', {
+      conversationId,
+      ...(o?.resume ? { resume: o.resume } : {}),
+      ...(o?.keep ? { keep: o.keep } : {}),
+    }),
+  voiceCallTurn: (callId: string, body: FormData | { kind: 'hello' | 'report' | 'progress'; ifFresh?: true; heardTs?: number; replay?: true } | { kind: 'flush'; prefix: string; pendingSend?: boolean } | { kind: 'btw'; btwId: string }, signal?: AbortSignal) => {
     const path = `/voice-call/${encodeURIComponent(callId)}/turn`;
     const init: RequestInit = { method: 'POST', credentials: 'include', signal };
     if (body instanceof FormData) {
