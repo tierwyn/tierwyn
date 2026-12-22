@@ -175,6 +175,21 @@ describe('buildWhisperPrompt', () => {
     expect(isLowYieldTranscript('and', undefined)).toBe(false);
   });
 
+  it('flags a nearly empty transcript on any clip of at least 1s', () => {
+    expect(isLowYieldTranscript('', 1)).toBe(true);
+    expect(isLowYieldTranscript('  ', 2)).toBe(true);
+    expect(isLowYieldTranscript('ab', 1)).toBe(true);
+    expect(isLowYieldTranscript('and', 1)).toBe(false);
+    expect(isLowYieldTranscript('', 0.9)).toBe(false);
+  });
+
+  it('treats punctuation-only transcripts as empty for the yield check', () => {
+    expect(isLowYieldTranscript('.', 2)).toBe(true);
+    expect(isLowYieldTranscript('...', 1.5)).toBe(true);
+    expect(isLowYieldTranscript(' ! ? ', 3)).toBe(true);
+    expect(isLowYieldTranscript('.', 0.5)).toBe(false);
+  });
+
   it('redacts secrets before they can land in argv', () => {
     const token = issueSpawnToken('vocab-conv', 'sess-vocab');
     const out = buildWhisperPrompt({

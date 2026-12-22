@@ -1,19 +1,29 @@
 import { basename } from 'path';
 import type { TranscriptEvent } from '@tierwyn/shared';
 import { redactAll } from '../secrets/redactAll.js';
+import { isBlankTranscript } from './hallucination.js';
 
 /** Whisper continues a long initial prompt on quiet speech; keep this short. */
 export const PROMPT_CAP = 200;
-/** Retry unprompted when a clip this long (or longer) yields almost no text. */
+/** Retry unprompted when a clip this long (or longer) yields too few chars/s. */
 export const LOW_YIELD_MIN_SEC = 4;
 export const LOW_YIELD_CHARS_PER_SEC = 2.5;
+/** Retry unprompted when any clip this long has a nearly empty transcript. */
+export const NEAR_EMPTY_MIN_SEC = 1;
+export const NEAR_EMPTY_MAX_CHARS = 3;
 
-/** True when a long clip produced too few characters (typical prompt-continuation). */
+function yieldCharCount(text: string): number {
+  return isBlankTranscript(text) ? 0 : text.trim().length;
+}
+
+/** True when Whisper likely continued its prompt instead of transcribing. */
 export function isLowYieldTranscript(text: string, durationSec: number | undefined): boolean {
-  if (durationSec == null || !Number.isFinite(durationSec) || durationSec < LOW_YIELD_MIN_SEC) {
+  if (durationSec == null || !Number.isFinite(durationSec) || durationSec < NEAR_EMPTY_MIN_SEC) {
     return false;
   }
-  return text.trim().length < durationSec * LOW_YIELD_CHARS_PER_SEC;
+  const n = yieldCharCount(text);
+  if (n < NEAR_EMPTY_MAX_CHARS) return true;
+  return durationSec >= LOW_YIELD_MIN_SEC && n < durationSec * LOW_YIELD_CHARS_PER_SEC;
 }
 
 export interface WhisperPromptInput {

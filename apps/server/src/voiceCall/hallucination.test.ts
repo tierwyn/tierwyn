@@ -5,6 +5,11 @@ describe('isHallucination', () => {
   it('drops the blocklist and empty text', () => {
     expect(isHallucination('')).toBe(true);
     expect(isHallucination('   ')).toBe(true);
+    expect(isHallucination('.')).toBe(true);
+    expect(isHallucination('...')).toBe(true);
+    expect(isHallucination(',')).toBe(true);
+    expect(isHallucination(' ! ? ')).toBe(true);
+    expect(isHallucination('a.')).toBe(false);
     expect(isHallucination('thanks for watching')).toBe(true);
     expect(isHallucination('[blank_audio]')).toBe(true);
     expect(isHallucination('(music)')).toBe(true);

@@ -15,6 +15,11 @@ const BLOCKLIST = new Set([
 
 const SHORT_TOKENS = new Set(['you', 'bye', 'bye.', 'thanks', 'thank you', 'thank you.']);
 
+/** Whitespace-only or punctuation-only (no alphanumeric) — not speech. */
+export function isBlankTranscript(text: string): boolean {
+  return !/[A-Za-z0-9]/.test(text);
+}
+
 const words = (s: string): string[] =>
   (s.toLowerCase().match(/[a-z0-9][a-z0-9._-]*/g) ?? []).map((w) => w.replace(/[._-]+$/, ''));
 
@@ -36,7 +41,7 @@ function isPromptEcho(text: string, prompt: string): boolean {
 
 export function isHallucination(text: string, durationSec?: number, prompt?: string): boolean {
   const trimmed = text.trim().toLowerCase().replace(/\s+/g, ' ');
-  if (!trimmed) return true;
+  if (!trimmed || isBlankTranscript(trimmed)) return true;
   if (BLOCKLIST.has(trimmed)) return true;
   if (
     durationSec != null

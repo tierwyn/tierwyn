@@ -817,6 +817,103 @@ describe('voice-call routes', () => {
     }
   });
 
+  it('retries a nearly empty transcript on a short clip (≥1s, <3 chars)', async () => {
+    const calls: Array<{ prompt?: string }> = [];
+    const retryText = 'I was testing the new release this morning';
+    const backend = scriptedBackend(['N\nGot it.\n']);
+    const app = appWith(backend, {
+      transcribe: async (opts) => {
+        calls.push({ prompt: opts.prompt });
+        if (opts.prompt) return { text: '' };
+        return { text: retryText, meanP: 0.9, minP: 0.8, low: false };
+      },
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await startCall(base, { conversationId: cid });
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      fd.append('durationSec', '2');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(calls).toHaveLength(2);
+      expect(calls[1]?.prompt).toBeFalsy();
+      const lines = await readNdjson(turn) as Array<Record<string, unknown>>;
+      expect(lines.find((l) => l.t === 'heard')).toEqual({ t: 'heard', text: retryText });
+    } finally {
+      await close();
+    }
+  });
+
+  it('retries a punctuation-only first pass and uses the retry as speech', async () => {
+    const calls: Array<{ prompt?: string }> = [];
+    const retryText = 'why it only heard one word';
+    const backend = scriptedBackend(['F\nOn it.\n']);
+    const app = appWith(backend, {
+      transcribe: async (opts) => {
+        calls.push({ prompt: opts.prompt });
+        if (opts.prompt) return { text: '.' };
+        return { text: retryText, meanP: 0.92, minP: 0.8, low: false };
+      },
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await startCall(base, { conversationId: cid });
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      fd.append('durationSec', '2.5');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(calls).toHaveLength(2);
+      expect(calls[1]?.prompt).toBeFalsy();
+      const lines = await readNdjson(turn) as Array<Record<string, unknown>>;
+      expect(lines).not.toEqual([{ t: 'dropped' }]);
+      expect(lines.find((l) => l.t === 'heard')).toEqual({ t: 'heard', text: retryText });
+    } finally {
+      await close();
+    }
+  });
+
+  it('drops punctuation-only after retry still has no alphanumeric text', async () => {
+    const backend = scriptedBackend(['N\nnope']);
+    const app = appWith(backend, {
+      transcribe: async () => ({ text: '.' }),
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await startCall(base, { conversationId: cid });
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      fd.append('durationSec', '2');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(await readNdjson(turn)).toEqual([{ t: 'dropped' }]);
+      expect(backend.inputs).toHaveLength(0);
+    } finally {
+      await close();
+    }
+  });
+
+  it('does not retry a punctuation-only clip under 1s, but still drops it', async () => {
+    let n = 0;
+    const backend = scriptedBackend(['N\nnope']);
+    const app = appWith(backend, {
+      transcribe: async () => {
+        n += 1;
+        return { text: '.' };
+      },
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await startCall(base, { conversationId: cid });
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      fd.append('durationSec', '0.5');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(n).toBe(1);
+      expect(await readNdjson(turn)).toEqual([{ t: 'dropped' }]);
+    } finally {
+      await close();
+    }
+  });
+
   it('retries a 4s clip that yields under 2.5 chars/s (9 characters)', async () => {
     const calls: Array<{ prompt?: string }> = [];
     const backend = scriptedBackend(['F\nOn it.\n']);
