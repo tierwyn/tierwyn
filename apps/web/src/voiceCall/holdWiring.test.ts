@@ -48,9 +48,11 @@ const fn = (start: string, end: string) => {
   return src.slice(i, src.indexOf(end, i));
 };
 describe('locked recording wiring', () => {
-  it('release and window blur go through pttAction, so a locked recording survives them', () => {
-    expect(body('pttUp')).toContain("pttAction(pttHoldRef.current, 'release')");
-    expect(src).toContain("window.addEventListener('blur', pttUp)");
+  it('release and window blur go through pttRelease, so a locked recording survives them', () => {
+    expect(body('pttUp')).toContain('pttRelease(pttHoldRef.current, lastAudioTRef.current, tapLocks)');
+    // Called with no argument: a blur must never lock.
+    expect(src).toContain('const onBlur = () => pttUp();');
+    expect(src).toContain("window.addEventListener('blur', onBlur)");
   });
   it('send takes the same path as a release, cancel posts nothing', () => {
     expect(body('pttSend')).toContain('finishPtt(lastAudioTRef.current)');

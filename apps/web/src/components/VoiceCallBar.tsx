@@ -19,7 +19,7 @@ interface Props {
   onCancelSend?: () => void;
   onToggleInputMode?: () => void;
   onPttDown?: () => void;
-  onPttUp?: () => void;
+  onPttUp?: (tapLocks?: boolean) => void;
   /** Seconds recorded while locked; null/undefined when not locked. */
   lockedSec?: number | null;
   lockLimitSec?: number;
@@ -39,6 +39,11 @@ interface Props {
  *  On mobile this bar only shows while the composer sheet is closed, so it starts expanded. */
 function narrowScreen(): boolean {
   return typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 768px)').matches;
+}
+
+/** Main pointer is a mouse or trackpad, which clicks to lock instead of sliding up. */
+function mouseScreen(): boolean {
+  return typeof window !== 'undefined' && !!window.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
 }
 
 const CHIP_LABEL: Record<VoiceCallChip, string> = {
@@ -186,7 +191,10 @@ export function VoiceCallBar({
 }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const pttBtnRef = useRef<HTMLButtonElement>(null);
+  const sendBtnRef = useRef<HTMLButtonElement>(null);
   const pressYRef = useRef(0);
+  /** Last press came from a mouse or the keyboard, where a quick tap locks. */
+  const [tapLocks, setTapLocks] = useState(false);
   const push = inputMode === 'push';
   const locked = lockedSec != null;
   const [expanded, setExpanded] = useState(() => defaultExpanded ?? narrowScreen());
@@ -198,6 +206,14 @@ export function VoiceCallBar({
   }, [push, locked]);
 
   useEffect(() => {
+    // The pressed button is swapped out on lock and back on send; keep the keyboard on it
+    // (Space sends, Escape discards) unless the operator has moved focus elsewhere.
+    if (!tapLocks) return;
+    if (locked) sendBtnRef.current?.focus();
+    else if (document.activeElement === document.body) pttBtnRef.current?.focus();
+  }, [tapLocks, locked]);
+
+  useEffect(() => {
     // Inside the mobile sheet, focus belongs to the textarea (keyboard stays up).
     // Opening another chat must not steal focus from that chat's composer.
     if (!stripOnly && !awayTitle) rootRef.current?.focus();
@@ -207,9 +223,38 @@ export function VoiceCallBar({
     ? `${CHIP_LABEL[chip]} (${formatElapsed(agentElapsedSec)})`
     : CHIP_LABEL[chip];
   const pttLabel = holding
-    ? 'Recording — release to send, slide up to lock'
-    : 'Hold to record — slide up to lock';
+    ? (tapLocks ? 'Recording — release to send' : 'Recording — release to send, slide up to lock')
+    : mouseScreen()
+      ? 'Click to start recording, or hold and release to send'
+      : 'Hold to record — slide up to lock';
   const showPushStatusChip = push && !locked && chip !== 'listening' && chip !== 'hearing';
+
+  // Click-locked, ✓ takes the talk button's place: clicking the same spot again sends, never discards.
+  const cancelBtn = (
+    <button
+      key="ptt-cancel"
+      type="button"
+      className="voice-call-btn voice-call-rec-btn"
+      onClick={onPttCancel}
+      title="Discard recording"
+      aria-label="Discard recording"
+    >
+      <CloseIcon />
+    </button>
+  );
+  const sendBtn = (
+    <button
+      key="ptt-send"
+      ref={sendBtnRef}
+      type="button"
+      className="voice-call-btn voice-call-rec-btn voice-call-rec-send"
+      onClick={onPttSend}
+      title="Recording locked — tap to send"
+      aria-label="Recording locked — tap to send"
+    >
+      <CheckIcon />
+    </button>
+  );
 
   return (
     <div
@@ -221,6 +266,8 @@ export function VoiceCallBar({
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           e.preventDefault();
+          // A held Escape that just discarded must not go on to hang up.
+          if (e.repeat) return;
           if (locked) onPttCancel?.();
           else onHangup();
         }
@@ -229,16 +276,7 @@ export function VoiceCallBar({
       <div className="voice-call-bar-row">
         {locked ? (
           <>
-            <button
-              key="ptt-cancel"
-              type="button"
-              className="voice-call-btn voice-call-rec-btn"
-              onClick={onPttCancel}
-              title="Discard recording"
-              aria-label="Discard recording"
-            >
-              <CloseIcon />
-            </button>
+            {tapLocks ? sendBtn : cancelBtn}
             <span className="voice-call-rec-time" role="timer" aria-label="Recording">
               <LockIcon />
               {formatElapsed(lockedSec)} / {formatElapsed(lockLimitSec)}
@@ -259,10 +297,11 @@ export function VoiceCallBar({
                 e.preventDefault();
                 e.currentTarget.setPointerCapture(e.pointerId);
                 pressYRef.current = e.clientY;
+                setTapLocks(e.pointerType === 'mouse');
                 onPttDown?.();
               }}
               onPointerMove={(e) => {
-                // Touch and pen only: a mouse hold keeps its plain press/release meaning.
+                // Touch and pen only: a mouse locks with a quick click instead.
                 if (holding && e.pointerType !== 'mouse' && swipedToLock(pressYRef.current, e.clientY)) {
                   if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
                     e.currentTarget.releasePointerCapture(e.pointerId);
@@ -270,21 +309,23 @@ export function VoiceCallBar({
                   onPttLock?.();
                 }
               }}
-              onPointerUp={() => onPttUp?.()}
+              onPointerUp={(e) => onPttUp?.(e.pointerType === 'mouse')}
               onPointerCancel={() => onPttUp?.()}
               onContextMenu={(e) => e.preventDefault()}
               onKeyDown={(e) => {
                 if (e.key !== ' ' && e.key !== 'Spacebar') return;
                 e.preventDefault();
-                if (!e.repeat) onPttDown?.();
+                if (e.repeat) return;
+                setTapLocks(true);
+                onPttDown?.();
               }}
               onKeyUp={(e) => {
                 if (e.key !== ' ' && e.key !== 'Spacebar') return;
                 e.preventDefault();
-                onPttUp?.();
+                onPttUp?.(true);
               }}
             >
-              {holding && <ChevronUpIcon />}
+              {holding && !tapLocks && <ChevronUpIcon />}
               <MicIcon filled={holding} />
             </button>
             {showPushStatusChip && (
@@ -319,16 +360,7 @@ export function VoiceCallBar({
           <span className="voice-call-meter-fill" style={{ width: `${Math.round(Math.min(1, level) * 100)}%` }} />
         </span>
         {locked ? (
-          <button
-            key="ptt-send"
-            type="button"
-            className="voice-call-btn voice-call-rec-btn voice-call-rec-send"
-            onClick={onPttSend}
-            title="Recording locked — tap to send"
-            aria-label="Recording locked — tap to send"
-          >
-            <CheckIcon />
-          </button>
+          tapLocks ? cancelBtn : sendBtn
         ) : (
           <>
             <button

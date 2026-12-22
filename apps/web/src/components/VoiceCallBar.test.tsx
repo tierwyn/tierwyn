@@ -1,5 +1,5 @@
 import React from 'react';
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
 import { HeldCallRows, VoiceCallBar, attachLongPressBlocker } from './VoiceCallBar.js';
@@ -79,6 +79,16 @@ describe('VoiceCallBar push-to-talk icon states', () => {
     const agent = html({ inputMode: 'push', chip: 'agent', agentElapsedSec: 12 });
     expect(agent).toContain('voice-call-icon-mic');
     expect(agent).toContain('Agent working (0:12)');
+  });
+});
+
+describe('VoiceCallBar on a mouse-driven screen', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  it('offers click to record instead of the touch-only slide', () => {
+    vi.stubGlobal('window', { matchMedia: (q: string) => ({ matches: q.includes('pointer: fine') }) });
+    const out = html({ inputMode: 'push' });
+    expect(out).toContain('aria-label="Click to start recording, or hold and release to send"');
+    expect(out).not.toContain('slide up');
   });
 });
 

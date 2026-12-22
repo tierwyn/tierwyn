@@ -13,6 +13,7 @@ import {
   isTypingTarget,
   normaliseInputMode,
   pttAction,
+  pttRelease,
   spaceStartsPtt,
   stepRecording,
   swipedToLock,
@@ -130,6 +131,24 @@ describe('pttAction: hold, swipe up to lock, then send or cancel', () => {
     const sec = PTT_SEGMENT_MS / 1000 + 1 + PTT_PRE_ROLL_MS / 1000;
     expect(sec).toBeLessThan(65);
     expect(sec * 16000 * 2 + 44).toBeLessThan(2 * 1024 * 1024);
+  });
+});
+
+describe('pttRelease: a mouse click or key tap locks, a hold still sends', () => {
+  const held = { pressT: 1000 };
+  it('a click shorter than the minimum clip locks', () => {
+    expect(pttRelease(held, 1000 + PTT_MIN_MS - 1, true)).toBe('lock');
+    expect(pttRelease(held, 1000, true)).toBe('lock');
+  });
+  it('a longer mouse or key hold sends on release', () => {
+    expect(pttRelease(held, 1000 + PTT_MIN_MS, true)).toBe('send');
+  });
+  it('a touch tap, a lost pointer or a window blur never locks', () => {
+    expect(pttRelease(held, 1100, false)).toBe('send');
+  });
+  it('ignores releases without a hold, or once locked', () => {
+    expect(pttRelease(null, 1100, true)).toBeNull();
+    expect(pttRelease({ ...held, locked: true }, 1100, true)).toBeNull();
   });
 });
 

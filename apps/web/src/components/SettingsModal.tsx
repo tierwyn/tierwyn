@@ -2376,7 +2376,7 @@ export function SettingsModal({
                             onChange={(val) => saveVoice({ call: { inputMode: val } })}
                             placement="bottom"
                           />
-                          <span className="modal-hint">Push to talk: hold Space or the call chip. On a touch screen, slide up while holding to lock the recording, then tap ✓ to send or ✕ to cancel. VAD still drives the level meter but does not end the turn.</span>
+                          <span className="modal-hint">Push to talk: hold Space or the call chip. To keep recording without holding, click the chip (on a touch screen, slide up while holding), then press ✓ to send or ✕ to cancel. VAD still drives the level meter but does not end the turn.</span>
                         </div>
                         <div className="modal-field">
                           <span className="modal-label">Longest locked recording (seconds)</span>

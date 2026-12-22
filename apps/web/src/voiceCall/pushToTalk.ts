@@ -52,7 +52,7 @@ export function spaceStartsPtt(opts: {
 
 export interface PttHold {
   pressT: number;
-  /** Swiped up: capture continues after the finger lifts, until send or cancel. */
+  /** Swiped up or clicked: capture continues after the release, until send or cancel. */
   locked?: boolean;
   /** Start of the current segment; unset until the first one has been posted. */
   segT?: number;
@@ -87,6 +87,16 @@ export function pttAction(
   if (event === 'cancel') return 'discard';
   if (hold.locked) return null;
   return event === 'lock' ? 'lock' : 'send';
+}
+
+/**
+ * A mouse click or key tap is too short to be a clip, so it locks instead: the
+ * desktop counterpart of the swipe. Anything longer is a hold and sends.
+ */
+export function pttRelease(hold: PttHold | null, t: number | null, tapLocks: boolean): 'lock' | 'send' | null {
+  const tap = tapLocks && hold != null && t != null && t - hold.pressT < PTT_MIN_MS;
+  const act = pttAction(hold, tap ? 'lock' : 'release');
+  return act === 'discard' ? null : act;
 }
 
 export interface PttSegment {

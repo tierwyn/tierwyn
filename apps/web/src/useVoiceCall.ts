@@ -43,6 +43,7 @@ import {
   isActivateTarget,
   isTypingTarget,
   pttAction,
+  pttRelease,
   spaceStartsPtt,
   stepRecording,
   type PttHold,
@@ -112,13 +113,14 @@ export interface UseVoiceCallResult {
   cancelPendingSend: () => void;
   inputMode: VoiceCallInputMode;
   holding: boolean;
-  /** Seconds recorded while locked (swiped up); null when not locked. */
+  /** Seconds recorded while locked (swiped up or clicked); null when not locked. */
   lockedSec: number | null;
   /** Length at which a locked recording sends itself. */
   lockLimitSec: number;
   toggleInputMode: () => void;
   pttDown: () => void;
-  pttUp: () => void;
+  /** `tapLocks`: a release this quick locks the recording (mouse and keyboard). */
+  pttUp: (tapLocks?: boolean) => void;
   pttLock: () => void;
   pttSend: () => void;
   pttCancel: () => void;
@@ -729,16 +731,18 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     setHolding(true);
   }, []);
 
-  const pttUp = useCallback(() => {
-    if (pttAction(pttHoldRef.current, 'release') === 'send') finishPtt(lastAudioTRef.current);
-  }, [finishPtt]);
-
   const pttLock = useCallback(() => {
     const hold = pttHoldRef.current;
     if (!hold || pttAction(hold, 'lock') !== 'lock') return;
     pttHoldRef.current = { ...hold, locked: true };
     setLockedSec(Math.floor(((lastAudioTRef.current ?? hold.pressT) - hold.pressT) / 1000));
   }, []);
+
+  const pttUp = useCallback((tapLocks = false) => {
+    const act = pttRelease(pttHoldRef.current, lastAudioTRef.current, tapLocks);
+    if (act === 'lock') pttLock();
+    if (act === 'send') finishPtt(lastAudioTRef.current);
+  }, [finishPtt, pttLock]);
 
   const pttSend = useCallback(() => {
     if (pttAction(pttHoldRef.current, 'send') === 'send') finishPtt(lastAudioTRef.current);
@@ -1114,11 +1118,13 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     };
     window.addEventListener('keydown', onDown);
     window.addEventListener('keyup', onUp);
-    window.addEventListener('blur', pttUp);
+    // Not pttUp itself: the event would arrive as `tapLocks`.
+    const onBlur = () => pttUp();
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onDown);
       window.removeEventListener('keyup', onUp);
-      window.removeEventListener('blur', pttUp);
+      window.removeEventListener('blur', onBlur);
     };
   }, [active, pttDown, pttUp]);
 
