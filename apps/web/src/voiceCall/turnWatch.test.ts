@@ -59,6 +59,6 @@ describe('statusesSynced wiring', () => {
   });
   it('App passes the flag to the call hook, which feeds it to the watch', () => {
     expect(read('../App.tsx')).toMatch(/useVoiceCall\(\{[^}]*statusesSynced,/);
-    expect(read('../useVoiceCall.ts')).toContain('stepTurnWatch(turnWatchRef.current, { running: callRunning, synced: opts.statusesSynced');
+    expect(read('../useVoiceCall.ts')).toContain('stepTurnWatch(line.watch, { running: callRunning, synced: opts.statusesSynced');
   });
 });
