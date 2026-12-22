@@ -203,8 +203,8 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
   });
   if (r.status === 401) throw new UnauthorizedError(path);
   if (!r.ok) {
-    let payload: { error?: string; conflicts?: unknown } = {};
-    try { payload = await r.json() as { error?: string; conflicts?: unknown }; } catch { /* ignore */ }
+    let payload: { error?: string; conflicts?: unknown; code?: string } = {};
+    try { payload = await r.json() as { error?: string; conflicts?: unknown; code?: string }; } catch { /* ignore */ }
     const conflicts = Array.isArray(payload.conflicts)
       ? payload.conflicts.filter((c): c is string => typeof c === 'string')
       : [];
@@ -214,7 +214,7 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
     if (conflicts.length > 0) {
       throw new Error(`${payload.error || 'pack file conflict'}: ${conflicts.join(', ')}`);
     }
-    throw new Error(payload.error || `POST ${path} -> ${r.status}`);
+    throw new ApiError(payload.error || `POST ${path} -> ${r.status}`, r.status, payload.code);
   }
   return r.json() as Promise<T>;
 }

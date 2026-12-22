@@ -27,4 +27,10 @@ describe('hold wiring', () => {
     expect(app).toContain('voiceCall.pressCall(');
     expect(app).not.toContain('callButtonAction');
   });
+  it('the call limit is a toast, not a call error', () => {
+    expect(body('pressCall')).toContain("noticeRef.current(CALL_LIMIT_NOTICE)");
+    expect(body('pressCall')).not.toContain('setError(');
+    expect(body('startCall')).toContain("err.code === 'call_limit'");
+    expect(app).toContain('onNotice: showToast');
+  });
 });

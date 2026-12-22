@@ -861,6 +861,11 @@ function Shell({ onDeauthenticate }: ShellProps) {
   const [pushResultToast, setPushResultToast] = useState<string | null>(null);
   const [pushResultPending, setPushResultPending] = useState(false);
   const pushResultToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showToast = useCallback((text: string) => {
+    if (pushResultToastTimerRef.current) clearTimeout(pushResultToastTimerRef.current);
+    setPushResultToast(text);
+    pushResultToastTimerRef.current = setTimeout(() => setPushResultToast(null), 4000);
+  }, []);
   const [showTaskList, setShowTaskList] = useState(false);
   const [spawnTemplate, setSpawnTemplate] = useState<SpawnTemplate | undefined>(undefined);
 
@@ -3244,6 +3249,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
     events,
     sendFromCall,
     ttsProvider: tts?.provider ?? 'browser',
+    onNotice: showToast,
   });
   const callHereLive = voiceCall.active && voiceCall.callConversationId === conversation?.id;
   const heldConversationIds = useMemo(
@@ -3660,24 +3666,21 @@ function Shell({ onDeauthenticate }: ShellProps) {
    *  spent, or edges with notifyParent:false). Server does marker + notify. */
   const handlePushResultUp = useCallback(async () => {
     if (!conversation?.parentConversationId || pushResultPending) return;
-    if (pushResultToastTimerRef.current) clearTimeout(pushResultToastTimerRef.current);
     setPushResultPending(true);
     try {
       const r = await api.pushResultUp(conversation.id);
-      setPushResultToast(`Result pushed to parent (${r.proseLength} chars)`);
+      showToast(`Result pushed to parent (${r.proseLength} chars)`);
     } catch (err) {
-      setPushResultToast(`Push failed: ${err instanceof Error ? err.message : 'unknown error'}`);
+      showToast(`Push failed: ${err instanceof Error ? err.message : 'unknown error'}`);
     } finally {
       setPushResultPending(false);
     }
-    pushResultToastTimerRef.current = setTimeout(() => setPushResultToast(null), 4000);
-  }, [conversation, pushResultPending]);
+  }, [conversation, pushResultPending, showToast]);
 
   /** Manual "re-issue spawn token" — mints a fresh token and injects the
    *  delegation stub into an active session or copies it to clipboard. */
   const handleReissueToken = useCallback(async () => {
     if (!conversation) return;
-    if (pushResultToastTimerRef.current) clearTimeout(pushResultToastTimerRef.current);
     try {
       const res = await api.reissueSpawnToken(conversation.id);
       try {
@@ -3685,16 +3688,15 @@ function Shell({ onDeauthenticate }: ShellProps) {
       } catch {
         // clipboard write optional
       }
-      setPushResultToast(
+      showToast(
         res.injected
           ? 'Spawn token re-issued and injected into active session'
           : 'Spawn token re-issued (copied to clipboard)',
       );
     } catch (err) {
-      setPushResultToast(`Token re-issue failed: ${err instanceof Error ? err.message : 'unknown error'}`);
+      showToast(`Token re-issue failed: ${err instanceof Error ? err.message : 'unknown error'}`);
     }
-    pushResultToastTimerRef.current = setTimeout(() => setPushResultToast(null), 4000);
-  }, [conversation]);
+  }, [conversation, showToast]);
 
   const renderActionItems = (close: () => void) => (
     <>

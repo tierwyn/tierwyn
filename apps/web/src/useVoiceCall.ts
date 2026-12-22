@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentStatus, BtwUpdatedFrame, NormalisedEvent, TtsProvider, VoiceCallInputMode, VoiceCallSettings } from '@tierwyn/shared';
 import { VOICE_CALL_DEFAULTS, VOICE_CALL_ONSET_RATIO } from '@tierwyn/shared';
-import { api } from './api.js';
+import { api, ApiError } from './api.js';
 import { createVad, type Vad, type VadEvent } from './voiceCall/vad.js';
 import { SampleRing } from './voiceCall/ringBuffer.js';
 import { sliceAndEncodeWav } from './voiceCall/wav.js';
@@ -72,6 +72,7 @@ export interface UseVoiceCallOpts {
   events: NormalisedEvent[];
   sendFromCall: (text: string, reading?: string, readOnly?: boolean) => SendFromCallResult;
   ttsProvider: TtsProvider;
+  onNotice: (text: string) => void;
 }
 
 export interface UseVoiceCallResult {
@@ -103,6 +104,7 @@ export interface UseVoiceCallResult {
   onBtwUpdated: (frame: BtwUpdatedFrame) => void;
 }
 
+const CALL_LIMIT_NOTICE = 'Three calls are open. Hang up one, then press Call again.';
 const RING_SECONDS = 65;
 const MAX_CAPTIONS = 6;
 /** Skip hold=1 when the pending W prefix is already this long. */
@@ -153,6 +155,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const bargeInRef = useRef(true);
   const sendRef = useRef(opts.sendFromCall);
   sendRef.current = opts.sendFromCall;
+  const noticeRef = useRef(opts.onNotice);
+  noticeRef.current = opts.onNotice;
   const captionSeq = useRef(0);
   const sampleRateRef = useRef(48000);
   const activeRef = useRef(false);
@@ -778,7 +782,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       ttsRef.current?.stop();
       ttsRef.current = null;
       if (!startAc.signal.aborted) {
-        setError(err instanceof Error ? err.message : String(err));
+        if (err instanceof ApiError && err.code === 'call_limit') noticeRef.current(CALL_LIMIT_NOTICE);
+        else setError(err instanceof Error ? err.message : String(err));
       }
       setActive(false);
       activeRef.current = false;
@@ -831,7 +836,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       held: heldRef.current,
     });
     if (action === 'hangup') hangup();
-    else if (action === 'full') setError('Three calls are open. Hang up one, then press Call again.');
+    else if (action === 'full') noticeRef.current(CALL_LIMIT_NOTICE);
     else void startCall(target);
   }, [hangup, startCall]);
 
