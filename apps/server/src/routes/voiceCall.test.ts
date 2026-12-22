@@ -388,24 +388,29 @@ describe('voice-call routes', () => {
     }
   });
 
-  it('idle teardown ends the call', async () => {
-    const backend = scriptedBackend(['N\nhi']);
-    const app = appWith(backend, { idleMs: 40 });
+  it('an idle call hibernates, then answers with its history seeded', async () => {
+    const first = scriptedBackend(['N\nhi']);
+    const second = scriptedBackend(['N\nhi']);
+    const app = express();
+    app.use(express.json());
+    let n = 0;
+    registerVoiceCallRoutes(app, {
+      getDb: () => db,
+      dataDir,
+      createBackend: () => (n++ === 0 ? first : second),
+      idleMs: 40,
+    });
     const { base, close } = await listen(app);
     try {
-      const { callId } = await (await fetch(`${base}/voice-call/start`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ conversationId: cid }),
-      })).json() as { callId: string };
+      const { callId } = await startCall(base, { conversationId: cid });
+      await turn(base, callId, { kind: 'hello' });
       await new Promise((r) => setTimeout(r, 80));
-      const turn = await fetch(`${base}/voice-call/${callId}/turn`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ kind: 'hello' }),
-      });
-      expect(turn.status).toBe(404);
-      expect(backend.closed).toBe(true);
+      expect(first.closed).toBe(true);
+      expect(second.prepared).toBe(false);
+      const res = await turn(base, callId, { kind: 'report' });
+      expect(res.status).toBe(200);
+      expect(second.inputs.map((i) => i.kind)).toEqual(['priming', 'report']);
+      expect(second.inputs[0]!.digest).toContain('Voice: hi');
     } finally {
       await close();
     }
@@ -579,20 +584,54 @@ describe('voice-call routes', () => {
         body: JSON.stringify({ conversationId: cid }),
       })).json() as { callId: string };
       await new Promise((r) => setTimeout(r, 80));
+      expect(backend.closed).toBe(false);
+      live = undefined;
+      await new Promise((r) => setTimeout(r, 80));
+      expect(backend.closed).toBe(true);
       const still = await fetch(`${base}/voice-call/${callId}/turn`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ kind: 'hello' }),
       });
       expect(still.status).toBe(200);
-      live = undefined;
+    } finally {
+      await close();
+    }
+  });
+
+  it('a cold call is deleted after its TTL', async () => {
+    const backend = scriptedBackend(['N\nhi']);
+    const app = appWith(backend, { idleMs: 20, coldTtlMs: 40 });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await startCall(base, { conversationId: cid });
+      await new Promise((r) => setTimeout(r, 120));
+      expect((await turn(base, callId)).status).toBe(404);
+    } finally {
+      await close();
+    }
+  });
+
+  it('a held call survives the idle window while another call is live', async () => {
+    const c2 = createConversation(db, {
+      projectId: createProject(db, { name: 'p2', rootPath: '/tmp/p2' }).id,
+      title: 'c2',
+    }).id;
+    const app = express();
+    app.use(express.json());
+    registerVoiceCallRoutes(app, {
+      getDb: () => db,
+      dataDir,
+      createBackend: () => scriptedBackend(['N\nhi']),
+      idleMs: 40,
+    });
+    const { base, close } = await listen(app);
+    try {
+      const a = await startCall(base, { conversationId: cid });
+      await startCall(base, { conversationId: c2, keep: [a.callId] });
       await new Promise((r) => setTimeout(r, 80));
-      const gone = await fetch(`${base}/voice-call/${callId}/turn`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ kind: 'hello' }),
-      });
-      expect(gone.status).toBe(404);
+      const again = await startCall(base, { conversationId: cid, resume: a.callId });
+      expect(again.resumed).toBe(true);
     } finally {
       await close();
     }

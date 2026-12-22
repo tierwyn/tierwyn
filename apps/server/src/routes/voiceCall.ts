@@ -59,6 +59,7 @@ import {
 
 const MAX_AUDIO_BYTES = 2 * 1024 * 1024;
 export const VOICE_CALL_IDLE_MS = 10 * 60_000;
+export const VOICE_CALL_COLD_TTL_MS = 12 * 60 * 60 * 1000;
 export const MAX_VOICE_CALLS = 3;
 
 const upload = multer({
@@ -88,6 +89,8 @@ export interface VoiceCallRouteDeps {
     signal?: AbortSignal;
   }) => Promise<{ text: string; minP?: number; meanP?: number; lowTokens?: string[]; low?: boolean }>;
   idleMs?: number;
+  /** How long a hibernated call is kept. Default VOICE_CALL_COLD_TTL_MS (12 h). */
+  coldTtlMs?: number;
   now?: () => number;
   getLiveStatus?: (conversationId: string) => VoiceCallLiveStatus | undefined;
   /** Test seam. Default SESSION_ROTATE_AFTER (12). */
@@ -136,6 +139,7 @@ interface CallState {
   rotating: boolean;
   pendingConfirm: { text: string; reading?: string; readOnly?: true; btw?: true } | null;
   pendingBtw: Map<string, string>;
+  cold: boolean;
 }
 
 function isWhisperModel(v: unknown): v is WhisperModel {
@@ -199,6 +203,7 @@ function writeNdjson(res: Response, line: NdjsonLine): void {
 
 export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps): void {
   const idleMs = deps.idleMs ?? VOICE_CALL_IDLE_MS;
+  const coldTtlMs = deps.coldTtlMs ?? VOICE_CALL_COLD_TTL_MS;
   const now = deps.now ?? Date.now;
   const createAdapter: CreateAdapter = deps.createAdapter
     ?? ((type, opts) => registry.create(type, opts));
@@ -218,15 +223,53 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
 
   function armIdle(call: CallState): void {
     if (call.idleTimer) clearTimeout(call.idleTimer);
+    const delay = call.cold ? coldTtlMs : idleMs;
     call.idleTimer = setTimeout(() => {
       const live = deps.getLiveStatus?.(call.conversationId);
       if (live?.status === 'running' || live?.status === 'waiting') {
         armIdle(call);
         return;
       }
-      void endCall(call);
-    }, idleMs);
+      if (call.cold) {
+        void endCall(call);
+        return;
+      }
+      hibernate(call);
+    }, delay);
     call.idleTimer.unref?.();
+  }
+
+  function hibernate(call: CallState): void {
+    const fired = call.idleTimer;
+    const run = async (): Promise<void> => {
+      if (!isLive(call) || call.idleTimer !== fired) return;
+      const next = makeBackend(call.model, call.cwd, call.direct);
+      const old = call.backend;
+      call.backend = next;
+      call.cold = true;
+      call.exchangeCount = 0;
+      call.pendingConfirm = null;
+      try { await old.close(); } catch { /* already gone */ }
+      armIdle(call);
+    };
+    call.turnChain = call.turnChain.then(run, run);
+  }
+
+  async function warmIfCold(call: CallState, signal: AbortSignal): Promise<void> {
+    if (!call.cold) return;
+    if (call.history.length > 0) {
+      for await (const _ of call.backend.streamReply({
+        utterance: '',
+        kind: 'priming',
+        digest: rotationSeed(call.history),
+        agentStatus: 'none',
+      }, signal)) {
+        /* discard priming reply */
+      }
+    }
+    if (signal.aborted) return;
+    call.cold = false;
+    armIdle(call);
   }
 
   async function endCall(call: CallState): Promise<void> {
@@ -380,6 +423,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         rotating: false,
         pendingConfirm: null,
         pendingBtw: new Map(),
+        cold: false,
       };
       calls.set(call.callId, call);
       armIdle(call);
@@ -906,6 +950,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         };
         const frontStarted = now();
         try {
+          await warmIfCold(call, ac.signal);
           for await (const chunk of call.backend.streamReply(input, ac.signal)) {
             if (ac.signal.aborted) break;
             frontRaw += chunk;
