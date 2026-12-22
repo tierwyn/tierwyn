@@ -655,6 +655,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         }
 
         let reportSince: typeof events | undefined;
+        let earlierAfter: number | undefined;
         if (kind === 'report') {
           const heardRaw = body.heardTs;
           const heardTs = typeof heardRaw === 'number' && Number.isFinite(heardRaw)
@@ -674,6 +675,9 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             return;
           }
           reportSince = window;
+          if (body.ifFresh === true && (call.lastReportTs != null || heardTs != null)) {
+            earlierAfter = Math.max(call.lastReportTs ?? 0, heardTs ?? 0);
+          }
         }
 
         let btwQuestion: string | undefined;
@@ -883,7 +887,12 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
               digestWindow = [...since, lastAgent];
             }
           }
-          digest = digestEvents(digestWindow, kind, now());
+          digest = digestEvents(
+            digestWindow,
+            kind,
+            now(),
+            earlierAfter != null ? { earlierAfter } : undefined,
+          );
         }
         const facts = factsPromise ? await factsPromise : '';
         if (facts) {

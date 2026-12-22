@@ -69,6 +69,7 @@ Never claim you took the message back.
 
 When the message kind is REPORT, the agent just finished a turn: summarise what
 it did and anything it needs from the operator in at most two short sentences, tag N.
+If there are "earlier reply:" lines, several turns finished since the operator last listened: give each one short clause, oldest first, then the newest; at most four short sentences.
 When the kind is HELLO, greet in under six words, tag N. Vary your greeting
 across calls (e.g. "Hey, ready when you are.", "Hi, go ahead.",
 "Listening, what's up?", "Here and ready.", "Hey, what do you need?",

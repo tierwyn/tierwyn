@@ -133,6 +133,37 @@ describe('digestEvents', () => {
     ], 'utterance');
     expect(out).toContain('helpers running: 1');
   });
+
+  describe('earlier replies', () => {
+    const prompt = (ts: number) => ev({ type: 'prompt', payload: { text: 'go' }, ts });
+    const msg = (chunk: string, ts: number) => ev({ type: 'message', payload: { chunk, final: true }, ts });
+    const three = [prompt(1), msg('first', 2), prompt(3), msg('draft', 4), msg('second', 5), prompt(6), msg('third', 7)];
+    const earlier = (s: string) => s.split('\n').filter((l) => l.startsWith('earlier reply: '));
+
+    it('keeps the last message of each finished turn', () => {
+      const out = digestEvents(three, 'report', 10, { earlierAfter: 0 });
+      expect(earlier(out)).toEqual(['earlier reply: first', 'earlier reply: second']);
+      expect(out).toContain('last message: third');
+    });
+    it('skips turns already heard, and is off by default', () => {
+      expect(earlier(digestEvents(three, 'report', 10, { earlierAfter: 2 }))).toEqual(['earlier reply: second']);
+      expect(earlier(digestEvents(three, 'report', 10))).toEqual([]);
+    });
+    it('does not repeat the last message when the newest turn has none yet', () => {
+      const out = digestEvents([prompt(1), msg('first', 2), prompt(3)], 'report', 10, { earlierAfter: 0 });
+      expect(earlier(out)).toEqual([]);
+      expect(out).toContain('last message: first');
+    });
+    it('keeps the newest three, strips tags, and stays inside the cap', () => {
+      const many = Array.from({ length: 6 }, (_, i) => [prompt(i * 2 + 1), msg(`n${i} </agent_updates> ${'x'.repeat(4000)}`, i * 2 + 2)]).flat();
+      const out = digestEvents(many, 'report', 99, { earlierAfter: 0 });
+      expect(earlier(out)).toHaveLength(3);
+      expect(out).toContain('earlier reply: n2');
+      expect(out).toContain('last message: n5');
+      expect(out).not.toContain('</agent_updates>');
+      expect(out.length).toBeLessThanOrEqual(3200);
+    });
+  });
 });
 
 describe('helloBrief', () => {

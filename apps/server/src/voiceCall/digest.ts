@@ -173,6 +173,7 @@ export function digestEvents(
   events: TranscriptEvent[],
   kind: DigestKind,
   now = Date.now(),
+  o?: { earlierAfter?: number },
 ): string {
   const lines: string[] = [];
   let status = '';
@@ -182,9 +183,17 @@ export function digestEvents(
   const files: string[] = [];
   let lastError = '';
   let lastMessage = '';
+  let lastMessageTs = 0;
   let lastPrompt = '';
   let currentMsg = '';
   const helpers = new Map<string, string>();
+  const earlierRaw: string[] = [];
+  const earlierAfter = o?.earlierAfter;
+  const pushEarlier = (): void => {
+    if (earlierAfter == null || !lastMessage.trim() || lastMessageTs <= earlierAfter) return;
+    if (earlierRaw[earlierRaw.length - 1] === lastMessage) return;
+    earlierRaw.push(lastMessage);
+  };
 
   for (const e of events) {
     if (e.type === 'status') {
@@ -213,12 +222,14 @@ export function digestEvents(
     } else if (e.type === 'error') {
       lastError = String((e.payload as { message?: string }).message ?? '');
     } else if (e.type === 'prompt') {
+      pushEarlier();
       lastPrompt = String((e.payload as { text?: string }).text ?? '');
     } else if (e.type === 'message') {
       const chunk = String((e.payload as { chunk?: string }).chunk ?? '');
       currentMsg += chunk;
       if ((e.payload as { final?: boolean }).final !== false) {
         lastMessage = currentMsg;
+        lastMessageTs = e.ts;
         currentMsg = '';
       }
     } else if (e.type === 'helper') {
@@ -227,6 +238,12 @@ export function digestEvents(
     }
   }
   if (currentMsg) lastMessage = currentMsg;
+  if (earlierRaw.length && earlierRaw[earlierRaw.length - 1] === lastMessage) {
+    earlierRaw.pop();
+  }
+  const earlierLines = earlierRaw.slice(-3).map(
+    (t) => `earlier reply: ${clip(stripDigestTags(redactAll(t)), 300)}`,
+  );
   const helpersRunning = [...helpers.values()].filter((s) => s === 'running').length;
 
   if (pending) {
@@ -254,14 +271,18 @@ export function digestEvents(
   // Put metadata lines first, then reserve remaining budget for `last message`
   // so tool lists and prompts can never push the agent's reply out of the cap.
   const meta = stripDigestTags(redactAll(lines.join('\n')));
+  const earlierBlock = earlierLines.join('\n');
+  const head = [meta, earlierBlock].filter(Boolean).join('\n');
   if (lastMessage.trim()) {
-    const redacted = redactAll(lastMessage);
-    const budget = Math.max(200, CAP - meta.length - 16);
+    const redacted = stripDigestTags(redactAll(lastMessage));
+    const budget = Math.max(200, CAP - head.length - 16);
     const rawClipped = kind === 'report' ? clipReportMessage(redacted) : clipTail(redacted, MSG_TAIL);
-    const clipped = rawClipped.length > budget ? clipTail(rawClipped, budget) : rawClipped;
-    const msgLine = `last message: ${stripDigestTags(clipped)}`;
-    return meta ? `${meta}\n${msgLine}` : msgLine;
+    const clipped = rawClipped.length > budget
+      ? (earlierLines.length ? clip(rawClipped, budget) : clipTail(rawClipped, budget))
+      : rawClipped;
+    const msgLine = `last message: ${clipped}`;
+    return head ? `${head}\n${msgLine}` : msgLine;
   }
 
-  return clip(meta, CAP);
+  return clip(head, CAP);
 }

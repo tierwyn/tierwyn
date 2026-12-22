@@ -1219,6 +1219,31 @@ describe('voice-call routes', () => {
     }
   });
 
+  it('a pickup report covers every turn since the cursor', async () => {
+    const sess = createSession(db, { id: 'sess-pickup-earlier', conversationId: cid });
+    appendEvent(db, {
+      sessionId: sess.id, type: 'prompt', payload: { text: 'go' }, sender: 'user', ts: 1,
+    });
+    appendEvent(db, {
+      sessionId: sess.id, type: 'message', payload: { chunk: 'first', final: true }, sender: 'agent', ts: 2,
+    });
+    appendEvent(db, {
+      sessionId: sess.id, type: 'prompt', payload: { text: 'go' }, sender: 'user', ts: 3,
+    });
+    appendEvent(db, {
+      sessionId: sess.id, type: 'message', payload: { chunk: 'second', final: true }, sender: 'agent', ts: 4,
+    });
+    const backend = scriptedBackend(['N\nBoth turns finished.\n']);
+    const { base, close } = await listen(appWith(backend));
+    try {
+      const { callId } = await startCall(base, { conversationId: cid });
+      await readNdjson(await turn(base, callId, { kind: 'report', ifFresh: true, heardTs: 0 }));
+      expect(backend.inputs.at(-1)!.digest).toContain('earlier reply:');
+      await readNdjson(await turn(base, callId, { kind: 'report', replay: true }));
+      expect(backend.inputs.at(-1)!.digest).not.toContain('earlier reply:');
+    } finally { await close(); }
+  });
+
   it('hello sends (none) digest and no brief when nothing is noteworthy', async () => {
     const sess = createSession(db, { id: 'sess-vc-hello-none', conversationId: cid });
     const t0 = 1_700_000_000_000;
