@@ -5,7 +5,7 @@ import { homedir } from 'os';
 import { spawn } from 'child_process';
 import { buildChildEnv } from '../../childEnv.js';
 import type { ChildProcess } from 'child_process';
-import type { AgentAdapter, SessionConfig, Attachment, NormalisedEvent, ModelDescriptor, CommandDescriptor, EffortLevel, InteractionMode, OneShotOpts, OneShotResult, OneShotMode, PromptOptions } from '@tierwyn/shared';
+import type { AgentAdapter, SessionConfig, Attachment, NormalisedEvent, CompactionEvent, ModelDescriptor, CommandDescriptor, EffortLevel, InteractionMode, OneShotOpts, OneShotResult, OneShotMode, PromptOptions } from '@tierwyn/shared';
 import { PiRpc } from './rpc.js';
 import { mapPiEvent } from './mapping.js';
 import { scanSkillDirs } from '../skillScan.js';
@@ -64,6 +64,14 @@ function splitModel(model: string): { provider?: string; modelId: string } {
 
 const PI_THINKING = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 
+type PiUsage = Partial<NonNullable<Extract<NormalisedEvent, { type: 'status' }>['payload']>>;
+
+function toImages(attachments: Attachment[]) {
+  return attachments
+    .filter((a) => a.base64)
+    .map((a) => ({ type: 'image' as const, data: a.base64, mimeType: a.mediaType }));
+}
+
 /** Append per-spawn Pi prompt-option flags after --model. */
 export function appendPiPromptOptionArgs(args: string[], options?: PromptOptions | null, fallbackEffort?: EffortLevel): void {
   const thinking = options?.['thinking'];
@@ -111,6 +119,12 @@ export class PiAdapter implements AgentAdapter {
   /** Fingerprint of argv option flags the current RPC was spawned with. */
   private _spawnedOptionsFp = '';
   private _steerLoopStarted = false;
+  private _manualCompaction = false;
+  private _compactionOpen = false;
+  private _compactionReason: CompactionEvent['payload']['reason'] = 'manual';
+  private _lastCompaction: CompactionEvent['payload'] | null = null;
+  private _heldSteers: { text: string; attachments?: Attachment[] }[] = [];
+  private _compactionWaiters: Array<() => void> = [];
   private _interactionMode: InteractionMode;
   private _effort: EffortLevel | undefined;
   readonly _spawn: SpawnFn;
@@ -154,7 +168,10 @@ export class PiAdapter implements AgentAdapter {
       this._endResolve?.();
       this._emitter.emit('end');
     });
-    rpc.on('exit', () => { this._endResolve?.(); });
+    rpc.on('exit', () => {
+      this._abandonCompaction('failed', 'Compaction failed: pi exited');
+      this._endResolve?.();
+    });
 
     rpc.start({ cwd: this._cwd || undefined, args });
 
@@ -187,8 +204,66 @@ export class PiAdapter implements AgentAdapter {
     this._readyError = null;
     this._nativeSessionId = '';
     this._steerLoopStarted = false;
+    this._manualCompaction = false;
+    this._compactionOpen = false;
+    this._compactionReason = 'manual';
+    this._lastCompaction = null;
+    this._heldSteers = [];
+    this._compactionWaiters = [];
     this._getNextSteer = config.getNextSteer;
     this._beginRpc();
+  }
+
+  private _compactionSettled(): Promise<void> {
+    if (!this._compactionOpen) return Promise.resolve();
+    return new Promise((resolve) => { this._compactionWaiters.push(resolve); });
+  }
+
+  private _notifyCompactionSettled(): void {
+    for (const resolve of this._compactionWaiters) resolve();
+    this._compactionWaiters = [];
+  }
+
+  private _takeHeldSteers(): { text: string; attachments: Attachment[] } | null {
+    if (!this._heldSteers.length) return null;
+    const text = this._heldSteers.map((s) => s.text).join('\n\n');
+    const attachments = this._heldSteers.flatMap((s) => s.attachments ?? []);
+    this._heldSteers = [];
+    return { text, attachments };
+  }
+
+  private _abandonCompaction(status: 'failed' | 'aborted', message?: string): void {
+    if (!this._compactionOpen) return;
+    this._compactionOpen = false;
+    const payload: CompactionEvent['payload'] = { status, reason: this._compactionReason };
+    if (message) payload.message = message;
+    this._emit({ type: 'compaction', payload });
+    this._notifyCompactionSettled();
+  }
+
+  private async _readUsage(rpc: PiRpc): Promise<PiUsage> {
+    try {
+      const stats = await rpc.request({ type: 'get_session_stats' });
+      const t = stats.data?.tokens as Record<string, number> | undefined;
+      const ctx = stats.data?.contextUsage as { percent?: number | null; contextWindow?: number } | undefined;
+      let contextWindowPct: number | undefined;
+      if (typeof ctx?.percent === 'number') {
+        contextWindowPct = Math.round(ctx.percent);
+      } else if (
+        this._lastCompaction?.tokensAfter != null &&
+        ctx?.contextWindow != null
+      ) {
+        contextWindowPct = Math.round(100 * this._lastCompaction.tokensAfter / ctx.contextWindow);
+      }
+      return {
+        inputTokens: t?.input, outputTokens: t?.output,
+        cacheReadTokens: t?.cacheRead, cacheCreationTokens: t?.cacheWrite,
+        costUsd: stats.data?.cost as number | undefined,
+        contextWindowPct,
+      };
+    } catch {
+      return {};
+    }
   }
 
   private async _steerLoop(): Promise<void> {
@@ -196,14 +271,20 @@ export class PiAdapter implements AgentAdapter {
       try {
         const next = await this._getNextSteer();
         if (!next) break;
-        const images = (next.attachments ?? [])
-          .filter((a) => a.base64)
-          .map((a) => ({ type: 'image' as const, data: a.base64, mimeType: a.mediaType }));
+        if (this._manualCompaction || this._compactionOpen) {
+          this._heldSteers.push(next);
+          continue;
+        }
         // Mid-run inject: pi delivers 'steer' prompts after the current assistant
         // turn's tool calls, before the next LLM call — no end-of-run wait. When
         // idle, streamingBehavior is ignored (starts a normal turn), so post-turn
         // queue drains are unaffected.
-        await this._rpc.request({ type: 'prompt', message: next.text, images, streamingBehavior: 'steer' });
+        const res = await this._rpc.request({
+          type: 'prompt', message: next.text, images: toImages(next.attachments ?? []), streamingBehavior: 'steer',
+        });
+        if (!res.success) {
+          this._emit({ type: 'error', payload: { message: `Message not delivered: ${res.error ?? 'unknown'}` } });
+        }
       } catch {
         // RPC might have been closed, break the loop
         break;
@@ -243,6 +324,17 @@ export class PiAdapter implements AgentAdapter {
           continue;
         }
         this._openInteractions.add((partial.payload as { requestId: string }).requestId);
+      }
+      if (partial.type === 'compaction') {
+        const cp = partial.payload as CompactionEvent['payload'];
+        if (cp.status === 'started') {
+          this._compactionOpen = true;
+          this._compactionReason = cp.reason;
+        } else {
+          this._compactionOpen = false;
+          this._lastCompaction = cp;
+          this._notifyCompactionSettled();
+        }
       }
       this._emit(partial);
     }
@@ -299,32 +391,34 @@ export class PiAdapter implements AgentAdapter {
     }
 
     // NOTE: only base64-carrying attachments are forwarded to Pi today; tempPath-only attachments are not yet read from disk (verify against live Pi in manual testing).
-    const images = attachments
-      .filter((a) => a.base64)
-      .map((a) => ({ type: 'image', data: a.base64, mimeType: a.mediaType }));
+    const images = toImages(attachments);
 
-    const endPromise = new Promise<void>((resolve) => {
-      this._endResolve = resolve;
-      // If agent_end already fired (arrived before sendPrompt registered this resolve),
-      // resolve immediately rather than waiting indefinitely.
-      if (this._agentEnded) resolve();
-    });
-    this._agentEnded = false;
-    await rpc.request({ type: 'prompt', message: text, images, streamingBehavior: 'followUp' }); // stream message_update events, then await agent_end
-    await endPromise;
+    this._lastCompaction = null;
 
-    let usage: Partial<NonNullable<Extract<NormalisedEvent, { type: 'status' }>['payload']>> = {};
-    try {
-      const stats = await rpc.request({ type: 'get_session_stats' });
-      const t = stats.data?.tokens as Record<string, number> | undefined;
-      const ctx = stats.data?.contextUsage as { percent?: number } | undefined;
-      usage = {
-        inputTokens: t?.input, outputTokens: t?.output,
-        cacheReadTokens: t?.cacheRead, cacheCreationTokens: t?.cacheWrite,
-        costUsd: stats.data?.cost as number | undefined,
-        contextWindowPct: ctx?.percent !== undefined ? Math.round(ctx.percent) : undefined,
-      };
-    } catch { /* stats best-effort */ }
+    const runTurn = async (turnText: string, turnImages: ReturnType<typeof toImages>) => {
+      const endPromise = new Promise<void>((resolve) => {
+        this._endResolve = resolve;
+        if (this._agentEnded) resolve();
+      });
+      this._agentEnded = false;
+      await rpc.request({ type: 'prompt', message: turnText, images: turnImages, streamingBehavior: 'followUp' });
+      await endPromise;
+    };
+
+    await runTurn(text, images);
+
+    let usage: PiUsage;
+    for (;;) {
+      usage = await this._readUsage(rpc);
+      if (this._compactionOpen) {
+        await this._compactionSettled();
+        if (this._rpc !== rpc) return;
+        usage = await this._readUsage(rpc);
+      }
+      const held = this._takeHeldSteers();
+      if (!held) break;
+      await runTurn(held.text, toImages(held.attachments));
+    }
 
     // Skip the terminal status:done when an error event already fired during
     // the turn — _onPiEvent emitted status:error immediately on the first
@@ -341,9 +435,7 @@ export class PiAdapter implements AgentAdapter {
   async steer(text: string, attachments: Attachment[] = []): Promise<void> {
     const rpc = this._rpc;
     if (!rpc) throw new Error('PiAdapter.steer called before start()');
-    const images = attachments
-      .filter((a) => a.base64)
-      .map((a) => ({ type: 'image' as const, data: a.base64, mimeType: a.mediaType }));
+    const images = toImages(attachments);
     // Mid-run inject (see _steerLoop): 'steer' lands after the current turn's
     // tool calls when streaming; ignored when idle.
     await rpc.request({ type: 'prompt', message: text, images, streamingBehavior: 'steer' });
@@ -375,6 +467,8 @@ export class PiAdapter implements AgentAdapter {
         this._emit({ type: 'interaction_resolved', payload: { requestId, selection: ['deny'], resolution: 'auto' } });
       }
       this._openInteractions.clear();
+      this._abandonCompaction('aborted');
+      this._heldSteers = [];
       this._rpc?.notify({ type: 'abort' }); // programmatic stdin interrupt
       this._emit({ type: 'status', payload: { status: 'idle' } });
     } finally {
@@ -427,7 +521,38 @@ export class PiAdapter implements AgentAdapter {
     ]);
   }
 
+  private async _runCompact(args?: string, options?: PromptOptions): Promise<void> {
+    if (!this._rpc) throw new Error('PiAdapter.runCommand called before start()');
+    this._manualCompaction = true;
+    this._lastCompaction = null;
+    let usage: PiUsage = {};
+    try {
+      if (this._readyPromise) { await this._readyPromise; this._readyPromise = null; }
+      const rpc: PiRpc | null = this._rpc;
+      if (!rpc) return;
+      if (this._readyError) throw this._readyError;
+      this._emit({ type: 'status', payload: { status: 'running' } });
+      try {
+        await rpc.compact(args);
+      } catch (err) {
+        if (this._rpc !== rpc) return;
+        if (!this._lastCompaction) throw err;
+      }
+      usage = await this._readUsage(rpc);
+      if (this._rpc !== rpc) return;
+    } finally {
+      this._manualCompaction = false;
+    }
+    const held = this._takeHeldSteers();
+    if (held) return this.sendPrompt(held.text, held.attachments, undefined, undefined, options);
+    this._emit({ type: 'status', payload: { status: 'done', ...usage } });
+    this._emitter.emit('end');
+  }
+
   async runCommand(name: string, args?: string, options?: PromptOptions): Promise<void> {
+    if (name === 'compact') {
+      return this._runCompact(args, options);
+    }
     const prefix = `/skill:${name}`;
     await this.sendPrompt(args?.trim() ? `${prefix} ${args}` : prefix, [], undefined, undefined, options);
   }

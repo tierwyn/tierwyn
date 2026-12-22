@@ -7,32 +7,57 @@ import { join } from 'path';
 import type { NormalisedEvent } from '@tierwyn/shared';
 import { PiAdapter, appendPiPromptOptionArgs } from './index.js';
 
-function scriptedChild() {
+type ScriptedCmdHandler = (
+  cmd: Record<string, unknown>,
+  helpers: {
+    stdout: PassThrough;
+    ok: (data?: Record<string, unknown>) => void;
+    fail: (error: string) => void;
+  },
+) => boolean | undefined;
+
+function scriptedChild(onCommand?: ScriptedCmdHandler) {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const stderr = new PassThrough();
   const proc = new EventEmitter() as never as {
-    stdin: PassThrough; stdout: PassThrough; stderr: PassThrough; kill: () => void; on: (...a: never[]) => void; emit: (...a: never[]) => boolean;
+    stdin: PassThrough; stdout: PassThrough; stderr: PassThrough; kill: (signal?: string) => void; on: (...a: never[]) => void; emit: (...a: never[]) => boolean;
   };
   (proc as unknown as EventEmitter & { stdin: PassThrough }).stdin = stdin;
   (proc as unknown as EventEmitter & { stdout: PassThrough }).stdout = stdout;
   (proc as unknown as EventEmitter & { stderr: PassThrough }).stderr = stderr;
-  (proc as { kill: () => void }).kill = () => {};
+  (proc as { kill: (signal?: string) => void }).kill = () => proc.emit('close', 0);
   stdin.on('data', (d) => {
     for (const line of d.toString().split('\n')) {
       if (!line.trim()) continue;
       const cmd = JSON.parse(line);
       if (!cmd.id) continue;
+      const helpers = {
+        stdout,
+        ok: (data?: Record<string, unknown>) => {
+          stdout.write(JSON.stringify({ type: 'response', id: cmd.id, command: cmd.type, success: true, data: data ?? {} }) + '\n');
+        },
+        fail: (error: string) => {
+          stdout.write(JSON.stringify({ type: 'response', id: cmd.id, command: cmd.type, success: false, error }) + '\n');
+        },
+      };
+      if (onCommand?.(cmd, helpers)) continue;
       if (cmd.type === 'get_state') {
-        stdout.write(JSON.stringify({ type: 'response', id: cmd.id, command: 'get_state', success: true, data: { sessionId: 's1', sessionFile: '/sess/s1.jsonl' } }) + '\n');
+        helpers.ok({ sessionId: 's1', sessionFile: '/sess/s1.jsonl' });
       } else if (cmd.type === 'get_session_stats') {
-        stdout.write(JSON.stringify({ type: 'response', id: cmd.id, command: 'get_session_stats', success: true, data: { tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15 }, cost: 0.01, contextUsage: { percent: 12 } } }) + '\n');
+        helpers.ok({ tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15 }, cost: 0.01, contextUsage: { percent: 12 } });
       } else {
-        stdout.write(JSON.stringify({ type: 'response', id: cmd.id, command: cmd.type, success: true, data: {} }) + '\n');
+        helpers.ok({});
       }
     }
   });
   return proc as never;
+}
+
+async function startPi(adapter: PiAdapter, child: ReturnType<typeof scriptedChild>) {
+  await adapter.start({ sessionId: 'sx', conversationId: 'c', cwd: '/tmp', model: 'anthropic/claude-sonnet-4-6' });
+  (child as unknown as { stdout: PassThrough }).stdout.write('{"type":"ready"}\n');
+  await new Promise((r) => setTimeout(r, 15));
 }
 
 describe('PiAdapter', () => {
@@ -183,6 +208,342 @@ describe('PiAdapter', () => {
     const statuses = events.filter((e) => e.type === 'status').map((e) => e.type === 'status' ? e.payload.status : '');
     expect(statuses).toContain('error');
     expect(statuses[statuses.length - 1]).not.toBe('done');
+  });
+
+  it('/compact sends the RPC command, not a skill prompt', async () => {
+    const writes: string[] = [];
+    const child = scriptedChild((cmd, { stdout, ok }) => {
+      if (cmd.type === 'compact') {
+        stdout.write(JSON.stringify({ type: 'compaction_start', reason: 'manual' }) + '\n');
+        stdout.write(JSON.stringify({
+          type: 'compaction_end', reason: 'manual', aborted: false, willRetry: false,
+          result: { summary: 'SECRET', tokensBefore: 100, estimatedTokensAfter: 50 },
+        }) + '\n');
+        ok({});
+        return true;
+      }
+      return false;
+    });
+    (child as unknown as { stdin: PassThrough }).stdin.on('data', (d) => writes.push(d.toString()));
+    const adapter = new PiAdapter({ spawnFn: () => child });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e) => events.push(e));
+    let endCount = 0;
+    adapter.streamEvents().on('end', () => { endCount++; });
+
+    await startPi(adapter, child);
+    await adapter.runCommand('compact', 'keep auth');
+
+    const cmds = writes.join('').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l));
+    expect(cmds.some((c) => c.type === 'prompt')).toBe(false);
+    const compact = cmds.find((c) => c.type === 'compact');
+    expect(compact?.customInstructions).toBe('keep auth');
+
+    expect(events.map((e) => e.type)).toEqual([
+      'status', 'compaction', 'compaction', 'status',
+    ]);
+    expect(events.filter((e) => e.type === 'compaction').map((e) => (e as { payload: { status: string } }).payload.status))
+      .toEqual(['started', 'done']);
+    expect(endCount).toBe(1);
+  });
+
+  it('other commands still go out as skills', async () => {
+    const writes: string[] = [];
+    const child = scriptedChild();
+    (child as unknown as { stdin: PassThrough }).stdin.on('data', (d) => writes.push(d.toString()));
+    const adapter = new PiAdapter({ spawnFn: () => child });
+    await startPi(adapter, child);
+    const done = adapter.runCommand('review', 'x');
+    (child as unknown as { stdout: PassThrough }).stdout.write('{"type":"agent_start"}\n');
+    (child as unknown as { stdout: PassThrough }).stdout.write(JSON.stringify({ type: 'agent_end', messages: [] }) + '\n');
+    await done;
+  const prompt = writes.join('').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l)).find((c) => c.type === 'prompt');
+    expect(prompt?.message).toBe('/skill:review x');
+  });
+
+  it('context percentage comes from the estimate', async () => {
+    const child = scriptedChild((cmd, { stdout, ok }) => {
+      if (cmd.type === 'compact') {
+        stdout.write(JSON.stringify({ type: 'compaction_start', reason: 'manual' }) + '\n');
+        stdout.write(JSON.stringify({
+          type: 'compaction_end', reason: 'manual', aborted: false, willRetry: false,
+          result: { summary: 'x', tokensBefore: 174735, estimatedTokensAfter: 40556 },
+        }) + '\n');
+        ok({});
+        return true;
+      }
+      if (cmd.type === 'get_session_stats') {
+        ok({ contextUsage: { tokens: null, contextWindow: 200000, percent: null } });
+        return true;
+      }
+      return false;
+    });
+    const adapter = new PiAdapter({ spawnFn: () => child });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e) => events.push(e));
+    await startPi(adapter, child);
+    await adapter.runCommand('compact');
+    const last = [...events].reverse().find((e) => e.type === 'status' && e.payload.status === 'done');
+    expect(last?.type === 'status' && last.payload.contextWindowPct).toBe(20);
+  });
+
+  it('nothing to compact ends cleanly', async () => {
+    const child = scriptedChild((cmd, { stdout, fail }) => {
+      if (cmd.type === 'compact') {
+        stdout.write(JSON.stringify({ type: 'compaction_start', reason: 'manual' }) + '\n');
+        stdout.write(JSON.stringify({
+          type: 'compaction_end', reason: 'manual', aborted: false, willRetry: false,
+          errorMessage: 'Compaction failed: Nothing to compact (session too small)',
+        }) + '\n');
+        fail('Nothing to compact (session too small)');
+        return true;
+      }
+      return false;
+    });
+    const adapter = new PiAdapter({ spawnFn: () => child });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e) => events.push(e));
+    await startPi(adapter, child);
+    await adapter.runCommand('compact');
+    const failed = events.find((e) => e.type === 'compaction' && e.payload.status === 'failed');
+    expect(failed?.type === 'compaction' && failed.payload.message).toContain('Nothing to compact');
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+    expect(events.some((e) => e.type === 'status' && e.payload.status === 'done')).toBe(true);
+  });
+
+  it('a message sent during compaction runs afterwards', async () => {
+    let steerCalls = 0;
+    let releaseSteer: () => void;
+    const steerGate = new Promise<void>((r) => { releaseSteer = r; });
+    const getNextSteer = async (): Promise<{ text: string } | null> => {
+      await steerGate;
+      if (steerCalls++ > 0) return null;
+      return { text: 'next question' };
+    };
+    const child = scriptedChild((cmd, { stdout, ok }) => {
+      if (cmd.type === 'compact') return true; // defer — test drives the RPC response manually
+      if (cmd.type === 'prompt') {
+        stdout.write('{"type":"agent_start"}\n');
+        stdout.write(JSON.stringify({ type: 'agent_end', messages: [] }) + '\n');
+        ok({});
+        return true;
+      }
+      return false;
+    });
+    const writes: string[] = [];
+    (child as unknown as { stdin: PassThrough }).stdin.on('data', (d) => writes.push(d.toString()));
+    const adapter = new PiAdapter({ spawnFn: () => child });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e) => events.push(e));
+    let endCount = 0;
+    adapter.streamEvents().on('end', () => { endCount++; });
+
+    await adapter.start({
+      sessionId: 'sx', conversationId: 'c', cwd: '/tmp', model: 'anthropic/claude-sonnet-4-6',
+      getNextSteer,
+    });
+    (child as unknown as { stdout: PassThrough }).stdout.write('{"type":"ready"}\n');
+    await new Promise((r) => setTimeout(r, 15));
+
+    const out = (child as unknown as { stdout: PassThrough }).stdout;
+    const done = adapter.runCommand('compact');
+    await new Promise((r) => setTimeout(r, 10));
+    out.write(JSON.stringify({ type: 'compaction_start', reason: 'manual' }) + '\n');
+    releaseSteer!();
+    await new Promise((r) => setTimeout(r, 50));
+    const cmdsBeforeEnd = writes.join('').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l));
+    expect(cmdsBeforeEnd.some((c) => c.type === 'prompt' && c.message === 'next question')).toBe(false);
+
+    out.write(JSON.stringify({
+      type: 'compaction_end', reason: 'manual', aborted: false, willRetry: false,
+      result: { summary: 'x', tokensBefore: 1, estimatedTokensAfter: 1 },
+    }) + '\n');
+    const compactPending = writes.join('').split('\n').find((l) => l.includes('"compact"'));
+    const compactId = compactPending ? JSON.parse(compactPending).id : '';
+    out.write(JSON.stringify({ type: 'response', id: compactId, command: 'compact', success: true, data: {} }) + '\n');
+    await done;
+    await new Promise((r) => setTimeout(r, 30));
+
+    const prompts = writes.join('').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l)).filter((c) => c.type === 'prompt');
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0].message).toBe('next question');
+    expect(endCount).toBe(1);
+  });
+
+  it('stop during compaction', async () => {
+    const child = scriptedChild((cmd) => cmd.type === 'compact');
+    const adapter = new PiAdapter({ spawnFn: () => child });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e) => events.push(e));
+    await startPi(adapter, child);
+    const out = (child as unknown as { stdout: PassThrough }).stdout;
+    const done = adapter.runCommand('compact');
+    await new Promise((r) => setTimeout(r, 10));
+    out.write(JSON.stringify({ type: 'compaction_start', reason: 'manual' }) + '\n');
+    await adapter.stop();
+    (child as unknown as EventEmitter).emit('close', 0);
+    await done;
+    expect(events.some((e) => e.type === 'compaction' && e.payload.status === 'aborted')).toBe(true);
+    expect(events.some((e) => e.type === 'status' && e.payload.status === 'idle')).toBe(true);
+    expect(events.some((e) => e.type === 'status' && e.payload.status === 'done')).toBe(false);
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+  });
+
+  it('pi exits during compaction', async () => {
+    const child = scriptedChild((cmd) => cmd.type === 'compact');
+    const adapter = new PiAdapter({ spawnFn: () => child });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e) => events.push(e));
+    await startPi(adapter, child);
+    const out = (child as unknown as { stdout: PassThrough }).stdout;
+    const done = adapter.runCommand('compact');
+    await new Promise((r) => setTimeout(r, 10));
+    out.write(JSON.stringify({ type: 'compaction_start', reason: 'manual' }) + '\n');
+    (child as unknown as EventEmitter).emit('close', 1);
+    await expect(done).rejects.toThrow();
+    const failed = events.filter((e) => e.type === 'compaction' && e.payload.status === 'failed');
+    expect(failed).toHaveLength(1);
+    expect(failed[0]?.payload.message).toBe('Compaction failed: pi exited');
+  });
+
+  it('waits for automatic compaction before done', async () => {
+    const child = scriptedChild((cmd, { stdout, ok }) => {
+      if (cmd.type === 'prompt') {
+        stdout.write('{"type":"agent_start"}\n');
+        stdout.write(JSON.stringify({ type: 'agent_end', messages: [] }) + '\n');
+        ok({});
+        return true;
+      }
+      if (cmd.type === 'get_session_stats') {
+        stdout.write(JSON.stringify({ type: 'compaction_start', reason: 'threshold' }) + '\n');
+        ok({ contextUsage: { percent: 5 } });
+        return true;
+      }
+      return false;
+    });
+    const adapter = new PiAdapter({ spawnFn: () => child });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e) => events.push(e));
+    let endCount = 0;
+    adapter.streamEvents().on('end', () => { endCount++ });
+    await startPi(adapter, child);
+    const out = (child as unknown as { stdout: PassThrough }).stdout;
+    const done = adapter.sendPrompt('hello');
+    await new Promise((r) => setTimeout(r, 40));
+    expect(events.some((e) => e.type === 'status' && e.payload.status === 'done')).toBe(false);
+    expect(endCount).toBe(0);
+    out.write(JSON.stringify({
+      type: 'compaction_end', reason: 'threshold', aborted: false, willRetry: false,
+      result: { summary: 'x', tokensBefore: 10, estimatedTokensAfter: 5 },
+    }) + '\n');
+    await done;
+    expect(events.filter((e) => e.type === 'compaction').map((e) => (e as { payload: { status: string } }).payload.status)).toContain('done');
+    expect(endCount).toBe(1);
+  });
+
+  it('a message sent during automatic compaction runs in the same turn', async () => {
+    let steerCalls = 0;
+    let releaseSteer: () => void;
+    const steerGate = new Promise<void>((r) => { releaseSteer = r; });
+    const getNextSteer = async (): Promise<{ text: string } | null> => {
+      await steerGate;
+      if (steerCalls++ > 0) return null;
+      return { text: 'follow up' };
+    };
+    let statsCalls = 0;
+    const child = scriptedChild((cmd, { stdout, ok }) => {
+      if (cmd.type === 'prompt') {
+        stdout.write('{"type":"agent_start"}\n');
+        stdout.write(JSON.stringify({ type: 'agent_end', messages: [] }) + '\n');
+        ok({});
+        return true;
+      }
+      if (cmd.type === 'get_session_stats') {
+        if (statsCalls++ === 0) {
+          stdout.write(JSON.stringify({ type: 'compaction_start', reason: 'threshold' }) + '\n');
+        }
+        ok({ contextUsage: { percent: 5 } });
+        return true;
+      }
+      return false;
+    });
+    const writes: string[] = [];
+    (child as unknown as { stdin: PassThrough }).stdin.on('data', (d) => writes.push(d.toString()));
+    const adapter = new PiAdapter({ spawnFn: () => child });
+    await adapter.start({
+      sessionId: 'sx', conversationId: 'c', cwd: '/tmp', model: 'anthropic/claude-sonnet-4-6',
+      getNextSteer,
+    });
+    (child as unknown as { stdout: PassThrough }).stdout.write('{"type":"ready"}\n');
+    await new Promise((r) => setTimeout(r, 15));
+    const out = (child as unknown as { stdout: PassThrough }).stdout;
+    const done = adapter.sendPrompt('hello');
+    await new Promise((r) => setTimeout(r, 40));
+    releaseSteer!();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(writes.join('').includes('"follow up"')).toBe(false);
+    out.write(JSON.stringify({
+      type: 'compaction_end', reason: 'threshold', aborted: false, willRetry: false,
+      result: { summary: 'x', tokensBefore: 10, estimatedTokensAfter: 5 },
+    }) + '\n');
+    await done;
+    await new Promise((r) => setTimeout(r, 30));
+    const prompts = writes.join('').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l)).filter((c) => c.type === 'prompt');
+    expect(prompts.map((p) => p.message)).toEqual(['hello', 'follow up']);
+  });
+
+  it('stop releases the wait during automatic compaction', async () => {
+    const child = scriptedChild((cmd, { stdout, ok }) => {
+      if (cmd.type === 'prompt') {
+        stdout.write('{"type":"agent_start"}\n');
+        stdout.write(JSON.stringify({ type: 'agent_end', messages: [] }) + '\n');
+        ok({});
+        return true;
+      }
+      if (cmd.type === 'get_session_stats') {
+        stdout.write(JSON.stringify({ type: 'compaction_start', reason: 'threshold' }) + '\n');
+        ok({ contextUsage: { percent: 5 } });
+        return true;
+      }
+      return false;
+    });
+    const adapter = new PiAdapter({ spawnFn: () => child });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e) => events.push(e));
+    await startPi(adapter, child);
+    const done = adapter.sendPrompt('hello');
+    await new Promise((r) => setTimeout(r, 30));
+    await adapter.stop();
+    (child as unknown as EventEmitter).emit('close', 0);
+    await done;
+    expect(events.some((e) => e.type === 'compaction' && e.payload.status === 'aborted')).toBe(true);
+    expect(events.some((e) => e.type === 'status' && e.payload.status === 'done')).toBe(false);
+  });
+
+  it('pi exit releases the wait during automatic compaction', async () => {
+    const child = scriptedChild((cmd, { stdout, ok }) => {
+      if (cmd.type === 'prompt') {
+        stdout.write('{"type":"agent_start"}\n');
+        stdout.write(JSON.stringify({ type: 'agent_end', messages: [] }) + '\n');
+        ok({});
+        return true;
+      }
+      if (cmd.type === 'get_session_stats') {
+        stdout.write(JSON.stringify({ type: 'compaction_start', reason: 'threshold' }) + '\n');
+        ok({ contextUsage: { percent: 5 } });
+        return true;
+      }
+      return false;
+    });
+    const adapter = new PiAdapter({ spawnFn: () => child });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e) => events.push(e));
+    await startPi(adapter, child);
+    const done = adapter.sendPrompt('hello');
+    await new Promise((r) => setTimeout(r, 30));
+    (child as unknown as EventEmitter).emit('close', 1);
+    await done;
+    expect(events.some((e) => e.type === 'compaction' && e.payload.status === 'failed')).toBe(true);
   });
 
   it('emits at most one status:error per turn across legacy + message_end paths', async () => {

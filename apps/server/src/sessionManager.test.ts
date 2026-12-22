@@ -1515,6 +1515,55 @@ describe('SessionManager structured slash queue drain', () => {
       .map((e) => e.payload as { text?: string; commandName?: string });
     expect(prompts.some((p) => p.commandName === 'compact')).toBe(true);
   });
+
+  it('handleCommand compact dispatches to pi runCommand and persists compaction events', async () => {
+    const { db, projectId, conversationId } = boot();
+    insertProfile(db, 'pi:zai/glm', 'pi', 'zai/glm-4.5-air');
+    catalogue.load(db);
+    const broadcasts: { type: string }[] = [];
+    let capturedArgs: [string, string?] | undefined;
+    registry.register('pi', () => {
+      const emitter = new EventEmitter();
+      return {
+        streamEvents: () => emitter,
+        async start() {},
+        async runCommand(name: string, args?: string) {
+          capturedArgs = [name, args];
+          emitter.emit('event', {
+            type: 'compaction',
+            payload: { status: 'started', reason: 'manual' },
+            sessionId: '', seq: 1, ts: Date.now(),
+          });
+          emitter.emit('event', {
+            type: 'compaction',
+            payload: { status: 'done', reason: 'manual', tokensBefore: 10, tokensAfter: 5 },
+            sessionId: '', seq: 2, ts: Date.now(),
+          });
+          emitter.emit('event', { type: 'status', payload: { status: 'done' }, sessionId: '', seq: 3, ts: Date.now() });
+          emitter.emit('end');
+        },
+        async stop() {},
+        async listSessions() { return []; },
+        async loadSession() {},
+        async listModels() { return []; },
+        get nativeSessionId() { return ''; },
+      } satisfies AgentAdapter;
+    });
+    const mgr = new SessionManager({
+      broadcast: (_cid, frame) => { if (frame.type === 'event') broadcasts.push({ type: (frame as { event: { type: string } }).event.type }); },
+    });
+    const sid = await mgr.handleCommand({
+      projectId, conversationId, agent: 'pi',
+      model: 'zai/glm-4.5-air', profileId: 'pi:zai/glm',
+      name: 'compact', args: 'keep auth',
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(capturedArgs).toEqual(['compact', 'keep auth']);
+    const compaction = listEventsForConversation(db, conversationId).filter((e) => e.type === 'compaction');
+    expect(compaction).toHaveLength(2);
+    expect(broadcasts.filter((b) => b.type === 'compaction')).toHaveLength(2);
+    expect(mgr.getSession(sid)).toBeUndefined();
+  });
 });
 
 describe('SessionManager mid-turn fresh new session queue drain', () => {
