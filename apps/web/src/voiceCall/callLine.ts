@@ -29,6 +29,8 @@ export interface CallLine {
   speaking: number;
   guardNext: boolean;
   confirming: boolean;
+  /** Next report starts with the call's name. */
+  nameNext: boolean;
 }
 
 export function createCallLine(i: { callId: string; conversationId: string; title: string }): CallLine {
@@ -54,6 +56,7 @@ export function createCallLine(i: { callId: string; conversationId: string; titl
     speaking: 0,
     guardNext: false,
     confirming: false,
+    nameNext: false,
   };
 }
 

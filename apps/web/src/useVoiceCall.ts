@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentStatus, BtwUpdatedFrame, NormalisedEvent, TtsProvider, VoiceCallInputMode, VoiceCallSettings } from '@tierwyn/shared';
-import { VOICE_CALL_DEFAULTS, VOICE_CALL_ONSET_RATIO } from '@tierwyn/shared';
+import { VOICE_CALL_DEFAULTS, VOICE_CALL_ONSET_RATIO, voiceCallName } from '@tierwyn/shared';
 import { api, ApiError } from './api.js';
 import { createVad, type Vad, type VadEvent } from './voiceCall/vad.js';
 import { SampleRing } from './voiceCall/ringBuffer.js';
@@ -15,6 +15,7 @@ import { deriveChip } from './voiceCall/chip.js';
 import { wrapForwardedText } from './voiceCall/reading.js';
 import { createCallLine, endLine, forwardRoute, settleLine, type CallLine } from './voiceCall/callLine.js';
 import {
+  answerHeld,
   holdLine,
   loadCalls,
   pickupFor,
@@ -378,6 +379,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     const watchdog = startTurnWatchdog(ac);
     let sentPrefix: string | undefined;
     let sentFlush = false;
+    let nameNext = false;
     const guard = 'audio' in init
       ? Boolean(init.guard || line.guardNext)
       : init.kind === 'flush'
@@ -412,6 +414,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       } else if (init.kind === 'report') {
         const pickup = line.pickup;
         line.pickup = null;
+        nameNext = line.nameNext;
+        line.nameNext = false;
         res = await api.voiceCallTurn(callId, pickup ? { kind: 'report', ...pickup } : { kind: 'report' }, ac.signal);
       } else {
         res = await api.voiceCallTurn(callId, { kind: init.kind }, ac.signal);
@@ -522,9 +526,12 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         }
         if (nd.t === 'say' && nd.text.trim()) {
           said.push(nd.text);
-          speak(line, nd.text);
+          speak(line, nameNext && said.length === 1 ? `${voiceCallName(line.title)}. ${nd.text}` : nd.text);
         }
-        if (nd.t === 'done') break;
+        if (nd.t === 'done') {
+          if ('kind' in init && init.kind === 'btw') line.pendingBtw.delete(init.btwId);
+          break;
+        }
       }
       void heard;
       void forwarded;
@@ -903,9 +910,15 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       persistCalls();
       if (started.resumed && row) {
         line.pickup = pickupFor(row);
+        line.nameNext = true;
+        for (const btwId of row.btwIds) line.pendingBtw.add(btwId);
         void postTurn(line, { kind: 'report' });
+        for (const btwId of row.btwIds) void postTurn(line, { kind: 'btw', btwId });
       } else if (row && (row.fact || row.replay)) {
+        line.nameNext = true;
+        for (const btwId of row.btwIds) line.pendingBtw.add(btwId);
         void postTurn(line, { kind: 'report' });
+        for (const btwId of row.btwIds) void postTurn(line, { kind: 'btw', btwId });
       } else {
         void postTurn(line, { kind: 'hello' });
       }
@@ -978,14 +991,15 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   }, []);
 
   const onBtwUpdated = useCallback((frame: BtwUpdatedFrame) => {
-    const line = (lineRef.current?.conversationId === frame.conversationId ? lineRef.current : null)
-      ?? heldLinesRef.current.get(frame.conversationId)
-      ?? null;
-    if (!line || line.ended) return;
-    if (frame.status !== 'done' && frame.status !== 'error') return;
-    if (!line.pendingBtw.has(frame.btwId)) return;
-    line.pendingBtw.delete(frame.btwId);
-    void postTurnRef.current(line, { kind: 'btw', btwId: frame.btwId });
+    const line = lineRef.current;
+    if (line && line.conversationId === frame.conversationId && !line.ended) {
+      if (frame.status !== 'done' && frame.status !== 'error') return;
+      if (!line.pendingBtw.has(frame.btwId)) return;
+      void postTurnRef.current(line, { kind: 'btw', btwId: frame.btwId });
+      return;
+    }
+    const next = answerHeld(heldRef.current, frame.btwId, Date.now());
+    if (next !== heldRef.current) updateHeld(next);
   }, []);
 
   useEffect(() => {

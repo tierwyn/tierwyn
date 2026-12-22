@@ -79,3 +79,18 @@ describe('announcement wiring', () => {
     expect(b).not.toContain('postTurn');
   });
 });
+
+describe('named pickup', () => {
+  it('a held call never starts a model turn for a side answer', () => {
+    const b = body('onBtwUpdated');
+    expect(b).toContain('answerHeld(');
+    expect(b).not.toContain('heldLinesRef');
+  });
+  it('resume names the report, then asks for each side answer', () => {
+    const b = body('startCall');
+    expect(b).toContain('line.nameNext = true');
+    expect(b).toMatch(/for \(const btwId of .*btwIds/);
+    expect(b.lastIndexOf("kind: 'btw'")).toBeGreaterThan(b.lastIndexOf("kind: 'report'"));
+    expect(src).toContain('`${voiceCallName(line.title)}. ${nd.text}`');
+  });
+});
