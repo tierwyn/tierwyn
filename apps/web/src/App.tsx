@@ -3285,6 +3285,10 @@ function Shell({ onDeauthenticate }: ShellProps) {
     onToggleInputMode: voiceCall.toggleInputMode,
     onPttDown: voiceCall.pttDown,
     onPttUp: voiceCall.pttUp,
+    lockedSec: voiceCall.lockedSec,
+    onPttLock: voiceCall.pttLock,
+    onPttSend: voiceCall.pttSend,
+    onPttCancel: voiceCall.pttCancel,
     heldCount: voiceCall.held.length,
     ...voiceCallAway,
   };

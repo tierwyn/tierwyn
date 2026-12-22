@@ -2375,7 +2375,7 @@ export function SettingsModal({
                             onChange={(val) => saveVoice({ call: { inputMode: val } })}
                             placement="bottom"
                           />
-                          <span className="modal-hint">Push to talk: hold Space or the call chip. VAD still drives the level meter but does not end the turn.</span>
+                          <span className="modal-hint">Push to talk: hold Space or the call chip. On a touch screen, slide up while holding to lock the recording, then tap ✓ to send or ✕ to cancel. VAD still drives the level meter but does not end the turn.</span>
                         </div>
                         <div className="modal-field" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
                           <div>

@@ -42,6 +42,8 @@ import {
   hasSpeech,
   isActivateTarget,
   isTypingTarget,
+  PTT_MAX_LOCKED_SEC,
+  pttAction,
   spaceStartsPtt,
   type PttHold,
 } from './voiceCall/pushToTalk.js';
@@ -108,9 +110,14 @@ export interface UseVoiceCallResult {
   cancelPendingSend: () => void;
   inputMode: VoiceCallInputMode;
   holding: boolean;
+  /** Seconds recorded while locked (swiped up); null when not locked. */
+  lockedSec: number | null;
   toggleInputMode: () => void;
   pttDown: () => void;
   pttUp: () => void;
+  pttLock: () => void;
+  pttSend: () => void;
+  pttCancel: () => void;
   onBtwUpdated: (frame: BtwUpdatedFrame) => void;
 }
 
@@ -139,6 +146,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const [pendingSend, setPendingSend] = useState<string | null>(null);
   const [inputMode, setInputModeState] = useState<VoiceCallInputMode>('auto');
   const [holding, setHolding] = useState(false);
+  const [lockedSec, setLockedSec] = useState<number | null>(null);
   const [callConversationId, setCallConversationId] = useState<string | null>(null);
   const [callTitle, setCallTitle] = useState('');
   const loadedCalls = useRef((() => {
@@ -336,6 +344,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     setPendingSend(null);
     pttHoldRef.current = null;
     setHolding(false);
+    setLockedSec(null);
     if (id && !opts?.skipEnd) {
       void api.endVoiceCall(id).catch(() => {});
     }
@@ -582,7 +591,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     if (inputModeRef.current === 'push'
       && !hasSpeech(samples, ring!.slice(startT - SPEECH_HISTORY_MS, startT), sampleRateRef.current)) {
       if (releaseSend) line.sendWindow.flush();
-      setError('No speech heard. Keep holding while you talk, or check your microphone.');
+      setError('No speech heard. Talk while it is recording, or check your microphone.');
       return;
     }
     const wav = sliceAndEncodeWav(samples, sampleRateRef.current);
@@ -647,6 +656,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     const hold = pttHoldRef.current;
     pttHoldRef.current = null;
     setHolding(false);
+    setLockedSec(null);
     hearingRef.current = false;
     setHearing(false);
     lastSoundAtRef.current = Date.now();
@@ -683,9 +693,27 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   }, []);
 
   const pttUp = useCallback(() => {
-    if (!pttHoldRef.current) return;
-    finishPtt(lastAudioTRef.current);
+    if (pttAction(pttHoldRef.current, 'release') === 'send') finishPtt(lastAudioTRef.current);
   }, [finishPtt]);
+
+  const pttLock = useCallback(() => {
+    const hold = pttHoldRef.current;
+    if (!hold || pttAction(hold, 'lock') !== 'lock') return;
+    pttHoldRef.current = { ...hold, locked: true };
+    setLockedSec(Math.floor(((lastAudioTRef.current ?? hold.pressT) - hold.pressT) / 1000));
+  }, []);
+
+  const pttSend = useCallback(() => {
+    if (pttAction(pttHoldRef.current, 'send') === 'send') finishPtt(lastAudioTRef.current);
+  }, [finishPtt]);
+
+  const pttCancel = useCallback(() => {
+    if (pttAction(pttHoldRef.current, 'cancel') === 'discard') finishPtt(null);
+  }, [finishPtt]);
+
+  useEffect(() => {
+    if (lockedSec != null && lockedSec >= PTT_MAX_LOCKED_SEC) pttSend();
+  }, [lockedSec, pttSend]);
 
   const toggleInputMode = useCallback(() => {
     const next: VoiceCallInputMode = inputModeRef.current === 'push' ? 'auto' : 'push';
@@ -776,6 +804,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     lastAudioTRef.current = null;
     pttHoldRef.current = null;
     setHolding(false);
+    setLockedSec(null);
     const onsetRatio = VOICE_CALL_ONSET_RATIO[call.sensitivity] ?? VOICE_CALL_ONSET_RATIO.medium;
     const vad = createVad({
       onsetRatio,
@@ -811,6 +840,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       const { t, samples, rms } = ev.data;
       lastAudioTRef.current = t;
       ringRef.current?.push(t, samples);
+      const hold = pttHoldRef.current;
+      if (hold?.locked) setLockedSec(Math.floor((t - hold.pressT) / 1000));
       const nextLevel = Math.min(1, rms / 0.08);
       if (t - lastLevelTsRef.current >= 100 || Math.abs(nextLevel - lastLevelRef.current) >= 0.08) {
         lastLevelTsRef.current = t;
@@ -1255,6 +1286,10 @@ function latestFinalMsgTs(events: NormalisedEvent[]): number | null {
     toggleInputMode,
     pttDown,
     pttUp,
+    lockedSec,
+    pttLock,
+    pttSend,
+    pttCancel,
     onBtwUpdated,
   };
 }

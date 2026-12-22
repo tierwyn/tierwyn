@@ -43,6 +43,27 @@ describe('VoiceCallBar transcript collapse', () => {
   });
 });
 
+describe('VoiceCallBar locked recording', () => {
+  const push = { inputMode: 'push' as const, holding: true };
+  it('a plain hold keeps the talk button and shows the lock hint', () => {
+    const out = html({ ...push, lockedSec: null });
+    expect(out).toContain('is-ptt');
+    expect(out).toContain('Slide up to lock');
+    expect(out).not.toContain('Send recording');
+    expect(html({ inputMode: 'push' })).not.toContain('Slide up to lock');
+  });
+  it('locked shows time, cancel and send in both the page bar and the sheet strip', () => {
+    for (const stripOnly of [false, true]) {
+      const out = html({ ...push, lockedSec: 65, stripOnly });
+      expect(out).toContain('1:05');
+      expect(out).toContain('aria-label="Cancel recording"');
+      expect(out).toContain('aria-label="Send recording"');
+      expect(out).not.toContain('is-ptt');
+      expect(out).not.toContain('>Mute<');
+    }
+  });
+});
+
 describe('VoiceCallBar mobile sheet', () => {
   it('hides the in-page bar while the composer sheet is open (no double strip)', () => {
     const css = readFileSync(new URL('../styles/index.css', import.meta.url), 'utf8');

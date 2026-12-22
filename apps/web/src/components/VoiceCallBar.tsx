@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { VoiceCallInputMode } from '@tierwyn/shared';
 import type { VoiceCallCaption, VoiceCallChip } from '../useVoiceCall.js';
 import { heldLabel, type HeldCall } from '../voiceCall/heldCalls.js';
+import { PTT_MAX_LOCKED_SEC, swipedToLock } from '../voiceCall/pushToTalk.js';
 
 interface Props {
   chip: VoiceCallChip;
@@ -19,6 +20,11 @@ interface Props {
   onToggleInputMode?: () => void;
   onPttDown?: () => void;
   onPttUp?: () => void;
+  /** Seconds recorded while locked; null/undefined when not locked. */
+  lockedSec?: number | null;
+  onPttLock?: () => void;
+  onPttSend?: () => void;
+  onPttCancel?: () => void;
   /** Render only the indicator + controls row (used inside the open mobile composer sheet). */
   stripOnly?: boolean;
   /** Initial transcript visibility; defaults to expanded on narrow (mobile) screens only. */
@@ -49,6 +55,12 @@ function formatElapsed(sec: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
+/** iOS selects nearby text on a long press even when the button itself is unselectable.
+ *  React's touchstart is passive, so this has to be a native listener. */
+const blockLongPress = (el: HTMLButtonElement | null) => {
+  el?.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+};
+
 function captionPrefix(kind: VoiceCallCaption['kind']): string {
   if (kind === 'you') return 'You:';
   if (kind === 'voice') return 'Voice:';
@@ -67,11 +79,14 @@ export function VoiceCallBar({
   chip, level, muted, captions, error, agentElapsedSec, pendingSend,
   inputMode = 'auto', holding = false,
   onMute, onHangup, onCancelSend, onToggleInputMode, onPttDown, onPttUp,
+  lockedSec = null, onPttLock, onPttSend, onPttCancel,
   stripOnly = false, defaultExpanded,
   awayTitle, onReturn, heldCount = 0,
 }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const pressYRef = useRef(0);
   const push = inputMode === 'push';
+  const locked = lockedSec != null;
   const [expanded, setExpanded] = useState(() => defaultExpanded ?? narrowScreen());
   const showCaptions = !stripOnly && expanded && captions.length > 0;
 
@@ -88,20 +103,37 @@ export function VoiceCallBar({
   return (
     <div
       ref={rootRef}
-      className={`voice-call-bar${stripOnly ? ' is-strip' : ''}`}
+      className={`voice-call-bar${stripOnly ? ' is-strip' : ''}${holding && !locked ? ' is-holding' : ''}`}
       tabIndex={0}
       role="region"
       aria-label="Voice call"
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           e.preventDefault();
-          onHangup();
+          if (locked) onPttCancel?.();
+          else onHangup();
         }
       }}
     >
       <div className="voice-call-bar-row">
-        {push ? (
+        {locked ? (
+          <>
+            <button
+              type="button"
+              className="voice-call-btn voice-call-rec-btn"
+              onClick={onPttCancel}
+              title="Cancel recording"
+              aria-label="Cancel recording"
+            >
+              ✕
+            </button>
+            <span className="voice-call-rec-time" role="timer" aria-label="Recording">
+              {formatElapsed(lockedSec)} / {formatElapsed(PTT_MAX_LOCKED_SEC)}
+            </span>
+          </>
+        ) : push ? (
           <button
+            ref={blockLongPress}
             type="button"
             className={`voice-call-chip voice-call-chip-${chip} is-ptt${holding ? ' is-held' : ''}`}
             aria-pressed={holding}
@@ -110,7 +142,12 @@ export function VoiceCallBar({
               if (e.button !== 0) return;
               e.preventDefault();
               e.currentTarget.setPointerCapture(e.pointerId);
+              pressYRef.current = e.clientY;
               onPttDown?.();
+            }}
+            onPointerMove={(e) => {
+              // Touch and pen only: a mouse hold keeps its plain press/release meaning.
+              if (holding && e.pointerType !== 'mouse' && swipedToLock(pressYRef.current, e.clientY)) onPttLock?.();
             }}
             onPointerUp={() => onPttUp?.()}
             onPointerCancel={() => onPttUp?.()}
@@ -133,6 +170,9 @@ export function VoiceCallBar({
             {chipText}
           </span>
         )}
+        {push && holding && !locked && (
+          <span className="voice-call-lock-hint">↑ Slide up to lock</span>
+        )}
         {awayTitle && (
           <span className="voice-call-away-text" title={awayTitle}>{awayTitle}</span>
         )}
@@ -147,32 +187,46 @@ export function VoiceCallBar({
         <span className="voice-call-meter" aria-hidden="true">
           <span className="voice-call-meter-fill" style={{ width: `${Math.round(Math.min(1, level) * 100)}%` }} />
         </span>
-        <button
-          type="button"
-          className={`voice-call-btn${push ? ' is-on' : ''}`}
-          onClick={onToggleInputMode}
-          aria-pressed={push}
-          title={push ? 'Switch to hands-free' : 'Switch to push to talk'}
-        >
-          {push ? 'Push' : 'Auto'}
-        </button>
-        <button
-          type="button"
-          className={`voice-call-btn${muted ? ' is-on' : ''}`}
-          onClick={onMute}
-          aria-pressed={muted}
-          title={muted ? 'Unmute' : 'Mute'}
-        >
-          {muted ? 'Unmute' : 'Mute'}
-        </button>
-        <button
-          type="button"
-          className="voice-call-btn voice-call-hangup"
-          onClick={onHangup}
-          title="Hang up"
-        >
-          Hang up
-        </button>
+        {locked ? (
+          <button
+            type="button"
+            className="voice-call-btn voice-call-rec-btn voice-call-rec-send"
+            onClick={onPttSend}
+            title="Send recording"
+            aria-label="Send recording"
+          >
+            ✓
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              className={`voice-call-btn${push ? ' is-on' : ''}`}
+              onClick={onToggleInputMode}
+              aria-pressed={push}
+              title={push ? 'Switch to hands-free' : 'Switch to push to talk'}
+            >
+              {push ? 'Push' : 'Auto'}
+            </button>
+            <button
+              type="button"
+              className={`voice-call-btn${muted ? ' is-on' : ''}`}
+              onClick={onMute}
+              aria-pressed={muted}
+              title={muted ? 'Unmute' : 'Mute'}
+            >
+              {muted ? 'Unmute' : 'Mute'}
+            </button>
+            <button
+              type="button"
+              className="voice-call-btn voice-call-hangup"
+              onClick={onHangup}
+              title="Hang up"
+            >
+              Hang up
+            </button>
+          </>
+        )}
         {!stripOnly && captions.length > 0 && (
           <button
             type="button"

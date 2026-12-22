@@ -47,6 +47,16 @@ const fn = (start: string, end: string) => {
   expect(i).toBeGreaterThan(-1);
   return src.slice(i, src.indexOf(end, i));
 };
+describe('locked recording wiring', () => {
+  it('release and window blur go through pttAction, so a locked recording survives them', () => {
+    expect(body('pttUp')).toContain("pttAction(pttHoldRef.current, 'release')");
+    expect(src).toContain("window.addEventListener('blur', pttUp)");
+  });
+  it('send takes the same path as a release, cancel posts nothing', () => {
+    expect(body('pttSend')).toContain('finishPtt(lastAudioTRef.current)');
+    expect(body('pttCancel')).toContain('finishPtt(null)');
+  });
+});
 describe('announcement wiring', () => {
   const vad = () => fn('const handleVad = ', 'handleVadRef.current = handleVad');
   it('the guard is read when speech starts, before anything is stopped', () => {

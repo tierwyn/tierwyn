@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import {
+  PTT_LOCK_SWIPE_PX,
+  PTT_MAX_LOCKED_SEC,
   PTT_MIN_MS,
   PTT_PRE_ROLL_MS,
   beginPtt,
@@ -9,7 +11,9 @@ import {
   isActivateTarget,
   isTypingTarget,
   normaliseInputMode,
+  pttAction,
   spaceStartsPtt,
+  swipedToLock,
   toggleInputMode,
 } from './pushToTalk.js';
 
@@ -91,6 +95,38 @@ describe('beginPtt / endPtt', () => {
   it('accepts a hold of at least minMs', () => {
     expect(endPtt(beginPtt(0), PTT_MIN_MS)).toEqual({ startT: -PTT_PRE_ROLL_MS, endT: PTT_MIN_MS });
     expect(endPtt(beginPtt(0), PTT_MIN_MS - 1)).toBeNull();
+  });
+});
+
+describe('pttAction: hold, swipe up to lock, then send or cancel', () => {
+  const held = { pressT: 1000 };
+  const locked = { pressT: 1000, locked: true };
+
+  it('releasing an unlocked hold sends, as before', () => {
+    expect(pttAction(held, 'release')).toBe('send');
+  });
+
+  it('a locked recording ignores the release and only ends on send or cancel', () => {
+    expect(pttAction(held, 'lock')).toBe('lock');
+    expect(pttAction(locked, 'release')).toBeNull();
+    expect(pttAction(locked, 'lock')).toBeNull();
+    expect(pttAction(locked, 'send')).toBe('send');
+    expect(pttAction(locked, 'cancel')).toBe('discard');
+  });
+
+  it('nothing happens without a recording (muted press, double tap on send)', () => {
+    for (const e of ['lock', 'release', 'send', 'cancel'] as const) expect(pttAction(null, e)).toBeNull();
+  });
+
+  it('locks on an upward swipe past the threshold, not on drift, sideways or down', () => {
+    expect(swipedToLock(500, 500 - PTT_LOCK_SWIPE_PX)).toBe(true);
+    expect(swipedToLock(500, 500 - PTT_LOCK_SWIPE_PX + 1)).toBe(false);
+    expect(swipedToLock(500, 600)).toBe(false);
+  });
+
+  it('the longest locked clip fits the server upload limit (2 MB of 16 kHz PCM16)', () => {
+    const sec = PTT_MAX_LOCKED_SEC + 1 + PTT_PRE_ROLL_MS / 1000;
+    expect(sec * 16000 * 2 + 44).toBeLessThan(2 * 1024 * 1024);
   });
 });
 

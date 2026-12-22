@@ -25573,6 +25573,27 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
   color: var(--accent);
   border-color: var(--accent);
 }
+.voice-call-lock-hint {
+  display: none;
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+/* Touch hold: the other controls are out of reach anyway, so the hint takes their place. */
+@media (pointer: coarse) {
+  .voice-call-bar.is-holding .voice-call-lock-hint { display: inline; }
+  .voice-call-bar.is-holding .voice-call-bar-row > .voice-call-btn { display: none; }
+}
+.voice-call-rec-time {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--red, var(--c-red-500));
+}
+.voice-call-btn.voice-call-rec-btn { min-width: 44px; min-height: 40px; font-size: 16px; }
+.voice-call-btn.voice-call-rec-send { color: var(--accent); border-color: var(--accent); }
 .voice-call-meter {
   flex: 1;
   height: 6px;

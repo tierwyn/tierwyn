@@ -52,6 +52,33 @@ export function spaceStartsPtt(opts: {
 
 export interface PttHold {
   pressT: number;
+  /** Swiped up: capture continues after the finger lifts, until send or cancel. */
+  locked?: boolean;
+}
+
+/** Upward finger travel that locks a held recording. */
+export const PTT_LOCK_SWIPE_PX = 48;
+/**
+ * A locked recording is sent when it gets this long.
+ * ponytail: one clip, bounded by the 65 s ring and the 2 MB upload; longer
+ * recordings would need segments posted with hold=1, as auto mode does.
+ */
+export const PTT_MAX_LOCKED_SEC = 60;
+
+export function swipedToLock(startY: number, y: number): boolean {
+  return startY - y >= PTT_LOCK_SWIPE_PX;
+}
+
+/** held → (lock) → locked; release ends only an unlocked hold. Null = ignore. */
+export function pttAction(
+  hold: PttHold | null,
+  event: 'lock' | 'release' | 'send' | 'cancel',
+): 'lock' | 'send' | 'discard' | null {
+  if (!hold) return null;
+  if (event === 'send') return 'send';
+  if (event === 'cancel') return 'discard';
+  if (hold.locked) return null;
+  return event === 'lock' ? 'lock' : 'send';
 }
 
 export interface PttSegment {
