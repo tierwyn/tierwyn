@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import type { VoiceCallInputMode } from '@tierwyn/shared';
+import { VOICE_CALL_DEFAULTS, type VoiceCallInputMode } from '@tierwyn/shared';
 import type { VoiceCallCaption, VoiceCallChip } from '../useVoiceCall.js';
 import { heldLabel, type HeldCall } from '../voiceCall/heldCalls.js';
-import { PTT_MAX_LOCKED_SEC, swipedToLock } from '../voiceCall/pushToTalk.js';
+import { swipedToLock } from '../voiceCall/pushToTalk.js';
 
 interface Props {
   chip: VoiceCallChip;
@@ -22,6 +22,7 @@ interface Props {
   onPttUp?: () => void;
   /** Seconds recorded while locked; null/undefined when not locked. */
   lockedSec?: number | null;
+  lockLimitSec?: number;
   onPttLock?: () => void;
   onPttSend?: () => void;
   onPttCancel?: () => void;
@@ -79,7 +80,7 @@ export function VoiceCallBar({
   chip, level, muted, captions, error, agentElapsedSec, pendingSend,
   inputMode = 'auto', holding = false,
   onMute, onHangup, onCancelSend, onToggleInputMode, onPttDown, onPttUp,
-  lockedSec = null, onPttLock, onPttSend, onPttCancel,
+  lockedSec = null, lockLimitSec = VOICE_CALL_DEFAULTS.lockRecordLimitSec, onPttLock, onPttSend, onPttCancel,
   stripOnly = false, defaultExpanded,
   awayTitle, onReturn, heldCount = 0,
 }: Props) {
@@ -128,7 +129,7 @@ export function VoiceCallBar({
               ✕
             </button>
             <span className="voice-call-rec-time" role="timer" aria-label="Recording">
-              {formatElapsed(lockedSec)} / {formatElapsed(PTT_MAX_LOCKED_SEC)}
+              {formatElapsed(lockedSec)} / {formatElapsed(lockLimitSec)}
             </span>
           </>
         ) : push ? (

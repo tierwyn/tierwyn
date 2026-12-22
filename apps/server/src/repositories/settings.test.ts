@@ -292,6 +292,21 @@ describe('voice settings tts', () => {
     expect(getVoiceSettings(db).call.progressUpdates).toBe(false);
   });
 
+  it('defaults lockRecordLimitSec to 180, persists a custom value, and clamps to 30–600', () => {
+    const db = freshDb();
+    const saved = (v: unknown) => {
+      updateVoiceSettings(db, { call: { lockRecordLimitSec: v as number } });
+      return getVoiceSettings(db).call.lockRecordLimitSec;
+    };
+    expect(getVoiceSettings(db).call.lockRecordLimitSec).toBe(180);
+    expect(saved(300)).toBe(300);
+    updateVoiceSettings(db, { call: { bargeIn: false } });
+    expect(getVoiceSettings(db).call.lockRecordLimitSec).toBe(300);
+    expect(saved(5)).toBe(30);
+    expect(saved(9000)).toBe(600);
+    expect(saved('junk')).toBe(180);
+  });
+
   it('defaults sendDelayMs to 1500, allows 0, and clamps to 5000', () => {
     const db = freshDb();
     expect(getVoiceSettings(db).call.sendDelayMs).toBe(1500);

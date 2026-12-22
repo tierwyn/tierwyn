@@ -56,6 +56,7 @@ describe('VoiceCallBar locked recording', () => {
     for (const stripOnly of [false, true]) {
       const out = html({ ...push, lockedSec: 65, stripOnly });
       expect(out).toContain('1:05 / 3:00');
+      expect(html({ ...push, lockedSec: 65, lockLimitSec: 90, stripOnly })).toContain('1:05 / 1:30');
       expect(out).toContain('aria-label="Cancel recording"');
       expect(out).toContain('aria-label="Send recording"');
       expect(out).not.toContain('is-ptt');

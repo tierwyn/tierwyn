@@ -114,6 +114,8 @@ export interface UseVoiceCallResult {
   holding: boolean;
   /** Seconds recorded while locked (swiped up); null when not locked. */
   lockedSec: number | null;
+  /** Length at which a locked recording sends itself. */
+  lockLimitSec: number;
   toggleInputMode: () => void;
   pttDown: () => void;
   pttUp: () => void;
@@ -148,6 +150,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const [pendingSend, setPendingSend] = useState<string | null>(null);
   const [inputMode, setInputModeState] = useState<VoiceCallInputMode>('auto');
   const [holding, setHolding] = useState(false);
+  const [lockLimitSec, setLockLimitSec] = useState(VOICE_CALL_DEFAULTS.lockRecordLimitSec);
   const [lockedSec, setLockedSec] = useState<number | null>(null);
   const [callConversationId, setCallConversationId] = useState<string | null>(null);
   const [callTitle, setCallTitle] = useState('');
@@ -750,7 +753,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     const hold = pttHoldRef.current;
     if (!hold) return;
     if (hold.locked) setLockedSec(Math.floor((t - hold.pressT) / 1000));
-    const act = stepRecording(hold, t);
+    const act = stepRecording(hold, t, lockLimitSec);
     if (act === 'send') finishPtt(t);
     if (act !== 'segment') return;
     const seg = endPtt(hold, t);
@@ -843,6 +846,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     const call = settings.call ?? VOICE_CALL_DEFAULTS;
     settingsRef.current = call;
     bargeInRef.current = call.bargeIn;
+    setLockLimitSec(call.lockRecordLimitSec ?? VOICE_CALL_DEFAULTS.lockRecordLimitSec);
     const mode: VoiceCallInputMode = call.inputMode === 'push' ? 'push' : 'auto';
     inputModeRef.current = mode;
     setInputModeState(mode);
@@ -1331,6 +1335,7 @@ function latestFinalMsgTs(events: NormalisedEvent[]): number | null {
     pttDown,
     pttUp,
     lockedSec,
+    lockLimitSec,
     pttLock,
     pttSend,
     pttCancel,

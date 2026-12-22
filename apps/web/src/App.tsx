@@ -3286,6 +3286,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
     onPttDown: voiceCall.pttDown,
     onPttUp: voiceCall.pttUp,
     lockedSec: voiceCall.lockedSec,
+    lockLimitSec: voiceCall.lockLimitSec,
     onPttLock: voiceCall.pttLock,
     onPttSend: voiceCall.pttSend,
     onPttCancel: voiceCall.pttCancel,

@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
+import { VOICE_CALL_DEFAULTS } from '@tierwyn/shared';
 import { describe, it, expect } from 'vitest';
 import {
   PTT_LOCK_SWIPE_PX,
-  PTT_MAX_LOCKED_SEC,
   PTT_MIN_MS,
   PTT_PRE_ROLL_MS,
   PTT_SEGMENT_MS,
@@ -135,13 +135,13 @@ describe('pttAction: hold, swipe up to lock, then send or cancel', () => {
 
 describe('stepRecording: 60 s segments up to three minutes', () => {
   /** Drive the 20 ms audio clock the way the worklet does; returns every clip. */
-  const run = (ms: number, locked = true) => {
+  const run = (ms: number, locked = true, limitSec = VOICE_CALL_DEFAULTS.lockRecordLimitSec) => {
     const T0 = 5000;
     let hold: { pressT: number; segT?: number; locked?: boolean } | null = { pressT: T0, locked };
     const clips: { from: number; to: number; hold: boolean }[] = [];
     let t = T0;
     for (; hold && t <= T0 + ms; t += 20) {
-      const act = stepRecording(hold, t);
+      const act = stepRecording(hold, t, limitSec);
       if (!act) continue;
       const seg = endPtt(hold, t)!;
       clips.push({ from: seg.startT - T0, to: seg.endT - T0, hold: act === 'segment' });
@@ -166,8 +166,16 @@ describe('stepRecording: 60 s segments up to three minutes', () => {
     ]);
   });
 
-  it('sends itself at 3:00', () => {
-    expect(PTT_MAX_LOCKED_SEC).toBe(180);
+  it('a custom limit moves the auto-send, not the 60 s segments', () => {
+    expect(run(200_000, true, 45)).toEqual([{ from: -300, to: 45_000, hold: false }]);
+    expect(run(200_000, true, 90)).toEqual([
+      { from: -300, to: 60_000, hold: true },
+      { from: 60_000, to: 90_000, hold: false },
+    ]);
+    expect(run(700_000, true, 600).map((c) => c.hold)).toEqual([...Array(9).fill(true), false]);
+  });
+
+  it('sends itself at 3:00 by default', () => {
     expect(run(200_000)).toEqual([
       { from: -300, to: 60_000, hold: true },
       { from: 60_000, to: 120_000, hold: true },

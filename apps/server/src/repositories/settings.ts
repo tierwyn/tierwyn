@@ -457,6 +457,7 @@ function normaliseVoiceCall(call: VoiceCallSettings): VoiceCallSettings {
     confirmLowConfidence: call.confirmLowConfidence !== false,
     sendDelayMs: normaliseSendDelayMs(call.sendDelayMs),
     inputMode: call.inputMode === 'push' ? 'push' : 'auto',
+    lockRecordLimitSec: Math.min(600, Math.max(30, Math.round(Number(call.lockRecordLimitSec) || 180))),
     progressUpdates: call.progressUpdates !== false,
     headphones: Boolean(call.headphones),
   };

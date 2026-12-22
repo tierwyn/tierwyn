@@ -2379,6 +2379,23 @@ export function SettingsModal({
                           <span className="modal-hint">Push to talk: hold Space or the call chip. On a touch screen, slide up while holding to lock the recording, then tap ✓ to send or ✕ to cancel. VAD still drives the level meter but does not end the turn.</span>
                         </div>
                         <div className="modal-field">
+                          <span className="modal-label">Longest locked recording (seconds)</span>
+                          <input
+                            type="number"
+                            className="modal-input"
+                            min={30}
+                            max={600}
+                            step={30}
+                            value={call.lockRecordLimitSec}
+                            onChange={(e) => setVoice((v) => v ? { ...v, call: { ...call, lockRecordLimitSec: Number(e.target.value) } } : v)}
+                            onBlur={(e) => {
+                              const n = Math.min(600, Math.max(30, Math.round(Number(e.target.value)) || VOICE_CALL_DEFAULTS.lockRecordLimitSec));
+                              saveVoice({ call: { lockRecordLimitSec: n } });
+                            }}
+                          />
+                          <span className="modal-hint">A push-to-talk recording locked by sliding up is sent automatically at this length (30–600). Applies from the next call.</span>
+                        </div>
+                        <div className="modal-field">
                           <span className="modal-label">Longest hands-free utterance (seconds)</span>
                           <input
                             type="number"

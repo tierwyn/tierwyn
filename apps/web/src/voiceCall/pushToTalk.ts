@@ -60,8 +60,6 @@ export interface PttHold {
 
 /** Upward finger travel that locks a held recording. */
 export const PTT_LOCK_SWIPE_PX = 48;
-/** A locked recording is sent when it gets this long. */
-export const PTT_MAX_LOCKED_SEC = 180;
 /**
  * Longest single clip: the ring keeps 65 s and an upload may be 2 MB.
  * ponytail: cuts on the clock, so a word can be split; cut at the quietest
@@ -70,8 +68,8 @@ export const PTT_MAX_LOCKED_SEC = 180;
 export const PTT_SEGMENT_MS = 60_000;
 
 /** What a recording owes at audio time `t`: post a held segment, send itself, or nothing. */
-export function stepRecording(hold: PttHold, t: number): 'segment' | 'send' | null {
-  if (hold.locked && t - hold.pressT >= PTT_MAX_LOCKED_SEC * 1000) return 'send';
+export function stepRecording(hold: PttHold, t: number, limitSec: number): 'segment' | 'send' | null {
+  if (hold.locked && t - hold.pressT >= limitSec * 1000) return 'send';
   return t - (hold.segT ?? hold.pressT) >= PTT_SEGMENT_MS ? 'segment' : null;
 }
 

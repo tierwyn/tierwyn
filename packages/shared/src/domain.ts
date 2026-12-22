@@ -801,6 +801,8 @@ export interface VoiceCallSettings {
   sendDelayMs: number;
   /** `auto` ends a turn on VAD silence; `push` captures while Space / the chip is held. */
   inputMode: VoiceCallInputMode;
+  /** A locked push-to-talk recording is sent automatically at this length (30–600 s). */
+  lockRecordLimitSec: number;
   /** Speak sparse mid-turn progress updates while the agent is working. Default true. */
   progressUpdates: boolean;
   /** Headphones mode: relax browser echo cancellation and VAD playback boost. */
@@ -823,6 +825,7 @@ export const VOICE_CALL_DEFAULTS: VoiceCallSettings = {
   confirmLowConfidence: true,
   sendDelayMs: 1500,
   inputMode: 'auto',
+  lockRecordLimitSec: 180,
   progressUpdates: true,
   headphones: false,
 };
