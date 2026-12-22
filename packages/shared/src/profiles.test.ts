@@ -138,6 +138,13 @@ describe('isTierwynNativeSlashInput / slashCommandUnsupportedMessage', () => {
     expect(slashCommandUnsupportedMessage('openclaw', '/')).toMatch(/does not support slash commands/);
   });
 
+  it('/compact is an agent command, not a Tierwyn-native verb', () => {
+    expect(isTierwynNativeSlashInput('/compact')).toBe(false);
+    expect(slashCommandUnsupportedMessage('pi', '/compact')).toBeNull();
+    expect(slashCommandUnsupportedMessage('openclaw', '/compact keep auth'))
+      .toBe('This agent does not support slash commands.');
+  });
+
   it('returns null for slash-capable agents regardless of text', () => {
     expect(slashCommandUnsupportedMessage('claude-code')).toBeNull();
     expect(slashCommandUnsupportedMessage('claude-code', '/help')).toBeNull();

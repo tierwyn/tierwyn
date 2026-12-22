@@ -251,6 +251,19 @@ export interface InteractionResolvedEvent extends BaseEvent {
 
 export type HelperStatus = 'running' | 'completed' | 'failed' | 'stopped';
 
+export interface CompactionEvent extends BaseEvent {
+  type: 'compaction';
+  payload: {
+    status: 'started' | 'done' | 'failed' | 'aborted';
+    reason: 'manual' | 'threshold' | 'overflow';
+    tokensBefore?: number;
+    /** The agent's own estimate, not a measured count. */
+    tokensAfter?: number;
+    /** Why it failed. Only with status 'failed'. */
+    message?: string;
+  };
+}
+
 export interface HelperEvent extends BaseEvent {
   type: 'helper';
   /** Full current state of ONE helper (snapshot, not a patch). The newest event per taskId wins. */
@@ -285,6 +298,7 @@ export type NormalisedEvent =
   | SteerEvent
   | InteractionRequestEvent
   | InteractionResolvedEvent
+  | CompactionEvent
   | HelperEvent;
 
 export type NormalisedEventType = NormalisedEvent['type'];
