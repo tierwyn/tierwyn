@@ -379,6 +379,16 @@ describe('hermes capability-set membership', () => {
   });
 });
 
+describe('deepseek capability-set membership', () => {
+  it('is live-inject (session/query /steer plugin); not soft-cancel or hard-stop', () => {
+    expect(LIVE_INJECT_ADAPTERS.has('deepseek')).toBe(true);
+    expect(SOFT_CANCEL_ADAPTERS.has('deepseek')).toBe(false);
+    expect(HARD_STOP_ADAPTERS.has('deepseek')).toBe(false);
+    expect(steerClass('deepseek', true)).toBe('live');
+    expect(forceMechanism('deepseek')).toBeNull();
+  });
+});
+
 describe('opencode & kilocode capability-set membership', () => {
   it('are in SOFT_CANCEL_ADAPTERS and PERMISSION_CAPABLE_ADAPTERS, not LIVE_INJECT_ADAPTERS', () => {
     for (const agent of ['opencode', 'kilocode']) {

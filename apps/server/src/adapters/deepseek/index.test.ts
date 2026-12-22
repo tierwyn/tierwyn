@@ -1,12 +1,17 @@
 import { describe, it, expect, vi } from 'vitest';
 import { EventEmitter } from 'events';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { dirname, join } from 'path';
+import { fileURLToPath } from 'url';
 import { PassThrough } from 'stream';
 import type { NormalisedEvent } from '@tierwyn/shared';
 import { DeepSeekAdapter, ensurePiAiProviderPatch, resolveDeepSeekReasoningEffort } from './index.js';
 import { toDeepSeekMcpPatch } from '../../mcp/inject.js';
+
+const STEER_PLUGIN_DIR = join(dirname(fileURLToPath(import.meta.url)), 'steer-plugin');
+const STEER_PATCH = join(STEER_PLUGIN_DIR, 'cordis.patch.yml');
+const STEER_JS = join(STEER_PLUGIN_DIR, 'index.js');
 
 type Scripted = EventEmitter & {
   stdin: PassThrough;
@@ -28,11 +33,19 @@ function scriptedChild(opts: { holdPrompt?: boolean } = {}) {
   let promptAck: (() => void) | null = null;
   const promptWaiters: Array<(cmd: Record<string, unknown>) => void> = [];
   const queuedPrompts: Record<string, unknown>[] = [];
+  const queryWaiters: Array<(cmd: Record<string, unknown>) => void> = [];
+  const queuedQueries: Record<string, unknown>[] = [];
 
   function waitForPrompt(): Promise<Record<string, unknown>> {
     const queued = queuedPrompts.shift();
     if (queued) return Promise.resolve(queued);
     return new Promise((res) => { promptWaiters.push(res); });
+  }
+
+  function waitForQuery(): Promise<Record<string, unknown>> {
+    const queued = queuedQueries.shift();
+    if (queued) return Promise.resolve(queued);
+    return new Promise((res) => { queryWaiters.push(res); });
   }
 
   stdin.on('data', (d: Buffer) => {
@@ -55,13 +68,27 @@ function scriptedChild(opts: { holdPrompt?: boolean } = {}) {
         };
         if (opts.holdPrompt) promptAck = ack;
         else ack();
+      } else if (cmd.method === 'session/query') {
+        const waiter = queryWaiters.shift();
+        if (waiter) waiter(cmd);
+        else queuedQueries.push(cmd);
+        stdout.write(JSON.stringify({
+          jsonrpc: '2.0', id: cmd.id,
+          result: { kind: 'command', execution: { status: 'ok' } },
+        }) + '\n');
       } else {
         stdout.write(JSON.stringify({ jsonrpc: '2.0', id: cmd.id, result: {} }) + '\n');
       }
     }
   });
 
-  return { proc, promptPromise: waitForPrompt(), ackPrompt: () => promptAck?.(), waitForPrompt };
+  return {
+    proc,
+    promptPromise: waitForPrompt(),
+    ackPrompt: () => promptAck?.(),
+    waitForPrompt,
+    waitForQuery,
+  };
 }
 
 function emitNotification(stdout: PassThrough, method: string, params: Record<string, unknown>): void {
@@ -897,5 +924,142 @@ describe('DeepSeekAdapter prompt options', () => {
       TIERWYN_MCPV_0: 'ghp_secret123',
       TIERWYN_MCPV_1: 'Bearer tok_999',
     });
+  });
+});
+
+describe('DeepSeekAdapter live steer plugin', () => {
+  it('ships an import-free ESM plugin and --patch YAML inside the adapter tree', () => {
+    expect(existsSync(STEER_JS)).toBe(true);
+    expect(existsSync(STEER_PATCH)).toBe(true);
+    const js = readFileSync(STEER_JS, 'utf8');
+    expect(js).not.toMatch(/@deepseek-ai\//);
+    expect(js).toMatch(/export\s+(async\s+)?function\s+apply|export\s+const\s+apply|export\s+default/);
+    const yml = readFileSync(STEER_PATCH, 'utf8');
+    expect(yml).toMatch(/insert:/);
+    expect(yml).toMatch(/name:\s*['"]?\.\/index\.js['"]?/);
+  });
+
+  it('passes an absolute --patch path to the in-tree plugin when spawning dsh', async () => {
+    const { proc: child, promptPromise } = scriptedChild();
+    const calls: Array<{ cmd: string; args: string[] }> = [];
+    const adapter = new DeepSeekAdapter({
+      spawnFn: ((cmd: string, args: string[]) => {
+        calls.push({ cmd, args });
+        return child as never;
+      }) as never,
+    });
+    await boot(adapter, child);
+    const done = adapter.sendPrompt('hello');
+    await promptPromise;
+    emitEvent(child.stdout, 'sx', { type: 'turn/end', turn: 1 });
+    await done;
+
+    const dsh = calls.find((c) => c.args.includes('--profile'));
+    expect(dsh).toBeDefined();
+    const patchIdx = dsh!.args.indexOf('--patch');
+    expect(patchIdx).toBeGreaterThanOrEqual(0);
+    const patchArg = dsh!.args[patchIdx + 1];
+    expect(patchArg).toBe(STEER_PATCH);
+    expect(patchArg?.startsWith('/')).toBe(true);
+  });
+
+  it('omits the steer --patch when DEEPSEEK_STEER is 0', async () => {
+    const prev = process.env.DEEPSEEK_STEER;
+    process.env.DEEPSEEK_STEER = '0';
+    try {
+      const { proc: child, promptPromise } = scriptedChild();
+      const calls: Array<{ cmd: string; args: string[] }> = [];
+      const adapter = new DeepSeekAdapter({
+        spawnFn: ((cmd: string, args: string[]) => {
+          calls.push({ cmd, args });
+          return child as never;
+        }) as never,
+      });
+      await boot(adapter, child);
+      const done = adapter.sendPrompt('hello');
+      await promptPromise;
+      emitEvent(child.stdout, 'sx', { type: 'turn/end', turn: 1 });
+      await done;
+
+      const dsh = calls.find((c) => c.args.includes('--profile'));
+      expect(dsh!.args).not.toContain(STEER_PATCH);
+    } finally {
+      if (prev === undefined) delete process.env.DEEPSEEK_STEER;
+      else process.env.DEEPSEEK_STEER = prev;
+    }
+  });
+
+  it('sends session/query /steer during a running turn before turn/end', async () => {
+    const { proc: child, promptPromise, waitForQuery } = scriptedChild();
+    let steerResolver: ((val: { text: string } | null) => void) | null = null;
+    const getNextSteer = () => new Promise<{ text: string } | null>((res) => {
+      steerResolver = res;
+    });
+    const adapter = new DeepSeekAdapter({ spawnFn: () => child as never });
+    await adapter.start({ ...CFG, getNextSteer });
+    child.emit('spawn');
+
+    let sendDone = false;
+    const first = adapter.sendPrompt('hello').then(() => { sendDone = true; });
+    await promptPromise;
+    expect(steerResolver).not.toBeNull();
+    expect(sendDone).toBe(false);
+
+    const queryP = waitForQuery();
+    steerResolver!({ text: 'course-correct' });
+    const query = await queryP;
+    expect(sendDone).toBe(false);
+    expect(query.method).toBe('session/query');
+    const params = query.params as { sessionId: string; contentBlocks: Array<{ type: string; text?: string }> };
+    expect(params.sessionId).toBe('sx');
+    expect(params.contentBlocks[0]).toEqual({ type: 'text', text: '/steer course-correct' });
+
+    emitEvent(child.stdout, 'sx', { type: 'turn/end', turn: 1 });
+    await first;
+    expect(sendDone).toBe(true);
+  });
+
+  it('keeps idle follow-ups on session/prompt after the turn drains', async () => {
+    const { proc: child, promptPromise, waitForPrompt } = scriptedChild();
+    let steerResolver: ((val: { text: string } | null) => void) | null = null;
+    const getNextSteer = () => new Promise<{ text: string } | null>((res) => {
+      steerResolver = res;
+    });
+    const adapter = new DeepSeekAdapter({ spawnFn: () => child as never });
+    await adapter.start({ ...CFG, getNextSteer });
+    child.emit('spawn');
+
+    const first = adapter.sendPrompt('first prompt');
+    const prompt1 = await promptPromise;
+    expect(prompt1.method).toBe('session/prompt');
+    emitEvent(child.stdout, 'sx', { type: 'turn/end', turn: 1 });
+    await first;
+
+    const p2 = waitForPrompt();
+    steerResolver!({ text: 'second prompt' });
+    const prompt2 = await p2;
+    expect(prompt2.method).toBe('session/prompt');
+    expect((prompt2.params as { contentBlocks: unknown }).contentBlocks).toEqual(
+      [{ type: 'text', text: 'second prompt' }],
+    );
+    emitEvent(child.stdout, 'sx', { type: 'turn/end', turn: 2 });
+    await adapter.stop();
+  });
+
+  it('still resumes with session/resume then session/prompt (steer patch does not skip resume)', async () => {
+    const { proc: child, promptPromise } = scriptedChild();
+    const writes: string[] = [];
+    child.stdin.on('data', (d: Buffer) => writes.push(d.toString()));
+    const adapter = new DeepSeekAdapter({ spawnFn: () => child as never });
+    await adapter.start({ ...CFG, nativeSessionId: 'resumed-sid' });
+    child.emit('spawn');
+
+    const done = adapter.sendPrompt('continue');
+    await promptPromise;
+    emitEvent(child.stdout, 'resumed-sid', { type: 'turn/end', turn: 2 });
+    await done;
+
+    const cmds = writes.join('').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(cmds.map((c) => c.method)).toEqual(['initialize', 'session/resume', 'session/prompt']);
   });
 });

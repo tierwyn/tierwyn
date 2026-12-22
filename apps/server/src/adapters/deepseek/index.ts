@@ -5,7 +5,8 @@ import { envPref } from '../../config/env.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'fs';
 import * as fsp from 'fs/promises';
 import { homedir } from 'os';
-import { join } from 'path';
+import { dirname, join } from 'path';
+import { fileURLToPath } from 'url';
 import type {
   AgentAdapter, SessionConfig, Attachment, NormalisedEvent, ModelDescriptor, EffortLevel,
   CommandDescriptor, PromptOptions, HelperStatus, ResolvedMcpServer,
@@ -81,6 +82,28 @@ export function ensurePiAiProviderPatch(dshHome: string, provider?: string): str
 
 const DEEPSEEK_REASONING = new Set(['low', 'high', 'max']);
 const HELPER_SUMMARY_CAP = 4000;
+const STEER_IMAGE_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+
+/** Live `/steer` plugin via `--patch`. Default on; `0`/`false`/`off`/`no` disables. */
+export function isDeepSeekSteerEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const v = env.DEEPSEEK_STEER;
+  if (v === undefined || v === '') return true;
+  return !/^(0|false|off|no)$/i.test(v.trim());
+}
+
+/** Absolute path to the in-tree dsh `--patch` YAML (never written under ~/.dsh). */
+export function deepSeekSteerPatchPath(): string {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    join(here, 'steer-plugin', 'cordis.patch.yml'),
+    join(here, 'adapters', 'deepseek', 'steer-plugin', 'cordis.patch.yml'),
+    join(here, '..', 'adapters', 'deepseek', 'steer-plugin', 'cordis.patch.yml'),
+  ];
+  for (const p of candidates) {
+    if (existsSync(p)) return p;
+  }
+  return candidates[0]!;
+}
 
 function extractAssistantSummary(blocks: unknown): string | undefined {
   if (!Array.isArray(blocks)) return undefined;
@@ -163,6 +186,8 @@ export class DeepSeekAdapter implements AgentAdapter {
   private _endResolve: (() => void) | null = null;
   /** Set when turn/end arrives before sendPrompt registers _endResolve. */
   private _turnEnded = false;
+  /** True while `_runTurn` is waiting on the turn/end latch. */
+  private _turnInFlight = false;
   private _turnErrored = false;
   private _turnUsage: UsagePartial = {};
   private _sawTextDelta = false;
@@ -209,6 +234,7 @@ export class DeepSeekAdapter implements AgentAdapter {
     this._dshSessionId = safeNativeSessionId(config.nativeSessionId) || config.sessionId;
     this._seq = 0;
     this._turnEnded = false;
+    this._turnInFlight = false;
     this._endResolve = null;
     this._readyError = null;
     this._turnErrored = false;
@@ -276,6 +302,10 @@ export class DeepSeekAdapter implements AgentAdapter {
     });
 
     const args: string[] = [];
+    if (isDeepSeekSteerEnabled()) {
+      const steerPatch = deepSeekSteerPatchPath();
+      if (existsSync(steerPatch)) args.push('--patch', steerPatch);
+    }
     const patchPath = ensurePiAiProviderPatch(this._dshHome, provider);
     if (patchPath) args.push('--patch', patchPath);
 
@@ -451,12 +481,17 @@ export class DeepSeekAdapter implements AgentAdapter {
       if (this._readyError) throw this._readyError;
     }
 
+    if (isDeepSeekSteerEnabled() && this._getNextSteer && this._rpc) {
+      void this._runFollowUpLoop().catch(() => { /* loop exit is benign */ });
+    }
     await this._runTurn(text, attachments);
     // Hold the subprocess open for follow-up prompts on the same sessionId.
     // Emitting 'end' here would tear down the SessionRecord and the next
     // operator message would spawn a new dsh that collides with the persisted log.
     if (this._getNextSteer && this._rpc) {
-      void this._runSteerLoop().catch(() => { /* loop exit is benign */ });
+      if (!isDeepSeekSteerEnabled()) {
+        void this._runFollowUpLoop().catch(() => { /* loop exit is benign */ });
+      }
       return;
     }
     this._emitter.emit('end');
@@ -465,54 +500,58 @@ export class DeepSeekAdapter implements AgentAdapter {
   private async _runTurn(text: string, attachments: Attachment[] = []): Promise<void> {
     const rpc = this._rpc;
     if (!rpc) throw new Error('DeepSeekAdapter.sendPrompt called before start()');
-    if (this._readyPromise) { await this._readyPromise; this._readyPromise = null; }
-    if (this._readyError) throw this._readyError;
-
+    this._turnInFlight = true;
     this._turnErrored = false;
     this._turnUsage = {};
     this._sawTextDelta = false;
     this._turnEnded = false;
-
-    const contentBlocks = [
-      { type: 'text', text },
-      ...attachments.filter((a) => a.base64).map((a) => ({ type: 'image', data: a.base64, mimeType: a.mediaType })),
-    ];
-
-    let endPromise: Promise<void> = Promise.resolve();
     try {
-      if (this._needsResume) {
-        this._needsResume = false;
-        // Restore the persisted session on the new dsh process so session/prompt
-        // does not collide with the existing `.dsh/sessions` log on disk.
-        // Best-effort: older dsh (0.1.x) without session/resume or a not-yet-flushed
-        // session ignores the error and falls through to session/prompt.
-        await rpc.request('session/resume', { sessionId: this._dshSessionId }).catch(() => {});
-        // Ignore anything replayed during resume; arm the turn latch only now.
-        this._turnEnded = false;
-        this._sawTextDelta = false;
-      }
-      endPromise = new Promise<void>((resolve) => {
-        this._endResolve = resolve;
-        if (this._turnEnded) resolve();
-      });
-      this._hasPrompted = true;
-      await rpc.request('session/prompt', { sessionId: this._dshSessionId, contentBlocks });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this._emit({ type: 'error', payload: { message: msg } });
-      this._emit({ type: 'status', payload: { status: 'error' } });
-      this._turnErrored = true;
-      this._settleTurn();
-    }
-    await endPromise;
+      if (this._readyPromise) { await this._readyPromise; this._readyPromise = null; }
+      if (this._readyError) throw this._readyError;
 
-    if (!this._turnErrored) {
-      const occ = contextWindowOccupancy({
-        inputTokens: this._turnUsage.inputTokens,
-        cacheReadTokens: this._turnUsage.cacheReadTokens,
-      });
-      const contextWindowPct = computeContextWindowPct(occ, this._contextWindowSize);
-      this._emit({ type: 'status', payload: { status: 'done', ...this._turnUsage, contextWindowPct } });
+      const contentBlocks = [
+        { type: 'text', text },
+        ...attachments.filter((a) => a.base64).map((a) => ({ type: 'image', data: a.base64, mimeType: a.mediaType })),
+      ];
+
+      let endPromise: Promise<void> = Promise.resolve();
+      try {
+        if (this._needsResume) {
+          this._needsResume = false;
+          // Restore the persisted session on the new dsh process so session/prompt
+          // does not collide with the existing `.dsh/sessions` log on disk.
+          // Best-effort: older dsh (0.1.x) without session/resume or a not-yet-flushed
+          // session ignores the error and falls through to session/prompt.
+          await rpc.request('session/resume', { sessionId: this._dshSessionId }).catch(() => {});
+          // Ignore anything replayed during resume; arm the turn latch only now.
+          this._turnEnded = false;
+          this._sawTextDelta = false;
+        }
+        endPromise = new Promise<void>((resolve) => {
+          this._endResolve = resolve;
+          if (this._turnEnded) resolve();
+        });
+        this._hasPrompted = true;
+        await rpc.request('session/prompt', { sessionId: this._dshSessionId, contentBlocks });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this._emit({ type: 'error', payload: { message: msg } });
+        this._emit({ type: 'status', payload: { status: 'error' } });
+        this._turnErrored = true;
+        this._settleTurn();
+      }
+      await endPromise;
+
+      if (!this._turnErrored) {
+        const occ = contextWindowOccupancy({
+          inputTokens: this._turnUsage.inputTokens,
+          cacheReadTokens: this._turnUsage.cacheReadTokens,
+        });
+        const contextWindowPct = computeContextWindowPct(occ, this._contextWindowSize);
+        this._emit({ type: 'status', payload: { status: 'done', ...this._turnUsage, contextWindowPct } });
+      }
+    } finally {
+      this._turnInFlight = false;
     }
   }
 
@@ -526,7 +565,12 @@ export class DeepSeekAdapter implements AgentAdapter {
     return { contextWindowPct, contextWindowSize: this._contextWindowSize };
   }
 
-  private async _runSteerLoop(): Promise<void> {
+  /**
+   * Drain getNextSteer. While a turn is in flight (and DEEPSEEK_STEER is on),
+   * deliver via `session/query` `/steer` without waiting for turn/end. Idle
+   * follow-ups stay on sequential `session/prompt`.
+   */
+  private async _runFollowUpLoop(): Promise<void> {
     if (this._steerLoopRunning) return;
     this._steerLoopRunning = true;
     try {
@@ -540,7 +584,15 @@ export class DeepSeekAdapter implements AgentAdapter {
         if (!next) break;
         if (!this._rpc) break;
         try {
-          await this._runTurn(next.text, next.attachments ?? []);
+          if (isDeepSeekSteerEnabled() && this._turnInFlight) {
+            await this._sendSteer(next.text, next.attachments ?? []);
+          } else if (isDeepSeekSteerEnabled()) {
+            // Do not await: keep getNextSteer parked so a later item can
+            // session/query into this follow-up turn.
+            void this._runTurn(next.text, next.attachments ?? []).catch(() => {});
+          } else {
+            await this._runTurn(next.text, next.attachments ?? []);
+          }
         } catch {
           break;
         }
@@ -549,6 +601,34 @@ export class DeepSeekAdapter implements AgentAdapter {
       this._steerLoopRunning = false;
     }
     this._emitter.emit('end');
+  }
+
+  private async _sendSteer(text: string, attachments: Attachment[] = []): Promise<void> {
+    const rpc = this._rpc;
+    if (!rpc) return;
+    const contentBlocks: Array<Record<string, unknown>> = [
+      { type: 'text', text: `/steer${text ? ` ${text}` : ''}` },
+    ];
+    for (const a of attachments) {
+      if (!a.base64 || !STEER_IMAGE_MIME.has(a.mediaType)) continue;
+      contentBlocks.push({
+        type: 'image',
+        data: a.base64,
+        mimeType: a.mediaType,
+        ...(a.name ? { name: a.name } : {}),
+      });
+    }
+    await rpc.request('session/query', { sessionId: this._dshSessionId, contentBlocks });
+  }
+
+  /**
+   * Presence gates `record.injectable`. Mid-turn text is delivered by the
+   * follow-up loop via `session/query`; this method is the same path if called
+   * while a turn is running.
+   */
+  async steer(text: string, attachments: Attachment[] = []): Promise<void> {
+    if (!this._rpc || !isDeepSeekSteerEnabled()) return;
+    if (this._turnInFlight) await this._sendSteer(text, attachments);
   }
 
   async stop(): Promise<void> {

@@ -101,6 +101,12 @@ async function main() {
 
     const mainJs = join(tree, 'apps/server/dist/node/main.js');
     await bundle(mainJs);
+    const steerPluginSrc = join(ROOT, 'apps/server/src/adapters/deepseek/steer-plugin');
+    const steerPluginDst = join(tree, 'apps/server/dist/node/adapters/deepseek/steer-plugin');
+    mkdirSync(steerPluginDst, { recursive: true });
+    for (const name of readdirSync(steerPluginSrc)) {
+      copyFileSync(join(steerPluginSrc, name), join(steerPluginDst, name));
+    }
     copyFileSync(INSTALL_SH, join(tree, 'scripts/install.sh'));
     copyFileSync(UNIT, join(tree, 'docs/deploy/systemd/tierwyn-node.service'));
     copyFileSync(PROFILES, join(tree, 'apps/server/dist/agent-profiles.json'));

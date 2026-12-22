@@ -1,0 +1,5 @@
+# Bundled by Tierwyn. Loaded only when the adapter passes
+# `dsh --profile sdk --patch <absolute path to this file>`.
+- insert:
+    - id: tierwyn-steer
+      name: './index.js'

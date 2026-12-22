@@ -326,7 +326,7 @@
       "description": "DeepSeek Harness (dsh) driving Z.AI GLM-5.3 (1M context).",
       "provider": "z.ai",
       "vision": true,
-      "steer": false,
+      "steer": true,
       "enabled": true,
       "contextWindow": 1000000
     },
@@ -338,7 +338,7 @@
       "description": "DeepSeek Harness (dsh) driving Z.AI GLM-5.3 Flash (1M context).",
       "provider": "z.ai",
       "vision": true,
-      "steer": false,
+      "steer": true,
       "enabled": true,
       "contextWindow": 1000000
     },
@@ -347,10 +347,10 @@
       "agentType": "deepseek",
       "model": "deepseek-official/deepseek-chat",
       "label": "DeepSeek Harness · Chat (V3)",
-      "description": "DeepSeek Harness (dsh) SDK profile over JSON-RPC stdio. Streaming; bypass tools; no native steering (server-side queue).",
+      "description": "DeepSeek Harness (dsh) SDK profile over JSON-RPC stdio. Streaming; bypass tools; mid-turn steer via session/query /steer.",
       "provider": "deepseek-official",
       "vision": true,
-      "steer": false,
+      "steer": true,
       "enabled": true,
       "contextWindow": 128000
     },
@@ -362,7 +362,7 @@
       "description": "DeepSeek Harness (dsh) driving deepseek-reasoner. Chain-of-thought is streamed by the model but dropped from the transcript.",
       "provider": "deepseek-official",
       "vision": false,
-      "steer": false,
+      "steer": true,
       "enabled": true,
       "contextWindow": 128000
     },

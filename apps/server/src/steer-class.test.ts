@@ -9,6 +9,7 @@ describe('steerClass', () => {
     // pi injects mid-run via RPC streamingBehavior:'steer' — delivered after
     // the current assistant turn's tool calls, before the next LLM call.
     expect(steerClass('pi', true)).toBe('live');
+    expect(steerClass('deepseek', true)).toBe('live');
   });
 
   it('claude-code stays live in the composer but forceMechanism is soft', () => {
@@ -42,7 +43,7 @@ describe('steerClass', () => {
   });
 
   it('returns queue when steer is false for non-hard-stop agents', () => {
-    for (const agent of ['claude-code', 'hermes', 'pi', 'codex']) {
+    for (const agent of ['claude-code', 'hermes', 'pi', 'codex', 'deepseek']) {
       expect(steerClass(agent, false)).toBe('queue');
     }
   });

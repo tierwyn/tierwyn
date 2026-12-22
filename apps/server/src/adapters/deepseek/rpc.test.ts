@@ -162,4 +162,20 @@ describe('DeepSeekRpc transport', () => {
     rpc.start({});
     expect(calls).toEqual([{ cmd: 'dsh', args: ['--profile', 'sdk'] }]);
   });
+
+  it('forwards --patch overlay paths after --profile sdk', () => {
+    const child = fakeChild();
+    const calls: Array<{ cmd: string; args: string[] }> = [];
+    const rpc = new DeepSeekRpc({
+      spawnFn: ((cmd: string, args: string[]) => {
+        calls.push({ cmd, args });
+        return child as never;
+      }) as never,
+    });
+    rpc.start({ args: ['--patch', '/abs/steer-plugin/cordis.patch.yml'] });
+    expect(calls).toEqual([{
+      cmd: 'dsh',
+      args: ['--profile', 'sdk', '--patch', '/abs/steer-plugin/cordis.patch.yml'],
+    }]);
+  });
 });
