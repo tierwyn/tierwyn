@@ -12,6 +12,7 @@ import type { VoiceTurnKind } from './voiceCall/turnGate.js';
 import { VoiceTurnQueue, captionAfterPrefix, prefixAtDispatch, type DrainNext } from './voiceCall/turnQueue.js';
 import { startTurnWatchdog } from './voiceCall/turnWatchdog.js';
 import { deriveChip } from './voiceCall/chip.js';
+import { resolveStart } from './voiceCall/callButton.js';
 import { wrapForwardedText } from './voiceCall/reading.js';
 import { createFlushTimer } from './voiceCall/flushTimer.js';
 import { isCallRunning } from './voiceCall/callRunning.js';
@@ -531,17 +532,16 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     }
     if (startingRef.current) return;
     const conversationId = convRef.current;
-    if (activeRef.current) {
-      if (callConvRef.current && conversationId && callConvRef.current !== conversationId) {
-        const ok = window.confirm(
-          'A voice call is already active in another conversation.\n\nEnd the previous call and start a new call here?',
-        );
-        if (!ok) return;
-        hangupRef.current();
-      } else {
-        return;
-      }
-    }
+    const decision = resolveStart({
+      active: activeRef.current,
+      callConversationId: callConvRef.current,
+      conversationId,
+      confirm: () => window.confirm(
+        'A voice call is already active in another conversation.\n\nEnd the previous call and start a new call here?',
+      ),
+    });
+    if (decision === 'ignore') return;
+    if (decision === 'replace') hangupRef.current();
     if (!conversationId) {
       setError('Open a conversation first.');
       return;

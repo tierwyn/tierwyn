@@ -15,6 +15,7 @@ import { VoiceCallAwayBanner, VoiceCallBar } from './components/VoiceCallBar.js'
 import { useVoiceCall } from './useVoiceCall.js';
 import { decideCallSend, lastPendingInteraction } from './voiceCall/sendDecision.js';
 import { wrapForwardedText } from './voiceCall/reading.js';
+import { callButtonAction } from './voiceCall/callButton.js';
 import { Sidebar } from './components/Sidebar.js';
 import { ScheduleBrowser } from './components/ScheduleBrowser.js';
 import { ScheduleCalendarPane } from './components/ScheduleCalendarPane.js';
@@ -5032,12 +5033,12 @@ function Shell({ onDeauthenticate }: ShellProps) {
             onSend={handleSend}
             onSteer={handleSteer}
             callSupported={voiceCall.supported}
-            callActive={voiceCall.active}
+            callActive={callHereLive}
             callStarting={voiceCall.starting}
             callDisabledReason={!composerProfile ? 'Select an agent first' : undefined}
             onCallClick={() => {
               ensureUnlockedAudio();
-              if (voiceCall.active || voiceCall.starting) voiceCall.hangup();
+              if (callButtonAction({ hereLive: callHereLive, starting: voiceCall.starting }) === 'hangup') voiceCall.hangup();
               else void voiceCall.start();
             }}
             onEditSteer={handleEditSteer}
