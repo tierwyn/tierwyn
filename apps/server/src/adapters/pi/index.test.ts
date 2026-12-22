@@ -393,12 +393,13 @@ describe('PiAdapter', () => {
     const prompts = writes.join('').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l)).filter((c) => c.type === 'prompt');
     expect(prompts).toHaveLength(1);
     expect(prompts[0].message).toBe('next question');
-    const statusSeq = events.filter((e) => e.type === 'status').map((e) => (e as { payload: { status: string } }).payload.status);
+    const compactStartedIdx = events.findIndex((e) => e.type === 'compaction' && e.payload.status === 'started');
     const compactDoneIdx = events.findIndex((e) => e.type === 'compaction' && e.payload.status === 'done');
-    const doneIdx = statusSeq.lastIndexOf('done');
-    expect(compactDoneIdx).toBeGreaterThanOrEqual(0);
-    expect(doneIdx).toBeGreaterThanOrEqual(0);
-    expect(events.filter((e) => e.type === 'status' && e.payload.status === 'done').length).toBeGreaterThanOrEqual(1);
+    const doneStatusIdx = events.findIndex((e) => e.type === 'status' && e.payload.status === 'done');
+    expect(compactStartedIdx).toBeGreaterThanOrEqual(0);
+    expect(compactDoneIdx).toBeGreaterThan(compactStartedIdx);
+    expect(doneStatusIdx).toBeGreaterThan(compactDoneIdx);
+    expect(events.filter((e) => e.type === 'status' && e.payload.status === 'done')).toHaveLength(1);
     expect(endCount).toBe(1);
   });
 
@@ -526,6 +527,142 @@ describe('PiAdapter', () => {
     expect(endCount).toBe(1);
   });
 
+  it('done carries fresh usage after retry and a follow-up threshold compaction', async () => {
+    let statsCalls = 0;
+    const child = scriptedChild((cmd, { stdout, ok }) => {
+      if (cmd.type === 'prompt') {
+        stdout.write('{"type":"agent_start"}\n');
+        stdout.write(JSON.stringify({ type: 'agent_end', messages: [] }) + '\n');
+        ok({});
+        return true;
+      }
+      if (cmd.type === 'get_session_stats') {
+        if (statsCalls === 0) {
+          statsCalls++;
+          stdout.write(JSON.stringify({ type: 'compaction_start', reason: 'overflow' }) + '\n');
+          ok({ contextUsage: { percent: 90, contextWindow: 200000 } });
+          return true;
+        }
+        if (statsCalls === 1) {
+          statsCalls++;
+          ok({ contextUsage: { percent: 50, contextWindow: 200000 } });
+          return true;
+        }
+        if (statsCalls === 2) {
+          statsCalls++;
+          stdout.write(JSON.stringify({ type: 'compaction_start', reason: 'threshold' }) + '\n');
+          ok({ contextUsage: { percent: 22, contextWindow: 200000 } });
+          return true;
+        }
+        ok({ contextUsage: { percent: 22, contextWindow: 200000 } });
+        return true;
+      }
+      return false;
+    });
+    const adapter = new PiAdapter({ spawnFn: () => child });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e) => events.push(e));
+    await startPi(adapter, child);
+    const out = (child as unknown as { stdout: PassThrough }).stdout;
+    const done = adapter.sendPrompt('hello');
+    await new Promise((r) => setTimeout(r, 30));
+    out.write(JSON.stringify({
+      type: 'compaction_end', reason: 'overflow', aborted: false, willRetry: true,
+      result: { summary: 'x', tokensBefore: 10, estimatedTokensAfter: 5 },
+    }) + '\n');
+    await new Promise((r) => setTimeout(r, 5));
+    out.write('{"type":"agent_start"}\n');
+    out.write(JSON.stringify({ type: 'agent_end', messages: [] }) + '\n');
+    await new Promise((r) => setTimeout(r, 20));
+    out.write(JSON.stringify({
+      type: 'compaction_end', reason: 'threshold', aborted: false, willRetry: false,
+      result: { summary: 'y', tokensBefore: 8, estimatedTokensAfter: 4 },
+    }) + '\n');
+    await done;
+    const lastDone = [...events].reverse().find((e) => e.type === 'status' && e.payload.status === 'done');
+    expect(lastDone?.type === 'status' && lastDone.payload.contextWindowPct).toBe(22);
+    expect(events.some((e) => e.type === 'compaction' && e.payload.status === 'done' && e.payload.reason === 'threshold')).toBe(true);
+  });
+
+  it('completes when a stale pre-prompt overflow retry is followed by threshold compaction on the run', async () => {
+    let statsCalls = 0;
+    const child = scriptedChild((cmd, { stdout, ok }) => {
+      if (cmd.type === 'prompt') {
+        stdout.write('{"type":"agent_start"}\n');
+        stdout.write(JSON.stringify({ type: 'agent_end', messages: [] }) + '\n');
+        ok({});
+        return true;
+      }
+      if (cmd.type === 'get_session_stats') {
+        if (statsCalls++ === 0) {
+          stdout.write(JSON.stringify({ type: 'compaction_start', reason: 'threshold' }) + '\n');
+        }
+        ok({ contextUsage: { percent: 18, contextWindow: 200000 } });
+        return true;
+      }
+      return false;
+    });
+    const adapter = new PiAdapter({ spawnFn: () => child });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e) => events.push(e));
+    await startPi(adapter, child);
+    const out = (child as unknown as { stdout: PassThrough }).stdout;
+    out.write(JSON.stringify({
+      type: 'compaction_end', reason: 'overflow', aborted: false, willRetry: true,
+      result: { summary: 'stale', tokensBefore: 1, estimatedTokensAfter: 1 },
+    }) + '\n');
+    const done = adapter.sendPrompt('hello');
+    await new Promise((r) => setTimeout(r, 40));
+    out.write(JSON.stringify({
+      type: 'compaction_end', reason: 'threshold', aborted: false, willRetry: false,
+      result: { summary: 'x', tokensBefore: 10, estimatedTokensAfter: 5 },
+    }) + '\n');
+    await done;
+    expect(events.some((e) => e.type === 'compaction' && e.payload.status === 'done' && e.payload.reason === 'threshold')).toBe(true);
+    expect(events.some((e) => e.type === 'status' && e.payload.status === 'done')).toBe(true);
+  });
+
+  it('settles overflow retry when agent_end arrives in the same chunk as the post-retry stats reply', async () => {
+    let statsCalls = 0;
+    const child = scriptedChild((cmd, { stdout, ok }) => {
+      if (cmd.type === 'prompt') {
+        stdout.write('{"type":"agent_start"}\n');
+        stdout.write(JSON.stringify({
+          type: 'message_end',
+          message: { role: 'assistant', stopReason: 'error', errorMessage: 'overflow' },
+        }) + '\n');
+        stdout.write(JSON.stringify({ type: 'agent_end', messages: [] }) + '\n');
+        ok({});
+        return true;
+      }
+      if (cmd.type === 'get_session_stats') {
+        if (statsCalls++ === 0) {
+          stdout.write(JSON.stringify({ type: 'compaction_start', reason: 'overflow' }) + '\n');
+          ok({ contextUsage: { percent: 88 } });
+          return true;
+        }
+        stdout.write(JSON.stringify({ type: 'agent_end', messages: [] }) + '\n');
+        ok({ contextUsage: { percent: 40 } });
+        return true;
+      }
+      return false;
+    });
+    const adapter = new PiAdapter({ spawnFn: () => child });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e) => events.push(e));
+    await startPi(adapter, child);
+    const out = (child as unknown as { stdout: PassThrough }).stdout;
+    const done = adapter.sendPrompt('hello');
+    await new Promise((r) => setTimeout(r, 30));
+    out.write(JSON.stringify({
+      type: 'compaction_end', reason: 'overflow', aborted: false, willRetry: true,
+      result: { summary: 'x', tokensBefore: 10, estimatedTokensAfter: 5 },
+    }) + '\n');
+    await done;
+    const lastDone = [...events].reverse().find((e) => e.type === 'status' && e.payload.status === 'done');
+    expect(lastDone?.type === 'status' && lastDone.payload.contextWindowPct).toBe(40);
+  });
+
   it('waits for overflow retry after compaction before finishing when the first run errored', async () => {
     let statsCalls = 0;
     const child = scriptedChild((cmd, { stdout, ok }) => {
@@ -566,6 +703,47 @@ describe('PiAdapter', () => {
     const statuses = events.filter((e) => e.type === 'status').map((e) => (e as { payload: { status: string } }).payload.status);
     expect(statuses[statuses.length - 1]).toBe('done');
     expect(statuses.lastIndexOf('running')).toBeLessThan(statuses.lastIndexOf('done'));
+  });
+
+  it('stop during a pending overflow retry settles wait and emits idle without done', async () => {
+    let statsCalls = 0;
+    const child = scriptedChild((cmd, { stdout, ok }) => {
+      if (cmd.type === 'prompt') {
+        stdout.write('{"type":"agent_start"}\n');
+        stdout.write(JSON.stringify({
+          type: 'message_end',
+          message: { role: 'assistant', stopReason: 'error', errorMessage: 'context overflow' },
+        }) + '\n');
+        stdout.write(JSON.stringify({ type: 'agent_end', messages: [] }) + '\n');
+        ok({});
+        return true;
+      }
+      if (cmd.type === 'get_session_stats') {
+        if (statsCalls++ === 0) {
+          stdout.write(JSON.stringify({ type: 'compaction_start', reason: 'overflow' }) + '\n');
+        }
+        ok({ contextUsage: { percent: 90 } });
+        return true;
+      }
+      return false;
+    });
+    const adapter = new PiAdapter({ spawnFn: () => child });
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e) => events.push(e));
+    await startPi(adapter, child);
+    const out = (child as unknown as { stdout: PassThrough }).stdout;
+    const done = adapter.sendPrompt('hello');
+    await new Promise((r) => setTimeout(r, 40));
+    out.write(JSON.stringify({
+      type: 'compaction_end', reason: 'overflow', aborted: false, willRetry: true,
+      result: { summary: 'x', tokensBefore: 10, estimatedTokensAfter: 5 },
+    }) + '\n');
+    await new Promise((r) => setTimeout(r, 10));
+    await adapter.stop();
+    (child as unknown as EventEmitter).emit('close', 0);
+    await done;
+    expect(events.some((e) => e.type === 'status' && e.payload.status === 'idle')).toBe(true);
+    expect(events.some((e) => e.type === 'status' && e.payload.status === 'done')).toBe(false);
   });
 
   it('emits done when a held prompt succeeds after an error and compaction', async () => {
