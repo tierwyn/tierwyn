@@ -408,6 +408,7 @@ export class PiAdapter implements AgentAdapter {
     await runTurn(text, images);
 
     let usage: PiUsage;
+    // Keep the turn open until automatic compaction finishes (threshold/overflow).
     for (;;) {
       usage = await this._readUsage(rpc);
       if (this._compactionOpen) {
