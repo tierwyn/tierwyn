@@ -2830,8 +2830,8 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
             }}
             onClick={e => e.stopPropagation()}
           >
-            {callStrip}
             {sandboxInfoBar}
+            {callStrip}
             {showResizeHandle && (
               <div
                 className={`input-resize-handle input-resize-handle-mobile is-enabled${resizeDragging ? ' is-dragging' : ''}`}

@@ -149,6 +149,25 @@ describe('VoiceCallBar mobile sheet', () => {
     const css = readFileSync(new URL('../styles/index.css', import.meta.url), 'utf8');
     expect(css).toContain('body:has(.mobile-input-overlay) .voice-call-bar:not(.is-strip):not(.voice-call-away) { display: none; }');
   });
+
+  it('renders sandboxInfoBar above callStrip in the mobile sheet, matching desktop order in App.tsx', () => {
+    const inputBar = readFileSync(new URL('./InputBar.tsx', import.meta.url), 'utf8');
+    const sheetStart = inputBar.indexOf('ref={mobileSheetRef}');
+    expect(sheetStart).toBeGreaterThan(-1);
+    const sheetSlice = inputBar.slice(sheetStart, sheetStart + 500);
+    const sandboxIdx = sheetSlice.indexOf('{sandboxInfoBar}');
+    const callIdx = sheetSlice.indexOf('{callStrip}');
+    expect(sandboxIdx).toBeGreaterThan(-1);
+    expect(callIdx).toBeGreaterThan(-1);
+    expect(sandboxIdx).toBeLessThan(callIdx);
+
+    const app = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
+    const desktopSandboxIdx = app.indexOf('{sandboxInfoBar}');
+    const desktopCallIdx = app.indexOf('<VoiceCallBar {...voiceCallBarProps} />');
+    expect(desktopSandboxIdx).toBeGreaterThan(-1);
+    expect(desktopCallIdx).toBeGreaterThan(-1);
+    expect(desktopSandboxIdx).toBeLessThan(desktopCallIdx);
+  });
 });
 
 const held = (id: string, patch?: Partial<HeldCall>): HeldCall => ({
