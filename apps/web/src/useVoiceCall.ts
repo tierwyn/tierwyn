@@ -12,6 +12,7 @@ import type { VoiceTurnKind } from './voiceCall/turnGate.js';
 import { VoiceTurnQueue, captionAfterPrefix, prefixAtDispatch, type DrainNext } from './voiceCall/turnQueue.js';
 import { wrapForwardedText } from './voiceCall/reading.js';
 import { createFlushTimer } from './voiceCall/flushTimer.js';
+import { isCallRunning } from './voiceCall/callRunning.js';
 import { clampSendDelayMs, createSendWindow } from './voiceCall/sendWindow.js';
 import {
   beginPtt,
@@ -48,7 +49,9 @@ export interface SendFromCallResult {
 export interface UseVoiceCallOpts {
   conversationId: string | undefined;
   agentStatus: AgentStatus;
-  /** Real-time running conversation IDs so the call's conversation reports even when viewing another chat. */
+  /** Per-conversation turn status so the call reports as soon as its turn ends (even for hold-open adapters and when viewing another chat). */
+  conversationStatuses?: Record<string, AgentStatus>;
+  /** Real-time running conversation IDs (fallback when conversationStatuses is omitted). */
   activeConversationIds?: string[];
   events: NormalisedEvent[];
   sendFromCall: (text: string, reading?: string, readOnly?: boolean) => SendFromCallResult;
@@ -722,11 +725,13 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   }, [muted, ttsPlaying, thinking, hearing, opts.agentStatus]);
 
   const callRunning = Boolean(
-    active && callConversationId && (
-      opts.activeConversationIds
-        ? opts.activeConversationIds.includes(callConversationId)
-        : (opts.conversationId === callConversationId && opts.agentStatus === 'running')
-    ),
+    active && callConversationId && isCallRunning({
+      callConversationId,
+      conversationStatuses: opts.conversationStatuses,
+      activeConversationIds: opts.activeConversationIds,
+      conversationId: opts.conversationId,
+      agentStatus: opts.agentStatus,
+    }),
   );
 
 function shortPlainProseFromEvents(events: NormalisedEvent[]): string | null {
