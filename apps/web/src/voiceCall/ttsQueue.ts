@@ -22,7 +22,17 @@ export interface TtsQueueOpts {
   synthesize?: (text: string, signal: AbortSignal) => Promise<Blob | null>;
   /** Test seam: HTMLAudioElement constructor. Browser default is `Audio`. */
   AudioCtor?: { new (src?: string): HTMLAudioElement };
+  /** Test seam: per-job synthesis watchdog. Default SYNTH_TIMEOUT_MS. */
+  synthTimeoutMs?: number;
 }
+
+/** Kokoro holds a single engine lock per synthesis: a long text can occupy it
+ *  for minutes and every queued request behind it just hangs. A stuck fetch
+ *  must not head-of-line block the queue (observed 2026-12-21: ~5 min of total
+ *  silence, hellos included). Sentence-scale synthesis takes seconds — 20s is
+ *  generous; on timeout the job falls back to browser speechSynthesis so the
+ *  voice keeps flowing. */
+export const SYNTH_TIMEOUT_MS = 20_000;
 
 interface Job {
   text: string;
@@ -116,6 +126,7 @@ export function createTtsQueue(opts: TtsQueueOpts): TtsQueue {
       ahead++;
       const ac = new AbortController();
       fetchAbort.add(ac);
+      const timer = setTimeout(() => ac.abort(), opts.synthTimeoutMs ?? SYNTH_TIMEOUT_MS);
       void (async () => {
         try {
           const blob = await synthesize(job.text, ac.signal);
@@ -126,6 +137,7 @@ export function createTtsQueue(opts: TtsQueueOpts): TtsQueue {
           job.browser = true;
           job.ready = true;
         } finally {
+          clearTimeout(timer);
           job.fetching = false;
           fetchAbort.delete(ac);
           void pump();

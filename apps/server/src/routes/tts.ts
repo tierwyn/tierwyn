@@ -152,6 +152,11 @@ function tcpUp(url: string, timeoutMs = 500): Promise<boolean> {
   });
 }
 
+/** Interactive voice-call synth ceiling. Kokoro CPU takes roughly real-time-ish
+ *  per char on long inputs; 45s keeps one request from hogging the engine lock
+ *  while every other sentence queues behind it. */
+const INTERACTIVE_SYNTH_TIMEOUT_MS = 45_000;
+
 async function synthesizePiper(baseUrl: string, voice: string, text: string, signal: AbortSignal): Promise<globalThis.Response> {
   // Tierwyn Piper wrapper (operator-run, see CLAUDE.md): POST / with JSON {text, voice} → audio/wav.
   // ponytail: wrapper is operator-managed on loopback — no auth, lazy-loads from ~/piper-voices.
@@ -643,7 +648,13 @@ export function registerTtsRoutes(app: Express, getDb: () => Database): void {
 
     const tts = getVoiceSettings(getDb()).tts;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), ttsTimeoutMs(getDb()));
+    // Interactive voice-call synth: kokoro holds ONE engine lock per synthesis,
+    // so a minutes-long report would head-of-line block every other sentence
+    // (2026-12-21 outage). Cap the hold; on timeout the client falls back to
+    // browser speechSynthesis. The durable speak-record path keeps the full
+    // ttsTimeoutMs budget (it runs detached, nothing is waiting on it).
+    const timeoutMs = Math.min(ttsTimeoutMs(getDb()), INTERACTIVE_SYNTH_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     // In Express 5 / modern Node, req 'close' fires as soon as the request body
     // has been fully read (near-instant for a small JSON POST), NOT when the
     // response is sent. Using res 'close' gives the right signal: client

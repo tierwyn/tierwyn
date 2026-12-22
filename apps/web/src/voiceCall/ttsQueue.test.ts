@@ -60,4 +60,75 @@ describe('createTtsQueue', () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(q.playing).toBe(false);
   });
+
+  it('falls back to browser TTS when synthesis hangs past the watchdog', async () => {
+    let aborted = false;
+    const audio = new FakeAudio();
+    const AudioCtor = function AudioCtor() { return audio; } as unknown as { new (src?: string): HTMLAudioElement };
+    const idle: boolean[] = [];
+    const q = createTtsQueue({
+      provider: 'kokoro',
+      synthTimeoutMs: 15,
+      synthesize: (_text, signal) => new Promise<Blob | null>((_resolve, reject) => {
+        signal.addEventListener('abort', () => {
+          aborted = signal.aborted;
+          reject(new Error('aborted'));
+        }, { once: true });
+      }),
+      AudioCtor,
+    });
+    q.onIdle = () => idle.push(true);
+
+    q.enqueue('slow sentence that must not block the queue.');
+    await new Promise((r) => setTimeout(r, 80));
+
+    // Watchdog aborted the hung fetch; job fell back to browser speechSynthesis
+    // (absent in tests → plays as an instant no-op) and the queue drained.
+    expect(aborted).toBe(true);
+    expect(audio.src).toBe('');
+    expect(idle.length).toBeGreaterThan(0);
+    expect(q.playing).toBe(false);
+
+    // The queue still accepts and synthesises new jobs afterwards.
+    const played: string[] = [];
+    const q2 = createTtsQueue({
+      provider: 'kokoro',
+      synthTimeoutMs: 15,
+      synthesize: async (text) => {
+        played.push(text);
+        return blobOf(8);
+      },
+      AudioCtor,
+    });
+    q2.enqueue('next call works fine.');
+    await new Promise((r) => setTimeout(r, 20));
+    audio.onended?.();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(played).toContain('next call works fine.');
+    expect(audio.src).toBe('blob:fake-tts');
+  });
+
+  it('does not spuriously abort synthesis that finishes within the watchdog', async () => {
+    const audio = new FakeAudio();
+    const AudioCtor = function AudioCtor() { return audio; } as unknown as { new (src?: string): HTMLAudioElement };
+    let sawAbort = false;
+    const q = createTtsQueue({
+      provider: 'kokoro',
+      synthTimeoutMs: 60,
+      synthesize: (_text, signal) => new Promise<Blob | null>((resolve) => {
+        signal.addEventListener('abort', () => { sawAbort = true; }, { once: true });
+        setTimeout(() => resolve(blobOf(8)), 15);
+      }),
+      AudioCtor,
+    });
+
+    q.enqueue('slow but under the limit.');
+    await new Promise((r) => setTimeout(r, 90));
+
+    expect(sawAbort).toBe(false);
+    expect(audio.src).toBe('blob:fake-tts');
+    audio.onended?.();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(q.playing).toBe(false);
+  });
 });
