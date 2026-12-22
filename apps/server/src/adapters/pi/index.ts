@@ -125,6 +125,7 @@ export class PiAdapter implements AgentAdapter {
   private _lastCompaction: CompactionEvent['payload'] | null = null;
   private _heldSteers: { text: string; attachments?: Attachment[] }[] = [];
   private _compactionWaiters: Array<() => void> = [];
+  private _compactionWillRetry = false;
   private _interactionMode: InteractionMode;
   private _effort: EffortLevel | undefined;
   readonly _spawn: SpawnFn;
@@ -210,6 +211,7 @@ export class PiAdapter implements AgentAdapter {
     this._lastCompaction = null;
     this._heldSteers = [];
     this._compactionWaiters = [];
+    this._compactionWillRetry = false;
     this._getNextSteer = config.getNextSteer;
     this._beginRpc();
   }
@@ -293,6 +295,9 @@ export class PiAdapter implements AgentAdapter {
   }
 
   private _onPiEvent(frame: Record<string, unknown>): void {
+    if (frame.type === 'compaction_end' && frame.willRetry === true) {
+      this._compactionWillRetry = true;
+    }
     for (const partial of mapPiEvent(frame)) {
       // Dedupe error events within a single sendPrompt turn. Pi retries failed
       // turns up to 3 times with exponential backoff — each retry re-emits the
@@ -379,11 +384,6 @@ export class PiAdapter implements AgentAdapter {
     const rpc = this._rpc;
     if (!rpc) throw new Error('PiAdapter.sendPrompt called before start()');
 
-    // Reset per-turn error tracking. _turnErrored gates the terminal status emit
-    // (see end of function); _emittedErrorMessages dedupes retry-driven duplicates.
-    this._turnErrored = false;
-    this._emittedErrorMessages.clear();
-
     if (model && model !== this._model) {
       const { provider, modelId } = splitModel(model);
       await rpc.request({ type: 'set_model', provider, modelId });
@@ -396,6 +396,8 @@ export class PiAdapter implements AgentAdapter {
     this._lastCompaction = null;
 
     const runTurn = async (turnText: string, turnImages: ReturnType<typeof toImages>) => {
+      this._turnErrored = false;
+      this._emittedErrorMessages.clear();
       const endPromise = new Promise<void>((resolve) => {
         this._endResolve = resolve;
         if (this._agentEnded) resolve();
@@ -405,16 +407,36 @@ export class PiAdapter implements AgentAdapter {
       await endPromise;
     };
 
+    const waitAgentEnd = async () => {
+      if (this._agentEnded) {
+        this._agentEnded = false;
+        return;
+      }
+      const endPromise = new Promise<void>((resolve) => {
+        this._endResolve = resolve;
+      });
+      await endPromise;
+    };
+
     await runTurn(text, images);
 
     let usage: PiUsage;
     // Keep the turn open until automatic compaction finishes (threshold/overflow).
     for (;;) {
       usage = await this._readUsage(rpc);
+      if (this._rpc !== rpc) return;
       if (this._compactionOpen) {
         await this._compactionSettled();
         if (this._rpc !== rpc) return;
         usage = await this._readUsage(rpc);
+        if (this._rpc !== rpc) return;
+        if (this._compactionWillRetry) {
+          this._compactionWillRetry = false;
+          this._turnErrored = false;
+          this._emittedErrorMessages.clear();
+          await waitAgentEnd();
+          if (this._rpc !== rpc) return;
+        }
       }
       const held = this._takeHeldSteers();
       if (!held) break;
