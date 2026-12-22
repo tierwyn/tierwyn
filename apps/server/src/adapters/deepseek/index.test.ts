@@ -650,6 +650,71 @@ describe('DeepSeekAdapter prompt options', () => {
     });
   });
 
+  it('respawns dsh, re-initializes with the new model, and resumes the same session', async () => {
+    const children: ReturnType<typeof scriptedChild>[] = [];
+    let resolveSecond: (c: ReturnType<typeof scriptedChild>) => void;
+    const secondChild = new Promise<ReturnType<typeof scriptedChild>>((resolve) => {
+      resolveSecond = resolve;
+    });
+    const adapter = new DeepSeekAdapter({
+      spawnFn: () => {
+        const child = scriptedChild();
+        children.push(child);
+        if (children.length === 2) resolveSecond(child);
+        return child.proc as never;
+      },
+    });
+
+    await adapter.start({ ...CFG, model: 'z.ai/GLM-5.3-Flash' });
+    children[0].proc.emit('spawn');
+    const first = adapter.sendPrompt('remember blue');
+    const prompt1 = await children[0].promptPromise;
+    expect(prompt1.method).toBe('session/prompt');
+    emitEvent(children[0].proc.stdout, 'sx', { type: 'turn/end', turn: 1 });
+    await first;
+    expect(adapter.nativeSessionId).toBe('sx');
+
+    const secondWrites: string[] = [];
+    const done = adapter.sendPrompt('what colour?', [], 'z.ai/GLM-5.3');
+    const child2 = await secondChild;
+    child2.proc.stdin.on('data', (d: Buffer) => secondWrites.push(d.toString()));
+    child2.proc.emit('spawn');
+    const prompt2 = await child2.promptPromise;
+    emitEvent(child2.proc.stdout, 'sx', { type: 'turn/end', turn: 2 });
+    await done;
+
+    expect(children).toHaveLength(2);
+    expect(prompt2.method).toBe('session/prompt');
+    expect((prompt2.params as { sessionId?: string }).sessionId).toBe('sx');
+    expect(adapter.nativeSessionId).toBe('sx');
+    const cmds = secondWrites.join('').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(cmds.map((c) => c.method)).toEqual(['initialize', 'session/resume', 'session/prompt']);
+    expect(cmds.find((c) => c.method === 'initialize')?.params).toMatchObject({
+      cwd: '/tmp',
+      provider: 'zai',
+      model: 'glm-5.3',
+    });
+    expect(cmds.find((c) => c.method === 'session/resume')?.params).toEqual({ sessionId: 'sx' });
+  });
+
+  it('does not respawn when the sendPrompt model maps to the same dsh initialize', async () => {
+    let spawnCount = 0;
+    const { proc: child, promptPromise } = scriptedChild();
+    const adapter = new DeepSeekAdapter({
+      spawnFn: () => {
+        spawnCount++;
+        return child as never;
+      },
+    });
+    await adapter.start({ ...CFG, model: 'z.ai/GLM-5.3-Flash' });
+    child.emit('spawn');
+    const done = adapter.sendPrompt('hello', [], 'z.ai/glm-5.3-flash');
+    await promptPromise;
+    emitEvent(child.stdout, 'sx', { type: 'turn/end', turn: 1 });
+    await done;
+    expect(spawnCount).toBe(1);
+  });
+
   it('does not respawn when sendPrompt has no options', async () => {
     let spawnCount = 0;
     const { proc: child, promptPromise } = scriptedChild();

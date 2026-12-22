@@ -174,12 +174,13 @@ export const BARE_PROMPT_ADAPTERS = new Set(['grok-bot']);
 
 /** Adapters whose native resume applies a *different* model (same-agent "Continue same session").
  *  Verified: claude-code, codex, grok-build, hermes, kiro, kimi, qwen,
- *  antigravity, opencode, pi, copilot.
- *  Excluded: openclaw (gateway rejects model overrides), deepseek (in-memory RPC only,
- *  no cold resume), grok-bot (model is remote bot pin). */
+ *  antigravity, opencode, pi, copilot, deepseek.
+ *  deepseek: initialize binds provider+model; a same-agent switch re-inits the
+ *  hold-open RPC (or cold-starts with nativeSessionId) then `session/resume`.
+ *  Excluded: openclaw (gateway rejects model overrides), grok-bot (model is remote bot pin). */
 export const MODEL_SWITCH_RESUME_ADAPTERS = new Set([
   'claude-code', 'codex', 'grok-build', 'hermes', 'kiro', 'kimi', 'qwen',
-  'antigravity', 'opencode', 'pi', 'copilot',
+  'antigravity', 'opencode', 'pi', 'copilot', 'deepseek',
 ]);
 
 export function agentTakesBarePrompt(agentType: string | undefined | null): boolean {

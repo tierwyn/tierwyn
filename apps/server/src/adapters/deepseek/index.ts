@@ -115,6 +115,13 @@ function toDshInit(model: string): { provider?: string; modelId: string } {
   return { provider, modelId };
 }
 
+/** True when two catalogue model strings would bind the same dsh initialize. */
+function sameDshInit(a: string, b: string): boolean {
+  const left = toDshInit(a);
+  const right = toDshInit(b);
+  return left.provider === right.provider && left.modelId === right.modelId;
+}
+
 /** Locate a persisted `.dsh/sessions/<slug>/<sessionId>` directory on disk. */
 export function locateDshSessionDir(dshHome: string, nativeSessionId: string): string | null {
   if (!nativeSessionId || nativeSessionId.includes('/') || nativeSessionId.includes('\\') || nativeSessionId === '.' || nativeSessionId === '..') {
@@ -218,13 +225,29 @@ export class DeepSeekAdapter implements AgentAdapter {
     this._mcpServers = config.textOnly ? [] : (config.mcpServers ?? []);
     this._mcpPatchPath = null;
 
+    this._refreshContextWindow();
+    this._beginRpc(config.effort);
+  }
+
+  private _refreshContextWindow(): void {
     this.listModels().then((models) => {
       this._contextWindowSize = adapterContextWindow('deepseek', models, this._model);
     }).catch(() => {
       this._contextWindowSize = adapterContextWindow('deepseek', [], this._model);
     });
+  }
 
-    this._beginRpc(config.effort);
+  /** Kill the live RPC and spawn a new one (model and/or effort bind at initialize). */
+  private _respawnRpc(reasoningEffort?: string): void {
+    const old = this._rpc;
+    if (old) {
+      old.removeAllListeners();
+      old.kill();
+    }
+    this._rpc = null;
+    this._readyError = null;
+    if (this._hasPrompted) this._needsResume = true;
+    this._beginRpc(reasoningEffort);
   }
 
   /** Spawn (or respawn) dsh RPC and initialize. Does not await ready — tests emit spawn first. */
@@ -411,20 +434,19 @@ export class DeepSeekAdapter implements AgentAdapter {
     }
   }
 
-  async sendPrompt(text: string, attachments: Attachment[] = [], _model?: string, _effort?: EffortLevel, options?: PromptOptions): Promise<void> {
+  async sendPrompt(text: string, attachments: Attachment[] = [], model?: string, _effort?: EffortLevel, options?: PromptOptions): Promise<void> {
     if (!this._rpc) throw new Error('DeepSeekAdapter.sendPrompt called before start()');
     if (this._readyPromise) { await this._readyPromise; this._readyPromise = null; }
     if (this._readyError) throw this._readyError;
 
     const effort = resolveDeepSeekReasoningEffort(options, this._sessionEffort);
-    if (effort !== this._initializedEffort) {
-      const old = this._rpc;
-      old.removeAllListeners();
-      old.kill();
-      this._rpc = null;
-      this._readyError = null;
-      if (this._hasPrompted) this._needsResume = true;
-      this._beginRpc(effort);
+    const nextModel = model && !sameDshInit(model, this._model) ? model : undefined;
+    if (nextModel) {
+      this._model = nextModel;
+      this._refreshContextWindow();
+    }
+    if (nextModel || effort !== this._initializedEffort) {
+      this._respawnRpc(effort);
       if (this._readyPromise) { await this._readyPromise; this._readyPromise = null; }
       if (this._readyError) throw this._readyError;
     }

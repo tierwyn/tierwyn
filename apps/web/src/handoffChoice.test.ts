@@ -11,6 +11,7 @@ describe('handoffChoiceOptions', () => {
     expect(handoffChoiceOptions({ ...same, fromAgent: 'opencode', toAgent: 'opencode' }).continue).toBe(true);
     expect(handoffChoiceOptions({ ...same, fromAgent: 'pi', toAgent: 'pi' }).continue).toBe(true);
     expect(handoffChoiceOptions({ ...same, fromAgent: 'copilot', toAgent: 'copilot' }).continue).toBe(true);
+    expect(handoffChoiceOptions({ ...same, fromAgent: 'deepseek', toAgent: 'deepseek' }).continue).toBe(true);
   });
   it('cross-agent has no continue', () => {
     expect(handoffChoiceOptions({ ...same, toAgent: 'codex' })).toEqual({ continue: false, fresh: true, summary: true, transcript: true });
@@ -19,7 +20,8 @@ describe('handoffChoiceOptions', () => {
     expect(handoffChoiceOptions({ ...same, nativeAvailable: false }).continue).toBe(false);
   });
   it('adapter outside MODEL_SWITCH_RESUME_ADAPTERS -> no continue', () => {
-    expect(handoffChoiceOptions({ ...same, fromAgent: 'deepseek', toAgent: 'deepseek' }).continue).toBe(false);
+    expect(handoffChoiceOptions({ ...same, fromAgent: 'openclaw', toAgent: 'openclaw' }).continue).toBe(false);
+    expect(handoffChoiceOptions({ ...same, fromAgent: 'grok-bot', toAgent: 'grok-bot' }).continue).toBe(false);
   });
   it('fixed handoffMode narrows summary/transcript', () => {
     expect(handoffChoiceOptions({ ...same, handoffMode: 'summary' })).toMatchObject({ summary: true, transcript: false });
