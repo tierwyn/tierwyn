@@ -16,6 +16,7 @@ import { resolveStart } from './voiceCall/callButton.js';
 import { wrapForwardedText } from './voiceCall/reading.js';
 import { createFlushTimer } from './voiceCall/flushTimer.js';
 import { isCallRunning } from './voiceCall/callRunning.js';
+import { IDLE_TURN_WATCH, stepTurnWatch } from './voiceCall/turnWatch.js';
 import { clampSendDelayMs, createSendWindow } from './voiceCall/sendWindow.js';
 import {
   beginPtt,
@@ -56,6 +57,8 @@ export interface UseVoiceCallOpts {
   agentStatus: AgentStatus;
   /** Per-conversation turn status so the call reports as soon as its turn ends (even for hold-open adapters and when viewing another chat). */
   conversationStatuses?: Record<string, AgentStatus>;
+  /** False while the socket is down or not yet resynced: statuses are unknown, not idle. */
+  statusesSynced: boolean;
   /** Real-time running conversation IDs (fallback when conversationStatuses is omitted). */
   activeConversationIds?: string[];
   events: NormalisedEvent[];
@@ -133,7 +136,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const sendRef = useRef(opts.sendFromCall);
   sendRef.current = opts.sendFromCall;
   const captionSeq = useRef(0);
-  const sawRunningRef = useRef(false);
+  const turnWatchRef = useRef(IDLE_TURN_WATCH);
   const runningSinceRef = useRef<number | null>(null);
   const lastSpokenMsgTsRef = useRef<number | null>(null);
   const spokenInteractionRef = useRef<string | null>(null);
@@ -244,7 +247,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     setCaptions([]);
     setChip('listening');
     setAgentElapsedSec(0);
-    sawRunningRef.current = false;
+    turnWatchRef.current = IDLE_TURN_WATCH;
     runningSinceRef.current = null;
     pendingPrefixRef.current = '';
     flushTimerRef.current.cancel();
@@ -780,7 +783,7 @@ function latestFinalMsgTs(events: NormalisedEvent[]): number | null {
 
   useEffect(() => {
     if (!active || !callConversationId) {
-      sawRunningRef.current = false;
+      turnWatchRef.current = IDLE_TURN_WATCH;
       runningSinceRef.current = null;
       lastSpokenMsgTsRef.current = null;
       setAgentElapsedSec(0);
@@ -790,13 +793,18 @@ function latestFinalMsgTs(events: NormalisedEvent[]): number | null {
     if (lastSpokenMsgTsRef.current === null && opts.conversationId === callConversationId) {
       lastSpokenMsgTsRef.current = latestFinalMsgTs(opts.events) ?? 0;
     }
+    const { watch, edge } = stepTurnWatch(turnWatchRef.current, { running: callRunning, synced: opts.statusesSynced });
+    turnWatchRef.current = watch;
+    if (!opts.statusesSynced) return;
     if (callRunning) {
-      if (!sawRunningRef.current) runningSinceRef.current = Date.now();
-      sawRunningRef.current = true;
-    } else if (sawRunningRef.current) {
-      sawRunningRef.current = false;
+      if (edge === 'start') runningSinceRef.current = Date.now();
+    } else if (edge) {
       runningSinceRef.current = null;
-      if (opts.conversationId === callConversationId) {
+      if (edge === 'end-after-gap') {
+        // The transcript is still being refetched: let the server summarise, and
+        // don't report the same turn again when its message lands on screen.
+        lastSpokenMsgTsRef.current = Date.now();
+      } else if (opts.conversationId === callConversationId) {
         const ts = latestFinalMsgTs(opts.events);
         if (ts !== null) lastSpokenMsgTsRef.current = ts;
         const direct = shortPlainProseFromEvents(opts.events);
@@ -819,7 +827,7 @@ function latestFinalMsgTs(events: NormalisedEvent[]): number | null {
         void postTurn({ kind: 'report' });
       }
     }
-  }, [active, callConversationId, callRunning, opts.conversationId, opts.events, speak, postTurn]);
+  }, [active, callConversationId, callRunning, opts.statusesSynced, opts.conversationId, opts.events, speak, postTurn]);
 
   useEffect(() => {
     if (!callRunning || !runningSinceRef.current) return;
@@ -827,7 +835,7 @@ function latestFinalMsgTs(events: NormalisedEvent[]): number | null {
     tick();
     const id = window.setInterval(tick, 1000);
     return () => window.clearInterval(id);
-  }, [callRunning]);
+  }, [callRunning, opts.statusesSynced]);
 
   useEffect(() => {
     if (!callRunning) return;

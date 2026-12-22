@@ -35,6 +35,9 @@ export interface UseWsResult {
    *  conversation_updated frames. A conversation absent from this map has
    *  never been seen by this client (sidebar renders the grey dot). */
   conversationStatuses: Record<string, AgentStatus>;
+  /** False from socket close until the server's status snapshot has been applied.
+   *  While false, a missing running/waiting entry means unknown, not finished. */
+  statusesSynced: boolean;
   /** Conversations whose sticky/REST error has been superseded by later
    *  non-error activity. Consumers pass `has(id)` as `errorRecovered` into
    *  resolveConversationDot so a resumed conversation stops showing red.
@@ -207,6 +210,7 @@ export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtw
     setCurrentSessionIdState(id);
   }, []);
   const [activeConversationIds, setActiveConversationIds] = useState<string[]>([]);
+  const [statusesSynced, setStatusesSynced] = useState(false);
   const [conversationStatuses, setConversationStatuses] = useState<Record<string, AgentStatus>>({});
   const [liveActivityAt, setLiveActivityAt] = useState<Record<string, number>>({});
   const recordLiveActivity = useCallback((cid: string, ts?: number) => {
@@ -453,6 +457,14 @@ export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtw
       lastHeartbeatRef.current = Date.now();
       setConnState('connected');
       if (subscribedRef.current) sendFrame({ type: 'subscribe', conversationId: subscribedRef.current });
+      // The server sends its status snapshot on connect (nothing when no session
+      // is live) and the subscribe replay before it answers this ping, so the
+      // pong marks both as applied. A timeout on a live socket also counts:
+      // reports must not stay deferred forever.
+      const markSynced = () => {
+        if (wsRef.current === ws && ws.readyState === WebSocket.OPEN) setStatusesSynced(true);
+      };
+      pingOnce(5000).then(markSynced, markSynced);
       if (stalenessRef.current) clearInterval(stalenessRef.current);
       stalenessRef.current = setInterval(() => {
         if (isHeartbeatStale(lastHeartbeatRef.current, Date.now(), HEARTBEAT_STALE_MS)) ws.close();
@@ -841,6 +853,7 @@ export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtw
       }
       pendingPingsRef.current.clear();
       setConnState('disconnected');
+      setStatusesSynced(false);
       // Clear any in-flight session so the UI doesn't stay stuck on "running"
       // after a server restart or unexpected disconnect. Also clear the
       // pending-prompt and queued-stop state — without a live socket neither
@@ -918,6 +931,7 @@ export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtw
       wsRef.current?.close();
       wsRef.current = null;
       setConnState('disconnected');
+      setStatusesSynced(false);
       setProfiles([]);
       setProfilesLoaded(false);
       return;
@@ -1195,7 +1209,7 @@ export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtw
 
   return {
     connState, profiles, profilesLoaded, events, currentSessionId,
-    activeConversationIds, conversationStatuses, liveActivityAt,
+    activeConversationIds, conversationStatuses, statusesSynced, liveActivityAt,
     errorRecoveredConversationIds: errorRecoveredIds,
     wsObservedConversationIds: wsObservedIds,
     unreadConversationIds,
