@@ -10,6 +10,8 @@ import { readNdjson, type VoiceCallNdjson } from './voiceCall/ndjson.js';
 import { interactionRequestId, interactionToolName, lastPendingInteraction } from './voiceCall/sendDecision.js';
 import type { VoiceTurnKind } from './voiceCall/turnGate.js';
 import { VoiceTurnQueue, captionAfterPrefix, prefixAtDispatch, type DrainNext } from './voiceCall/turnQueue.js';
+import { startTurnWatchdog } from './voiceCall/turnWatchdog.js';
+import { deriveChip } from './voiceCall/chip.js';
 import { wrapForwardedText } from './voiceCall/reading.js';
 import { createFlushTimer } from './voiceCall/flushTimer.js';
 import { isCallRunning } from './voiceCall/callRunning.js';
@@ -284,6 +286,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     turnAbortRef.current = ac;
     thinkingRef.current = true;
     setThinking(true);
+    const watchdog = startTurnWatchdog(ac);
     let sentPrefix: string | undefined;
     let sentFlush = false;
     try {
@@ -328,6 +331,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       let said: string[] = [];
       for await (const line of readNdjson<VoiceCallNdjson>(res)) {
         if (ac.signal.aborted) break;
+        watchdog.touch();
         if (line.t === 'dropped') return;
         if (line.t === 'error') {
           setError(line.message);
@@ -335,6 +339,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         }
         if (line.t === 'heard') {
           heard = line.text;
+          setError(null);
           const fresh = captionAfterPrefix(line.text, sentPrefix, sentFlush);
           if (fresh) addCaption('you', fresh);
         }
@@ -408,6 +413,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       if ((err as { name?: string }).name === 'AbortError') return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
+      watchdog.stop();
+      if (watchdog.stalled) setError('No reply from the voice assistant. Please say that again.');
       if (turnAbortRef.current === ac) {
         turnAbortRef.current = null;
       }
@@ -716,13 +723,10 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   }, [finishPtt]);
 
   useEffect(() => {
-    if (muted) setChip('muted');
-    else if (ttsPlaying) setChip('speaking');
-    else if (thinking) setChip('thinking');
-    else if (hearing) setChip('hearing');
-    else if (opts.agentStatus === 'running') setChip('agent');
-    else setChip('listening');
-  }, [muted, ttsPlaying, thinking, hearing, opts.agentStatus]);
+    setChip(deriveChip({
+      muted, holding, ttsPlaying, thinking, hearing, agentRunning: opts.agentStatus === 'running',
+    }));
+  }, [muted, holding, ttsPlaying, thinking, hearing, opts.agentStatus]);
 
   const callRunning = Boolean(
     active && callConversationId && isCallRunning({
