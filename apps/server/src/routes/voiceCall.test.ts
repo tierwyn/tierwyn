@@ -1758,6 +1758,44 @@ describe('voice-call routes', () => {
     }
   });
 
+  describe('reply guard', () => {
+    async function guarded(script: Parameters<typeof scriptedBackend>[0]) {
+      const backend = scriptedBackend(script);
+      const srv = await listen(appWith(backend));
+      const { callId } = await startCall(srv.base, { conversationId: cid });
+      const say = async (prefix: string, extra: Record<string, unknown> = {}) =>
+        await readNdjson(await turn(srv.base, callId, { kind: 'flush', prefix, ...extra })) as Array<Record<string, unknown>>;
+      return { backend, say, close: srv.close };
+    }
+    const decision = (lines: Array<Record<string, unknown>>) => lines.find((l) => l.t === 'decision');
+
+    it('names the target and sends only after yes, even with confirmations off', async () => {
+      updateVoiceSettings(db, { call: { confirmLowConfidence: false } });
+      const t = await guarded(['F\nOn it.\n']);
+      try {
+        const first = await t.say('great, deploy it', { guard: true });
+        expect(decision(first)).toMatchObject({ forward: false, confirm: true, text: 'great, deploy it' });
+        expect(first).toContainEqual({ t: 'say', text: 'Send that to c?' });
+        expect(decision(await t.say('yes', { guard: true }))).toMatchObject({ forward: true, text: 'great, deploy it' });
+      } finally { await t.close(); }
+    });
+    it('no sends nothing', async () => {
+      const t = await guarded(['F\nOn it.\n']);
+      try {
+        await t.say('great, deploy it', { guard: true });
+        expect(decision(await t.say('no', { guard: true }))).toMatchObject({ forward: false, text: '' });
+      } finally { await t.close(); }
+    });
+    it('guards side questions, and leaves a plain answer and an unguarded turn alone', async () => {
+      const b = await guarded(['B\nLet me check.\n']);
+      try { expect(decision(await b.say('what did it change there', { guard: true }))).toMatchObject({ confirm: true }); } finally { await b.close(); }
+      const n = await guarded(['N\nHello.\n']);
+      try { expect(decision(await n.say('hello over there', { guard: true }))).not.toHaveProperty('confirm'); } finally { await n.close(); }
+      const f = await guarded(['F\nOn it.\n']);
+      try { expect(decision(await f.say('run the tests please'))).toMatchObject({ forward: true }); } finally { await f.close(); }
+    });
+  });
+
   describe('several calls', () => {
     let c1: string;
     let c2: string;

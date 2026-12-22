@@ -123,8 +123,14 @@ export function matchConfirmReply(text: string): ConfirmReply {
   return 'other';
 }
 
-export function confirmPromptSay(heard: string, max = 200): string {
+export function confirmPromptSay(heard: string, max = 200, target?: string): string {
   const t = heard.trim().replace(/\s+/g, ' ');
   const clipped = t.length <= max ? t : `${t.slice(0, max - 1).trimEnd()}…`;
-  return `I heard: ${clipped}. Send it?`;
+  return target
+    ? `I heard: ${clipped}. Send it to ${target}?`
+    : `I heard: ${clipped}. Send it?`;
+}
+
+export function guardPromptSay(target: string): string {
+  return `Send that to ${target}?`;
 }

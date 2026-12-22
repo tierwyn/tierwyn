@@ -9,7 +9,7 @@ import { randomUUID } from 'crypto';
 import { rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { extname, join } from 'path';
-import { agentDisplayName, type AgentStatus, type AgentUsageAgentView, type Project, type VoiceCallFlag, type TranscriptEvent, type WhisperModel } from '@tierwyn/shared';
+import { agentDisplayName, voiceCallName, type AgentStatus, type AgentUsageAgentView, type Project, type VoiceCallFlag, type TranscriptEvent, type WhisperModel } from '@tierwyn/shared';
 import { catalogue } from '../catalogue.js';
 import { registry } from '../registry.js';
 import { rejectBearer } from '../auth/rejectBearer.js';
@@ -33,6 +33,7 @@ import { isTrailingHold } from '../voiceCall/trailingHold.js';
 import { isScratchThat } from '../voiceCall/scratchThat.js';
 import {
   confirmPromptSay,
+  guardPromptSay,
   matchConfirmReply,
   shouldConfirm,
   type ConfidenceStats,
@@ -807,6 +808,9 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         const pendingSendRaw = body.pendingSend;
         const pendingSend = pendingSendRaw === true || pendingSendRaw === 1
           || pendingSendRaw === '1' || pendingSendRaw === 'true';
+        const guardRaw = body.guard;
+        const guarded = guardRaw === true || guardRaw === 1
+          || guardRaw === '1' || guardRaw === 'true';
         if (pendingSend && kind === 'utterance' && isScratchThat(heard)) {
           writeNdjson(res, { t: 'decision', forward: false, text: '', cancelSend: true });
           writeNdjson(res, { t: 'say', text: 'Cancelled.' });
@@ -917,12 +921,13 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             omit: omitReading,
             lastVoiceSpoken: call.history[call.history.length - 1]?.spoken,
           });
-          if (forward && shouldConfirm({
+          const low = shouldConfirm({
             enabled: confirmEnabled,
             heard,
             reading: decidedReading,
             stats: sttStats,
-          })) {
+          });
+          if (forward && (guarded || low)) {
             const ro = readOnly ? { readOnly: true as const } : {};
             const btwFlag = isBtw ? { btw: true as const } : {};
             call.pendingConfirm = {
@@ -941,7 +946,12 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
               ...(decidedReading ? { reading: decidedReading } : {}),
               ...ro,
             });
-            const say = confirmPromptSay(heard);
+            const name = voiceCallName(conv?.title ?? '');
+            const say = guarded && low
+              ? confirmPromptSay(heard, 200, name)
+              : guarded
+                ? guardPromptSay(name)
+                : confirmPromptSay(heard);
             spoken = say;
             writeNdjson(res, { t: 'say', text: say });
             return;

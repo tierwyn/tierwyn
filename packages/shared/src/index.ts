@@ -42,4 +42,5 @@ export * from './subtreeTime.js';
 export * from './isolation.js';
 export * from './super.js';
 export * from './voiceSentences.js';
+export * from './voiceCallName.js';
 
