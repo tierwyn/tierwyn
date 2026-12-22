@@ -18,9 +18,10 @@ import { isCallRunning } from './voiceCall/callRunning.js';
 import { clampSendDelayMs, createSendWindow } from './voiceCall/sendWindow.js';
 import {
   beginPtt,
+  SPEECH_HISTORY_MS,
   endPtt,
+  hasSpeech,
   isActivateTarget,
-  isSilentClip,
   isTypingTarget,
   spaceStartsPtt,
   type PttHold,
@@ -438,7 +439,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       if (releaseSend) sendWindowRef.current.flush();
       return;
     }
-    if (inputModeRef.current === 'push' && isSilentClip(samples, sampleRateRef.current)) {
+    if (inputModeRef.current === 'push'
+      && !hasSpeech(samples, ring!.slice(startT - SPEECH_HISTORY_MS, startT), sampleRateRef.current)) {
       if (releaseSend) sendWindowRef.current.flush();
       setError('No speech heard. Keep holding while you talk, or check your microphone.');
       return;

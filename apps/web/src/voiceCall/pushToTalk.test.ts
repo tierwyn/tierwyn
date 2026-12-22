@@ -5,8 +5,8 @@ import {
   PTT_PRE_ROLL_MS,
   beginPtt,
   endPtt,
+  hasSpeech,
   isActivateTarget,
-  isSilentClip,
   isTypingTarget,
   normaliseInputMode,
   spaceStartsPtt,
@@ -92,13 +92,42 @@ describe('beginPtt / endPtt', () => {
     expect(endPtt(beginPtt(0), PTT_MIN_MS)).toEqual({ startT: -PTT_PRE_ROLL_MS, endT: PTT_MIN_MS });
     expect(endPtt(beginPtt(0), PTT_MIN_MS - 1)).toBeNull();
   });
+});
 
-  it('spots a hold with nothing audible in it, but keeps quiet or brief speech', () => {
-    const clip = (amp: number, from = 0, to = 48000) =>
-      Float32Array.from({ length: 48000 }, (_, i) => (i >= from && i < to ? amp * Math.sin(i / 20) : 0));
-    expect(isSilentClip(clip(0), 48000)).toBe(true);
-    expect(isSilentClip(clip(0.002), 48000)).toBe(true);
-    expect(isSilentClip(clip(0.02), 48000)).toBe(false);
-    expect(isSilentClip(clip(0.05, 20000, 24800), 48000)).toBe(false);
+describe('hasSpeech', () => {
+  const SR = 48000;
+  /** Repeatable noise at a given RMS, with optional louder bursts [fromMs, toMs, rms]. */
+  const audio = (ms: number, rms: number, bursts: [number, number, number][] = []) => {
+    let seed = 7;
+    return Float32Array.from({ length: (ms * SR) / 1000 }, (_, i) => {
+      seed = (seed * 16807) % 2147483647;
+      const t = (i * 1000) / SR;
+      const level = bursts.find(([a, b]) => t >= a && t < b)?.[2] ?? rms;
+      return (seed / 2147483647 - 0.5) * Math.sqrt(12) * level;
+    });
+  };
+
+  it('rejects a hold with only room noise, however loud the room is', () => {
+    for (const rms of [0, 0.002, 0.008, 0.03]) {
+      expect(hasSpeech(audio(1300, rms), audio(8000, rms), SR)).toBe(false);
+    }
+  });
+
+  it('rejects the thud of pressing the button', () => {
+    expect(hasSpeech(audio(1300, 0.004, [[300, 360, 0.1]]), audio(8000, 0.004), SR)).toBe(false);
+  });
+
+  it('keeps one quick word, even a quiet one or in a noisy room', () => {
+    expect(hasSpeech(audio(800, 0.002, [[400, 560, 0.015]]), audio(8000, 0.002), SR)).toBe(true);
+    expect(hasSpeech(audio(800, 0.01, [[400, 560, 0.04]]), audio(8000, 0.01), SR)).toBe(true);
+  });
+
+  it('keeps speech when the operator was already talking before the press', () => {
+    const talking = audio(8000, 0.003, [[500, 3500, 0.05], [4000, 7500, 0.05]]);
+    expect(hasSpeech(audio(2000, 0.003, [[0, 1800, 0.05]]), talking, SR)).toBe(true);
+  });
+
+  it('keeps speech at the start of a call, with no history yet', () => {
+    expect(hasSpeech(audio(1500, 0.003, [[400, 1300, 0.05]]), new Float32Array(0), SR)).toBe(true);
   });
 });

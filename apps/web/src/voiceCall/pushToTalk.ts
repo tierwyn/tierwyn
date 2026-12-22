@@ -77,16 +77,36 @@ export function endPtt(
   return { startT: hold.pressT - preRoll, endT };
 }
 
-/** Loudest 20 ms frame below this is room noise. Speech with auto gain peaks well above it. */
-const PTT_SILENT_RMS = 0.005; // ponytail: fixed threshold; use the VAD noise floor if quiet mics get dropped
+/** Frames this far above the room level count as speech. */
+const SPEECH_RATIO = 2;
+const SPEECH_MIN_RMS = 0.005;
+/** A brisk "yes" or "stop" is 100 to 300 ms of voiced audio; a button thud is under 80. */
+const SPEECH_MIN_MS = 100;
+/** How much audio before the clip to judge the room level from. */
+export const SPEECH_HISTORY_MS = 8000;
 
-/** Auto mode has the VAD to reject these; Whisper spends 10 s or more inventing words for silence. */
-export function isSilentClip(samples: Float32Array, sampleRate: number): boolean {
-  const frame = Math.max(1, Math.round(sampleRate * 0.02));
+function frameLevels(samples: Float32Array, frame: number): number[] {
+  const out: number[] = [];
   for (let start = 0; start + frame <= samples.length; start += frame) {
     let sum = 0;
     for (let i = start; i < start + frame; i++) sum += samples[i]! * samples[i]!;
-    if (Math.sqrt(sum / frame) >= PTT_SILENT_RMS) return false;
+    out.push(Math.sqrt(sum / frame));
   }
-  return true;
+  return out;
+}
+
+/**
+ * Is there anything worth transcribing? Auto mode has the VAD for this. Whisper
+ * can spend 10 s inventing words for room noise, so check before posting.
+ * ponytail: energy only, so a loud breath or cough still passes; a speech model
+ * would be the next step.
+ */
+export function hasSpeech(clip: Float32Array, before: Float32Array, sampleRate: number): boolean {
+  const frame = Math.max(1, Math.round(sampleRate * 0.02));
+  const levels = frameLevels(clip, frame);
+  const all = [...frameLevels(before, frame), ...levels].sort((a, b) => a - b);
+  // The quietest tenth is the room, even if someone was talking throughout.
+  const room = all[Math.floor(all.length * 0.1)] ?? 0;
+  const threshold = Math.max(SPEECH_MIN_RMS, room * SPEECH_RATIO);
+  return levels.filter((l) => l >= threshold).length * 20 >= SPEECH_MIN_MS;
 }
