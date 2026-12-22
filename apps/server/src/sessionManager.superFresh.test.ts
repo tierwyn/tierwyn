@@ -25,7 +25,7 @@ function mockLaunch() {
     hubPort: 8788,
     forwarderPath: '/fwd.mjs',
   };
-  const bridge: SuperBridge = { proxySock: '/p', hubSock: '/h', runDir: '/r', close };
+  const bridge: SuperBridge = { proxySock: '/p', hubSock: '/h', runDir: '/r', close, turnDenied: vi.fn(() => []), resetTurnDenied: vi.fn() };
   return {
     close,
     launch,
