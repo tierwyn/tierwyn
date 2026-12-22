@@ -117,6 +117,8 @@ type NdjsonLine =
 
 interface CallState {
   callId: string;
+  /** First callId; never changes across resumes. Journal + JSONL key. */
+  logId: string;
   conversationId: string;
   backend: FrontBackend;
   history: HistoryTurn[];
@@ -303,13 +305,32 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
       const keepIds = Array.isArray(keepRaw)
         ? keepRaw.filter((x): x is string => typeof x === 'string')
         : [];
+      const resumeId = typeof req.body?.resume === 'string' ? req.body.resume : '';
+      const found = resumeId ? calls.get(resumeId) : undefined;
+      const hit = found && found.conversationId === conversationId ? found : undefined;
       const kept = [...calls.values()].filter(
-        (c) => keepIds.includes(c.callId) && c.conversationId !== conversationId,
+        (c) => keepIds.includes(c.callId) && c.conversationId !== conversationId && c !== hit,
       );
       if (kept.length + 1 > MAX_VOICE_CALLS) {
         if (!res.headersSent) {
           res.status(409).json({ error: 'Three calls are already open.', code: 'call_limit' });
         }
+        return;
+      }
+      if (hit) {
+        if (req.aborted || res.destroyed) return;
+        calls.delete(hit.callId);
+        hit.callId = randomUUID();
+        calls.set(hit.callId, hit);
+        hit.pendingConfirm = null;
+        hit.lastActivity = now();
+        armIdle(hit);
+        const keptIds = new Set(kept.map((c) => c.callId));
+        keptIds.add(hit.callId);
+        for (const existing of [...calls.values()]) {
+          if (!keptIds.has(existing.callId)) await endCall(existing);
+        }
+        res.json({ callId: hit.callId, resumed: true });
         return;
       }
       // `direct` with no configured profile (or on an isolated / Super chat) falls back to the session front.
@@ -339,8 +360,10 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
       for (const existing of [...calls.values()]) {
         if (!keptIds.has(existing.callId)) await endCall(existing);
       }
+      const callId = randomUUID();
       const call: CallState = {
-        callId: randomUUID(),
+        callId,
+        logId: callId,
         conversationId,
         backend,
         history: [],
@@ -468,7 +491,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           try {
             logVoiceCallTurn({
               dataDir: deps.dataDir,
-              callId: call.callId,
+              callId: call.logId,
               debugLog,
               journal: {
                 kind: journalKind,
@@ -481,6 +504,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
                 totalMs: now() - t0,
                 prefixLen,
                 vocabLen,
+                callId: call.logId,
               },
               content: {
                 ts: now(),

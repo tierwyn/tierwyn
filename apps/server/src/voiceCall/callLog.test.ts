@@ -13,22 +13,26 @@ import {
 
 describe('formatJournalLine', () => {
   it('is content-free: no transcript, prefix, or prompt text', () => {
-    const line = formatJournalLine({
+    const fields = {
       kind: 'utterance',
       durationSec: 1.4,
       sttModel: 'small',
       sttLang: 'en',
       sttMs: 220,
-      tag: 'F',
+      tag: 'F' as const,
       frontMs: 80,
       totalMs: 310,
       prefixLen: 12,
       vocabLen: 44,
-    });
+    };
+    const line = formatJournalLine(fields);
     expect(line).toBe(
       '[voice-call] turn kind=utterance dur=1.4s stt=small/en sttMs=220 tag=F frontMs=80 totalMs=310 prefixLen=12 vocabLen=44',
     );
     expect(line).not.toMatch(/please run|and then|Bristol|whisper prompt/i);
+    expect(formatJournalLine({ ...fields, callId: '12345678-aaaa-bbbb-cccc-1234567890ab' })).toBe(
+      '[voice-call] turn kind=utterance dur=1.4s stt=small/en sttMs=220 tag=F frontMs=80 totalMs=310 prefixLen=12 vocabLen=44 call=12345678',
+    );
   });
 });
 

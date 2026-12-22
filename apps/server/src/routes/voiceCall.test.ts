@@ -1791,6 +1791,66 @@ describe('voice-call routes', () => {
       expect((await post(`${base}/voice-call/start`, { conversationId: c2 })).status).toBe(502);
       expect((await turn(base, a.callId)).status).toBe(200);
     });
+    it('resume re-keys the call: new id, old id dead, same backend', async () => {
+      const a = await startCall(base, { conversationId: c1 });
+      await turn(base, a.callId);
+      const again = await startCall(base, { conversationId: c1, resume: a.callId });
+      expect(again.resumed).toBe(true);
+      expect(again.callId).not.toBe(a.callId);
+      expect((await turn(base, a.callId)).status).toBe(404);
+      expect((await turn(base, again.callId)).status).toBe(200);
+      expect(made).toHaveLength(1);
+      expect(made[0]!.closed).toBe(false);
+    });
+    it('two tabs resuming the same held call leave exactly one live', async () => {
+      const a = await startCall(base, { conversationId: c1 });
+      const [x, y] = await Promise.all([
+        startCall(base, { conversationId: c1, resume: a.callId }),
+        startCall(base, { conversationId: c1, resume: a.callId }),
+      ]);
+      expect([x.resumed, y.resumed].sort()).toEqual([false, true]);
+      const codes = [(await turn(base, x.callId)).status, (await turn(base, y.callId)).status].sort();
+      expect(codes).toEqual([200, 404]);
+    });
+    it('resume for a different conversation starts a new call', async () => {
+      const a = await startCall(base, { conversationId: c1 });
+      expect((await startCall(base, { conversationId: c2, resume: a.callId })).resumed).toBe(false);
+    });
+    it('resume clears a pending confirmation', async () => {
+      const backend = scriptedBackend(['F\nOn it.\n']);
+      const app = express();
+      app.use(express.json());
+      registerVoiceCallRoutes(app, {
+        getDb: () => db,
+        dataDir,
+        createBackend: () => backend,
+        transcribe: async () => ({
+          text: 'weather in coffee Italy',
+          low: true,
+          minP: 0.15,
+          meanP: 0.58,
+          lowTokens: ['coffee'],
+        }),
+      });
+      const srv = await listen(app);
+      try {
+        const a = await startCall(srv.base, { conversationId: c1 });
+        const fd = new FormData();
+        fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+        await fetch(`${srv.base}/voice-call/${a.callId}/turn`, { method: 'POST', body: fd });
+        expect(backend.inputs).toHaveLength(1);
+        const again = await startCall(srv.base, { conversationId: c1, resume: a.callId });
+        const yes = await fetch(`${srv.base}/voice-call/${again.callId}/turn`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ kind: 'flush', prefix: 'yes' }),
+        });
+        const lines = await readNdjson(yes) as Array<Record<string, unknown>>;
+        expect(lines.some((l) => l.t === 'decision' && l.forward === true && l.text === 'weather in coffee Italy')).toBe(false);
+      } finally {
+        await srv.close();
+      }
+    });
   });
 
 });

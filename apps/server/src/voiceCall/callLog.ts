@@ -21,6 +21,7 @@ export interface JournalFields {
   totalMs: number;
   prefixLen?: number;
   vocabLen?: number;
+  callId?: string;
 }
 
 export function formatJournalLine(f: JournalFields): string {
@@ -34,7 +35,8 @@ export function formatJournalLine(f: JournalFields): string {
   const frontMs = f.frontMs != null ? String(Math.round(f.frontMs)) : '-';
   const prefixLen = f.prefixLen != null ? String(f.prefixLen) : '0';
   const vocabLen = f.vocabLen != null ? String(f.vocabLen) : '0';
-  return `[voice-call] turn kind=${f.kind} dur=${dur} stt=${stt} sttMs=${sttMs} tag=${f.tag} frontMs=${frontMs} totalMs=${Math.round(f.totalMs)} prefixLen=${prefixLen} vocabLen=${vocabLen}`;
+  const line = `[voice-call] turn kind=${f.kind} dur=${dur} stt=${stt} sttMs=${sttMs} tag=${f.tag} frontMs=${frontMs} totalMs=${Math.round(f.totalMs)} prefixLen=${prefixLen} vocabLen=${vocabLen}`;
+  return f.callId ? `${line} call=${f.callId.slice(0, 8)}` : line;
 }
 
 export interface ContentLogEntry {
