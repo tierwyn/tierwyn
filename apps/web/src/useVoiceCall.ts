@@ -20,6 +20,7 @@ import {
   beginPtt,
   endPtt,
   isActivateTarget,
+  isSilentClip,
   isTypingTarget,
   spaceStartsPtt,
   type PttHold,
@@ -437,6 +438,11 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       if (releaseSend) sendWindowRef.current.flush();
       return;
     }
+    if (inputModeRef.current === 'push' && isSilentClip(samples, sampleRateRef.current)) {
+      if (releaseSend) sendWindowRef.current.flush();
+      setError('No speech heard. Keep holding while you talk, or check your microphone.');
+      return;
+    }
     const wav = sliceAndEncodeWav(samples, sampleRateRef.current);
     const durationSec = samples.length / sampleRateRef.current;
     void postTurn({ audio: wav, durationSec, hold, ...(releaseSend ? { releaseSend: true } : {}) });
@@ -473,12 +479,11 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     pttHoldRef.current = null;
     setHolding(false);
     setHearing(false);
-    if (endT == null) {
+    const seg = endT == null ? null : endPtt(hold, endT);
+    if (!seg) {
       if (sendHeldRef.current) { sendHeldRef.current = false; sendWindowRef.current.flush(); }
       return;
     }
-    const seg = endPtt(hold, endT);
-    if (!seg) return;
     postSlice(seg.startT, seg.endT, false);
   }, [postSlice]);
 
@@ -490,6 +495,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     const started = beginPtt(t);
     if (!started) return;
     pttHoldRef.current = started;
+    setError(null);
     flushTimerRef.current.cancel();
     if (sendWindowRef.current.pause()) sendHeldRef.current = true;
     if (ttsRef.current?.playing) {

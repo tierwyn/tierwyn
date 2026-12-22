@@ -25563,6 +25563,11 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
   background: transparent;
   font: inherit;
   color: inherit;
+  /* Without this a slight finger drift becomes a pan and cancels the hold. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 .voice-call-chip.is-ptt.is-held {
   color: var(--accent);

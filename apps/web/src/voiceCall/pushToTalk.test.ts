@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import {
+  PTT_MIN_MS,
   PTT_PRE_ROLL_MS,
   beginPtt,
   endPtt,
   isActivateTarget,
+  isSilentClip,
   isTypingTarget,
   normaliseInputMode,
   spaceStartsPtt,
@@ -74,8 +77,28 @@ describe('beginPtt / endPtt', () => {
     expect(beginPtt(Number.NaN)).toBeNull();
   });
 
+  it('drops an accidental tap: 140 ms holds no speech and Whisper invents words for it', () => {
+    expect(endPtt({ pressT: 1000 }, 1140)).toBeNull();
+    expect(endPtt({ pressT: 1000 }, 1300)).not.toBeNull();
+  });
+
+  it('the talk button opts out of touch panning, which would cancel the hold', () => {
+    const css = readFileSync(new URL('../styles/index.css', import.meta.url), 'utf8');
+    const rule = css.match(/\.voice-call-chip\.is-ptt \{[^}]*\}/)?.[0] ?? '';
+    expect(rule).toContain('touch-action: none');
+  });
+
   it('accepts a hold of at least minMs', () => {
-    expect(endPtt(beginPtt(0), 100)).toEqual({ startT: -PTT_PRE_ROLL_MS, endT: 100 });
-    expect(endPtt(beginPtt(0), 99)).toBeNull();
+    expect(endPtt(beginPtt(0), PTT_MIN_MS)).toEqual({ startT: -PTT_PRE_ROLL_MS, endT: PTT_MIN_MS });
+    expect(endPtt(beginPtt(0), PTT_MIN_MS - 1)).toBeNull();
+  });
+
+  it('spots a hold with nothing audible in it, but keeps quiet or brief speech', () => {
+    const clip = (amp: number, from = 0, to = 48000) =>
+      Float32Array.from({ length: 48000 }, (_, i) => (i >= from && i < to ? amp * Math.sin(i / 20) : 0));
+    expect(isSilentClip(clip(0), 48000)).toBe(true);
+    expect(isSilentClip(clip(0.002), 48000)).toBe(true);
+    expect(isSilentClip(clip(0.02), 48000)).toBe(false);
+    expect(isSilentClip(clip(0.05, 20000, 24800), 48000)).toBe(false);
   });
 });

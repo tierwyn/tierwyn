@@ -5,8 +5,8 @@ import type { VoiceCallInputMode } from '@tierwyn/shared';
 export type { VoiceCallInputMode } from '@tierwyn/shared';
 
 export const PTT_PRE_ROLL_MS = 300;
-/** Match the VAD post path: skip slices shorter than ~100 ms. */
-export const PTT_MIN_MS = 100;
+/** Shorter is a tap, not speech; Whisper can spend 10 s inventing words for it. */
+export const PTT_MIN_MS = 250;
 
 export function normaliseInputMode(raw: unknown): VoiceCallInputMode {
   return raw === 'push' ? 'push' : 'auto';
@@ -75,4 +75,18 @@ export function endPtt(
   if (endT - hold.pressT < minMs) return null;
   const preRoll = opts?.preRollMs ?? PTT_PRE_ROLL_MS;
   return { startT: hold.pressT - preRoll, endT };
+}
+
+/** Loudest 20 ms frame below this is room noise. Speech with auto gain peaks well above it. */
+const PTT_SILENT_RMS = 0.005; // ponytail: fixed threshold; use the VAD noise floor if quiet mics get dropped
+
+/** Auto mode has the VAD to reject these; Whisper spends 10 s or more inventing words for silence. */
+export function isSilentClip(samples: Float32Array, sampleRate: number): boolean {
+  const frame = Math.max(1, Math.round(sampleRate * 0.02));
+  for (let start = 0; start + frame <= samples.length; start += frame) {
+    let sum = 0;
+    for (let i = start; i < start + frame; i++) sum += samples[i]! * samples[i]!;
+    if (Math.sqrt(sum / frame) >= PTT_SILENT_RMS) return false;
+  }
+  return true;
 }

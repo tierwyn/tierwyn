@@ -108,6 +108,7 @@ export function VoiceCallBar({
             }}
             onPointerUp={() => onPttUp?.()}
             onPointerCancel={() => onPttUp?.()}
+            onContextMenu={(e) => e.preventDefault()}
             onKeyDown={(e) => {
               if (e.key !== ' ' && e.key !== 'Spacebar') return;
               e.preventDefault();
