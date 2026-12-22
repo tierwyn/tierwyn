@@ -1,6 +1,7 @@
 import React from 'react';
 import { describe, it, expect } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { readFileSync } from 'node:fs';
 import { VoiceCallBar } from './VoiceCallBar.js';
 
 const noop = () => {};
@@ -37,5 +38,12 @@ describe('VoiceCallBar transcript collapse', () => {
 
   it('hides the toggle when there are no captions yet', () => {
     expect(html({ captions: [] })).not.toContain('voice-call-toggle');
+  });
+});
+
+describe('VoiceCallBar mobile sheet', () => {
+  it('hides the in-page bar while the composer sheet is open (no double strip)', () => {
+    const css = readFileSync(new URL('../styles/index.css', import.meta.url), 'utf8');
+    expect(css).toContain('body:has(.mobile-input-overlay) .voice-call-bar:not(.is-strip):not(.voice-call-away) { display: none; }');
   });
 });
