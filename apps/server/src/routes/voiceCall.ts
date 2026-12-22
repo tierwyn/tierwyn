@@ -43,6 +43,7 @@ import { redactAll } from '../secrets/redactAll.js';
 import type { StartBtwResult } from './btw.js';
 import { clipTail, digestEvents, helloBrief, progressWorthy, stripDigestTags } from '../voiceCall/digest.js';
 import { buildFacts, pendingApprovals } from '../voiceCall/facts.js';
+import { pickupWindow } from '../voiceCall/pickup.js';
 import { isHallucination } from '../voiceCall/hallucination.js';
 import { buildWhisperPrompt } from '../voiceCall/vocab.js';
 import { joinHeldPrefix } from '../voiceCall/prefixJoin.js';
@@ -652,6 +653,28 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           call.lastProgressTs = progressFresh[progressFresh.length - 1]!.ts;
         }
 
+        let reportSince: typeof events | undefined;
+        if (kind === 'report') {
+          const heardRaw = body.heardTs;
+          const heardTs = typeof heardRaw === 'number' && Number.isFinite(heardRaw)
+            ? Math.min(heardRaw, now())
+            : undefined;
+          const window = pickupWindow(events, {
+            lastReportTs: call.lastReportTs,
+            ...(heardTs != null ? { heardTs } : {}),
+            ...(body.ifFresh === true ? { ifFresh: true as const } : {}),
+            ...(body.replay === true ? { replay: true as const } : {}),
+          });
+          if (window == null) {
+            res.setHeader('Content-Type', 'application/x-ndjson');
+            writeNdjson(res, { t: 'dropped' });
+            res.end();
+            emitLog('dropped', { decision: { t: 'dropped' } });
+            return;
+          }
+          reportSince = window;
+        }
+
         let btwQuestion: string | undefined;
         let btwAnswer: string | undefined;
         if (kind === 'btw') {
@@ -831,9 +854,9 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         } else if (kind === 'hello' && !brief) {
           digest = '(none)';
         } else {
-          const since = call.lastReportTs == null
+          const since = reportSince ?? (call.lastReportTs == null
             ? events.slice(-60)
-            : events.filter((e) => e.ts > call.lastReportTs!);
+            : events.filter((e) => e.ts > call.lastReportTs!));
           let digestWindow = kind === 'progress' && progressFresh ? progressFresh : since;
           if (kind === 'utterance' && call.lastReportTs != null) {
             let lastAgent: (typeof events)[number] | undefined;

@@ -1,0 +1,25 @@
+import type { TranscriptEvent } from '@tierwyn/shared';
+import { pendingApprovals } from './facts.js';
+
+function isNews(e: TranscriptEvent): boolean {
+  if (e.type === 'error') return true;
+  return e.type === 'message' && (e.payload as { final?: boolean }).final !== false;
+}
+
+/** Events a report turn should digest, or `null` when there is nothing new to say. */
+export function pickupWindow(
+  events: TranscriptEvent[],
+  o: { lastReportTs: number | null; heardTs?: number; ifFresh?: boolean; replay?: boolean },
+): TranscriptEvent[] | null {
+  const full = events.slice(-60);
+  const cursorParts: number[] = [];
+  if (o.lastReportTs != null && Number.isFinite(o.lastReportTs)) cursorParts.push(o.lastReportTs);
+  if (o.heardTs != null && Number.isFinite(o.heardTs)) cursorParts.push(o.heardTs);
+  const cursor = cursorParts.length ? Math.max(...cursorParts) : null;
+  if (o.replay || cursor == null || (o.ifFresh && pendingApprovals(events).length > 0)) {
+    return full;
+  }
+  const since = events.filter((e) => e.ts > cursor);
+  if (o.ifFresh && !since.some(isNews)) return null;
+  return since;
+}

@@ -1205,6 +1205,15 @@ describe('voice-call routes', () => {
       expect(backend.inputs).toHaveLength(2);
       expect(backend.inputs[1]?.digest).toContain('Migration finished cleanly');
       expect(backend.inputs[1]?.digest).not.toContain('migrate the old rows');
+
+      const fresh = await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'report', ifFresh: true }),
+      });
+      expect(fresh.status).toBe(200);
+      expect(await readNdjson(fresh)).toEqual([{ t: 'dropped' }]);
+      expect(backend.inputs).toHaveLength(2);
     } finally {
       await close();
     }
