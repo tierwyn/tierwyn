@@ -168,7 +168,7 @@ describe('voice call adapter frame', () => {
     });
     await mgr.steerSession(sid, 'send the tests');
     await wait();
-    expect(made[0]!.steered).toEqual(['send the tests']);
+    expect(made[0]!.steered).toEqual([expect.stringMatching(/^\*\*Current Bearer .*\n\nsend the tests$/)]);
     const steer = listEventsForConversation(db, conversationId).find((e) => e.type === 'steer')!;
     expect((steer.payload as { text: string }).text).toBe('send the tests');
   });

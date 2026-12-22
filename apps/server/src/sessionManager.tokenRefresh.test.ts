@@ -176,7 +176,49 @@ describe('SessionManager spawn token refresh', () => {
     },
   );
 
-  it('live token on subagent_notify wake at minute 29 slides expiry and prepends no stub', async () => {
+  // Prod 2026-12-22 12:13: a voice steer landed mid-turn, slid the live token but
+  // never named it; the resumed context held several older stubs and the agent
+  // sent a revoked one (401).
+  it.each([
+    ['typed', {}],
+    ['voice', { voiceCall: true }],
+    ['child notify', { source: 'subagent_notify' }],
+  ] as const)('%s steer into a live session names the current Bearer, not a dead earlier one', async (_label, meta) => {
+    const dead = issueSpawnToken(convId, 'sess-prev', 'spawn');
+    revokeSpawnTokensForSession('sess-prev');
+    const current = issueSpawnToken(convId, 'sess-live', 'spawn');
+    createSession(db, { id: 'sess-live', conversationId: convId });
+    (mgr as any).sessions.set('sess-live', {
+      id: 'sess-live', conversationId: convId, agentType: 'claude-code', profileId,
+      injectable: true, abortController: new AbortController(), attachmentTempFiles: [], steerQueue: [],
+    });
+    const parked = (mgr as any).pullNextSteer('sess-live');
+    await mgr.steerSession('sess-live', 'message the child', undefined, meta as any);
+    const { text } = await parked;
+
+    const bearer = text.match(/`([0-9a-f-]{36})`/)?.[1];
+    expect(bearer).toBe(current);
+    expect(validateSpawnToken(bearer, convId)).toBe(true);
+    expect(validateSpawnToken(dead, convId)).toBe(false);
+    expect(text).toContain('message the child');
+    // The Bearer reaches the adapter only, never the persisted transcript.
+    const rows = db.prepare('SELECT payload FROM events').all() as { payload: string }[];
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.some((r) => r.payload.includes(current))).toBe(false);
+  });
+
+  it('raw slash text keeps its leading slash when the token is live', async () => {
+    issueSpawnToken(convId, 'sess-slash', 'spawn');
+    createSession(db, { id: 'sess-slash', conversationId: convId });
+    (mgr as any).sessions.set('sess-slash', {
+      id: 'sess-slash', conversationId: convId, agentType: 'claude-code', profileId,
+      abortController: new AbortController(), attachmentTempFiles: [],
+      steerQueue: [{ id: 'm', type: 'queue', text: '/compact', ts: Date.now() }],
+    });
+    expect((await (mgr as any).pullNextSteer('sess-slash')).text).toBe('/compact');
+  });
+
+  it('live token on subagent_notify wake at minute 29 slides expiry and names it without a full stub', async () => {
     vi.useFakeTimers();
     const t0 = Date.now();
     vi.setSystemTime(t0);
@@ -197,7 +239,9 @@ describe('SessionManager spawn token refresh', () => {
 
     vi.setSystemTime(t0 + 29 * 60_000);
     const pulled = await (mgr as any).pullNextSteer('sess-slide');
-    expect(pulled.text).toBe('kid done');
+    expect(pulled.text).toContain(token);
+    expect(pulled.text).not.toContain('## Delegation');
+    expect(pulled.text.endsWith('kid done')).toBe(true);
     const after = peekSpawnToken(token)!;
     expect(after.expiresAt).toBe(Date.now() + SPAWN_TOKEN_TTL_MS);
   });

@@ -870,7 +870,7 @@ describe('SessionManager steering', () => {
     await new Promise((r) => setTimeout(r, 10));
 
     expect(result.mode).toBe('injected');
-    expect(made[0].steered).toEqual(['steer me']);
+    expect(made[0].steered).toEqual([expect.stringMatching(/^\*\*Current Bearer .*\n\nsteer me$/)]);
     // handlePrompt internally creates 2 instances (main + compactor) for a fresh session.
     // If a follow-up turn were spawned it would create 3+ more. Checking made.length === 2
     // confirms only one handlePrompt call ran (no follow-up dispatched).
@@ -1034,7 +1034,7 @@ describe('SessionManager Force Steer (intent)', () => {
     await new Promise((r) => setTimeout(r, 10));
 
     expect(result.mode).toBe('injected');
-    expect(made[0].steered).toEqual(['steer me']);
+    expect(made[0].steered).toEqual([expect.stringMatching(/^\*\*Current Bearer .*\n\nsteer me$/)]);
   });
 
   it('intent omitted on non-injectable → queued', async () => {
@@ -1160,7 +1160,7 @@ describe('SessionManager Force Steer (intent)', () => {
     made[0].finish();
     await new Promise((r) => setTimeout(r, 40));
 
-    expect(made[0].steered).toEqual(['after this turn']);
+    expect(made[0].steered).toEqual([expect.stringMatching(/^\*\*Current Bearer .*\n\nafter this turn$/)]);
     expect(mgr.getSession(sid)?.steerQueue).toHaveLength(0);
 
     const emptyQueueFrames = broadcasts.filter(
@@ -1193,7 +1193,7 @@ describe('SessionManager Force Steer (intent)', () => {
     expect(result.queueLength).toBe(1);
     // Allow the soft-end steer loop to consume the force item.
     await new Promise((r) => setTimeout(r, 40));
-    expect(made[0].steered).toEqual(['cut in']);
+    expect(made[0].steered).toEqual([expect.stringMatching(/^\*\*Current Bearer .*\n\ncut in$/)]);
   });
 
   it("intent:'force' without interruptTurn → queued with message, no throw", async () => {
@@ -1227,7 +1227,7 @@ describe('SessionManager Force Steer (intent)', () => {
     // interruptTurn already released sendPrompt → steer loop should drain
     await new Promise((r) => setTimeout(r, 40));
 
-    expect(made[0].steered).toEqual(['redirect now']);
+    expect(made[0].steered).toEqual([expect.stringMatching(/^\*\*Current Bearer .*\n\nredirect now$/)]);
     expect(mgr.getSession(sid)?.steerQueue).toHaveLength(0);
 
     // Force reinject must persist as prompt (new turn), not steer — otherwise
@@ -1260,7 +1260,7 @@ describe('SessionManager Force Steer (intent)', () => {
     );
     await new Promise((r) => setTimeout(r, 40));
 
-    expect(made[0].steered).toEqual(['describe this']);
+    expect(made[0].steered).toEqual([expect.stringMatching(/^\*\*Current Bearer .*\n\ndescribe this$/)]);
     const atts = made[0].steeredAttachments[0] ?? [];
     expect(atts).toHaveLength(1);
     expect(atts[0].tempPath).toBeTruthy();
@@ -1288,7 +1288,7 @@ describe('SessionManager Force Steer (intent)', () => {
     // interruptTurn still called (adapter no-ops if already done — SoftCancel counts it)
     await new Promise((r) => setTimeout(r, 40));
 
-    expect(made[0].steered).toEqual(['late force']);
+    expect(made[0].steered).toEqual([expect.stringMatching(/^\*\*Current Bearer .*\n\nlate force$/)]);
   });
 
   it('stopSession after Force Steer clears the source:force item', async () => {
@@ -1657,7 +1657,7 @@ describe('SessionManager mid-turn fresh new session queue drain', () => {
     await new Promise((r) => setTimeout(r, 100));
 
     // First plain message was consumed in-process by made[0]
-    expect(made[0].steered).toContain('plain mid-turn 1');
+    expect(made[0].steered).toContainEqual(expect.stringMatching(/\n\nplain mid-turn 1$/));
     // Fresh message was NOT consumed in-process by made[0]
     expect(made[0].steered).not.toContain('fresh mid-turn 2');
 

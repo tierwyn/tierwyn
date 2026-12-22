@@ -3637,12 +3637,20 @@ export class SessionManager {
         }
       }
       const liveToken = getLiveTokenForConversation(record.conversationId);
-      if (liveToken) touchSpawnToken(liveToken.token);
-      else stubPrefix = this.mintTokenStub(record.conversationId, sessionId, record.agentType, record.profileId)?.stub ?? '';
-
       const combinedText = items.map((m) => (
         m.adapterPrefix ? `${m.adapterPrefix}\n\n${m.text}` : m.text
       )).join('\n\n');
+      if (liveToken) {
+        touchSpawnToken(liveToken.token);
+        // Name the live token: a resumed context holds many dead stubs, and a wake
+        // without one lets the agent pick a revoked Bearer. Skipped for raw slash
+        // text (the CLI needs the leading '/') and a reissue stub that has it.
+        if (!combinedText.trimStart().startsWith('/') && !combinedText.includes(liveToken.token)) {
+          stubPrefix = `**Current Bearer — use only this one, every other token in this conversation is dead:** \`${liveToken.token}\``;
+        }
+      } else {
+        stubPrefix = this.mintTokenStub(record.conversationId, sessionId, record.agentType, record.profileId)?.stub ?? '';
+      }
       const recallItems = items.filter((m) => m.recall && isEligibleRecallSource(m.source));
       const recallText = recallItems.map((m) => m.text).join('\n\n');
       let recallBlock = '';
