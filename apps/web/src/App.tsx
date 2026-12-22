@@ -11,7 +11,7 @@ import { LoadingScreen } from './components/LoadingScreen.js';
 import { OutputPane } from './components/OutputPane.js';
 import { TranscriptErrorBoundary } from './components/TranscriptErrorBoundary.js';
 import { InputBar, type InputBarHandle } from './components/InputBar.js';
-import { VoiceCallAwayBanner, VoiceCallBar } from './components/VoiceCallBar.js';
+import { HeldCallRows, VoiceCallBar } from './components/VoiceCallBar.js';
 import { useVoiceCall } from './useVoiceCall.js';
 import { decideCallSend, lastPendingInteraction } from './voiceCall/sendDecision.js';
 import { wrapForwardedText } from './voiceCall/reading.js';
@@ -3246,6 +3246,16 @@ function Shell({ onDeauthenticate }: ShellProps) {
     ttsProvider: tts?.provider ?? 'browser',
   });
   const callHereLive = voiceCall.active && voiceCall.callConversationId === conversation?.id;
+  const heldConversationIds = useMemo(
+    () => new Set(voiceCall.held.map((r) => r.conversationId)),
+    [voiceCall.held],
+  );
+  const voiceCallAway = voiceCall.active && voiceCall.callConversationId && voiceCall.callConversationId !== conversation?.id
+    ? {
+      awayTitle: voiceCall.callTitle || 'another conversation',
+      onReturn: () => { void selectConversationById(voiceCall.callConversationId!); },
+    }
+    : {};
   const voiceCallBarProps = {
     chip: voiceCall.chip,
     level: voiceCall.level,
@@ -3262,6 +3272,8 @@ function Shell({ onDeauthenticate }: ShellProps) {
     onToggleInputMode: voiceCall.toggleInputMode,
     onPttDown: voiceCall.pttDown,
     onPttUp: voiceCall.pttUp,
+    heldCount: voiceCall.held.length,
+    ...voiceCallAway,
   };
   voiceCallBtwHandlerRef.current = voiceCall.onBtwUpdated;
   voiceCallRenameRef.current = voiceCall.renameCall;
@@ -4538,6 +4550,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
         errorRecoveredConversationIds={errorRecoveredConversationIds}
         wsObservedConversationIds={wsObservedConversationIds}
         callConversationId={callConversationIdLive}
+        heldConversationIds={heldConversationIds}
         helpersRunningIds={helpersRunningIds}
         unreadConversationIds={unreadConversationIds}
         clearUnread={clearUnread}
@@ -5013,16 +5026,19 @@ function Shell({ onDeauthenticate }: ShellProps) {
             </>
           )}
           {sandboxInfoBar}
-          {callHereLive && (
+          {voiceCall.active && (
             <VoiceCallBar {...voiceCallBarProps} />
           )}
-          {callConversationIdLive && callConversationIdLive !== conversation?.id && (
-            <VoiceCallAwayBanner
-              title={voiceCall.callTitle || 'another conversation'}
-              onReturn={() => { void selectConversationById(callConversationIdLive); }}
-              onHangup={voiceCall.hangup}
-            />
-          )}
+          <HeldCallRows
+            rows={voiceCall.held}
+            notice={voiceCall.active ? null : voiceCall.error}
+            onOpen={(row) => { void selectConversationById(row.conversationId); }}
+            onResume={(row) => {
+              ensureUnlockedAudio();
+              voiceCall.pressCall(row);
+            }}
+            onHangup={(row) => voiceCall.hangupHeld(row.callId)}
+          />
           <InputBar
             ref={inputBarRef}
             profiles={chatProfiles}
@@ -5106,7 +5122,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
             onOpenRules={conversation && project && !project.system ? () => setRulesTarget({ kind: 'conversation', conversation, project }) : undefined}
             commandsRev={commandsRev}
             sandboxInfoBar={sandboxInfoBar}
-            callStrip={callHereLive ? <VoiceCallBar {...voiceCallBarProps} stripOnly /> : undefined}
+            callStrip={voiceCall.active ? <VoiceCallBar {...voiceCallBarProps} stripOnly /> : undefined}
           />
           </>
         )}

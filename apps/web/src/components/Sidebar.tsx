@@ -201,6 +201,8 @@ interface Props {
   helpersRunningIds?: ReadonlySet<string>;
   /** Conversation hosting the live voice call (sidebar 📞 badge). */
   callConversationId?: string | null;
+  /** Conversations with a voice call on hold (sidebar ⏸ badge). */
+  heldConversationIds?: ReadonlySet<string>;
   unreadConversationIds: string[];
   clearUnread: (conversationId: string) => void;
   /** Header-pill badge status for the currently-selected conversation.
@@ -537,6 +539,7 @@ export function Sidebar({
   wsObservedConversationIds,
   helpersRunningIds,
   callConversationId = null,
+  heldConversationIds,
   unreadConversationIds,
   clearUnread,
   selectedBadgeStatus,
@@ -4673,6 +4676,7 @@ export function Sidebar({
                             project={projectFor(c)}
                             isUnread={isUnread}
                             onCall={callConversationId === c.id}
+                            onHold={heldConversationIds?.has(c.id)}
                             onToggleFold={toggleParentFold}
                             onToggleSelect={toggleSelect}
                             onSelectConversation={selectConversationRow}
@@ -4965,6 +4969,7 @@ export function Sidebar({
                     project={proj}
                     isUnread={isUnread}
                     onCall={callConversationId === c.id}
+                    onHold={heldConversationIds?.has(c.id)}
                     onToggleFold={toggleParentFold}
                     onToggleSelect={toggleSelect}
                     onSelectConversation={selectConversationRow}
@@ -5175,6 +5180,7 @@ export function Sidebar({
                               project={proj}
                               isUnread={isUnread}
                               onCall={callConversationId === c.id}
+                              onHold={heldConversationIds?.has(c.id)}
                               onToggleFold={toggleParentFold}
                               onToggleSelect={toggleSelect}
                               onSelectConversation={selectConversationRow}

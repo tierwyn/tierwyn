@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { VoiceCallInputMode } from '@tierwyn/shared';
 import type { VoiceCallCaption, VoiceCallChip } from '../useVoiceCall.js';
+import { heldLabel, type HeldCall } from '../voiceCall/heldCalls.js';
 
 interface Props {
   chip: VoiceCallChip;
@@ -22,6 +23,9 @@ interface Props {
   stripOnly?: boolean;
   /** Initial transcript visibility; defaults to expanded on narrow (mobile) screens only. */
   defaultExpanded?: boolean;
+  awayTitle?: string;
+  onReturn?: () => void;
+  heldCount?: number;
 }
 
 /** Desktop composer is always open, so the transcript starts collapsed there.
@@ -64,6 +68,7 @@ export function VoiceCallBar({
   inputMode = 'auto', holding = false,
   onMute, onHangup, onCancelSend, onToggleInputMode, onPttDown, onPttUp,
   stripOnly = false, defaultExpanded,
+  awayTitle, onReturn, heldCount = 0,
 }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const push = inputMode === 'push';
@@ -72,8 +77,9 @@ export function VoiceCallBar({
 
   useEffect(() => {
     // Inside the mobile sheet, focus belongs to the textarea (keyboard stays up).
-    if (!stripOnly) rootRef.current?.focus();
-  }, [stripOnly]);
+    // Opening another chat must not steal focus from that chat's composer.
+    if (!stripOnly && !awayTitle) rootRef.current?.focus();
+  }, [stripOnly, awayTitle]);
 
   const chipText = chip === 'agent'
     ? `${CHIP_LABEL[chip]} (${formatElapsed(agentElapsedSec)})`
@@ -126,6 +132,17 @@ export function VoiceCallBar({
           <span className={`voice-call-chip voice-call-chip-${chip}`}>
             {chipText}
           </span>
+        )}
+        {awayTitle && (
+          <span className="voice-call-away-text" title={awayTitle}>{awayTitle}</span>
+        )}
+        {onReturn && (
+          <button type="button" className="voice-call-btn" onClick={onReturn} title="Go to the call conversation">
+            Return
+          </button>
+        )}
+        {heldCount > 0 && (
+          <span className="voice-call-held-count">{heldCount} on hold</span>
         )}
         <span className="voice-call-meter" aria-hidden="true">
           <span className="voice-call-meter-fill" style={{ width: `${Math.round(Math.min(1, level) * 100)}%` }} />
@@ -199,23 +216,45 @@ export function VoiceCallBar({
   );
 }
 
-/** Slim banner shown while viewing a chat other than the one hosting the call. */
-export function VoiceCallAwayBanner({ title, onReturn, onHangup }: {
-  title: string;
-  onReturn: () => void;
-  onHangup: () => void;
+export function HeldCallRows({
+  rows, notice, onOpen, onResume, onHangup,
+}: {
+  rows: HeldCall[];
+  notice: string | null;
+  onOpen: (r: HeldCall) => void;
+  onResume: (r: HeldCall) => void;
+  onHangup: (r: HeldCall) => void;
 }) {
+  if (!rows.length && !notice) return null;
   return (
-    <div className="voice-call-bar voice-call-away" role="status" aria-label="Voice call in another conversation">
-      <div className="voice-call-bar-row">
-        <span className="voice-call-away-text" title={title}>📞 On call in <strong>{title}</strong></span>
-        <button type="button" className="voice-call-btn" onClick={onReturn} title="Go to the call conversation">
-          Return
-        </button>
-        <button type="button" className="voice-call-btn voice-call-hangup" onClick={onHangup} title="Hang up">
-          Hang up
-        </button>
-      </div>
-    </div>
+    <>
+      {notice && <div className="voice-call-error" role="alert">{notice}</div>}
+      {rows.map((r) => (
+        <div
+          key={r.callId}
+          className="voice-call-bar voice-call-away voice-call-held-row"
+          role="status"
+          aria-label={`Voice call on hold: ${r.title}`}
+        >
+          <div className="voice-call-bar-row">
+            <button
+              type="button"
+              className="voice-call-held-title"
+              onClick={() => onOpen(r)}
+              title={r.title}
+            >
+              {r.title}
+            </button>
+            <span className="voice-call-held-label">{heldLabel(r)}</span>
+            <button type="button" className="voice-call-btn" onClick={() => onResume(r)}>
+              Resume
+            </button>
+            <button type="button" className="voice-call-btn voice-call-hangup" onClick={() => onHangup(r)}>
+              Hang up
+            </button>
+          </div>
+        </div>
+      ))}
+    </>
   );
 }

@@ -2,7 +2,9 @@ import React from 'react';
 import { describe, it, expect } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
-import { VoiceCallBar } from './VoiceCallBar.js';
+import { HeldCallRows, VoiceCallBar } from './VoiceCallBar.js';
+import type { HeldCall } from '../voiceCall/heldCalls.js';
+import { IDLE_TURN_WATCH } from '../voiceCall/turnWatch.js';
 
 const noop = () => {};
 const base = {
@@ -45,5 +47,50 @@ describe('VoiceCallBar mobile sheet', () => {
   it('hides the in-page bar while the composer sheet is open (no double strip)', () => {
     const css = readFileSync(new URL('../styles/index.css', import.meta.url), 'utf8');
     expect(css).toContain('body:has(.mobile-input-overlay) .voice-call-bar:not(.is-strip):not(.voice-call-away) { display: none; }');
+  });
+});
+
+const held = (id: string, patch?: Partial<HeldCall>): HeldCall => ({
+  callId: 'call-' + id,
+  conversationId: id,
+  title: id,
+  fact: null,
+  replay: false,
+  watch: IDLE_TURN_WATCH,
+  ...patch,
+});
+
+describe('HeldCallRows', () => {
+  it('one row per held call, with its label and both controls', () => {
+    const out = renderToStaticMarkup(<HeldCallRows rows={[held('a', { fact: 'approval' }), held('b')]} notice={null} onOpen={noop} onResume={noop} onHangup={noop} />);
+    expect(out.match(/voice-call-held-row/g)).toHaveLength(2);
+    expect(out).toContain('Needs approval');
+    expect(out).toContain('On hold');
+    expect(out.match(/>Resume</g)).toHaveLength(2);
+    expect(out.match(/>Hang up</g)).toHaveLength(2);
+  });
+  it('shows the notice even with no rows, and nothing when both are empty', () => {
+    const r = (notice: string | null) => renderToStaticMarkup(<HeldCallRows rows={[]} notice={notice} onOpen={noop} onResume={noop} onHangup={noop} />);
+    expect(r('Could not start')).toContain('role="alert"');
+    expect(r(null)).toBe('');
+  });
+});
+
+describe('VoiceCallBar away and held count', () => {
+  it('names the call and offers Return only when away', () => {
+    expect(html({ awayTitle: 'Billing', onReturn: noop })).toContain('Billing');
+    expect(html({ awayTitle: 'Billing', onReturn: noop })).toContain('>Return<');
+    expect(html()).not.toContain('>Return<');
+  });
+  it('the strip shows the number of held calls', () => {
+    expect(html({ stripOnly: true, heldCount: 2 })).toContain('2 on hold');
+    expect(html({ stripOnly: true, heldCount: 0 })).not.toContain('on hold');
+  });
+  it('App derives every badge from the same held list', () => {
+    const app = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
+    expect(app).toContain('heldCount: voiceCall.held.length');
+    expect(app).toContain('rows={voiceCall.held}');
+    expect(app).toMatch(/new Set\(voiceCall\.held\.map\(\(\w+\) => \w+\.conversationId\)\)/);
+    expect(app).not.toContain('VoiceCallAwayBanner');
   });
 });
