@@ -8,6 +8,7 @@ import {
   languageLabel,
   spawnResultSpeakText,
   speakable,
+  spokenFriendly,
   type SpeakScopeItem,
 } from './speak.js';
 
@@ -1341,5 +1342,41 @@ describe('playWithMode', () => {
     const [, retryInit] = retryCalls[0] as unknown as [string, RequestInit];
     expect(String(retryInit.body)).toBe(firstBody);
     park.ttsParkStop();
+  });
+});
+
+describe('spokenFriendly', () => {
+  it('strips UUIDs and collapses leftover whitespace', () => {
+    expect(spokenFriendly('task 1e03ee1d-d6a2-4a47-8b2a-1234567890ab done')).toBe('task done');
+    expect(spokenFriendly('id (1e03ee1d-d6a2-4a47-8b2a-1234567890ab) ready')).toBe('id ready');
+  });
+
+  it('strips commit hashes (7+ hex chars with digit and letter)', () => {
+    expect(spokenFriendly('merged abc1234 into main')).toBe('merged into main');
+    expect(spokenFriendly('commit 1e03ee1d9f0a landed')).toBe('commit landed');
+  });
+
+  it('strips base64 and long unpronounceable blobs', () => {
+    expect(spokenFriendly('token YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo= expired')).toBe('token expired');
+    expect(spokenFriendly('blob bcdfghjklmnpqrstvwxyz1234 failed')).toBe('blob failed');
+  });
+
+  it('preserves plain numbers, versions, dates, and short ids', () => {
+    expect(spokenFriendly('version v1.2.3 released on 2026-12-22 with 42 fixes')).toBe(
+      'version v1.2.3 released on 2026-12-22 with 42 fixes',
+    );
+    expect(spokenFriendly('short id a1b2c3 and count 1234567')).toBe('short id a1b2c3 and count 1234567');
+  });
+
+  it('transforms file paths into speakable words', () => {
+    expect(spokenFriendly('updated apps/web/src/components/report.tsx today')).toBe(
+      'updated components report today',
+    );
+  });
+
+  it('returns empty string when nothing speakable remains', () => {
+    expect(spokenFriendly('1e03ee1d-d6a2-4a47-8b2a-1234567890ab')).toBe('');
+    expect(spokenFriendly('  (1e03ee1d-d6a2-4a47-8b2a-1234567890ab)  ')).toBe('');
+    expect(spokenFriendly('abc1234.')).toBe('');
   });
 });

@@ -4,6 +4,7 @@
  */
 
 import type { TtsProvider } from '@tierwyn/shared';
+import { spokenFriendly } from '../speak.js';
 
 const SILENT_WAV =
   'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=';
@@ -60,7 +61,7 @@ export function createTtsQueue(opts: TtsQueueOpts): TtsQueue {
 
   const queue: TtsQueue = {
     enqueue(text: string, o?: { lead?: Blob; onEnd?: (r: SpeechOutcome) => void }) {
-      const t = text.trim();
+      const t = spokenFriendly(text);
       if (!t) return;
       jobs.push({
         text: t,

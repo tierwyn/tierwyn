@@ -153,4 +153,26 @@ describe('createTtsQueue', () => {
     await tick();
     expect(log).toEqual(['a:played', 'b:cut', 'c:unheard']);
   });
+
+  it('sanitises UUIDs, hashes, and drops empty-after-sanitise sentences before synthesis', async () => {
+    const synthTexts: string[] = [];
+    const audio = new FakeAudio();
+    const AudioCtor = function AudioCtor() { return audio; } as unknown as { new (src?: string): HTMLAudioElement };
+    const q = createTtsQueue({
+      provider: 'piper',
+      synthesize: async (text) => {
+        synthTexts.push(text);
+        return blobOf(8);
+      },
+      AudioCtor,
+    });
+
+    q.enqueue('1e03ee1d-d6a2-4a47-8b2a-1234567890ab');
+    q.enqueue('task 1e03ee1d-d6a2-4a47-8b2a-1234567890ab done in abc1234');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(synthTexts).toEqual(['task done in']);
+    audio.onended?.();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(q.playing).toBe(false);
+  });
 });
