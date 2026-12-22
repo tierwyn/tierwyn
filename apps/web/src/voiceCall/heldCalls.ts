@@ -6,7 +6,12 @@ export const MAX_CALLS = 3;
 export const CALLS_KEY = 'tierwyn.voiceCall.calls';
 const LEGACY_KEY = 'tierwyn.voiceCall.active';
 
-export type HeldFact = 'approval' | 'error' | 'finished';
+export type HeldFact = 'approval' | 'error' | 'answer' | 'finished';
+
+export interface HeldNews {
+  at: number;
+  tries: number;
+}
 
 export interface HeldCall {
   callId: string;
@@ -16,6 +21,8 @@ export interface HeldCall {
   replay: boolean;
   heardTs?: number;
   watch: TurnWatch;
+  news: HeldNews | null;
+  btwIds: string[];
 }
 
 export interface SavedLine {
@@ -29,10 +36,12 @@ export function holdLine(line: CallLine, ttsPlaying: boolean): HeldCall {
     callId: line.callId,
     conversationId: line.conversationId,
     title: line.title,
-    fact: null,
+    fact: line.spokenInteraction ? 'approval' : null,
     replay: ttsPlaying || Boolean(line.turnQueue.inFlightKind),
     ...(line.lastSpokenMsgTs != null ? { heardTs: line.lastSpokenMsgTs } : {}),
     watch: { sawRunning: line.watch.sawRunning, gap: line.watch.gap },
+    news: null,
+    btwIds: [...line.pendingBtw],
   };
 }
 
@@ -43,7 +52,7 @@ export function pickupFor(row: HeldCall): PickupReport {
 
 export function stepHeldCalls(
   rows: HeldCall[],
-  i: { statuses: Record<string, AgentStatus>; synced: boolean },
+  i: { statuses: Record<string, AgentStatus>; synced: boolean; now: number; onScreen?: string },
 ): HeldCall[] {
   let changed = false;
   const next = rows.map((row) => {
@@ -51,17 +60,39 @@ export function stepHeldCalls(
     const running = st === 'running' || st === 'waiting';
     const { watch, edge } = stepTurnWatch(row.watch, { running, synced: i.synced });
     let fact = row.fact;
+    let news = row.news;
     if (i.synced) {
-      if (st === 'waiting') fact = 'approval';
-      else if (edge === 'end' || edge === 'end-after-gap') fact = st === 'error' ? 'error' : 'finished';
-      else if (fact === 'approval') fact = null;
+      if (st === 'waiting') {
+        if (fact !== 'approval') news = { at: i.now, tries: 0 };
+        fact = 'approval';
+      } else if (edge === 'end' || edge === 'end-after-gap') {
+        fact = st === 'error' ? 'error' : 'finished';
+        news = { at: i.now, tries: 0 };
+      } else if (fact === 'approval') {
+        fact = null;
+        news = null;
+      }
+      if (edge === 'start' && st !== 'waiting') news = null;
     }
+    if (i.onScreen === row.conversationId) news = null;
     const watchSame = watch.sawRunning === row.watch.sawRunning && watch.gap === row.watch.gap;
-    if (watchSame && fact === row.fact) return row;
+    if (watchSame && fact === row.fact && news === row.news) return row;
     changed = true;
-    return { ...row, fact, watch };
+    return { ...row, fact, news, watch };
   });
   return changed ? next : rows;
+}
+
+export function answerHeld(rows: HeldCall[], btwId: string, now: number): HeldCall[] {
+  if (!rows.some((r) => r.btwIds.includes(btwId))) return rows;
+  return rows.map((r) => {
+    if (!r.btwIds.includes(btwId)) return r;
+    return {
+      ...r,
+      fact: r.fact === 'approval' ? 'approval' : 'answer',
+      news: { at: now, tries: 0 },
+    };
+  });
 }
 
 export function planCallPress(i: {
@@ -81,6 +112,7 @@ export function planCallPress(i: {
 export function heldLabel(row: HeldCall): string {
   if (row.fact === 'approval') return 'Needs approval';
   if (row.fact === 'error') return 'Hit an error';
+  if (row.fact === 'answer') return 'Has an answer';
   if (row.fact === 'finished') return 'Finished';
   if (row.replay) return 'Has an update';
   return 'On hold';
@@ -90,13 +122,23 @@ function parseHeld(raw: unknown): HeldCall | null {
   if (!raw || typeof raw !== 'object') return null;
   const o = raw as Record<string, unknown>;
   if (typeof o.callId !== 'string' || typeof o.conversationId !== 'string' || typeof o.title !== 'string') return null;
-  const fact = o.fact === 'approval' || o.fact === 'error' || o.fact === 'finished' ? o.fact : null;
+  const fact = o.fact === 'approval' || o.fact === 'error' || o.fact === 'finished' || o.fact === 'answer' ? o.fact : null;
   const replay = o.replay === true;
   const watchRaw = o.watch && typeof o.watch === 'object' ? o.watch as Record<string, unknown> : null;
   const watch: TurnWatch = watchRaw
     ? { sawRunning: watchRaw.sawRunning === true, gap: watchRaw.gap === true }
     : IDLE_TURN_WATCH;
   const heardTs = typeof o.heardTs === 'number' && Number.isFinite(o.heardTs) ? o.heardTs : undefined;
+  let news: HeldNews | null = null;
+  if (o.news && typeof o.news === 'object') {
+    const n = o.news as Record<string, unknown>;
+    if (typeof n.at === 'number' && Number.isFinite(n.at) && typeof n.tries === 'number' && Number.isFinite(n.tries)) {
+      news = { at: n.at, tries: n.tries };
+    }
+  }
+  const btwIds = Array.isArray(o.btwIds)
+    ? o.btwIds.filter((x): x is string => typeof x === 'string')
+    : [];
   return {
     callId: o.callId,
     conversationId: o.conversationId,
@@ -105,6 +147,8 @@ function parseHeld(raw: unknown): HeldCall | null {
     replay,
     ...(heardTs != null ? { heardTs } : {}),
     watch,
+    news,
+    btwIds,
   };
 }
 
@@ -136,6 +180,8 @@ export function loadCalls(s: Pick<Storage, 'getItem' | 'removeItem'>): { held: H
         fact: null,
         replay: false,
         watch: IDLE_TURN_WATCH,
+        news: null,
+        btwIds: [],
       });
       rejoin = line.conversationId;
     }

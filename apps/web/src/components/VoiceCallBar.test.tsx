@@ -57,6 +57,8 @@ const held = (id: string, patch?: Partial<HeldCall>): HeldCall => ({
   fact: null,
   replay: false,
   watch: IDLE_TURN_WATCH,
+  news: null,
+  btwIds: [],
   ...patch,
 });
 

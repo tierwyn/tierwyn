@@ -1054,9 +1054,11 @@ function latestFinalMsgTs(events: NormalisedEvent[]): number | null {
     const next = stepHeldCalls(heldRef.current, {
       statuses: opts.conversationStatuses ?? {},
       synced: opts.statusesSynced,
+      now: Date.now(),
+      onScreen: typeof document !== 'undefined' && document.hidden ? undefined : opts.conversationId,
     });
     if (next !== heldRef.current) updateHeld(next);
-  }, [opts.conversationStatuses, opts.statusesSynced]);
+  }, [opts.conversationStatuses, opts.statusesSynced, held, opts.conversationId]);
 
   // Keep the call alive when switching to another conversation; it stays bound
   // to the attached line and is still active when the operator switches back.

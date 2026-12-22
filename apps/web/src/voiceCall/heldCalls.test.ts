@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createCallLine } from './callLine.js';
 import {
+  answerHeld,
+  CALLS_KEY,
   heldLabel,
   holdLine,
   loadCalls,
@@ -21,11 +23,13 @@ function row(id: string, patch?: Partial<HeldCall>): HeldCall {
     fact: null,
     replay: false,
     watch: IDLE_TURN_WATCH,
+    news: null,
+    btwIds: [],
     ...patch,
   };
 }
 
-function steps(r: HeldCall, inputs: Array<{ statuses: Record<string, AgentStatus>; synced: boolean }>): Array<HeldCall['fact']> {
+function steps(r: HeldCall, inputs: Array<{ statuses: Record<string, AgentStatus>; synced: boolean; now: number }>): Array<HeldCall['fact']> {
   let rows = [r];
   return inputs.map((i) => {
     rows = stepHeldCalls(rows, i);
@@ -40,8 +44,8 @@ const store: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = {
   removeItem: (k) => { storeMap.delete(k); },
 };
 
-const s = (st: AgentStatus | null, synced = true): { statuses: Record<string, AgentStatus>; synced: boolean } =>
-  ({ statuses: st ? { a: st } : {}, synced });
+const s = (st: AgentStatus | null, synced = true): { statuses: Record<string, AgentStatus>; synced: boolean; now: number } =>
+  ({ statuses: st ? { a: st } : {}, synced, now: 0 });
 
 describe('heldCalls', () => {
   it('derives facts from status changes', () => {
@@ -100,5 +104,58 @@ describe('heldCalls', () => {
     expect(heldLabel(row('a', { fact: 'finished' }))).toBe('Finished');
     expect(heldLabel(row('a', { replay: true }))).toBe('Has an update');
     expect(heldLabel(row('a'))).toBe('On hold');
+  });
+
+  describe('news', () => {
+    const step = (rows: HeldCall[], st: AgentStatus | null, now: number, x: { synced?: boolean; onScreen?: string } = {}) =>
+      stepHeldCalls(rows, { statuses: st ? { a: st } : {}, synced: x.synced ?? true, now, onScreen: x.onScreen });
+    const running = { sawRunning: true, gap: false };
+
+    it('a new fact makes news once', () => {
+      const a = step([row('a', { watch: running })], 'waiting', 5);
+      expect(a[0]!.news).toEqual({ at: 5, tries: 0 });
+      expect(step(a, 'waiting', 9)).toBe(a);
+    });
+    it('the same fact again is new news', () => {
+      let rows = step([row('a', { watch: running })], 'done', 5);
+      rows = step(rows.map((r) => ({ ...r, news: null })), 'running', 6);
+      expect(step(rows, 'done', 7)[0]).toMatchObject({ fact: 'finished', news: { at: 7, tries: 0 } });
+    });
+    it('news goes stale when the approval is given or the agent starts again; the badge follows phase 1', () => {
+      const waiting = step([row('a', { watch: running })], 'waiting', 5);
+      expect(step(waiting, 'running', 6)[0]).toMatchObject({ fact: null, news: null });
+      const done = step([row('a', { watch: running })], 'done', 5);
+      expect(step(done, 'running', 6)[0]).toMatchObject({ fact: 'finished', news: null });
+    });
+    it('opening the chat clears the news, not the badge', () => {
+      const done = step([row('a', { watch: running })], 'done', 5);
+      expect(step(done, 'done', 6, { onScreen: 'a' })[0]).toMatchObject({ fact: 'finished', news: null });
+      expect(step(done, 'done', 6, { onScreen: 'b' })).toBe(done);
+    });
+    it('a socket drop makes no news', () => {
+      expect(step([row('a', { watch: running })], null, 5, { synced: false })[0]!.news).toBeNull();
+    });
+    it('an approval already spoken on the line is not repeated after hold', () => {
+      const l = createCallLine({ callId: 'x', conversationId: 'a', title: 'a' });
+      l.spokenInteraction = 'req-1';
+      const held = holdLine(l, false);
+      expect(step([held], 'waiting', 5)[0]).toMatchObject({ fact: 'approval', news: null });
+      expect(step([held], 'running', 5)[0]!.fact).toBeNull();
+    });
+    it('an answer makes news but never hides an approval', () => {
+      const rows = [row('a', { btwIds: ['q'] })];
+      expect(answerHeld(rows, 'q', 5)[0]).toMatchObject({ fact: 'answer', news: { at: 5, tries: 0 }, btwIds: ['q'] });
+      expect(answerHeld(rows, 'other', 5)).toBe(rows);
+      expect(answerHeld([row('a', { btwIds: ['q'], fact: 'approval' })], 'q', 5)[0]!.fact).toBe('approval');
+    });
+    it('hold keeps unanswered questions; storage round-trips both fields and accepts phase 1 rows', () => {
+      const l = createCallLine({ callId: 'x', conversationId: 'a', title: 'a' });
+      l.pendingBtw.add('q');
+      expect(holdLine(l, false).btwIds).toEqual(['q']);
+      saveCalls(store, null, [row('a', { fact: 'finished', news: { at: 5, tries: 1 }, btwIds: ['q'] })]);
+      expect(loadCalls(store).held[0]).toMatchObject({ news: { at: 5, tries: 1 }, btwIds: ['q'] });
+      store.setItem(CALLS_KEY, JSON.stringify({ line: null, held: [{ callId: 'c', conversationId: 'a', title: 'a', fact: 'finished' }] }));
+      expect(loadCalls(store).held[0]).toMatchObject({ news: null, btwIds: [] });
+    });
   });
 });
