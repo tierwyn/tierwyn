@@ -125,7 +125,8 @@ export class PiAdapter implements AgentAdapter {
   private _lastCompaction: CompactionEvent['payload'] | null = null;
   private _heldSteers: { text: string; attachments?: Attachment[] }[] = [];
   private _compactionWaiters: Array<() => void> = [];
-  private _compactionWillRetry = false;
+  /** Set by compaction_end{willRetry}; settles when that retry run ends, pi exits, or stop(). */
+  private _retryEnd: { promise: Promise<void>; resolve: () => void } | null = null;
   private _interactionMode: InteractionMode;
   private _effort: EffortLevel | undefined;
   readonly _spawn: SpawnFn;
@@ -171,6 +172,7 @@ export class PiAdapter implements AgentAdapter {
     });
     rpc.on('exit', () => {
       this._abandonCompaction('failed', 'Compaction failed: pi exited');
+      this._retryEnd?.resolve();
       this._endResolve?.();
     });
 
@@ -211,7 +213,7 @@ export class PiAdapter implements AgentAdapter {
     this._lastCompaction = null;
     this._heldSteers = [];
     this._compactionWaiters = [];
-    this._compactionWillRetry = false;
+    this._retryEnd = null;
     this._getNextSteer = config.getNextSteer;
     this._beginRpc();
   }
@@ -296,7 +298,11 @@ export class PiAdapter implements AgentAdapter {
 
   private _onPiEvent(frame: Record<string, unknown>): void {
     if (frame.type === 'compaction_end' && frame.willRetry === true) {
-      this._compactionWillRetry = true;
+      let resolve!: () => void;
+      const promise = new Promise<void>((r) => { resolve = r; });
+      this._retryEnd = { promise, resolve };
+      this._turnErrored = false;
+      this._emittedErrorMessages.clear();
     }
     for (const partial of mapPiEvent(frame)) {
       // Dedupe error events within a single sendPrompt turn. Pi retries failed
@@ -343,6 +349,7 @@ export class PiAdapter implements AgentAdapter {
       }
       this._emit(partial);
     }
+    if (frame.type === 'agent_end' || frame.type === 'agent_settled') this._retryEnd?.resolve();
     if (frame.type === 'agent_end') {
       if (this._endResolve) {
         this._endResolve();
@@ -407,17 +414,6 @@ export class PiAdapter implements AgentAdapter {
       await endPromise;
     };
 
-    const waitAgentEnd = async () => {
-      if (this._agentEnded) {
-        this._agentEnded = false;
-        return;
-      }
-      const endPromise = new Promise<void>((resolve) => {
-        this._endResolve = resolve;
-      });
-      await endPromise;
-    };
-
     await runTurn(text, images);
 
     let usage: PiUsage;
@@ -430,13 +426,13 @@ export class PiAdapter implements AgentAdapter {
         if (this._rpc !== rpc) return;
         usage = await this._readUsage(rpc);
         if (this._rpc !== rpc) return;
-        if (this._compactionWillRetry) {
-          this._compactionWillRetry = false;
-          this._turnErrored = false;
-          this._emittedErrorMessages.clear();
-          await waitAgentEnd();
-          if (this._rpc !== rpc) return;
-        }
+      }
+      const retry = this._retryEnd;
+      if (retry) {
+        await retry.promise;
+        if (this._rpc !== rpc) return;
+        if (this._retryEnd === retry) this._retryEnd = null;
+        continue; // fresh usage, and the retry may have opened its own compaction
       }
       const held = this._takeHeldSteers();
       if (!held) break;
@@ -491,6 +487,7 @@ export class PiAdapter implements AgentAdapter {
       }
       this._openInteractions.clear();
       this._abandonCompaction('aborted');
+      this._retryEnd?.resolve();
       this._heldSteers = [];
       this._rpc?.notify({ type: 'abort' }); // programmatic stdin interrupt
       this._emit({ type: 'status', payload: { status: 'idle' } });
