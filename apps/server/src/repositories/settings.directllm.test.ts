@@ -317,6 +317,35 @@ describe('direct llm profiles', () => {
       .toThrow(/unknown direct llm profile: ghost/);
   });
 
+  it('deleting a profile removes it from fallbacks on a direct site and an agent-backed site', () => {
+    const { createdId } = createDirectLlmProfile(db);
+    updateSidecarLlmSettings(db, {
+      tts: {
+        backend: 'direct',
+        fallbacks: [
+          { backend: 'direct', profile: createdId },
+          { backend: 'direct', profile: 'cleanup' },
+        ],
+      },
+      enhance: {
+        backend: 'agent',
+        adapter: 'pi',
+        model: 'm',
+        fallbacks: [
+          { backend: 'direct', profile: createdId },
+          { backend: 'agent_oneshot', adapter: 'pi', model: 'keep' },
+        ],
+      },
+    }, [{ type: 'pi', supportsToolsOff: true, supportsReadOnly: false }]);
+    deleteDirectLlmProfile(db, createdId);
+    const sidecar = getSidecarLlmSettings(db);
+    expect(sidecar.tts.fallbacks).toEqual([{ backend: 'direct', profile: 'cleanup' }]);
+    expect(sidecar.enhance.backend).toBe('agent_oneshot');
+    expect(sidecar.enhance.fallbacks).toEqual([
+      { backend: 'agent_oneshot', adapter: 'pi', model: 'keep' },
+    ]);
+  });
+
   it('corrupt direct_llm_profiles row makes listDirectLlmProfiles return just the built-ins', () => {
     db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('direct_llm_profiles', ?)").run('not json');
     expect(listDirectLlmProfiles(db).map((p) => p.id)).toEqual(['cleanup', 'enhancer']);

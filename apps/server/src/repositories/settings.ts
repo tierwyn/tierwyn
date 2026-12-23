@@ -7,7 +7,7 @@ import type {
   PrivateAssistantsGlobal,
   SuperGlobalSettings,
   VoiceCleanupProvider, VoiceCleanupProviderValues, VoiceCleanupSettings, VoiceCallSettings, VoiceSettings,
-  VoiceTtsSettings, SidecarBackend, SidecarLlmSettings, SidecarPrompt, SidecarSite, SidecarSiteRoute,
+  VoiceTtsSettings, SidecarBackend, SidecarFallbackTarget, SidecarLlmSettings, SidecarPrompt, SidecarSite, SidecarSiteRoute,
 } from '@tierwyn/shared';
 import {
   validateMcpIdList,
@@ -19,6 +19,8 @@ import {
   SIDECAR_SITE_DEFAULT_PROFILE, SIDECAR_BACKEND_WIRE_VALUES, clampSidecarTimeout,
   clampSidecarMaxInputChars,
   SIDECAR_SITES_WITH_CWD,
+  MODEL_FALLBACKS_MAX,
+  sidecarFallbackKey,
   addCustomDesignation as addCustomDesignationToken,
   removeCustomDesignation as removeCustomDesignationToken,
   designationCatalogue,
@@ -550,6 +552,45 @@ function sanitisePromptId(raw: unknown): string | undefined {
   return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
 }
 
+function sanitiseFallbackEntry(site: SidecarSite, raw: unknown): SidecarFallbackTarget | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const src = raw as Record<string, unknown>;
+  let backend = normaliseBackend(src.backend);
+  if (backend === 'agent_readonly' && !SIDECAR_SITES_WITH_CWD.includes(site)) return undefined;
+  const entry: SidecarFallbackTarget = { backend };
+  if (backend === 'direct') {
+    if (typeof src.profile === 'string' && src.profile.trim()) entry.profile = src.profile.trim();
+    if (typeof src.directModel === 'string' && src.directModel.trim()) entry.directModel = src.directModel.trim();
+  } else {
+    if (typeof src.adapter === 'string' && src.adapter.trim()) entry.adapter = src.adapter.trim();
+    if (typeof src.model === 'string' && src.model.trim()) entry.model = src.model.trim();
+    if (entry.adapter && !Object.prototype.hasOwnProperty.call(AGENT_BINARIES, entry.adapter)) {
+      return undefined;
+    }
+  }
+  return entry;
+}
+
+function sanitiseFallbacks(site: SidecarSite, raw: unknown): SidecarFallbackTarget[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: SidecarFallbackTarget[] = [];
+  for (const item of raw) {
+    const entry = sanitiseFallbackEntry(site, item);
+    if (!entry) continue;
+    out.push(entry);
+    if (out.length >= MODEL_FALLBACKS_MAX) break;
+  }
+  return out.length ? out : undefined;
+}
+
+function fallbackEntryEqual(a: SidecarFallbackTarget, b: SidecarFallbackTarget): boolean {
+  return a.backend === b.backend
+    && (a.profile ?? '') === (b.profile ?? '')
+    && (a.directModel ?? '') === (b.directModel ?? '')
+    && (a.adapter ?? '') === (b.adapter ?? '')
+    && (a.model ?? '') === (b.model ?? '');
+}
+
 /** Warn-once-per-process set for retired/unknown sidecar route adapters. */
 const warnedRetiredAdapters = new Set<string>();
 
@@ -561,7 +602,9 @@ function sanitiseStoredRoute(site: SidecarSite, raw: unknown, fallback: SidecarS
   if (backend === 'agent_readonly' && !SIDECAR_SITES_WITH_CWD.includes(site)) {
     backend = 'agent_oneshot';
   }
+  const fallbacks = sanitiseFallbacks(site, (src as { fallbacks?: unknown }).fallbacks);
   const route: SidecarSiteRoute = { backend };
+  if (fallbacks) route.fallbacks = fallbacks;
   if (typeof src.profile === 'string' && src.profile.trim()) route.profile = src.profile.trim();
   if (typeof src.directModel === 'string' && src.directModel.trim()) route.directModel = src.directModel.trim();
   if (typeof src.adapter === 'string' && src.adapter.trim()) route.adapter = src.adapter.trim();
@@ -611,7 +654,7 @@ function sanitiseStoredRoute(site: SidecarSite, raw: unknown, fallback: SidecarS
         + `${route.model ? ` (${route.model})` : ''}; falling back to direct`,
       );
     }
-    return { ...fallback };
+    return { ...fallback, ...(route.fallbacks ? { fallbacks: route.fallbacks } : {}) };
   }
   return route;
 }
@@ -797,6 +840,7 @@ export function updateSidecarLlmSettings(
       codeSelectedPromptId?: unknown;
       diffPrompts?: unknown;
       diffSelectedPromptId?: unknown;
+      fallbacks?: unknown;
     };
     // Reject genuinely unknown strings; only widen the accepted set. Silent
     // coercion of typos to `direct` would be a footgun.
@@ -939,6 +983,62 @@ export function updateSidecarLlmSettings(
         ? sanitisePromptId(incoming.diffSelectedPromptId)
         : current[site].diffSelectedPromptId;
       if (diffSelectedPromptId) route.diffSelectedPromptId = diffSelectedPromptId;
+    }
+    if (!('fallbacks' in incoming)) {
+      if (current[site].fallbacks?.length) route.fallbacks = current[site].fallbacks;
+    } else if (incoming.fallbacks == null || (Array.isArray(incoming.fallbacks) && incoming.fallbacks.length === 0)) {
+      // clear
+    } else if (!Array.isArray(incoming.fallbacks)) {
+      throw new Error('fallbacks must be an array');
+    } else if (incoming.fallbacks.length > MODEL_FALLBACKS_MAX) {
+      throw new Error('at most 20 fallbacks');
+    } else {
+      const storedList = current[site].fallbacks ?? [];
+      const profiles = listDirectLlmProfiles(db);
+      const seen = new Set<string>();
+      const out: SidecarFallbackTarget[] = [];
+      for (const rawEntry of incoming.fallbacks) {
+        if (!rawEntry || typeof rawEntry !== 'object') continue;
+        const src = rawEntry as Record<string, unknown>;
+        if (src.backend === undefined
+            || !SIDECAR_BACKEND_WIRE_VALUES.includes(src.backend as never)) {
+          throw new Error(`invalid sidecar backend: ${String(src.backend)}`);
+        }
+        const fbBackend = normaliseBackend(src.backend);
+        const candidate: SidecarFallbackTarget = { backend: fbBackend };
+        if (fbBackend === 'direct') {
+          if (typeof src.profile === 'string' && src.profile.trim()) candidate.profile = src.profile.trim();
+          if (typeof src.directModel === 'string' && src.directModel.trim()) candidate.directModel = src.directModel.trim();
+        } else {
+          if (typeof src.adapter === 'string' && src.adapter.trim()) candidate.adapter = src.adapter.trim();
+          if (typeof src.model === 'string' && src.model.trim()) candidate.model = src.model.trim();
+        }
+        const isNew = !storedList.some((s) => fallbackEntryEqual(s, candidate));
+        if (isNew) {
+          if (fbBackend === 'agent_readonly' && !SIDECAR_SITES_WITH_CWD.includes(site)) {
+            throw new Error(`sidecar site ${site} does not support read-only mode`);
+          }
+          if (isSidecarAgentBackend(fbBackend) && candidate.adapter) {
+            const cap = capableAdapters.find((a) => a.type === candidate.adapter);
+            if (!cap) throw new Error(`adapter ${candidate.adapter} does not support one-shot`);
+            if (fbBackend === 'agent_readonly' && !cap.supportsReadOnly) {
+              throw new Error(`adapter ${candidate.adapter} does not support read-only one-shot`);
+            }
+          }
+          if (fbBackend === 'direct' && candidate.profile
+              && !profiles.some((p) => p.id === candidate.profile)) {
+            throw new Error(`unknown direct llm profile: ${candidate.profile}`);
+          }
+        }
+        const key = sidecarFallbackKey(candidate, profiles);
+        if (key != null) {
+          if (seen.has(key)) continue;
+          seen.add(key);
+        }
+        out.push(candidate);
+        if (out.length >= MODEL_FALLBACKS_MAX) break;
+      }
+      if (out.length) route.fallbacks = out;
     }
     next[site] = route;
   }
@@ -1131,10 +1231,26 @@ function repointSidecarRoutes(db: Database): void {
   const next: SidecarLlmSettings = { ...current };
   let dirty = false;
   for (const site of SIDECAR_SITES) {
-    const route = current[site];
-    if (route.backend !== 'direct') continue;
+    let route = current[site];
+    if (route.fallbacks?.length) {
+      const kept = route.fallbacks.filter((f) =>
+        f.backend !== 'direct' || !f.profile || alive.some((p) => p.id === f.profile),
+      );
+      if (kept.length !== route.fallbacks.length) {
+        const { fallbacks: _dropFb, ...rest } = route;
+        route = kept.length ? { ...rest, fallbacks: kept } : rest;
+        dirty = true;
+      }
+    }
+    if (route.backend !== 'direct') {
+      next[site] = route;
+      continue;
+    }
     const resolved = route.profile ?? SIDECAR_SITE_DEFAULT_PROFILE[site];
-    if (alive.some((p) => p.id === resolved)) continue;
+    if (alive.some((p) => p.id === resolved)) {
+      next[site] = route;
+      continue;
+    }
     const { profile: _drop, ...rest } = route;
     next[site] = fallback ? { ...rest, profile: fallback } : rest;
     dirty = true;
