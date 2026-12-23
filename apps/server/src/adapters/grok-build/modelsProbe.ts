@@ -127,7 +127,7 @@ export const GROK_XAI_LAUNCH: GrokLaunch = { bin: 'grok', args: ['agent', 'stdio
  * Unified Grok Build CLI (former Cursor agent). `session/new` returns the
  * merged catalogue (Claude, GPT, Gemini, Composer, Grok, …).
  */
-export const GROK_UNIFIED_LAUNCH: GrokLaunch = { bin: 'agent', args: ['acp'] };
+export const GROK_UNIFIED_LAUNCH: GrokLaunch = { bin: 'agent', args: ['acp', '--trust'] };
 /**
  * A probe shorter than this is the xAI subset, not the merged catalogue.
  * Live `agent acp` returns ~50 parameterized ids; `grok agent stdio` returns 4.

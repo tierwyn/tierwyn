@@ -93,8 +93,12 @@ describe('grok model probe', () => {
 
   it('does not pass grok --sandbox through to agent acp', () => {
     expect(grokSpawnArgv(GROK_XAI_LAUNCH, 'workspace')).toEqual({ bin: 'grok', args: ['--sandbox', 'workspace', 'agent', 'stdio'] });
-    expect(grokSpawnArgv(GROK_UNIFIED_LAUNCH, 'workspace')).toEqual({ bin: 'agent', args: ['acp'] });
+    expect(grokSpawnArgv(GROK_UNIFIED_LAUNCH, 'workspace')).toEqual({ bin: 'agent', args: ['acp', '--trust'] });
     expect(grokSpawnArgv(GROK_XAI_LAUNCH, undefined).args).toEqual(['agent', 'stdio']);
+  });
+
+  it('pre-grants workspace trust on the unified ACP launch (headless hub spawns cannot answer the trust prompt)', () => {
+    expect(GROK_UNIFIED_LAUNCH.args).toContain('--trust');
   });
 
   it('an injected spawn stays on grok agent stdio', async () => {
