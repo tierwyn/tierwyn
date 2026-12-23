@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ContinueOption, SpawnMarker } from '@tierwyn/shared';
 import { api } from '../api.js';
 import { usageLimitCopy } from '../usageLimitCard.js';
@@ -26,6 +26,7 @@ export function UsageLimitCard({ marker, active, conversationId, isChild, onOpen
   const [options, setOptions] = useState<ContinueOption[]>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [timerId, setTimerId] = useState<string>();
   const notice = marker.usageLimit;
   const copy = notice ? usageLimitCopy(notice) : undefined;
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
@@ -41,8 +42,21 @@ export function UsageLimitCard({ marker, active, conversationId, isChild, onOpen
     setBusy(true);
     setError(undefined);
     // Stays disabled after a success; the resumed prompt retires this notice.
-    api.continueConversation(conversationId, profileId).catch((e) => { fail(e); setBusy(false); });
+    api.continueConversation(conversationId, profileId)
+      .then(setTimerId, (e) => { fail(e); setBusy(false); });
   };
+
+  // … unless that timer goes away first (operator cancelled its chip).
+  useEffect(() => {
+    if (!conversationId || !timerId) return;
+    const check = () => {
+      api.listConversationTimers(conversationId).then((timers) => {
+        if (!timers.some((t) => t.id === timerId)) { setTimerId(undefined); setBusy(false); }
+      }, () => {});
+    };
+    window.addEventListener('conversation-timers-changed', check);
+    return () => window.removeEventListener('conversation-timers-changed', check);
+  }, [conversationId, timerId]);
 
   const menu: SelectDropdownOption[] = [
     { value: '', label: 'Continue with …', disabled: true },
@@ -61,22 +75,24 @@ export function UsageLimitCard({ marker, active, conversationId, isChild, onOpen
             {marker.childTitle ?? marker.childConversationId}
           </button>
         )}
-        {notice && active && (options && options.length === 0
-          ? (
-            <div className="spawn-card-text">
-              {isChild ? 'This role has no fallback models.' : (
-                <>
-                  No fallback models are set for this chat.{' '}
-                  <button type="button" className="spawn-card-link" onClick={onOpenSettings}>Open setting</button>
-                </>
-              )}
-            </div>
-          )
-          : (
+        {notice && active && (
+          <>
+            {options?.length === 0 && (
+              <div className="spawn-card-text">
+                {isChild ? 'This role has no fallback models.' : (
+                  <>
+                    No fallback models are set for this chat.{' '}
+                    <button type="button" className="spawn-card-link" onClick={onOpenSettings}>Open setting</button>
+                  </>
+                )}
+              </div>
+            )}
+            {/* Stays mounted when the list is empty: reopening reloads it. */}
             <div style={{ marginTop: 6, maxWidth: 420 }}>
               <SelectDropdown options={menu} value="" onChange={pick} onOpen={load} disabled={busy} />
             </div>
-          ))}
+          </>
+        )}
         {error && <div className="spawn-card-text" role="alert">Could not continue: {error}</div>}
       </div>
     </div>

@@ -1284,12 +1284,13 @@ export const api = {
   continueOptions: (conversationId: string): Promise<ContinueOption[]> =>
     getJson<ContinueOptionsResponse>(`/conversations/${conversationId}/continue-options`)
       .then((r) => r.options),
-  continueConversation: (conversationId: string, profileId: string): Promise<void> =>
+  continueConversation: (conversationId: string, profileId: string): Promise<string> =>
     postJson<ContinueResponse>(`/conversations/${conversationId}/continue`, { profileId })
       .then((r) => {
         window.dispatchEvent(new CustomEvent('conversation-timers-changed', {
           detail: { conversationId, timerId: r.timerId, action: 'created' },
         }));
+        return r.timerId;
       }),
 
   // ── Global Tasks (operator-global) ───────────────────────────────────────
