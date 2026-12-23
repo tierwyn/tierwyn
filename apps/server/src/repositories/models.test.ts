@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
-import { ensureAgent, upsertDiscoveredModels, createModel, updateModel, withAgentLabelPrefix } from './models.js';
+import { ensureAgent, upsertDiscoveredModels, createModel, updateModel, deleteModel, getModel, listModelsForAgent, withAgentLabelPrefix } from './models.js';
 
 function freshDb() {
   const db = new Database(':memory:');
@@ -33,6 +33,38 @@ describe('models repo', () => {
       enabled: true,
     });
     expect(again.label).toBe('Claude Code · Sonnet 5');
+  });
+
+  it('deleteModel removes an unused model and retires a used one; re-adding revives it', () => {
+    const db = freshDb();
+    ensureAgent(db, { id: 'deepseek', label: 'DeepSeek' });
+    const unused = createModel(db, 'deepseek', { modelName: 'a', label: 'A' });
+    expect(deleteModel(db, unused.id)).toBe(true);
+    expect(getModel(db, unused.id)).toBeUndefined();
+
+    const used = createModel(db, 'deepseek', { modelName: 'b', label: 'B' });
+    db.prepare("INSERT INTO projects (id, name, root_path, created_at) VALUES ('p', 'p', '/p', 1)").run();
+    db.prepare("INSERT INTO conversations (id, project_id, title, created_at, updated_at) VALUES ('c', 'p', 'c', 1, 1)").run();
+    db.prepare(
+      "INSERT INTO sessions (id, conversation_id, agent_id, agent_model_id, created_at, updated_at) VALUES ('s', 'c', 'deepseek', ?, 1, 1)"
+    ).run(used.id);
+    expect(deleteModel(db, used.id)).toBe(true);
+    expect(listModelsForAgent(db, 'deepseek')).toEqual([]);
+    expect(getModel(db, used.id)?.enabled).toBe(false);
+    expect(db.prepare("SELECT agent_model_id FROM sessions WHERE id = 's'").pluck().get()).toBe(used.id);
+
+    const revived = createModel(db, 'deepseek', { modelName: 'b', label: 'B again' });
+    expect(revived).toMatchObject({ id: used.id, enabled: true, label: 'DeepSeek · B again' });
+    expect(listModelsForAgent(db, 'deepseek')).toHaveLength(1);
+  });
+
+  it('createModel picks a free id when a renamed row still holds the derived one', () => {
+    const db = freshDb();
+    ensureAgent(db, { id: 'deepseek', label: 'DeepSeek' });
+    const first = createModel(db, 'deepseek', { modelName: 'x', label: 'X' });
+    updateModel(db, first.id, { modelName: 'gf' });
+    expect(createModel(db, 'deepseek', { modelName: 'x', label: 'X' }).id).toBe('deepseek:x~2');
+    expect(getModel(db, first.id)?.modelName).toBe('gf');
   });
 
   it('ensureAgent inserts once and is idempotent', () => {

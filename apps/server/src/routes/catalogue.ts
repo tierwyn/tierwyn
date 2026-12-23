@@ -13,7 +13,7 @@ import type {
 import { isKimiLoginRegion, isRemoteLoginAgent, REMOTE_LOGIN_AGENTS } from '@tierwyn/shared';
 import {
   listAgents, getAgent, createAgent, updateAgent, deleteAgent, ensureAgent,
-  listModels, createModel, updateModel, deleteModel, getModel,
+  listModels, listModelsForAgent, createModel, updateModel, deleteModel, getModel,
   upsertDiscoveredModels,
 } from '../repositories/models.js';
 import {
@@ -377,6 +377,10 @@ export function registerCatalogueRoutes(
     if (!agent) { res.status(404).json({ error: 'no such agent' }); return; }
     const body = req.body as CreateModelRequest;
     if (!body.modelName || !body.label) { res.status(400).json({ error: 'modelName and label required' }); return; }
+    if (listModelsForAgent(getDb(), req.params.id).some((m) => m.modelName === body.modelName)) {
+      res.status(409).json({ error: `model "${body.modelName}" already exists for this agent` });
+      return;
+    }
     const model = createModel(getDb(), req.params.id, body);
     reloadCatalogue();
     res.json({ model });

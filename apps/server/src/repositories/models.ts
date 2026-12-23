@@ -313,14 +313,28 @@ export function withAgentLabelPrefix(agentLabel: string, label: string): string 
 }
 
 export function createModel(db: Database, agentId: string, req: CreateModelRequest): ModelRecord {
-  const id = `${agentId}:${req.modelName}`;
+  // A deleted-but-referenced row (see deleteModel) still owns this name: re-adding revives it.
+  const retiredId = db.prepare(
+    "SELECT id FROM agent_models WHERE agent_id = ? AND model_name = ? AND source = 'retired'"
+  ).pluck().get(agentId, req.modelName) as string | undefined;
+  // A renamed row keeps its original id, so the derived id may be taken.
+  const idTaken = db.prepare('SELECT 1 FROM agent_models WHERE id = ?').pluck();
+  const base = `${agentId}:${req.modelName}`;
+  let id = retiredId ?? base;
+  if (!retiredId) for (let n = 2; idTaken.get(id); n++) id = `${base}~${n}`;
   const agent = getAgent(db, agentId);
   const baseLabel = (req.label?.trim() || req.modelName).trim();
   const label = agent ? withAgentLabelPrefix(agent.label, baseLabel) : baseLabel;
   db.prepare(
     `INSERT INTO agent_models
        (id, agent_id, model_name, label, provider, vision_flag, steer_flag, enabled_flag, description, source, max_concurrent_spawns, max_grandchild_spawns, created_at)
-     VALUES (@id, @agent_id, @model_name, @label, @provider, @vision, @steer, @enabled, @description, 'user', @maxSpawns, @maxGrandchildren, @now)`
+     VALUES (@id, @agent_id, @model_name, @label, @provider, @vision, @steer, @enabled, @description, 'user', @maxSpawns, @maxGrandchildren, @now)
+     ON CONFLICT(id) DO UPDATE SET
+       label = excluded.label, provider = excluded.provider,
+       vision_flag = excluded.vision_flag, steer_flag = excluded.steer_flag,
+       enabled_flag = excluded.enabled_flag, description = excluded.description,
+       source = 'user', max_concurrent_spawns = excluded.max_concurrent_spawns,
+       max_grandchild_spawns = excluded.max_grandchild_spawns`
   ).run({
     id,
     agent_id: agentId,
@@ -384,7 +398,17 @@ export function updateModel(db: Database, id: string, patch: UpdateModelRequest)
   return getModel(db, id);
 }
 
+/**
+ * Delete a model. Sessions and events FK-reference the row, so a model that has
+ * been used is retired (hidden and disabled) instead, keeping chat history intact.
+ */
 export function deleteModel(db: Database, id: string): boolean {
-  const info = db.prepare('DELETE FROM agent_models WHERE id = ?').run(id);
+  const used = db.prepare(
+    `SELECT EXISTS (SELECT 1 FROM sessions WHERE agent_model_id = @id)
+         OR EXISTS (SELECT 1 FROM events WHERE agent_model_id = @id)`
+  ).pluck().get({ id });
+  const info = used
+    ? db.prepare("UPDATE agent_models SET enabled_flag = 0, source = 'retired' WHERE id = ?").run(id)
+    : db.prepare('DELETE FROM agent_models WHERE id = ?').run(id);
   return info.changes > 0;
 }

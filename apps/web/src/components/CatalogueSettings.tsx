@@ -536,7 +536,9 @@ function AddModelForm({
         className="catalogue-add-input"
         value={modelName}
         onChange={(e) => setModelName(e.target.value)}
-        placeholder="Model ID (e.g. claude-opus-4-5)"
+        placeholder={agentId === 'deepseek' || agentId === 'pi'
+          ? 'provider/model (e.g. openrouter/deepseek/deepseek-v4-flash)'
+          : 'Model ID (e.g. claude-opus-4-5)'}
         disabled={busy}
       />
       <input
@@ -945,7 +947,12 @@ export function CatalogueSettings({ onClose, onChanged, embedded = false, catalo
   };
 
   const removeModel = useCallback(async (id: string) => {
-    await api.deleteModel(id); await reload();
+    setError(null);
+    try {
+      await api.deleteModel(id); await reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
   }, [reload]);
 
   const applyBulkPatch = useCallback(async (targets: ModelRecord[], patch: BulkModelPatch) => {
