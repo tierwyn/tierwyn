@@ -747,6 +747,12 @@ registerSpawnRoutes(app, {
   remoteHosts: { view: viewRemoteHost },
   nodeHub: { link: (id) => nodeHub.link(id) },
   onSpawnEdge: (parentId) => superTracker?.noteActivity(parentId),
+  // Closures: agentUsageDeps is declared below; spawn only probes on a live start.
+  probeUsageCard: createUsageCardProbe({
+    buildUsage: () => buildUnifiedUsage(agentUsageDeps, pluginHost, { kind: 'operator' }),
+  }),
+  isAgentInstalled: (agentType) =>
+    discoverInstalledAgents(db).find((d) => d.agentType === agentType)?.installed ?? false,
 });
 // Shared agent-usage deps: insights routes use it directly; /agent/usage is the
 // unified builder (builtins + plugin providers, profiles stamped after the

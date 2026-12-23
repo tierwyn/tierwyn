@@ -537,6 +537,57 @@ describe('filterRolesForMode isProfileUsable', () => {
     expect(makeFingerprint('spawn', usable)).not.toBe(makeFingerprint('spawn', hidden));
   });
 
+  it('keeps a role when the primary is unusable but a fallback is usable', () => {
+    const withFb = {
+      name: 'team',
+      roles: [{
+        role: 'impl',
+        profileId: 'disabled-id',
+        fallbackProfileIds: ['claude-code:opus-4.8'],
+        when: 'x',
+      }],
+    };
+    const filtered = filterRolesForMode(
+      withFb, 'bypass', (id) => id.split(':')[0],
+      undefined,
+      (id) => id !== 'disabled-id',
+    );
+    expect(filtered).toHaveLength(1);
+  });
+
+  it('keeps a role in prompt mode when a fallback is permission-capable', () => {
+    const withFb = {
+      name: 't',
+      roles: [{
+        role: 'impl',
+        profileId: 'openclaw:glm-5-turbo',
+        fallbackProfileIds: ['claude-code:opus-4.8'],
+        when: 'x',
+      }],
+    };
+    const filtered = filterRolesForMode(withFb, 'prompt', (id) => id.split(':')[0]);
+    expect(filtered).toHaveLength(1);
+  });
+
+  it('fingerprint changes when fallbacks change; empty fallbacks keep the 3-tuple', () => {
+    const empty = spawnFpPayload(spawnFpBase);
+    expect(empty.r[0]).toEqual(['reviewer', 'claude-code:opus', 'deep correctness review']);
+    const withFb = spawnFpPayload({
+      ...spawnFpBase,
+      template: {
+        ...spawnFpBase.template,
+        roles: [
+          { ...spawnFpBase.template.roles[0]!, fallbackProfileIds: ['claude-code:haiku-4.5'] },
+          spawnFpBase.template.roles[1]!,
+        ],
+      },
+    });
+    expect(withFb.r[0]).toEqual([
+      'reviewer', 'claude-code:opus', 'deep correctness review', 'claude-code:haiku-4.5',
+    ]);
+    expect(makeFingerprint('spawn', empty)).not.toBe(makeFingerprint('spawn', withFb));
+  });
+
   it('preamble roster omits a role whose profile is not usable', () => {
     const out = buildDelegationPreamble({
       template,

@@ -893,6 +893,8 @@ export interface SpawnResponse {
   stopped?: boolean;
   /** Absolute RESULT.md path for bare-prompt (Grok Bot) children. */
   resultPath?: string;
+  /** Set when wait:true and a fallback profile started instead of the role primary. */
+  fallbackNote?: string;
 }
 
 /** Returned when a bearer spawn is queued for operator approval (flag on). */

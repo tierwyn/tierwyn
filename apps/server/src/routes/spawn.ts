@@ -1,7 +1,7 @@
 import type { Express, Request, Response } from 'express';
 import type { Database } from 'better-sqlite3';
 import type { SpawnEdgeOutcome, SpawnRequest, SpawnResponse, SpawnResultResponse, SpawnTemplateRole, SpawnStopResponse, GrokBotLifecycleStatus, RemoteHostView, HandoffOverride } from '@tierwyn/shared';
-import { agentSupportsPermissionMode, agentTakesBarePrompt, grokBotUsable, hostHasFeature, interactionModeRequiresPermissionCapable, isolatedAgentAllowed, monotonicChildSandbox, profileAvailableOnHost, resolveSpawnWorkdir, resolveSpawnDesignation, resolveTimerFireAt, TIMER_MAX_PROMPT_CHARS, agentDeferCapError, BARE_PROMPT_ADAPTERS } from '@tierwyn/shared';
+import { agentSupportsPermissionMode, agentTakesBarePrompt, grokBotUsable, hostHasFeature, interactionModeRequiresPermissionCapable, isolatedAgentAllowed, monotonicChildSandbox, profileAvailableOnHost, resolveSpawnWorkdir, resolveSpawnDesignation, resolveTimerFireAt, TIMER_MAX_PROMPT_CHARS, agentDeferCapError, BARE_PROMPT_ADAPTERS, roleProfileIds } from '@tierwyn/shared';
 import { frameSubagentProse, failureHint, proseFromEvents, sanitizeToken, shortReason } from '../spawn/prose.js';
 import { tryMeshCallerRate } from '../mesh/rate.js';
 import { watchChildResult, type ChildWatchResult } from '../spawn/watch.js';
@@ -40,6 +40,8 @@ import { createSpawnEdge, resolveSpawnEdge, getEdgeByChild } from '../repositori
 import { assertGrokBotAllowedInProject } from '../repositories/remoteAgents.js';
 import { bareChildResultPath } from '../promptText.js';
 import { helpHint } from '../spawn/agentHelp.js';
+import { selectStartProfile } from '../startFallback.js';
+import type { UsageCardInput } from '../schedules/usageLimitWatcher.js';
 
 /** Child conversation title — role/template identity only. The prompt's first
  *  line moves to the spawn marker prose (never the title). */
@@ -104,6 +106,14 @@ interface Deps {
   remoteHosts?: { view(hostId: string): RemoteHostView | undefined };
   nodeHub?: GitNodeHub;
   onSpawnEdge?: (parentConversationId: string) => void;
+  probeUsageCard?: (agentType: string, model: string) => Promise<UsageCardInput>;
+  /** Missing in tests → treat every agent as installed. */
+  isAgentInstalled?: (agentType: string) => boolean;
+}
+
+function findRoleForProfile(roles: SpawnTemplateRole[], profileId: string): SpawnTemplateRole | undefined {
+  return roles.find((r) => r.profileId === profileId)
+    ?? roles.find((r) => (r.fallbackProfileIds ?? []).includes(profileId));
 }
 
 interface SpawnAuth {
@@ -223,7 +233,8 @@ async function dispatchSpawnInner(
   // operator's Spawn modal) stay unrestricted — the operator authored the request.
   // ponytail: one branch on auth, no policy object — the roster lock is the only
   //   bearer-vs-manual difference in profile resolution.
-  if (auth.bearer && !auth.manual) {
+  const { bearer, manual } = auth;
+  if (bearer && !manual) {
     if (!template || template.roles.length === 0) {
       res.status(400).json({ error: 'parent has no spawn template', ...helpHint('spawn') }); return;
     }
@@ -232,48 +243,89 @@ async function dispatchSpawnInner(
       if (!templateRole) {
         res.status(400).json({ error: `role "${role}" not found in the conversation template`, ...helpHint('spawn') }); return;
       }
-      // Both sent → they must agree. The approve re-dispatch always sends both, and for
-      // rows created from a role they agree by construction (profileId was resolved from
-      // that role at queue time).
-      if (profileId && profileId !== templateRole.profileId) {
+      // Both sent → stored/requested id must still be on this role's list (primary or fallback).
+      if (profileId && !roleProfileIds(templateRole).includes(profileId)) {
         res.status(400).json({
-          error: `role "${role}" maps to profile ${templateRole.profileId}, not ${profileId}`,
+          error: `role "${role}" does not include profile ${profileId}`,
           ...helpHint('spawn'),
         }); return;
       }
-      profileId = templateRole.profileId;
     } else {
       if (!profileId) { res.status(400).json({ error: 'profileId or role required', ...helpHint('spawn') }); return; }
-      templateRole = template.roles.find((r) => r.profileId === profileId);
+      templateRole = findRoleForProfile(template.roles, profileId);
       if (!templateRole) {
         res.status(400).json({ error: 'profile not in parent template roster', ...helpHint('spawn') }); return;
       }
     }
+    // Selection always starts at the role primary. Naming a fallback does not skip it.
+    profileId = templateRole.profileId;
   } else {
-    // Manual (operator cookie) — unchanged behaviour: any enabled catalogue profile,
-    // template optional.
+    // Manual (operator cookie) — unrestricted: any enabled catalogue profile,
+    // template optional. Fallbacks run only when the operator named a role.
     if (!profileId && role) {
       templateRole = template?.roles.find((r) => r.role === role);
       if (!templateRole) { res.status(400).json({ error: `role "${role}" not found in the conversation template`, ...helpHint('spawn') }); return; }
+      profileId = templateRole.profileId;
+    } else if (profileId && role && template) {
+      templateRole = template.roles.find((r) => r.role === role);
+      if (!templateRole) { res.status(400).json({ error: `role "${role}" not found in the conversation template`, ...helpHint('spawn') }); return; }
+      if (!roleProfileIds(templateRole).includes(profileId)) {
+        res.status(400).json({ error: `role "${role}" does not include profile ${profileId}`, ...helpHint('spawn') }); return;
+      }
       profileId = templateRole.profileId;
     } else if (profileId && template) {
       templateRole = template.roles.find((r) => r.profileId === profileId);
     }
     if (!profileId) { res.status(400).json({ error: 'profileId or role required', ...helpHint('spawn') }); return; }
   }
-  const profile = catalogue.getProfile(profileId);
-  // Project lookup precedes the enable gate: a row the project's host explicitly selected counts as
-  // enabled there even when it is off hub-wide (Phase B). Availability is checked right after.
-  const parentProject = getProject(db, parent.projectId);
-  if (!profile || !profileEnabledForProject(profile, parentProject, deps.remoteHosts?.view)) { res.status(400).json({ error: `unknown or disabled profile: ${profileId}` }); return; }
 
-  if (parentProject?.remoteHostId) {
-    const avail = profileAvailableOnHost(profile, deps.remoteHosts?.view(parentProject.remoteHostId));
-    if (!avail.ok) {
-      res.status(400).json({ error: 'not available on host', reason: avail.reason });
+  const parentProject = getProject(db, parent.projectId);
+  const parentMode = effectiveInteractionMode(db, body.parentConversationId);
+  const bypassOk = parentProject?.kind === 'isolated' && getPrivateAssistantsGlobal(db).allowBypassOnly;
+  const runSelection = !!templateRole && roleProfileIds(templateRole).length > 1 && (bearer || !!role);
+  let fallbackMarker: string | undefined;
+
+  if (runSelection) {
+    const selected = await selectStartProfile({
+      db,
+      profileIds: roleProfileIds(templateRole!),
+      project: parentProject ?? { id: parent.projectId, name: '', rootPath: '', createdAt: 0 },
+      hostView: parentProject?.remoteHostId ? deps.remoteHosts?.view(parentProject.remoteHostId) : undefined,
+      parentInteractionMode: parentMode,
+      allowBypassOnly: bypassOk,
+      mcpServers: templateRole!.mcpServers,
+      grokBotBusy: sessionManager.activeSessions().some((s) => s.agentType === 'grok-bot'),
+      grokBotUsable: grokBotUsable(deps.grokBotStatus?.()),
+      probeUsageCard: deps.probeUsageCard,
+      isAgentInstalled: deps.isAgentInstalled ?? (() => true),
+    });
+    if (!selected.ok) {
+      if (selected.error === 'not available on host') {
+        res.status(400).json({ error: 'not available on host', reason: selected.skipped[0]?.reason });
+      } else {
+        res.status(400).json({ error: selected.error });
+      }
       return;
     }
+    profileId = selected.profile.id;
+    fallbackMarker = selected.marker;
   }
+
+  const profile = catalogue.getProfile(profileId);
+  if (!runSelection) {
+    if (!profile || !profileEnabledForProject(profile, parentProject, deps.remoteHosts?.view)) { res.status(400).json({ error: `unknown or disabled profile: ${profileId}` }); return; }
+
+    if (parentProject?.remoteHostId) {
+      const avail = profileAvailableOnHost(profile, deps.remoteHosts?.view(parentProject.remoteHostId));
+      if (!avail.ok) {
+        res.status(400).json({ error: 'not available on host', reason: avail.reason });
+        return;
+      }
+    }
+  } else if (!profile) {
+    res.status(400).json({ error: `unknown or disabled profile: ${profileId}` }); return;
+  }
+  if (!profile) { res.status(400).json({ error: `unknown or disabled profile: ${profileId}` }); return; }
 
   if (profile.agentType === 'grok-bot') {
     const gate = grokBotNewTurnGate(db, deps, parent.id, parent.projectId, profileId);
@@ -293,25 +345,20 @@ async function dispatchSpawnInner(
   }
   const designation = designationResult.token;
 
-  // Phase 4: reject spawn to bypass-only agent only in full 'prompt' mode.
-  // ponytail: children always run bypass internally, but we still reject so the operator
-  // knows they've configured an incompatible role for this permission mode.
-  const parentMode = effectiveInteractionMode(db, body.parentConversationId);
-  if (interactionModeRequiresPermissionCapable(parentMode) && !agentSupportsPermissionMode(profile.agentType)) {
-    const bypassOk = parentProject?.kind === 'isolated' && getPrivateAssistantsGlobal(db).allowBypassOnly;
-    if (!bypassOk) {
-      res.status(400).json({
-        error: `Agent ${profile.label} (${profile.agentType}) does not support permission mode '${parentMode}' — use claude-code, codex, or hermes`,
-      });
+  if (!runSelection) {
+    if (interactionModeRequiresPermissionCapable(parentMode) && !agentSupportsPermissionMode(profile.agentType)) {
+      if (!bypassOk) {
+        res.status(400).json({
+          error: `Agent ${profile.label} (${profile.agentType}) does not support permission mode '${parentMode}' — use claude-code, codex, or hermes`,
+        });
+        return;
+      }
+    }
+    if (parentProject?.kind === 'isolated' && !isolatedAgentAllowed(profile.agentType)) {
+      res.status(400).json({ error: 'child profile is not isolatable', code: 'isolated_profile' });
       return;
     }
   }
-  if (parentProject?.kind === 'isolated' && !isolatedAgentAllowed(profile.agentType)) {
-    res.status(400).json({ error: 'child profile is not isolatable', code: 'isolated_profile' });
-    return;
-  }
-
-  const { bearer, manual } = auth;
 
   // Approval gate: bearer-initiated spawn queued for operator approval when flag is on.
   // Placement: AFTER profile validation (profile is confirmed enabled), BEFORE breadth cap
@@ -531,7 +578,7 @@ async function dispatchSpawnInner(
   const byNote = parentProfileLabel ? ` by parent (${parentProfileLabel})` : '';
   sessionManager.recordSpawnMarker(parent.id, {
     kind: 'spawned', childConversationId: child.id, childTitle: child.title,
-    text: `⇪ spawned → ${child.title} — ${firstLine}${byNote}${suppressionNote}`, role, workdir: workdirPath,
+    text: `⇪ spawned → ${child.title} — ${firstLine}${byNote}${suppressionNote}${fallbackMarker ? ` — ${fallbackMarker}` : ''}`, role, workdir: workdirPath,
   });
 
   // Stall owns its side-effects (marker + edge + optional server-authored notify).
@@ -608,7 +655,7 @@ async function dispatchSpawnInner(
           : frameSubagentProse(prose, { role: who, childConversationId: child.id });
       sessionManager.notifyParentSubagentResult(
         parent.id,
-        notifyText,
+        fallbackMarker ? `${fallbackMarker}\n\n${notifyText}` : notifyText,
         { role: who, childConversationId: child.id },
       );
     }
@@ -642,6 +689,12 @@ async function dispatchSpawnInner(
     ...(templateRole?.effort ? { effort: templateRole.effort } : {}),
   }).then((sid) => {
     childSessionId = sid;
+    if (sid && fallbackMarker) {
+      sessionManager.recordSpawnMarker(child.id, {
+        kind: 'spawned', childConversationId: child.id,
+        text: fallbackMarker, role, workdir: workdirPath,
+      });
+    }
   }).catch((err: unknown) => watcher.fail(err instanceof Error ? err.message : String(err)))
     .finally(slot.release);
 
@@ -668,6 +721,7 @@ async function dispatchSpawnInner(
         ...(mode === 'worktree' && !wantWorktree && !body.confirmShared
           ? { workdirNote: 'worktree unavailable on remote host; ran shared' }
           : {}),
+        ...(fallbackMarker ? { fallbackNote: fallbackMarker } : {}),
       };
       res.json(out);
     } catch (err) {
