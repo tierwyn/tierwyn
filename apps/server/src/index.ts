@@ -112,7 +112,7 @@ import { listConversations, createConversation, markConversationViewed, getConve
 import { listEventsForConversation, listEventsForConversationPage, deleteEvent } from './repositories/events.js';
 import { lastSessionForConversation, getConversationUsage, closeStaleSessions, applyStatusLineUsage, applyGrokSignalsUsage, applyLiveAdapterContextUsage } from './repositories/sessions.js';
 import { pruneInertOperatorHoleRows } from './repositories/schedules.js';
-import { getCompactionSettings, updateCompactionSettings, getGeneralSettings, getVoiceSettings, updateVoiceSettings, updateEnhanceSettings, getSidecarLlmSettings, updateSidecarLlmSettings, listTemplates, saveTemplate, deleteTemplate, invalidTemplateProfile, invalidTemplateDesignation, invalidTemplateMcp, invalidTemplateEffort, listRoleWhenPresets, saveRoleWhenPreset, deleteRoleWhenPreset, getBtwSettings, updateBtwSettings, getPluginState, listCustomDesignations, listDesignationCatalogue, addCustomDesignation, deleteCustomDesignation, getNotificationSettings, getDecisionSettings, getGlobalTasksSettings, getSessionFloorMs, bumpSessionFloor } from './repositories/settings.js';
+import { getCompactionSettings, updateCompactionSettings, getGeneralSettings, getVoiceSettings, updateVoiceSettings, updateEnhanceSettings, getSidecarLlmSettings, updateSidecarLlmSettings, listTemplates, saveTemplate, deleteTemplate, getTemplate, sanitiseTemplateFallbacks, invalidTemplateProfile, invalidTemplateDesignation, invalidTemplateMcp, invalidTemplateEffort, listRoleWhenPresets, saveRoleWhenPreset, deleteRoleWhenPreset, getBtwSettings, updateBtwSettings, getPluginState, listCustomDesignations, listDesignationCatalogue, addCustomDesignation, deleteCustomDesignation, getNotificationSettings, getDecisionSettings, getGlobalTasksSettings, getSessionFloorMs, bumpSessionFloor } from './repositories/settings.js';
 import { insertDecisionUsage, pruneDecisionUsage, summariseDecisionUsage } from './repositories/decisionUsage.js';
 import { setTimersChangedListener } from './repositories/conversationTimers.js';
 import { decideDeps } from './decide.js';
@@ -1888,15 +1888,23 @@ app.post('/settings/sidecar-llm', (req, res) => {
 // Spawn delegation templates (named role rosters stored as a settings blob).
 app.get('/settings/templates', (_req, res) => res.json({ templates: listTemplates(db) }));
 app.post('/settings/templates', (req, res) => {
-  const bad = invalidTemplateProfile(req.body);
+  let body: typeof req.body;
+  try {
+    body = sanitiseTemplateFallbacks(req.body);
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+    return;
+  }
+  const stored = typeof body?.name === 'string' ? getTemplate(db, body.name) : undefined;
+  const bad = invalidTemplateProfile(body, stored);
   if (bad) { res.status(400).json({ error: `template role points at unknown or disabled profile: ${bad}` }); return; }
-  const badDes = invalidTemplateDesignation(req.body, listCustomDesignations(db));
+  const badDes = invalidTemplateDesignation(body, listCustomDesignations(db));
   if (badDes) { res.status(400).json({ error: `unknown designation: ${badDes}` }); return; }
-  const badMcp = invalidTemplateMcp(req.body);
+  const badMcp = invalidTemplateMcp(body);
   if (badMcp) { res.status(400).json({ error: badMcp }); return; }
-  const badEffort = invalidTemplateEffort(req.body);
+  const badEffort = invalidTemplateEffort(body);
   if (badEffort) { res.status(400).json({ error: `invalid effort: ${badEffort}` }); return; }
-  res.json({ templates: saveTemplate(db, req.body) });
+  res.json({ templates: saveTemplate(db, body) });
 });
 app.delete('/settings/templates/:name', (req, res) => res.json({ templates: deleteTemplate(db, req.params.name) }));
 
