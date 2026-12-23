@@ -81,6 +81,9 @@ import { bindEnsureGrokBot } from './schedules/grokBotEnsure.js';
 import { createConversationTimerSweep } from './schedules/conversationTimerSweep.js';
 import { createUsageLimitWatcher, type UsageWatcherNotification } from './schedules/usageLimitWatcher.js';
 import { createUsageCardProbe } from './usageProbe.js';
+import { createAutoResume } from './schedules/autoResume.js';
+import { closeAutoResumeEpisode } from './repositories/conversationTimers.js';
+import { registerContinueWithRoutes } from './routes/continueWith.js';
 import { registerTranscribeRoutes } from './routes/transcribe.js';
 import { registerVoiceCallRoutes } from './routes/voiceCall.js';
 import { sweepVoiceCallLogs } from './voiceCall/callLog.js';
@@ -168,7 +171,7 @@ import { refreshMcpRedactSet } from './secrets/mcpRedact.js';
 import { COPILOT_ENV_NAME, loadAgentEnv, migrateCopilotTokenKey } from './secrets/agentEnv.js';
 import { setCopilotTokenSource } from './adapters/copilot/index.js';
 import { PluginHost } from './plugins/host.js';
-import { setExtraRedactor } from './secrets/redactAll.js';
+import { redactAll, setExtraRedactor } from './secrets/redactAll.js';
 import { assertOperatorEndpointIfPresent, OutboundUrlError } from './net/outboundUrl.js';
 import { recoverInterruptedUpdates, scanManifests, credentialKeysFrom, activatePlugins } from './plugins/loader.js';
 import { initVaultKey, vaultAvailable, vaultUnavailableReason } from './plugins/vault.js';
@@ -481,12 +484,12 @@ const sessionManager = new SessionManager({
   },
 });
 
-// ── Usage-limit watcher (Phase 5: notify-only) ──────────────────────────────
+// ── Usage-limit watcher and auto-resume ─────────────────────────────────────
 // Layer 1 arms candidates from terminal quota signals (sessionManager via
-// setUsageWatcher below); layer 2 drains on the job tick. probeCard reuses the
-// unified usage builder (force:false — cache-friendly, one probe per tick max)
-// and lazily references agentUsageDeps, declared further down: drains only run
-// on interval ticks, long after module init.
+// setUsageWatcher below); layer 2 drains on the job tick and hands a confirmed
+// limit to auto-resume. The card probe is shared by every fallback caller and
+// lazily references agentUsageDeps, declared further down: probes only run on
+// ticks and requests, long after module init.
 /** [S2-5] Watcher pushes travel their own delivery path. Shared
  *  buildNotification derives the tag from category (conversationComplete →
  *  tierwyn:conv:<id>) and renders agentStatus 'error' as "Failed", which made
@@ -528,27 +531,45 @@ function pushUsageWatcherNotification(push: UsageWatcherNotification): void {
   }
 }
 
+// [S2-4b] Profile-routed lookup only: a provider whose stamped profiles carry
+// this exact agentType+model, else a builtin whose stamped profiles carry the
+// exact model. An unmatched combo is unprobeable and never resumes.
+const probeUsageCard = createUsageCardProbe({
+  buildUsage: () => buildUnifiedUsage(agentUsageDeps, pluginHost, { kind: 'operator' }),
+});
+const isAgentInstalled = (agentType: string): boolean =>
+  discoverInstalledAgents(db).find((d) => d.agentType === agentType)?.installed ?? false;
+
+const autoResume = createAutoResume({
+  getDb: () => db,
+  getSettings: () => getCompactionSettings(db),
+  probeUsageCard,
+  isAgentInstalled,
+  remoteHostView: viewRemoteHost,
+  // Not hasLiveSession: it counts parked sessions, so hold-open agents would never resume.
+  isBusy: (id) => !!sessionManager.inFlightSessionForConversation(id) || sessionManager.hasPendingSteerWork(id),
+  recordMarker: (id, marker) => sessionManager.recordSpawnMarker(id, marker),
+  notify: (push) => pushUsageWatcherNotification(push),
+});
+
 const usageWatcher = createUsageLimitWatcher({
   getDb: () => db,
-  // [S2-4b] Profile-routed lookup only (createUsageCardProbe): a provider whose
-  // stamped profiles carry this exact agentType+model, else a builtin whose
-  // stamped profiles carry the exact model. No id-equality and no any-model
-  // fallback — an unmatched combo is unprobeable and the watcher classifies
-  // that as unclassified (notify, never resume).
-  probeCard: createUsageCardProbe({
-    buildUsage: () => buildUnifiedUsage(agentUsageDeps, pluginHost, { kind: 'operator' }),
-  }),
-  // Notify stays ungated by usageAutoResume in Phase 5: the operator always
-  // hears about a suspected limit, even with auto-resume off. [S2-5] bespoke
-  // tierwyn:usage:<id> tag + [usage-watcher] identity — never the completion
-  // push shape.
+  probeCard: probeUsageCard,
+  onLimited: autoResume.onLimited,
+  onRecovered: (id) => closeAutoResumeEpisode(db, id),
+  // The push is not gated by usageAutoResume: the operator always hears about a
+  // suspected limit. [S2-5] bespoke tierwyn:usage:<id> tag + [usage-watcher]
+  // identity, never the completion push shape.
   notify: (push) => pushUsageWatcherNotification(push),
   // [S2-5] Quota-looking text on an agent with no usage card anywhere is
   // noise — the watcher drops (and logs) those arms instead of probing.
   hasUsageCard: (agentType, model) =>
     isBuiltinUsageTarget(agentType) || !!pluginHost.findUsageProviderForAgent?.(agentType, model),
 });
-sessionManager.setUsageWatcher(usageWatcher);
+sessionManager.setUsageWatcher({
+  arm: usageWatcher.arm,
+  succeeded: (id) => closeAutoResumeEpisode(db, id),
+});
 
 // ── Scheduled jobs ───────────────────────────────────────────────────────────
 // Constructed before Express mounts so operator REST (run-now) and the poll
@@ -571,18 +592,12 @@ jobScheduler = new JobScheduler({
     // grokSupervisor is declared ~L227, before this JobScheduler block.
     ensureGrokBot: bindEnsureGrokBot(grokSupervisor),
     remoteHostView: viewRemoteHost,
-    probeUsageCard: createUsageCardProbe({
-      buildUsage: () => buildUnifiedUsage(agentUsageDeps, pluginHost, { kind: 'operator' }),
-    }),
-    isAgentInstalled: (agentType) =>
-      discoverInstalledAgents(db).find((d) => d.agentType === agentType)?.installed ?? false,
+    probeUsageCard,
+    isAgentInstalled,
   }),
   remoteHostView: viewRemoteHost,
-  probeUsageCard: createUsageCardProbe({
-    buildUsage: () => buildUnifiedUsage(agentUsageDeps, pluginHost, { kind: 'operator' }),
-  }),
-  isAgentInstalled: (agentType) =>
-    discoverInstalledAgents(db).find((d) => d.agentType === agentType)?.installed ?? false,
+  probeUsageCard,
+  isAgentInstalled,
   broadcastScheduleUpdated: (projectId, jobId, detail) => {
     sessionHub.broadcastAll({ type: 'schedule_updated', projectId, jobId, ...detail });
   },
@@ -596,9 +611,15 @@ jobScheduler = new JobScheduler({
     handlePrompt: (input) => sessionManager.handlePrompt(input),
     remoteHostView: viewRemoteHost,
     onPendingHandoffConsumed: (conversationId) => consumePendingHandoff(conversationId),
+    reapParked: (conversationId) => sessionManager.reapParkedSessions(conversationId, { all: true }),
+    onAutoResumeFailed: autoResume.deliveryFailed,
   }),
-  // Usage-limit watcher layer-2 drain rides the same poll (notify-only).
-  sweepUsageLimits: (now) => usageWatcher.drainLayer2(now).then(() => undefined),
+  // Usage-limit watcher layer-2 drain rides the same poll. Not awaited: a slow
+  // usage probe must not hold up the tick.
+  sweepUsageLimits: async (now) => {
+    void usageWatcher.drainLayer2(now).catch((e) =>
+      console.warn('[usage-watcher] drain failed:', redactAll(e instanceof Error ? e.message : String(e))));
+  },
 });
 const reclaimed = jobScheduler.reclaimStuck();
 if (reclaimed > 0) {
@@ -757,11 +778,8 @@ registerSpawnRoutes(app, {
   nodeHub: { link: (id) => nodeHub.link(id) },
   onSpawnEdge: (parentId) => superTracker?.noteActivity(parentId),
   // Closures: agentUsageDeps is declared below; spawn only probes on a live start.
-  probeUsageCard: createUsageCardProbe({
-    buildUsage: () => buildUnifiedUsage(agentUsageDeps, pluginHost, { kind: 'operator' }),
-  }),
-  isAgentInstalled: (agentType) =>
-    discoverInstalledAgents(db).find((d) => d.agentType === agentType)?.installed ?? false,
+  probeUsageCard,
+  isAgentInstalled,
 });
 // Shared agent-usage deps: insights routes use it directly; /agent/usage is the
 // unified builder (builtins + plugin providers, profiles stamped after the
@@ -1287,6 +1305,7 @@ registerBtwRoutes(app, {
 // Per-conversation prompt timers (cookie auth via requireAuth above). The sweep
 // that delivers them is wired into JobScheduler.sweepTimers, not here.
 registerConversationTimerRoutes(app, { getDb: () => db, remoteHosts: { view: viewRemoteHost } });
+registerContinueWithRoutes(app, { getDb: () => db, auto: autoResume });
 registerGlobalTaskRoutes(app, globalTaskDeps);
 registerOperatorMemoryRoutes(app, memoryRouteDeps);
 

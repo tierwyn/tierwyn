@@ -1865,7 +1865,7 @@ export class SessionManager {
         }
         // Layer-1 arming for the usage-limit watcher: quota language in the
         // final prose/error, or a degenerate done (no output at all), arms a
-        // candidate. Never fires on operator interrupts; never resumes.
+        // candidate. Never fires on operator interrupts; the watcher decides what follows.
         // A second terminal status of the same turn must not look like an empty turn.
         const firstTerminal = terminal && !turnSettled;
         if (terminal) turnSettled = true;
