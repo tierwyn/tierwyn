@@ -10,7 +10,7 @@ const ROOM = 0.001;
 /** Run [ms, amplitude] segments through the live VAD + ring pair, as useVoiceCall does. */
 function capture(segments: [number, number][]) {
   const vad = createVad({
-    onsetRatio: VOICE_CALL_ONSET_RATIO.high, silenceMs: 1400, minOnsetMs: 100, minVoicedMs: 400, preRollMs: 300, maxUtteranceSec: 30,
+    onsetRatio: VOICE_CALL_ONSET_RATIO.high, silenceMs: 1400, minOnsetMs: 100, minVoicedMs: 600, preRollMs: 300, maxUtteranceSec: 30,
   });
   const ring = new SampleRing(65, RATE);
   const clips: { capped: boolean; samples: Float32Array }[] = [];

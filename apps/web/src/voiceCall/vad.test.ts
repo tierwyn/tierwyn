@@ -223,7 +223,7 @@ describe('createVad', () => {
     expect(end.endT).toBe(lastVoicedT + 150);
   });
 
-  it('uses 20th-percentile calibration so an initial loud burst does not poison the floor', () => {
+  it('uses median calibration so an initial loud burst does not poison the floor', () => {
     const vad = createVad(cfg);
     // 100 ms at 0.2 (5 frames) + 300 ms at 0.01 (15 frames) + 1 frame to close 400 ms window
     const calib = frames([...Array(5).fill(0.2), ...Array(16).fill(0.01)], 0);
@@ -232,6 +232,30 @@ describe('createVad', () => {
     const t0 = calib[calib.length - 1]!.t + 20;
     const voice = frames(Array(8).fill(0.05), t0); // 160 ms at 0.05
     expect(collect(vad, voice).some((e) => e.type === 'utteranceStart')).toBe(true);
+  });
+
+  it('calibrates to the ambient level, not to brief quiet dips', () => {
+    const vad = createVad(cfg);
+    collect(vad, frames([...Array(7).fill(0.001), ...Array(14).fill(0.01)]));
+    expect(vad.getFloor()).toBeCloseTo(0.01, 5);
+  });
+
+  it('holds the noise floor for 600 ms after playback ends, then lets it fall', () => {
+    const vad = createVad(cfg);
+    const settle = settleThen(0.01, 0.01, 1);
+    collect(vad, settle);
+    vad.setPlayback(true);
+    const t0 = settle[settle.length - 1]!.t + 20;
+    collect(vad, frames(Array(10).fill(0.01), t0));
+    const floor = vad.getFloor();
+    vad.setPlayback(false);
+    const quiet = frames(Array(60).fill(0.001), t0 + 200); // 1.2 s
+    collect(vad, quiet.slice(0, 15));
+    vad.setPlayback(false); // a repeated "stopped" must not extend the hold
+    collect(vad, quiet.slice(15, 29));
+    expect(vad.getFloor()).toBe(floor);
+    collect(vad, quiet.slice(29, 45)); // 900 ms: 300 ms past the hold
+    expect(vad.getFloor()).toBeLessThan(floor * 0.6);
   });
 
   it('lowers the noise floor during quiet pause frames inside an utterance', () => {

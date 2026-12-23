@@ -42,6 +42,8 @@ const DEFAULT_PLAYBACK_BOOST = 1.8;
 const DEFAULT_BARGE_IN_MS = 250;
 const DEFAULT_FLOOR_TAU_MS = 3000;
 const FLOOR_TAU_DOWN_MS = 300;
+/** Hold the floor this long after TTS ends so the VAD is not hyper-sensitive right after a reply. */
+const POST_PLAYBACK_FREEZE_MS = 600;
 const FLOOR_MIN = 1e-5;
 /** Consecutive voiced ms in pause before resetting the silence clock (ignores 20 ms clicks). */
 const VOICED_DEBOUNCE_MS = 40;
@@ -72,6 +74,7 @@ export function createVad(cfg: VadConfig): Vad {
   let noiseFloor = FLOOR_MIN;
   let frozenFloor = FLOOR_MIN;
   let playback = false;
+  let floorFreezeUntil = 0;
   let muted = false;
   let lastT = 0;
   let firstT: number | null = null;
@@ -101,6 +104,7 @@ export function createVad(cfg: VadConfig): Vad {
     voicedMs = 0;
     tentativeEmitted = false;
     lastT = 0;
+    floorFreezeUntil = 0;
     firstT = null;
     calibrated = false;
     calibValues = [];
@@ -125,7 +129,7 @@ export function createVad(cfg: VadConfig): Vad {
       }
       if (calibValues.length > 0) {
         const sorted = calibValues.slice().sort((a, b) => a - b);
-        noiseFloor = Math.max(FLOOR_MIN, sorted[Math.floor(sorted.length * 0.2)] ?? 0.01);
+        noiseFloor = Math.max(FLOOR_MIN, sorted[Math.floor(sorted.length * 0.5)] ?? 0.01);
       } else {
         noiseFloor = 0.01;
       }
@@ -133,10 +137,12 @@ export function createVad(cfg: VadConfig): Vad {
       calibrated = true;
       calibValues = [];
     } else if (!playback && frame.rms < noiseFloor) {
-      // Asymmetric floor tracking: fall fast when not playing back TTS.
-      const alphaDown = 1 - Math.exp(-dt / FLOOR_TAU_DOWN_MS);
-      noiseFloor = Math.max(FLOOR_MIN, noiseFloor + alphaDown * (frame.rms - noiseFloor));
-      frozenFloor = Math.min(frozenFloor, noiseFloor);
+      // Asymmetric floor tracking: fall fast when not playing back TTS (or just after it).
+      if (frame.t >= floorFreezeUntil) {
+        const alphaDown = 1 - Math.exp(-dt / FLOOR_TAU_DOWN_MS);
+        noiseFloor = Math.max(FLOOR_MIN, noiseFloor + alphaDown * (frame.rms - noiseFloor));
+        frozenFloor = Math.min(frozenFloor, noiseFloor);
+      }
     } else if (state === 'idle' && !playback) {
       // Rise slowly only when idle and not playing back TTS.
       const alphaUp = 1 - Math.exp(-dt / floorTauMs);
@@ -252,7 +258,11 @@ export function createVad(cfg: VadConfig): Vad {
 
   return {
     push,
-    setPlayback(on: boolean) { playback = on; },
+    setPlayback(on: boolean) {
+      // Transition only: the TTS queue reports "stopped" more than once.
+      if (playback && !on) floorFreezeUntil = lastT + POST_PLAYBACK_FREEZE_MS;
+      playback = on;
+    },
     setMuted(on: boolean) { muted = on; if (on) reset(); },
     reset,
     getState: () => state,
