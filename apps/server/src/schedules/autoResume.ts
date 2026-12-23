@@ -34,6 +34,11 @@ import {
 const WAIT_BACKOFF_MS = [0, 15 * 60_000, 45 * 60_000];
 const SUPERSEDED = 'superseded by newer activity';
 const NOT_RESUMED = 'watcher did NOT resume (notification only)';
+const READ_ONLY_RESUME = 'The latest request was a read-only voice question, so this turn is read-only too: '
+  + 'do not modify files, commit, install, or run commands that change state.';
+
+/** Fire-time answer for a claimed auto-resume row. */
+export type DeliveryVerdict = 'deliver' | 'superseded' | 'refused';
 
 export type ContinueResult =
   | { ok: true; timerId: string }
@@ -98,11 +103,35 @@ function rotate(ids: readonly string[], currentId: string): string[] {
   return ordered.filter((id) => id !== currentId && !isBare(id));
 }
 
-function resumeText(label: string): string {
+function resumeText(label: string, readOnly: boolean): string {
   return `The previous turn stopped because ${label} reached its usage limit. Continue the task from `
     + 'where it stopped. Part of that turn may already have taken effect, so check the current state '
-    + 'before you repeat any step. If the task was already finished, restate the result and stop.';
+    + 'before you repeat any step. If the task was already finished, restate the result and stop.'
+    + (readOnly ? ` ${READ_ONLY_RESUME}` : '');
 }
+
+/** The voice read-only note is an adapter-only prefix, so a handoff would drop it: carry it in the
+ *  resume text. The second test keeps it across a resumed turn that is limited again. */
+function readOnlyTurn(db: Database, conversationId: string): boolean {
+  const row = db.prepare(
+    `SELECT json_extract(e.payload, '$.voiceCall') AS voice, json_extract(e.payload, '$.text') AS text
+       FROM events e JOIN sessions s ON s.id = e.session_id
+      WHERE s.conversation_id = ? AND e.type IN ('prompt','steer')
+      ORDER BY e.ts DESC, s.created_at DESC, e.seq DESC LIMIT 1`,
+  ).get(conversationId) as { voice: string | null; text: string | null } | undefined;
+  return row?.voice === 'readonly' || !!row?.text?.endsWith(READ_ONLY_RESUME);
+}
+
+/** A prompt or steer at or after `since`. */
+function promptedSince(db: Database, conversationId: string, since: number): boolean {
+  return !!db.prepare(
+    `SELECT 1 FROM events e JOIN sessions s ON s.id = e.session_id
+      WHERE s.conversation_id = ? AND e.type IN ('prompt','steer') AND e.ts >= ? LIMIT 1`,
+  ).get(conversationId, since);
+}
+
+const settingAllows = (s: CompactionSettings, a: Approved): boolean =>
+  s.usageAutoResume === 'all' || (s.usageAutoResume === 'delegates' && !!a.edge);
 
 function noticeText(n: UsageLimitNotice): string {
   const head = `${n.label} reached its usage limit`;
@@ -140,7 +169,7 @@ function latestNotice(db: Database, conversationId: string, currentOnly: boolean
   const row = db.prepare(
     `SELECT e.type, e.payload FROM events e JOIN sessions s ON s.id = e.session_id
       WHERE s.conversation_id = ? AND ((${isNotice})${currentOnly ? " OR e.type IN ('prompt','steer')" : ''})
-      ORDER BY e.ts DESC, e.seq DESC, (e.type = 'message') ASC LIMIT 1`,
+      ORDER BY e.ts DESC, (e.type = 'message') ASC, s.created_at DESC, e.seq DESC LIMIT 1`,
   ).get(conversationId) as { type: string; payload: string } | undefined;
   if (!row || row.type !== 'message') return undefined;
   return (JSON.parse(row.payload) as { spawnMarker: SpawnMarker }).spawnMarker.usageLimit;
@@ -179,7 +208,6 @@ export function createAutoResume(deps: AutoResumeDeps) {
   async function onLimited(
     c: LimitCandidate,
     verdict: Extract<ProbeVerdict, { kind: 'limited' }>,
-    now: number,
   ): Promise<string> {
     const db = deps.getDb();
     const row = db.prepare('SELECT agent_model_id AS id FROM sessions WHERE id = ?').get(c.sessionId) as
@@ -190,8 +218,6 @@ export function createAutoResume(deps: AutoResumeDeps) {
     if (!a) return NOT_RESUMED;
 
     const settings = deps.getSettings();
-    const allowed = (s: CompactionSettings) =>
-      s.usageAutoResume === 'all' || (s.usageAutoResume === 'delegates' && !!a.edge);
     const max = settings.usageAutoResumeMaxAttempts;
     const attempt = autoResumeAttempt(db, c.conversationId) + 1;
     const candidates = rotate(a.ids, currentId);
@@ -201,7 +227,7 @@ export function createAutoResume(deps: AutoResumeDeps) {
     let fireAtMs: number | undefined;
     const jitter = () => Math.floor(random() * AUTO_RESUME_JITTER_MS);
 
-    if (candidates.length > 0 && allowed(settings)) {
+    if (candidates.length > 0 && settingAllows(settings, a)) {
       if (attempt > max) {
         outcome = 'gave_up';
       } else {
@@ -214,11 +240,17 @@ export function createAutoResume(deps: AutoResumeDeps) {
           })
           : undefined;
         const current = catalogue.getProfile(currentId);
+        // Read the clock after the probes, so a late candidate still gets the full delay.
+        const now = clock();
         if (picked?.ok) {
           outcome = 'switching';
           target = picked.profile.id;
           fireAtMs = now + TIMER_MIN_DELAY_MS + jitter();
-        } else if (current && profileEnabledForProject(current, a.project, deps.remoteHostView)) {
+        } else if (
+          // A child never waits on a model its role no longer lists; a main chat may.
+          current && (!a.edge || a.ids.includes(currentId))
+          && profileEnabledForProject(current, a.project, deps.remoteHostView)
+        ) {
           const base = verdict.resetsAt === null ? now + DEFAULT_RESET_DELAY_MS : verdict.resetsAt + RESET_GRACE_MS;
           const at = Math.max(now + TIMER_MIN_DELAY_MS, base)
             + WAIT_BACKOFF_MS[Math.min(attempt - 1, WAIT_BACKOFF_MS.length - 1)]! + jitter();
@@ -239,13 +271,10 @@ export function createAutoResume(deps: AutoResumeDeps) {
       || lastSessionForConversation(db, c.conversationId)?.id !== c.sessionId
       || deps.isBusy(c.conversationId)
       || (stoppedAt != null && stoppedAt >= c.at)
-      || db.prepare(
-        `SELECT 1 FROM events e JOIN sessions s ON s.id = e.session_id
-          WHERE s.conversation_id = ? AND e.type IN ('prompt','steer') AND e.ts > ? LIMIT 1`,
-      ).get(c.conversationId, c.at)
-      // Roster lock. A target that was never listed (waiting on an off-list main-chat model) is fine.
-      || (schedules && (!allowed(deps.getSettings())
-        || (!fresh.ids.includes(target) && (target !== currentId || a.ids.includes(target)))))
+      || promptedSince(db, c.conversationId, c.at + 1)
+      // Roster lock. A main chat may wait on its own model if that was never listed.
+      || (schedules && (!settingAllows(deps.getSettings(), fresh)
+        || (!fresh.ids.includes(target) && (!!fresh.edge || target !== currentId || a.ids.includes(target)))))
     ) {
       return SUPERSEDED;
     }
@@ -261,7 +290,7 @@ export function createAutoResume(deps: AutoResumeDeps) {
         try {
           createTimer(db, {
             conversationId: c.conversationId, origin: 'auto-resume', attempt, profileId: target,
-            prompt: resumeText(labelOf(currentId)), fireAtMs: fireAtMs!, ...snapshot,
+            prompt: resumeText(labelOf(currentId), readOnlyTurn(db, c.conversationId)), fireAtMs: fireAtMs!, ...snapshot,
           });
           created = true;
         } catch (err) {
@@ -349,12 +378,35 @@ export function createAutoResume(deps: AutoResumeDeps) {
       cancelPendingNonOperatorTimers(db, conversationId, now);
       return createTimer(db, {
         conversationId, origin: 'auto-resume', attempt: 0, profileId,
-        prompt: resumeText(notice.label), fireAtMs: now,
+        prompt: resumeText(notice.label, readOnlyTurn(db, conversationId)), fireAtMs: now,
         effort: notice.effort as EffortLevel | undefined,
         options: sameAgent ? notice.options as PromptOptions | undefined : undefined,
       });
     })();
     return { ok: true, timerId: timer.id };
+  }
+
+  /** Permission was checked when the row was created, possibly hours ago: check it again. */
+  function checkDelivery(
+    timer: { conversationId: string; profileId: string; attempt: number }, claimedAt: number,
+  ): DeliveryVerdict {
+    const db = deps.getDb();
+    const { conversationId, profileId, attempt } = timer;
+    const stoppedAt = getStoppedAt(db, conversationId);
+    if (
+      deps.isBusy(conversationId)
+      || promptedSince(db, conversationId, claimedAt)
+      || (stoppedAt != null && stoppedAt >= claimedAt)
+      || getPendingNonOperatorTimer(db, conversationId)
+    ) return 'superseded';
+    const a = approved(db, conversationId, profileId);
+    if (!a) return 'refused';
+    // attempt 0 is the operator's own Continue with …: the setting does not apply to it.
+    if (attempt > 0 && !settingAllows(deps.getSettings(), a)) return 'refused';
+    if (a.ids.includes(profileId)) return 'deliver';
+    const waitingOnOwn = !a.edge && attempt > 0
+      && lastSessionForConversation(db, conversationId)?.agentModelId === profileId;
+    return waitingOnOwn ? 'deliver' : 'refused';
   }
 
   /** A delivered auto-resume could not start. No raw error text reaches the chat or the push. */
@@ -384,7 +436,7 @@ export function createAutoResume(deps: AutoResumeDeps) {
     });
   }
 
-  return { onLimited, options, continueOn, deliveryFailed };
+  return { onLimited, options, continueOn, deliveryFailed, checkDelivery };
 }
 
 export type AutoResume = ReturnType<typeof createAutoResume>;

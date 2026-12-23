@@ -239,3 +239,20 @@ describe('SessionManager per-turn arming and success signal', () => {
     expect((await turn(new ScriptedAdapter([running, text('x'), interrupted]))).succeeded).not.toHaveBeenCalled();
   });
 });
+
+describe('SessionManager abandonIf', () => {
+  it('starts nothing when the check inside the conversation gate says so', async () => {
+    const { db, projectId, conversationId } = boot();
+    const adapter = new ScriptedAdapter([]);
+    const send = vi.spyOn(adapter, 'sendPrompt');
+    registry.register('claude-code', () => adapter);
+    const mgr = new SessionManager({ broadcast: () => {} });
+    const sid = await mgr.handlePrompt({
+      projectId, conversationId, agent: 'claude-code', model: 'claude-opus-4-8',
+      profileId: 'claude-code:opus-4.8', text: 'go', abandonIf: () => true,
+    });
+    expect(sid).toBe('');
+    expect(send).not.toHaveBeenCalled();
+    expect(db.prepare('SELECT COUNT(*) AS n FROM sessions').get()).toEqual({ n: 0 });
+  });
+});

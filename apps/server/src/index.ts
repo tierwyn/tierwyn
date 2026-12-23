@@ -612,6 +612,7 @@ jobScheduler = new JobScheduler({
     remoteHostView: viewRemoteHost,
     onPendingHandoffConsumed: (conversationId) => consumePendingHandoff(conversationId),
     reapParked: (conversationId) => sessionManager.reapParkedSessions(conversationId, { all: true }),
+    checkAutoResume: autoResume.checkDelivery,
     onAutoResumeFailed: autoResume.deliveryFailed,
   }),
   // Usage-limit watcher layer-2 drain rides the same poll. Not awaited: a slow

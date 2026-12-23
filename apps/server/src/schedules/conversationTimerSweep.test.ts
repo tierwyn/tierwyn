@@ -827,4 +827,39 @@ describe('auto-resume delivery', () => {
     expect(handlePrompt).toHaveBeenCalledTimes(1);
     expect(handlePrompt.mock.calls[0]).toMatchObject([{ text: 'next' }]);
   });
+
+  it('asks again after the reap and sends nothing when superseded or refused', async () => {
+    for (const verdict of ['superseded', 'refused'] as const) {
+      const order: string[] = [];
+      const a = build({
+        reapParked: async () => { order.push('reap'); },
+        checkAutoResume: () => { order.push('check'); return verdict; },
+      });
+      const timer = auto();
+      await a.sweep(NOW);
+      await settle();
+      expect(order).toEqual(['reap', 'check']);
+      expect(a.handlePrompt).not.toHaveBeenCalled();
+      expect(getTimer(db, timer.id)?.error).toBeTruthy();
+      expect(a.onAutoResumeFailed).toHaveBeenCalledTimes(verdict === 'refused' ? 1 : 0);
+    }
+  });
+
+  it('hands the same check to handlePrompt, and keeps a staged handoff when it says no', async () => {
+    let verdict: 'deliver' | 'superseded' = 'deliver';
+    const consumed = vi.fn();
+    const a = build({ checkAutoResume: () => verdict, onPendingHandoffConsumed: consumed });
+    auto();
+    await a.sweep(NOW);
+    await settle();
+    const input = a.handlePrompt.mock.calls[0]![0 as never] as unknown as { abandonIf: () => boolean };
+    expect(input.abandonIf()).toBe(false);
+    verdict = 'superseded';
+    expect(input.abandonIf()).toBe(true);
+    setConversationPendingHandoffMode(db, conversationId, 'fresh');
+    auto();
+    await a.sweep(NOW);
+    await settle();
+    expect(consumed).not.toHaveBeenCalled();
+  });
 });

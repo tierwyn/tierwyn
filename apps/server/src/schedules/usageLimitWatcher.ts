@@ -138,7 +138,7 @@ export interface UsageLimitWatcherDeps {
    * text on such an agent is noise, so arm() drops it (and says so). */
   hasUsageCard?: (agentType: string, model: string) => boolean;
   /** Acts on a confirmed limit; returns the server-authored sentence for the log and push. */
-  onLimited?: (c: LimitCandidate, verdict: Extract<ProbeVerdict, { kind: 'limited' }>, now: number) => Promise<string>;
+  onLimited?: (c: LimitCandidate, verdict: Extract<ProbeVerdict, { kind: 'limited' }>) => Promise<string>;
   /** The probe showed headroom: any auto-resume episode is over. */
   onRecovered?: (conversationId: string) => void;
 }
@@ -272,7 +272,7 @@ export function createUsageLimitWatcher(deps: UsageLimitWatcherDeps): UsageLimit
         let outcome = 'watcher did NOT resume (notification only)';
         if (verdict.kind === 'limited' && deps.onLimited) {
           try {
-            outcome = await deps.onLimited(c, verdict, now);
+            outcome = await deps.onLimited(c, verdict);
           } catch (err) {
             log(redactAll(`auto-resume failed — ${err instanceof Error ? err.message : String(err)}`));
           }

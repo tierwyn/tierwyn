@@ -41,6 +41,7 @@ interface Opts {
   limited?: string[];          // model names whose probe reads limited
   onProbe?: () => void;
   busy?: () => boolean;
+  clock?: () => number;
 }
 
 const template = (name: string, ids: string[]): SpawnTemplate => ({
@@ -91,7 +92,7 @@ function setup(o: Opts = {}) {
   const auto = createAutoResume({
     getDb: () => db,
     getSettings: () => getCompactionSettings(db),
-    now: () => NOW,
+    now: () => o.clock?.() ?? NOW,
     random: () => 0,
     probeUsageCard: async (_agent, model) => {
       o.onProbe?.();
@@ -115,7 +116,7 @@ function setup(o: Opts = {}) {
     return { conversationId: conv.id, sessionId, at: NOW - 1_000, reason: 'error_text', ...extra };
   };
   const limit = (c: LimitCandidate, resetsAt: number | null = null) =>
-    auto.onLimited(c, { kind: 'limited', resetsAt, cardLabel: 'CARD-SECRET' } as Extract<ProbeVerdict, { kind: 'limited' }>, NOW);
+    auto.onLimited(c, { kind: 'limited', resetsAt, cardLabel: 'CARD-SECRET' } as Extract<ProbeVerdict, { kind: 'limited' }>);
   const pending = () => listPendingTimers(db, conv.id);
   const notices = () => markers.filter((m) => m.conversationId === conv.id).map((m) => m.marker);
   const outcome = () => notices().at(-1)?.usageLimit?.outcome;
@@ -415,5 +416,145 @@ describe('options and continueOn', () => {
     expect(mayAutoResume(t.db, t.conv.id, A)).toBe(false);
     const u = setup({ role: [A] });
     expect(mayAutoResume(u.db, u.conv.id, A)).toBe(false);
+  });
+});
+
+describe('adversarial review: fire-time check', () => {
+  /** A scheduled child switch A → B, claimed like the sweep does. */
+  const claimed = async (o: Opts = { role: [A, B] }) => {
+    const t = setup(o);
+    await t.limit(t.turn(A));
+    const [timer] = t.deliver();
+    return { t, timer: timer!, check: () => t.auto.checkDelivery(timer!, NOW + 1) };
+  };
+
+  it('delivers when nothing changed', async () => {
+    expect((await claimed()).check()).toBe('deliver');
+  });
+
+  it('refuses after the role, template, setting or archive state changes', async () => {
+    const changes: Array<(t: ReturnType<typeof setup>) => void> = [
+      (t) => saveTemplate(t.db, template('t', [A, C])),
+      (t) => deleteTemplate(t.db, 't'),
+      (t) => { updateCompactionSettings(t.db, { usageAutoResume: 'off' }); },
+      (t) => { setConversationArchived(t.db, t.conv.id, true); },
+    ];
+    for (const change of changes) {
+      const { t, check } = await claimed();
+      change(t);
+      expect(check()).toBe('refused');
+    }
+  });
+
+  it('refuses when a main chat drops the chosen model from its list', async () => {
+    const { t, check } = await claimed({ chat: [A, B], mode: 'all' });
+    updateCompactionSettings(t.db, { chatFallbackProfileIds: [A, C] });
+    expect(check()).toBe('refused');
+  });
+
+  it('a manual continue ignores the setting but not the list', async () => {
+    const t = setup({ role: [A, B], mode: 'off' });
+    await t.limit(t.turn(A));
+    await t.auto.continueOn(t.conv.id, B);
+    const [timer] = t.deliver();
+    expect(t.auto.checkDelivery(timer!, NOW + 1)).toBe('deliver');
+    saveTemplate(t.db, template('t', [A, C]));
+    expect(t.auto.checkDelivery(timer!, NOW + 1)).toBe('refused');
+  });
+
+  it('is superseded by a live turn, a prompt, a stop or a newer resume after the claim', async () => {
+    let busy = false;
+    const live = await claimed({ role: [A, B], busy: () => busy });
+    busy = true;
+    expect(live.check()).toBe('superseded');
+    const changes: Array<(t: ReturnType<typeof setup>) => void> = [
+      (t) => t.event(t.conv.id, t.session(t.conv.id, A), 'prompt', { text: 'n' }, NOW + 2),
+      (t) => markStopped(t.db, t.conv.id, NOW + 2),
+      (t) => { createTimer(t.db, { conversationId: t.conv.id, prompt: 'p', profileId: B, fireAtMs: NOW, origin: 'auto-resume' }); },
+    ];
+    for (const change of changes) {
+      const { t, check } = await claimed();
+      change(t);
+      expect(check()).toBe('superseded');
+    }
+  });
+});
+
+describe('adversarial review: scheduling guards', () => {
+  it('never schedules a child to wait on a model outside its role', async () => {
+    const t = setup({ role: [C, B], limited: ['claude-haiku-4-5', 'claude-sonnet-4-6'] });
+    await t.limit(t.turn(A), NOW + 30 * MIN);
+    expect(t.pending()).toEqual([]);
+    expect(t.outcome()).toBe('manual');
+  });
+
+  it('lets a main chat wait on its own model when that is not listed', async () => {
+    const t = setup({ chat: [B], mode: 'all', limited: ['claude-haiku-4-5'] });
+    await t.limit(t.turn(A), NOW + 30 * MIN);
+    expect(t.pending()[0]).toMatchObject({ profileId: A });
+    const [timer] = t.deliver();
+    expect(t.auto.checkDelivery(timer!, NOW + 1)).toBe('deliver');
+  });
+
+  it('creates nothing if a turn is live at the final re-check', async () => {
+    let busy = false;
+    const t = setup({ role: [A, B], busy: () => busy, onProbe: () => { busy = true; } });
+    expect(await t.limit(t.turn(A))).toBe('superseded by newer activity');
+    expect(t.pending()).toEqual([]);
+  });
+
+  it('creates nothing if the chosen model leaves the role during the probe', async () => {
+    const t = setup({ role: [A, B], onProbe: () => saveTemplate(t.db, template('t', [A, C])) });
+    expect(await t.limit(t.turn(A))).toBe('superseded by newer activity');
+    expect(t.pending()).toEqual([]);
+  });
+
+  it('continueOn refuses a turn that started while it was selecting', async () => {
+    const answers: boolean[] = [];
+    const t = setup({ role: [A, B], mode: 'off', busy: () => answers.shift() ?? false });
+    await t.limit(t.turn(A));
+    answers.push(false, true);
+    expect(await t.auto.continueOn(t.conv.id, B)).toMatchObject({ ok: false, status: 409 });
+    expect(t.pending()).toEqual([]);
+  });
+
+  it('counts the delay from after the probes', async () => {
+    let now = NOW;
+    const t = setup({ role: [A, B], clock: () => now, onProbe: () => { now = NOW + 45_000; } });
+    await t.limit(t.turn(A));
+    expect(t.pending()[0]!.fireAtMs).toBe(NOW + 45_000 + MIN);
+  });
+
+  it('a prompt in a newer session wins a same-millisecond tie with the notice', async () => {
+    const t = setup({ role: [A, B], mode: 'off' });
+    await t.limit(t.turn(A));
+    const next = t.session(t.conv.id, A, NOW);
+    appendEvent(t.db, { sessionId: next, type: 'prompt', payload: { text: 'n' }, sender: 'user', seq: 0, ts: NOW });
+    expect(await t.auto.options(t.conv.id)).toEqual([]);
+  });
+});
+
+describe('adversarial review: read-only voice turn', () => {
+  it('keeps the restriction across agents, a second limit and a manual continue', async () => {
+    const voice = (t: ReturnType<typeof setup>, text: string, extra: object) => {
+      const sessionId = t.session(t.conv.id, A);
+      t.event(t.conv.id, sessionId, 'prompt', { text, ...extra }, NOW - 5_000);
+      return { conversationId: t.conv.id, sessionId, at: NOW - 1_000, reason: 'error_text' as const };
+    };
+    const t = setup({ role: [A, X] });
+    await t.limit(voice(t, 'what is this?', { voiceCall: 'readonly' }));
+    const [first] = t.deliver();
+    expect(first!.profileId).toBe(X);
+    expect(first!.prompt).toContain('read-only');
+    const u = setup({ role: [A, B] });
+    await u.limit(voice(u, first!.prompt, {}));
+    expect(u.pending()[0]!.prompt).toContain('read-only');
+    const m = setup({ role: [A, X], mode: 'off' });
+    await m.limit(voice(m, 'q', { voiceCall: 'readonly' }));
+    await m.auto.continueOn(m.conv.id, X);
+    expect(m.pending()[0]!.prompt).toContain('read-only');
+    const plain = setup({ role: [A, B] });
+    await plain.limit(voice(plain, 'q', { voiceCall: true }));
+    expect(plain.pending()[0]!.prompt).not.toContain('read-only');
   });
 });

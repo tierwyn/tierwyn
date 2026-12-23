@@ -505,6 +505,8 @@ function getTemplateHash(template: SpawnTemplate | undefined): string {
 }
 
 interface PromptInput {
+  /** Checked inside the conversation gate; true = start nothing (resolves ''). */
+  abandonIf?: () => boolean;
   projectId: string;
   conversationId: string;
   agent: string;
@@ -1304,7 +1306,10 @@ export class SessionManager {
     let cwd = input.cwd
       ?? resolveConversationCwd(db, input.conversationId)
       ?? project.rootPath;
+    let abandoned = false;
     await this.withConversationGate(input.conversationId, async () => {
+    // A turn that started while this one waited for the gate wins.
+    if (input.abandonIf?.()) { abandoned = true; return; }
     // Gate serializes *starting* a turn (reap + in-flight check + register).
     // sendPrompt is kicked off after this callback and must not hold the gate —
     // Hold-open adapters leave stdin open until child.close.
@@ -1595,6 +1600,7 @@ export class SessionManager {
     }
     });
 
+    if (abandoned) return '';
     if (adoptedId) return adoptedId;
     if (superLaunchFailed) return sessionId;
 
