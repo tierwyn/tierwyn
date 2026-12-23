@@ -863,7 +863,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       onsetRatio,
       silenceMs: call.silenceMs,
       minOnsetMs: 100,
-      minVoicedMs: 600,
+      minVoicedMs: 400,
       preRollMs: 300,
       maxUtteranceSec: Math.min(60, call.maxUtteranceSec),
       playbackBoost: call.headphones ? 1.0 : 1.8,
