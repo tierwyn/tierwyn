@@ -108,12 +108,14 @@ export type ConfirmReply = 'yes' | 'no' | 'other';
 
 const YES = new Set(['yes', 'yeah', 'yep', 'yea', 'yup', 'sure', 'right', 'send', 'go', 'correct', 'ok', 'okay']);
 /** Words that may pad a yes ("yes, you can send it", "go ahead please") without adding a new instruction. */
-const YES_PADDING = new Set(['ahead', 'it', 'you', 'can', 'please', 'just', 'do', 'that', 'send', 'now']);
+const YES_PADDING = new Set(['ahead', 'it', 'you', 'can', 'please', 'just', 'do', 'that', 'send', 'now', 'this', 'for', 'me', 'should']);
 const NO = new Set(['no', 'nope', 'nah', 'cancel', 'scratch that', 'drop it']);
 
 export function matchConfirmReply(text: string): ConfirmReply {
   const n = normaliseUtterance(text);
   if (!n) return 'other';
+  // The mic picking up the end of our own "Should I send this for you?" is not a yes.
+  if (n.endsWith('for you')) return 'other';
   const words = n.split(' ');
   // Every word is a yes-word or padding, and at least one is a yes-word: "yes run the tests" stays other.
   if (words.length <= 8 && words.some((w) => YES.has(w)) && words.every((w) => YES.has(w) || YES_PADDING.has(w))) {
@@ -127,10 +129,10 @@ export function confirmPromptSay(heard: string, max = 200, target?: string): str
   const t = heard.trim().replace(/\s+/g, ' ');
   const clipped = t.length <= max ? t : `${t.slice(0, max - 1).trimEnd()}…`;
   return target
-    ? `I heard: ${clipped}. Send it to ${target}?`
-    : `I heard: ${clipped}. Send it?`;
+    ? `I heard: ${clipped}. Should I send this to ${target} for you?`
+    : `I heard: ${clipped}. Should I send this for you?`;
 }
 
 export function guardPromptSay(target: string): string {
-  return `Send that to ${target}?`;
+  return `Should I send that to ${target} for you?`;
 }

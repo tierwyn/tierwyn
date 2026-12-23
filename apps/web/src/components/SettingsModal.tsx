@@ -2466,7 +2466,7 @@ export function SettingsModal({
                           <div>
                             <span className="modal-label">Confirm unclear transcripts</span>
                             <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>
-                              When Whisper is unsure, the voice asks “I heard: … Send it?” before forwarding.
+                              When Whisper is unsure, the voice asks “I heard: … Should I send this for you?” before forwarding.
                             </div>
                           </div>
                           <button

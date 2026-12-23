@@ -1311,7 +1311,7 @@ describe('voice-call routes', () => {
       expect(await readNdjson(turn)).toEqual([
         { t: 'heard', text: 'weather in coffee Italy' },
         { t: 'decision', forward: false, confirm: true, text: 'weather in coffee Italy' },
-        { t: 'say', text: 'I heard: weather in coffee Italy. Send it?' },
+        { t: 'say', text: 'I heard: weather in coffee Italy. Should I send this for you?' },
         { t: 'done' },
       ]);
       expect(backend.inputs).toHaveLength(1);
@@ -1320,7 +1320,7 @@ describe('voice-call routes', () => {
     }
   });
 
-  it('noise is ignored silently and does not answer a pending "Send it?"', async () => {
+  it('noise is ignored silently and does not answer a pending "Should I send this for you?"', async () => {
     const heard = ['weather in coffee Italy', 'Vielen Dank.', 'yes'];
     const backend = scriptedBackend((input) => (
       input.utterance === 'Vielen Dank.' ? ['X\nPhantom phrase.\n'] : ['F\nOn it.\n']));
@@ -1338,7 +1338,7 @@ describe('voice-call routes', () => {
         fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
         return readNdjson(await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd }));
       };
-      expect(await say()).toContainEqual({ t: 'say', text: 'I heard: weather in coffee Italy. Send it?' });
+      expect(await say()).toContainEqual({ t: 'say', text: 'I heard: weather in coffee Italy. Should I send this for you?' });
       expect(await say()).toEqual([
         { t: 'heard', text: 'Vielen Dank.' },
         { t: 'decision', forward: false, text: '', ignored: true },
@@ -2489,7 +2489,7 @@ describe('voice-call routes', () => {
       try {
         const first = await t.say('great, deploy it', { guard: true });
         expect(decision(first)).toMatchObject({ forward: false, confirm: true, text: 'great, deploy it' });
-        expect(first).toContainEqual({ t: 'say', text: 'Send that to c?' });
+        expect(first).toContainEqual({ t: 'say', text: 'Should I send that to c for you?' });
         expect(decision(await t.say('yes', { guard: true }))).toMatchObject({ forward: true, text: 'great, deploy it' });
       } finally { await t.close(); }
     });

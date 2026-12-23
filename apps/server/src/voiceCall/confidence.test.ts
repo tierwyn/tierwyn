@@ -173,6 +173,9 @@ describe('matchConfirmReply', () => {
     expect(matchConfirmReply('Yes, you can send it.')).toBe('yes');
     expect(matchConfirmReply('okay send it')).toBe('yes');
     expect(matchConfirmReply('Go ahead.')).toBe('yes');
+    expect(matchConfirmReply('Yes, send this for me.')).toBe('yes');
+    expect(matchConfirmReply('yes you should')).toBe('yes');
+    expect(matchConfirmReply('Send this for you?')).toBe('other');
     expect(matchConfirmReply('yes go ahead please')).toBe('yes');
     expect(matchConfirmReply("Yeah, that's because you haven't sent it.")).toBe('other');
   });
@@ -181,7 +184,7 @@ describe('matchConfirmReply', () => {
 describe('confirmPromptSay', () => {
   it('is the server-authored confirm line', () => {
     expect(confirmPromptSay('weather in coffee, Italy')).toBe(
-      'I heard: weather in coffee, Italy. Send it?',
+      'I heard: weather in coffee, Italy. Should I send this for you?',
     );
   });
 });
