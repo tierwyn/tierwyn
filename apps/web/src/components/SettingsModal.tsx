@@ -2581,7 +2581,7 @@ export function SettingsModal({
                             onChange={(val) => saveVoice({ call: { sessionProfileId: val } })}
                             placement="bottom"
                           />
-                          <span className="modal-hint">The model that talks during the call. It has no tools. Uses that agent's own login or API key. Fast, non-reasoning models work best. Private Assistant and Super chats always use Claude Haiku.</span>
+                          <span className="modal-hint">The model that talks during the call. It has no tools. Uses that agent's own login or API key. Small, fast models work best; bigger ones reply more slowly and use more of your plan. Private Assistant and Super chats always use Claude: the Claude model picked here, otherwise Haiku.</span>
                         </div>
                         <div className="modal-field" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
                           <div>

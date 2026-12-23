@@ -9,7 +9,7 @@ import { randomUUID } from 'crypto';
 import { rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { extname, join } from 'path';
-import { agentDisplayName, isVoiceFrontProfile, voiceCallName, type AgentStatus, type AgentUsageAgentView, type Project, type VoiceCallFlag, type TranscriptEvent, type WhisperModel } from '@tierwyn/shared';
+import { agentDisplayName, voiceCallName, type AgentStatus, type AgentUsageAgentView, type Project, type VoiceCallFlag, type TranscriptEvent, type WhisperModel } from '@tierwyn/shared';
 import { catalogue } from '../catalogue.js';
 import { registry } from '../registry.js';
 import { rejectBearer } from '../auth/rejectBearer.js';
@@ -206,7 +206,7 @@ function resolveSessionFront(
     }
   }
   const haiku = catalogue.listProfiles().find(
-    (p) => p.agentType === 'claude-code' && isVoiceFrontProfile(p),
+    (p) => p.agentType === 'claude-code' && /haiku/i.test(`${p.id} ${p.model} ${p.label}`),
   );
   if (haiku?.model) return { agentType: 'claude-code', model: haiku.model };
   return { error: 'No enabled Claude Code Haiku profile. Enable one in Settings → Agents.' };

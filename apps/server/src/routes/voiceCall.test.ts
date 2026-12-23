@@ -172,6 +172,20 @@ describe('voice-call routes', () => {
       return { base, close, seen, status: res.status, body: await res.json() as { callId: string; error?: string } };
     }
 
+    it('a bigger Claude model can be the voice, but is never the default', async () => {
+      db.prepare("INSERT OR REPLACE INTO agent_models (id, agent_id, model_name, label, enabled_flag, created_at) VALUES ('claude-code:aaa-opus', 'claude-code', 'claude-opus-5-6', 'AAA Opus', 1, -1)").run();
+      catalogue.load(db);
+      const picked = await startWith('claude-code:aaa-opus');
+      await picked.close();
+      expect(picked.seen[0]).toMatchObject({ agentType: 'claude-code', model: 'claude-opus-5-6' });
+      db.prepare("UPDATE agent_models SET enabled_flag = 0 WHERE agent_id = 'claude-code' AND model_name LIKE '%haiku%'").run();
+      catalogue.load(db);
+      const fallback = await startWith('');
+      await fallback.close();
+      expect(fallback.status).toBe(400);
+      expect(fallback.seen).toHaveLength(0);
+    });
+
     it('empty setting uses Claude Haiku', async () => {
       const r = await startWith('');
       await r.close();

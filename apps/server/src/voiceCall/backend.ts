@@ -91,8 +91,9 @@ export class SessionBackend implements FrontBackend {
       textOnly: true,
       textOnlySystemPrompt: FRONT_SYSTEM_PROMPT,
       ...(this.promptMode ? {} : { getNextSteer: () => this.pull() }),
-      // dsh's lowest setting; other agents keep their default.
-      ...(this.opts.agentType === 'deepseek' ? { effort: 'low' as const } : {}),
+      // Lowest setting, so a reasoning model answers quickly. Haiku and Pi keep their default.
+      ...(this.opts.agentType === 'deepseek' || (this.opts.agentType === 'claude-code' && !/haiku/i.test(this.opts.model))
+        ? { effort: 'low' as const } : {}),
     });
     this.started = true;
     // close() ran while this was starting, so its stop() found no process to end.

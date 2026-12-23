@@ -168,9 +168,8 @@ export function agentSupportsPermissionMode(agentType: string | undefined | null
 
 /** Profiles that may be the voice of a hands-free call. Only agents whose `textOnly`
  *  session is proven tool-free belong here. */
-export function isVoiceFrontProfile(p: { id: string; agentType: string; model: string; label: string }): boolean {
-  if (p.agentType === 'claude-code') return /haiku/i.test(`${p.id} ${p.model} ${p.label}`);
-  return p.agentType === 'pi' || p.agentType === 'deepseek';
+export function isVoiceFrontProfile(p: { agentType: string }): boolean {
+  return p.agentType === 'claude-code' || p.agentType === 'pi' || p.agentType === 'deepseek';
 }
 
 /** Adapters that are consumer chat surfaces rather than Tierwyn-API-capable coding

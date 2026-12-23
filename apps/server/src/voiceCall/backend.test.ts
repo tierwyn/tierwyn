@@ -59,6 +59,19 @@ describe('agentStatusFromLive', () => {
 });
 
 describe('SessionBackend', () => {
+  it.each([['claude-haiku-4-5', undefined], ['claude-opus-5-6', 'low']])('%s starts with effort %s', async (model, effort) => {
+    const cwd = mkdtempSync(join(tmpdir(), 'voice-call-be-'));
+    const fake = holdOpenAdapter();
+    const backend = new SessionBackend({ agentType: 'claude-code', createAdapter: () => fake.adapter, model, cwd });
+    try {
+      await backend.prepare();
+      expect(fake.box.config?.effort).toBe(effort);
+    } finally {
+      await backend.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('starts textOnly with the front system prompt and streams two turns', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'voice-call-be-'));
     const fake = holdOpenAdapter();
