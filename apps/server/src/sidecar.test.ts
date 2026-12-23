@@ -19,7 +19,9 @@ import { runMigrations } from './db/migrate.js';
 import { migrations } from './db/migrations/index.js';
 import { seedDefaultSettings, VOICE_DEFAULTS } from './db/seed.js';
 import { registry } from './registry.js';
-import { sidecarComplete, sidecarDeps, sidecarSiteReady, listOneShotCapableAdapters, resolveSidecarPrompt, enhanceProjectStatus, remoteIneligible, sidecarHostAdvisories } from './sidecar.js';
+import { sidecarComplete, sidecarCompleteDetailed, sidecarBudget, sidecarDeps, sidecarSiteReady, listOneShotCapableAdapters, resolveSidecarPrompt, enhanceProjectStatus, remoteIneligible, sidecarHostAdvisories, LOCK_FALLBACK_DEADLINE_MS } from './sidecar.js';
+import { ModelCallError } from './modelFallback.js';
+import { setExtraRedactor } from './secrets/redactAll.js';
 import { RpcError } from './node/rpc.js';
 import type { AdapterFactoryOpts } from './registry.js';
 import {
@@ -1438,5 +1440,551 @@ describe('sidecarHostAdvisories', () => {
     onlyCommitPi();
     expect(sidecarHostAdvisories(db, hostView({ hello: {} }))).toEqual([]);
     expect(sidecarHostAdvisories(db, hostView({ hello: { hostname: 'box' } }))).toEqual([]);
+  });
+
+  it('pushes each complete agent fallback with its own backend mode', () => {
+    updateSidecarLlmSettings(db, {
+      commit: {
+        backend: 'agent', adapter: 'pi', model: 'm',
+        fallbacks: [
+          { backend: 'agent_readonly', adapter: 'pi', model: 'other' },
+          { backend: 'direct', profile: 'cleanup' },
+        ],
+      },
+      describe: { backend: 'direct', enabled: false },
+      enhance: { backend: 'direct', enabled: false },
+      btw: { backend: 'agent_readonly', adapter: 'pi', model: 'm', enabled: false },
+    }, CAP);
+    const rows = sidecarHostAdvisories(db, hostView({ oneShotModes: ['none'], models: ['m', 'other'] }));
+    expect(rows).toEqual([
+      { site: 'commit', adapter: 'pi', model: 'other', reason: 'mode_read_only_unsupported_on_host' },
+    ]);
+  });
+});
+
+describe('sidecar fallbacks', () => {
+  let db: Database.Database;
+  const origClean = sidecarDeps.clean;
+  const origCreate = sidecarDeps.createAdapter;
+  const origHostView = sidecarDeps.hostView;
+  const CAP = [
+    { type: 'pi', supportsToolsOff: true, supportsReadOnly: false },
+    { type: 'claude-code', supportsToolsOff: true, supportsReadOnly: true },
+  ];
+
+  beforeEach(() => {
+    db = new Database(':memory:');
+    runMigrations(db, migrations);
+    seedDefaultSettings(db);
+    updateVoiceSettings(db, {
+      cleanup: { enabled: true, model: 'cleanup-m', baseUrl: 'http://cleanup.local/v1', apiKey: 'ck' },
+    });
+    updateEnhanceSettings(db, {
+      model: 'enhance-m', baseUrl: 'http://enhance.local/v1', apiKey: 'ek', timeoutSecs: 60,
+    });
+  });
+
+  afterEach(() => {
+    sidecarDeps.clean = origClean;
+    sidecarDeps.createAdapter = origCreate;
+    sidecarDeps.hostView = origHostView;
+    setExtraRedactor(undefined);
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    db.close();
+  });
+
+  function stubAgent(type: string, oneShot: ReturnType<typeof vi.fn>, modes: OneShotMode[] = ['none', 'read_only']) {
+    const prev = sidecarDeps.createAdapter;
+    sidecarDeps.createAdapter = vi.fn((t: string, opts?: AdapterFactoryOpts) => {
+      if (t === type) return { oneShot, oneShotModes: modes };
+      return prev(t, opts);
+    }) as never;
+  }
+
+  it('direct primary 429 → agent fallback answers', async () => {
+    const third = vi.fn(async () => ({ text: 'third' }));
+    const second = vi.fn(async () => ({ text: 'from-pi' }));
+    sidecarDeps.clean = vi.fn(async () => { throw new ModelCallError('cleanup HTTP 429', 'rate_limit', 429); }) as never;
+    sidecarDeps.createAdapter = vi.fn((t: string) => {
+      if (t === 'pi') return { oneShot: second, oneShotModes: ['none'] };
+      if (t === 'claude-code') return { oneShot: third, oneShotModes: ['none', 'read_only'] };
+      return origCreate(t);
+    }) as never;
+    updateSidecarLlmSettings(db, {
+      tts: {
+        backend: 'direct',
+        fallbacks: [
+          { backend: 'agent_oneshot', adapter: 'pi', model: 'glm' },
+          { backend: 'agent_oneshot', adapter: 'claude-code', model: 'haiku' },
+        ],
+      },
+    }, CAP);
+    const result = await sidecarCompleteDetailed(db, 'tts', 'body', { systemPrompt: 'SP' });
+    expect(result.text).toBe('from-pi');
+    expect(result.answeredBy.fallbackIndex).toBe(1);
+    expect(result.answeredBy.agentId).toBe('pi');
+    expect(third).not.toHaveBeenCalled();
+  });
+
+  it('two profiles with the same provider, URL and model are tried once', async () => {
+    const a = createDirectLlmProfile(db, {
+      provider: 'openai', baseUrl: 'http://same.local/v1', model: 'same-m', apiKey: 'k1',
+    });
+    const b = createDirectLlmProfile(db, {
+      provider: 'openai', baseUrl: 'http://same.local/v1', model: 'same-m', apiKey: 'k2',
+    });
+    const clean = vi.fn(async () => { throw new ModelCallError('cleanup HTTP 429', 'rate_limit', 429); });
+    sidecarDeps.clean = clean as never;
+    const oneShot = vi.fn(async () => ({ text: 'agent' }));
+    stubAgent('pi', oneShot, ['none']);
+    updateSidecarLlmSettings(db, {
+      tts: {
+        backend: 'direct',
+        fallbacks: [
+          { backend: 'direct', profile: a.createdId },
+          { backend: 'direct', profile: b.createdId },
+          { backend: 'agent_oneshot', adapter: 'pi', model: 'm' },
+        ],
+      },
+    }, CAP);
+    await sidecarComplete(db, 'tts', 'body', { systemPrompt: 'SP' });
+    const directModels = clean.mock.calls.map((c) => (c[0] as { model: string }).model);
+    expect(directModels.filter((m) => m === 'same-m')).toHaveLength(1);
+    expect(oneShot).toHaveBeenCalledOnce();
+  });
+
+  it('a fallback equal to the primary is skipped', async () => {
+    const clean = vi.fn(async () => { throw new ModelCallError('cleanup HTTP 429', 'rate_limit', 429); });
+    sidecarDeps.clean = clean as never;
+    const oneShot = vi.fn(async () => ({ text: 'from-pi' }));
+    stubAgent('pi', oneShot, ['none']);
+    updateSidecarLlmSettings(db, {
+      tts: {
+        backend: 'direct', profile: 'cleanup',
+        fallbacks: [
+          { backend: 'direct', profile: 'cleanup' },
+          { backend: 'agent_oneshot', adapter: 'pi', model: 'm' },
+        ],
+      },
+    }, CAP);
+    await sidecarComplete(db, 'tts', 'body', { systemPrompt: 'SP' });
+    expect(clean).toHaveBeenCalledTimes(1);
+    expect(oneShot).toHaveBeenCalledOnce();
+  });
+
+  it('read-only site never runs a tools-off or direct fallback', async () => {
+    const primary = vi.fn(async () => { throw new Error('primary boom'); });
+    const toolsOff = vi.fn(async () => ({ text: 'tools-off' }));
+    sidecarDeps.clean = vi.fn(async () => 'direct') as never;
+    sidecarDeps.createAdapter = vi.fn((t: string) => {
+      if (t === 'claude-code') return { oneShot: primary, oneShotModes: ['none', 'read_only'] };
+      if (t === 'pi') return { oneShot: toolsOff, oneShotModes: ['none'] };
+      return origCreate(t);
+    }) as never;
+    updateSidecarLlmSettings(db, {
+      btw: {
+        backend: 'agent_readonly', adapter: 'claude-code', model: 'haiku',
+        fallbacks: [
+          { backend: 'direct', profile: 'cleanup' },
+          { backend: 'agent_oneshot', adapter: 'pi', model: 'm' },
+        ],
+      },
+    }, CAP);
+    await expect(sidecarComplete(db, 'btw', 'q', { systemPrompt: 'SP', cwd: REPO }))
+      .rejects.toThrow(/primary boom/);
+    expect(sidecarDeps.clean).not.toHaveBeenCalled();
+    expect(toolsOff).not.toHaveBeenCalled();
+  });
+
+  it('project enhance falls back only to agent_readonly', async () => {
+    const project = vi.fn(async () => { throw new Error('project boom'); });
+    const ro = vi.fn(async () => ({ text: 'from-ro' }));
+    const toolsOff = vi.fn(async () => ({ text: 'tools-off' }));
+    sidecarDeps.clean = vi.fn(async () => 'direct') as never;
+    sidecarDeps.createAdapter = vi.fn((t: string) => {
+      if (t === 'claude-code') {
+        return {
+          oneShot: async (prompt: string, opts: { model?: string }) => {
+            if (opts.model === 'sonnet') return project(prompt, opts);
+            return ro(prompt, opts);
+          },
+          oneShotModes: ['none', 'read_only'],
+        };
+      }
+      if (t === 'pi') return { oneShot: toolsOff, oneShotModes: ['none'] };
+      return origCreate(t);
+    }) as never;
+    updateSidecarLlmSettings(db, {
+      enhance: {
+        backend: 'direct',
+        projectAdapter: 'claude-code',
+        projectModel: 'sonnet',
+        fallbacks: [
+          { backend: 'direct', profile: 'cleanup' },
+          { backend: 'agent_oneshot', adapter: 'pi', model: 'm' },
+          { backend: 'agent_readonly', adapter: 'claude-code', model: 'haiku' },
+        ],
+      },
+    }, CAP);
+    const result = await sidecarCompleteDetailed(db, 'enhance', 'p', {
+      cwd: REPO, oneShotMode: 'read_only',
+    });
+    expect(result.text).toBe('from-ro');
+    expect(sidecarDeps.clean).not.toHaveBeenCalled();
+    expect(toolsOff).not.toHaveBeenCalled();
+    expect(project).toHaveBeenCalledOnce();
+    expect(ro).toHaveBeenCalledOnce();
+    expect(ro.mock.calls[0]![1]).toMatchObject({ mode: 'read_only' });
+  });
+
+  it('quick enhance runs an agent_readonly fallback with mode none', async () => {
+    sidecarDeps.clean = vi.fn(async () => { throw new ModelCallError('cleanup HTTP 500', 'server', 500); }) as never;
+    const ro = vi.fn(async () => ({ text: 'tools-off-ro' }));
+    stubAgent('claude-code', ro, ['none', 'read_only']);
+    updateSidecarLlmSettings(db, {
+      enhance: {
+        backend: 'direct',
+        fallbacks: [{ backend: 'agent_readonly', adapter: 'claude-code', model: 'haiku' }],
+      },
+    }, CAP);
+    await sidecarComplete(db, 'enhance', 'p', { oneShotMode: 'none' });
+    expect(ro).toHaveBeenCalledOnce();
+    expect(ro.mock.calls[0]![1]).toMatchObject({ mode: 'none' });
+  });
+
+  it('isolated chat runs every entry tools-off with no cwd', async () => {
+    const first = vi.fn(async () => { throw new Error('a'); });
+    const second = vi.fn(async () => ({ text: 'iso' }));
+    sidecarDeps.createAdapter = vi.fn((t: string) => {
+      if (t === 'claude-code') return { oneShot: first, oneShotModes: ['none', 'read_only'] };
+      if (t === 'pi') return { oneShot: second, oneShotModes: ['none'] };
+      return origCreate(t);
+    }) as never;
+    updateSidecarLlmSettings(db, {
+      btw: {
+        backend: 'agent_readonly', adapter: 'claude-code', model: 'haiku',
+        fallbacks: [{ backend: 'agent_oneshot', adapter: 'pi', model: 'm' }],
+      },
+    }, CAP);
+    await sidecarComplete(db, 'btw', 'q', { isolated: true, cwd: REPO, systemPrompt: 'SP' });
+    expect(first.mock.calls[0]![1]).toMatchObject({ mode: 'none' });
+    expect(first.mock.calls[0]![1]).not.toHaveProperty('cwd');
+    expect(second.mock.calls[0]![1]).toMatchObject({ mode: 'none' });
+    expect(second.mock.calls[0]![1]).not.toHaveProperty('cwd');
+  });
+
+  it('unconfigured primary with a usable fallback runs, and sidecarSiteReady is true', async () => {
+    const oneShot = vi.fn(async () => ({ text: 'fallback' }));
+    stubAgent('pi', oneShot, ['none']);
+    updateSidecarLlmSettings(db, {
+      tts: {
+        backend: 'agent_oneshot', adapter: 'pi',
+        fallbacks: [{ backend: 'agent_oneshot', adapter: 'pi', model: 'm' }],
+      },
+    }, CAP);
+    sidecarDeps.clean = vi.fn(async () => 'should-not') as never;
+    expect(sidecarSiteReady(db, 'tts')).toBe(true);
+    expect(await sidecarComplete(db, 'tts', 'body', { systemPrompt: 'SP' })).toBe('fallback');
+    expect(sidecarDeps.clean).not.toHaveBeenCalled();
+  });
+
+  it('half-filled fallback is skipped', async () => {
+    sidecarDeps.clean = vi.fn(async () => { throw new ModelCallError('cleanup HTTP 429', 'rate_limit', 429); }) as never;
+    const oneShot = vi.fn(async () => ({ text: 'ok' }));
+    stubAgent('pi', oneShot, ['none']);
+    updateSidecarLlmSettings(db, {
+      tts: {
+        backend: 'direct',
+        fallbacks: [
+          { backend: 'agent_oneshot', adapter: 'pi' },
+          { backend: 'agent_oneshot', adapter: 'pi', model: 'm' },
+        ],
+      },
+    }, CAP);
+    expect(await sidecarComplete(db, 'tts', 'body', { systemPrompt: 'SP' })).toBe('ok');
+    expect(oneShot).toHaveBeenCalledOnce();
+  });
+
+  it('retired primary still reaches its fallbacks', async () => {
+    sidecarDeps.clean = vi.fn(async () => { throw new Error('substituted-direct'); }) as never;
+    const oneShot = vi.fn(async () => ({ text: 'from-pi' }));
+    stubAgent('pi', oneShot, ['none']);
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('sidecarLlm', ?)").run(JSON.stringify({
+      tts: {
+        backend: 'agent_oneshot', adapter: 'nonexistent-agent', model: 'x',
+        fallbacks: [{ backend: 'agent_oneshot', adapter: 'pi', model: 'm' }],
+      },
+    }));
+    expect(await sidecarComplete(db, 'tts', 'body', { systemPrompt: 'SP' })).toBe('from-pi');
+  });
+
+  it('disabled site never runs a fallback, and sidecarSiteReady is false', async () => {
+    const oneShot = vi.fn(async () => ({ text: 'nope' }));
+    stubAgent('pi', oneShot, ['none']);
+    updateSidecarLlmSettings(db, {
+      enhance: {
+        backend: 'direct', enabled: false,
+        fallbacks: [{ backend: 'agent_oneshot', adapter: 'pi', model: 'm' }],
+      },
+    }, CAP);
+    expect(sidecarSiteReady(db, 'enhance')).toBe(false);
+    await expect(sidecarComplete(db, 'enhance', 'x', { systemPrompt: 's' }))
+      .rejects.toThrow(/disabled/);
+    expect(oneShot).not.toHaveBeenCalled();
+  });
+
+  it('no fallbacks: clean and oneShot receive exactly today\'s timeout', async () => {
+    const clean = vi.fn(async () => 'ok');
+    sidecarDeps.clean = clean as never;
+    await sidecarComplete(db, 'describe', 'body', { systemPrompt: 'SP' });
+    expect((clean.mock.calls[0]![0] as { timeoutSecs: number }).timeoutSecs).toBe(30);
+
+    const oneShot = vi.fn(async () => ({ text: 'ok' }));
+    stubAgent('pi', oneShot, ['none']);
+    updateSidecarLlmSettings(db, {
+      tts: { backend: 'agent_oneshot', adapter: 'pi', model: 'm' },
+    }, CAP);
+    await sidecarComplete(db, 'tts', 'body', { systemPrompt: 'SP' });
+    expect((oneShot.mock.calls[0]![1] as { timeoutSecs: number }).timeoutSecs).toBe(60);
+  });
+
+  it('direct route with leftover agent fields and no fallbacks records the profile that answered', async () => {
+    sidecarDeps.clean = vi.fn(async () => 'ok') as never;
+    updateSidecarLlmSettings(db, {
+      btw: {
+        backend: 'direct',
+        adapter: 'claude-code',
+        model: 'claude-haiku-4-5',
+      },
+    }, CAP);
+    const result = await sidecarCompleteDetailed(db, 'btw', 'q', { systemPrompt: 'SP' });
+    expect(result.answeredBy.agentId).toBe('direct');
+    expect(result.answeredBy.model).toBe('enhance-m');
+    expect(result.answeredBy.fallbackIndex).toBe(0);
+    expect(result.answeredBy.agentId).not.toBe('claude-code');
+    expect(result.answeredBy.model).not.toBe('claude-haiku-4-5');
+  });
+
+  it('one usable fallback behind an unusable primary is capped at the list total', async () => {
+    const clean = vi.fn(async (cfg: { timeoutSecs?: number }) => {
+      expect(cfg.timeoutSecs).toBe(150);
+      return 'ok';
+    });
+    sidecarDeps.clean = clean as never;
+    updateSidecarLlmSettings(db, {
+      enhance: {
+        backend: 'agent_oneshot', adapter: 'pi', timeoutSecs: 600,
+        fallbacks: [{ backend: 'direct', profile: 'enhancer' }],
+      },
+    }, CAP);
+    expect(await sidecarComplete(db, 'enhance', 'body', { systemPrompt: 'SP' })).toBe('ok');
+    expect(clean).toHaveBeenCalledOnce();
+    expect((clean.mock.calls[0]![0] as { timeoutSecs: number }).timeoutSecs).toBe(150);
+  });
+
+  it('missing working directory with fallbacks surfaces the directory error', async () => {
+    const oneShot = vi.fn(async () => ({ text: 'nope' }));
+    sidecarDeps.createAdapter = vi.fn((t: string) => {
+      if (t === 'claude-code' || t === 'pi') {
+        return { oneShot, oneShotModes: ['none', 'read_only'] };
+      }
+      return origCreate(t);
+    }) as never;
+    updateSidecarLlmSettings(db, {
+      commit: {
+        backend: 'agent_readonly', adapter: 'claude-code', model: 'haiku',
+        fallbacks: [{ backend: 'agent_readonly', adapter: 'claude-code', model: 'opus' }],
+      },
+    }, CAP);
+    const missingCwd = await sidecarComplete(db, 'commit', 'diff', { systemPrompt: 'SP' })
+      .then(() => { throw new Error('expected throw'); }, (e: unknown) => e);
+    const missingCwdMsg = missingCwd instanceof Error ? missingCwd.message : String(missingCwd);
+    expect(missingCwdMsg).toMatch(/requires an absolute working directory/);
+    expect(missingCwdMsg).not.toMatch(/All models failed/);
+    const missingDir = await sidecarComplete(db, 'commit', 'diff', {
+      cwd: '/no/such/sidecar-cwd', systemPrompt: 'SP',
+    }).then(() => { throw new Error('expected throw'); }, (e: unknown) => e);
+    const missingDirMsg = missingDir instanceof Error ? missingDir.message : String(missingDir);
+    expect(missingDirMsg).toMatch(/does not exist on this host/);
+    expect(missingDirMsg).not.toMatch(/All models failed/);
+    expect(oneShot).not.toHaveBeenCalled();
+  });
+
+  it('commit at 120 s: second attempt gets 30 s', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    const first = vi.fn(async (_p: string, opts: { timeoutSecs?: number }) => {
+      expect(opts.timeoutSecs).toBe(120);
+      vi.advanceTimersByTime(120_000);
+      throw new Error('slow');
+    });
+    const second = vi.fn(async (_p: string, opts: { timeoutSecs?: number }) => {
+      expect(opts.timeoutSecs).toBe(30);
+      return { text: 'ok' };
+    });
+    sidecarDeps.createAdapter = vi.fn((t: string) => {
+      if (t === 'claude-code') {
+        return {
+          oneShot: async (prompt: string, opts: { timeoutSecs?: number; model?: string }) => {
+            if (opts.model === 'haiku') return first(prompt, opts);
+            return second(prompt, opts);
+          },
+          oneShotModes: ['none', 'read_only'],
+        };
+      }
+      return origCreate(t);
+    }) as never;
+    updateSidecarLlmSettings(db, {
+      commit: {
+        backend: 'agent_readonly', adapter: 'claude-code', model: 'haiku', timeoutSecs: 120,
+        fallbacks: [{ backend: 'agent_readonly', adapter: 'claude-code', model: 'opus' }],
+      },
+    }, CAP);
+    expect(await sidecarComplete(db, 'commit', 'diff', { cwd: REPO, systemPrompt: 'SP' })).toBe('ok');
+    expect(second).toHaveBeenCalledOnce();
+  });
+
+  it('enhance configured at 600 s with a fallback: first attempt gets 150 s', async () => {
+    const clean = vi.fn(async (cfg: { timeoutSecs?: number }) => {
+      expect(cfg.timeoutSecs).toBe(150);
+      return 'ok';
+    });
+    sidecarDeps.clean = clean as never;
+    stubAgent('pi', vi.fn(async () => ({ text: 'nope' })), ['none']);
+    updateSidecarLlmSettings(db, {
+      enhance: {
+        backend: 'direct', timeoutSecs: 600,
+        fallbacks: [{ backend: 'agent_oneshot', adapter: 'pi', model: 'm' }],
+      },
+    }, CAP);
+    await sidecarComplete(db, 'enhance', 'body', { systemPrompt: 'SP' });
+    expect(clean).toHaveBeenCalledOnce();
+  });
+
+  it('lockStartedAt 170 s ago: first attempt runs, fallback does not', async () => {
+    const first = vi.fn(async () => { throw new Error('primary'); });
+    const second = vi.fn(async () => ({ text: 'nope' }));
+    sidecarDeps.createAdapter = vi.fn((t: string) => {
+      if (t === 'claude-code') return { oneShot: first, oneShotModes: ['none', 'read_only'] };
+      if (t === 'pi') return { oneShot: second, oneShotModes: ['none'] };
+      return origCreate(t);
+    }) as never;
+    updateSidecarLlmSettings(db, {
+      tts: {
+        backend: 'agent_oneshot', adapter: 'claude-code', model: 'haiku',
+        fallbacks: [{ backend: 'agent_oneshot', adapter: 'pi', model: 'm' }],
+      },
+    }, CAP);
+    await expect(sidecarComplete(db, 'tts', 'body', {
+      systemPrompt: 'SP',
+      lockStartedAt: Date.now() - 170_000,
+    })).rejects.toThrow(/not tried: out of time|primary/);
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).not.toHaveBeenCalled();
+    expect(LOCK_FALLBACK_DEADLINE_MS).toBe(160_000);
+  });
+
+  it('remote failure plus hub rerun stays inside the total', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    sidecarDeps.hostView = () => ({
+      id: 'h1', name: 'host', state: 'connected',
+      hello: { agents: { 'claude-code': { installed: true, methods: ['oneShot'], oneShotModes: ['none'] } }, models: { 'claude-code': ['haiku'] } },
+      allowMcpSecrets: true, createdAt: 0,
+    }) as never;
+    const remote = vi.fn(async () => {
+      vi.advanceTimersByTime(80_000);
+      throw new Error('remote boom');
+    });
+    const hub = vi.fn(async (_p: string, opts: { timeoutSecs?: number }) => {
+      expect(opts.timeoutSecs).toBeLessThanOrEqual(40);
+      throw new Error('hub boom');
+    });
+    const fallback = vi.fn(async () => ({ text: 'from-fb' }));
+    sidecarDeps.createAdapter = vi.fn((t: string, opts?: AdapterFactoryOpts) => {
+      if (t === 'claude-code') {
+        return opts?.remoteHostId
+          ? { oneShot: remote, oneShotModes: ['none'] }
+          : { oneShot: hub, oneShotModes: ['none'] };
+      }
+      if (t === 'pi') return { oneShot: fallback, oneShotModes: ['none'] };
+      return origCreate(t);
+    }) as never;
+    updateSidecarLlmSettings(db, {
+      tts: {
+        backend: 'agent_oneshot', adapter: 'claude-code', model: 'haiku', timeoutSecs: 60,
+        fallbacks: [{ backend: 'agent_oneshot', adapter: 'pi', model: 'm' }],
+      },
+    }, CAP);
+    const out = await sidecarComplete(db, 'tts', 'body', {
+      systemPrompt: 'SP', remoteHostId: 'h1',
+    });
+    expect(out).toBe('from-fb');
+    expect(fallback).toHaveBeenCalledOnce();
+  });
+
+  it('redacts remote errors in the hub fallback warning', async () => {
+    setExtraRedactor((t) => t.replaceAll('SECRET_TOKEN', '[REDACTED]'));
+    sidecarDeps.hostView = () => ({
+      id: 'h1', name: 'host', state: 'connected',
+      hello: { agents: { 'claude-code': { installed: true, methods: ['oneShot'], oneShotModes: ['none'] } }, models: { 'claude-code': ['haiku'] } },
+      allowMcpSecrets: true, createdAt: 0,
+    }) as never;
+    sidecarDeps.createAdapter = vi.fn((t: string, opts?: AdapterFactoryOpts) => {
+      if (t === 'claude-code') {
+        return {
+          oneShot: opts?.remoteHostId
+            ? async () => { throw new Error('remote boom SECRET_TOKEN'); }
+            : async () => ({ text: 'hub-ok' }),
+          oneShotModes: ['none'],
+        };
+      }
+      return origCreate(t);
+    }) as never;
+    updateSidecarLlmSettings(db, {
+      tts: { backend: 'agent_oneshot', adapter: 'claude-code', model: 'haiku' },
+    }, CAP);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(await sidecarComplete(db, 'tts', 'body', {
+        systemPrompt: 'SP', remoteHostId: 'h1',
+      })).toBe('hub-ok');
+      const line = warn.mock.calls.find((c) => String(c[0]).includes('falling back to hub'));
+      expect(line).toBeDefined();
+      expect(JSON.stringify(line)).not.toContain('SECRET_TOKEN');
+      expect(JSON.stringify(line)).toContain('[REDACTED]');
+    } finally {
+      setExtraRedactor(undefined);
+    }
+  });
+
+  it('refusal from the primary does not call the fallback', async () => {
+    sidecarDeps.clean = vi.fn(async () => {
+      throw new ModelCallError('cleanup blocked', 'refusal', 400);
+    }) as never;
+    const oneShot = vi.fn(async () => ({ text: 'nope' }));
+    stubAgent('pi', oneShot, ['none']);
+    updateSidecarLlmSettings(db, {
+      tts: {
+        backend: 'direct',
+        fallbacks: [{ backend: 'agent_oneshot', adapter: 'pi', model: 'm' }],
+      },
+    }, CAP);
+    await expect(sidecarComplete(db, 'tts', 'body', { systemPrompt: 'SP' }))
+      .rejects.toMatchObject({ kind: 'refusal' });
+    expect(oneShot).not.toHaveBeenCalled();
+  });
+
+  it('sidecarBudget is null without a usable fallback and set when one exists', () => {
+    expect(sidecarBudget(db, 'tts')).toBeNull();
+    updateSidecarLlmSettings(db, {
+      tts: {
+        backend: 'direct', timeoutSecs: 60,
+        fallbacks: [{ backend: 'agent_oneshot', adapter: 'pi', model: 'm' }],
+      },
+    }, CAP);
+    stubAgent('pi', vi.fn(async () => ({ text: 'x' })), ['none']);
+    expect(sidecarBudget(db, 'tts')).toEqual({ attemptSecs: 60, totalSecs: 120 });
   });
 });

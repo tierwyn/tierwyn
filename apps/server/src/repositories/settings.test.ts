@@ -2,8 +2,9 @@ import { describe, it, expect } from 'vitest';
 import Database from 'better-sqlite3';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
-import { seedDefaultSettings } from '../db/seed.js';
+import { seedCatalogue, seedDefaultSettings } from '../db/seed.js';
 import { getCompactionSettings, updateCompactionSettings, getVoiceSettings, updateVoiceSettings, getGeneralSettings, updateGeneralSettings, getGlobalTasksSettings, updateGlobalTasksSettings, getSessionFloorMs, bumpSessionFloor } from './settings.js';
+import { catalogue } from '../catalogue.js';
 import { VOICE_DEFAULTS, GENERAL_DEFAULTS } from '../db/seed.js';
 import { DEFAULT_ROLE_MATCH_KEYWORDS } from '@tierwyn/shared';
 import { getSpawnTokenTtlMs } from '../spawn/tokens.js';
@@ -52,6 +53,8 @@ describe('settings repository', () => {
     // Original keys preserved.
     expect(s.outputTokenCap).toBe(4000);
     expect(s.preferredProfileId).toBe('claude-code:sonnet-4.6');
+    expect(s.fallbackProfileIds).toEqual(['claude-code:opus-4.8']);
+    expect(s).not.toHaveProperty('fallbackProfileId');
   });
 
   it('defaults mesh settings to off and coerces reserved/unknown values', () => {
@@ -466,6 +469,96 @@ describe('memories setting', () => {
     expect(updateGeneralSettings(db, { memories: false }).memories).toBe(false);
     expect(() => updateGeneralSettings(db, { memories: 'yes' as unknown as boolean }))
       .toThrow(/memories must be a boolean/);
+  });
+});
+
+describe('compaction fallbackProfileIds', () => {
+  function writeCompaction(db: ReturnType<typeof freshDb>, value: Record<string, unknown>): void {
+    db.prepare("UPDATE settings SET value = ? WHERE key = 'compaction'").run(JSON.stringify(value));
+  }
+
+  it('lifts only fallbackProfileId into a one-item list', () => {
+    const db = freshDb();
+    writeCompaction(db, {
+      preferredProfileId: 'claude-code:sonnet-4.6',
+      fallbackProfileId: 'x',
+      maxCompactorContextTokens: 100_000,
+      summaryVerbosity: 'medium',
+      outputTokenCap: 4000,
+    });
+    expect(getCompactionSettings(db).fallbackProfileIds).toEqual(['x']);
+  });
+
+  it('neither key uses the default list', () => {
+    const db = freshDb();
+    writeCompaction(db, {
+      preferredProfileId: 'claude-code:sonnet-4.6',
+      maxCompactorContextTokens: 100_000,
+      summaryVerbosity: 'medium',
+      outputTokenCap: 4000,
+    });
+    expect(getCompactionSettings(db).fallbackProfileIds).toEqual(['claude-code:opus-4.8']);
+  });
+
+  it('empty fallbackProfileIds means primary only', () => {
+    const db = freshDb();
+    writeCompaction(db, {
+      preferredProfileId: 'claude-code:sonnet-4.6',
+      fallbackProfileIds: [],
+      maxCompactorContextTokens: 100_000,
+      summaryVerbosity: 'medium',
+      outputTokenCap: 4000,
+    });
+    expect(getCompactionSettings(db).fallbackProfileIds).toEqual([]);
+  });
+
+  it('a stored non-array fallbackProfileIds uses the default list', () => {
+    const db = freshDb();
+    const base = {
+      preferredProfileId: 'claude-code:sonnet-4.6',
+      maxCompactorContextTokens: 100_000,
+      summaryVerbosity: 'medium',
+      outputTokenCap: 4000,
+    };
+    for (const bad of [null, 'x', {}]) {
+      writeCompaction(db, { ...base, fallbackProfileIds: bad });
+      expect(getCompactionSettings(db).fallbackProfileIds).toEqual(['claude-code:opus-4.8']);
+    }
+  });
+
+  it('a patch with the old key is treated as a one-item list and the old key is gone after save', () => {
+    const db = freshDb();
+    seedCatalogue(db);
+    catalogue.load(db);
+    const next = updateCompactionSettings(db, { fallbackProfileId: 'claude-code:opus-4.8' } as never);
+    expect(next.fallbackProfileIds).toEqual(['claude-code:opus-4.8']);
+    expect(next).not.toHaveProperty('fallbackProfileId');
+    const raw = JSON.parse(
+      (db.prepare("SELECT value FROM settings WHERE key = 'compaction'").get() as { value: string }).value,
+    ) as Record<string, unknown>;
+    expect(raw).not.toHaveProperty('fallbackProfileId');
+    expect(raw.fallbackProfileIds).toEqual(['claude-code:opus-4.8']);
+  });
+
+  it('throws for an unknown new id', () => {
+    const db = freshDb();
+    seedCatalogue(db);
+    catalogue.load(db);
+    expect(() => updateCompactionSettings(db, { fallbackProfileIds: ['no-such:model'] }))
+      .toThrow(/unknown profile/);
+  });
+
+  it('a stale stored id does not block another change', () => {
+    const db = freshDb();
+    seedCatalogue(db);
+    catalogue.load(db);
+    writeCompaction(db, {
+      ...getCompactionSettings(db),
+      fallbackProfileIds: ['ghost:retired'],
+    });
+    expect(getCompactionSettings(db).fallbackProfileIds).toEqual(['ghost:retired']);
+    expect(updateCompactionSettings(db, { summaryVerbosity: 'high' }).summaryVerbosity).toBe('high');
+    expect(getCompactionSettings(db).fallbackProfileIds).toEqual(['ghost:retired']);
   });
 });
 

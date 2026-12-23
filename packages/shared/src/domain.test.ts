@@ -6,6 +6,9 @@ import {
   clampSidecarMaxInputChars,
   DEFAULT_SIDECAR_MAX_INPUT_CHARS,
   DEFAULT_SIDECAR_TIMEOUTS,
+  directTargetKey,
+  sidecarFallbackKey,
+  sidecarTotalSecs,
   SIDECAR_SITES,
   SIDECAR_SITES_WITH_CWD,
   SIDECAR_MAX_INPUT_CHARS_MIN,
@@ -29,7 +32,7 @@ describe('shared domain types', () => {
       sender: 'user', seq: 0, ts: 1,
     };
     const c: CompactionSettings = {
-      preferredProfileId: 'x', fallbackProfileId: 'y',
+      preferredProfileId: 'x', fallbackProfileIds: ['y'],
       maxCompactorContextTokens: 100, summaryVerbosity: 'medium', outputTokenCap: 4000,
       compactionEnabled: true, handoffMode: 'summary',
       maxTranscriptHandoffTokens: 150_000, transcriptContextSafetyFactor: 0.5,
@@ -254,5 +257,42 @@ describe('grokBotUsable', () => {
 
   it('is unusable when the agent is disabled', () => {
     expect(grokBotUsable(grokStatus({ state: 'running', enabled: false }))).toBe(false);
+  });
+});
+
+describe('directTargetKey / sidecarTotalSecs', () => {
+  const profile = { provider: 'openai' as const, baseUrl: 'https://api.example.com/v1/', model: 'gpt-4o' };
+
+  it('ignores a trailing slash on the URL', () => {
+    expect(directTargetKey(profile)).toBe('openai|https://api.example.com/v1|gpt-4o');
+    expect(directTargetKey({ ...profile, baseUrl: 'https://api.example.com/v1' }))
+      .toBe('openai|https://api.example.com/v1|gpt-4o');
+  });
+
+  it('a blank model gives null', () => {
+    expect(directTargetKey({ ...profile, model: '' })).toBeNull();
+    expect(directTargetKey({ ...profile, model: '  ' })).toBeNull();
+    expect(directTargetKey({ ...profile, baseUrl: '' })).toBeNull();
+  });
+
+  it('directModel overrides the profile model', () => {
+    expect(directTargetKey(profile, 'other-model')).toBe('openai|https://api.example.com/v1|other-model');
+    expect(directTargetKey({ ...profile, model: '' }, 'override')).toBe('openai|https://api.example.com/v1|override');
+  });
+
+  it('sidecarTotalSecs doubles, with a 150 s ceiling for enhance and commit', () => {
+    expect(sidecarTotalSecs('commit', 120)).toBe(150);
+    expect(sidecarTotalSecs('enhance', 60)).toBe(120);
+    expect(sidecarTotalSecs('btw', 240)).toBe(480);
+    expect(sidecarTotalSecs('describe', 30)).toBe(60);
+  });
+
+  it('sidecarFallbackKey is null for incomplete or unknown profiles', () => {
+    const profiles = [{ id: 'cleanup', ...profile }];
+    expect(sidecarFallbackKey({ backend: 'direct' }, profiles)).toBeNull();
+    expect(sidecarFallbackKey({ backend: 'direct', profile: 'ghost' }, profiles)).toBeNull();
+    expect(sidecarFallbackKey({ backend: 'agent_oneshot', adapter: 'pi' }, profiles)).toBeNull();
+    expect(sidecarFallbackKey({ backend: 'direct', profile: 'cleanup' }, profiles))
+      .toBe('openai|https://api.example.com/v1|gpt-4o');
   });
 });

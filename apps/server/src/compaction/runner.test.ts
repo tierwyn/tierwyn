@@ -264,4 +264,32 @@ describe('makeAdapterRunner', () => {
     expect(oneShot).toHaveBeenCalled();
     expect(start).not.toHaveBeenCalled();
   });
+
+  it('per-call timeout overrides the default for the one-shot path', async () => {
+    const oneShot = vi.fn(async () => ({ text: 'oneshot summary' }));
+    const runner = makeAdapterRunner({
+      createAdapter: () => ({
+        ...fakeAdapterFactory(),
+        oneShot,
+        oneShotModes: ['none'] as const,
+      }),
+      resolveModel: () => 'glm-5.2',
+      cwd: '/tmp',
+      timeoutMs: 30_000,
+    });
+    await runner('claude-code:sonnet', 'summarise this', 5_000);
+    expect(oneShot).toHaveBeenCalledWith('summarise this', expect.objectContaining({ timeoutSecs: 5 }));
+  });
+
+  it('per-call timeout overrides the default for the session path', async () => {
+    const runner = makeAdapterRunner({
+      createAdapter: () => hangingAdapterFactory(),
+      resolveModel: () => 'glm-5-turbo',
+      cwd: '/tmp',
+      timeoutMs: 5_000,
+    });
+    const t0 = Date.now();
+    await expect(runner('pi:glm', 'summarise this', 50)).rejects.toThrow(/timed out after 0s/);
+    expect(Date.now() - t0).toBeLessThan(1000);
+  });
 });

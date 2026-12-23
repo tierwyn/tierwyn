@@ -5,7 +5,7 @@ import type {
   Project,
   RetentionStats,
   RoleWhenPreset,
-  SidecarLlmSettings, SidecarSite, SidecarSiteRoute, SidecarBackend,
+  SidecarLlmSettings, SidecarSite, SidecarSiteRoute, SidecarBackend, SidecarFallbackTarget,
   SpawnTemplate,
   VoiceSettings, WhisperConfigResponse, WhisperDownloadProgress, WhisperModel,
   VoiceCleanupProvider, TtsProvider, VoiceCallSensitivity, VoiceCallInputMode,
@@ -78,6 +78,9 @@ import {
   getVoiceProcessingVisual, setVoiceProcessingVisual,
   type WaveStyle, type VoiceDetectionVisual, type VoiceProcessingVisual,
 } from '../voiceSettings.js';
+import { DirectModelInput } from './DirectModelInput.js';
+import { FallbackList } from './FallbackList.js';
+import { fallbackBudgetHint, fallbackProblem, fallbackUsableForChip, isDuplicateFallback, newFallback } from '../sidecarFallbacks.js';
 
 export type SettingsTab = 'general' | 'notifications' | 'schedules' | 'voice' | 'directLlm' | 'compaction' | 'sandbox' | 'agents' | 'grokBot' | 'super' | 'assistants' | 'agentUsage' | 'plugins' | 'mcp' | 'remoteHosts' | 'mesh' | 'globalTasks' | 'rulePresets' | 'templates' | 'capabilityProfiles';
 type Tab = SettingsTab;
@@ -292,75 +295,129 @@ const SIDECAR_SITE_ROWS: { site: SidecarSite; label: string; blurb: string }[] =
   { site: 'btw', label: 'BTW side question', blurb: 'Answers a side question about the current conversation without interrupting the running agent.' },
 ];
 
-/** Model override picker using the shared SelectDropdown (provider `/models`
- *  fetched when the profile changes). Blank = the profile's own model. */
-/** Model dropdown for a Direct LLM profile (options come from GET /models,
- *  fetched when the profile changes). In override mode (default), blank = the profile's own model. */
-function DirectModelInput({ profile, value, onSave, disabled, profileMode, refreshKey }: {
-  profile: DirectLlmProfile | undefined;
-  value: string | undefined;
-  onSave: (model: string) => void;
-  disabled?: boolean;
-  profileMode?: boolean;
-  refreshKey?: number;
+function SidecarFallbackFields({
+  site,
+  entry,
+  disabled,
+  directProfiles,
+  sidecarAdapters,
+  noProfiles,
+  modelOptionsFor,
+  onReplace,
+}: {
+  site: SidecarSite;
+  entry: SidecarFallbackTarget;
+  disabled: boolean;
+  directProfiles: DirectLlmProfile[];
+  sidecarAdapters: OneShotCapableAdapter[];
+  noProfiles: boolean;
+  modelOptionsFor: (adapter: string | undefined, savedModel?: string) => SelectDropdownOption<string>[];
+  onReplace: (next: SidecarFallbackTarget) => void;
 }) {
-  const [models, setModels] = useState<string[]>([]);
-  const [hint, setHint] = useState('');
-  useEffect(() => {
-    if (!profile?.id) {
-      setModels([]);
-      setHint('');
-      return;
-    }
-    let cancelled = false;
-    api.getDirectLlmModels(profile.id)
-      .then((r) => {
-        if (cancelled) return;
-        setModels(r.models);
-        setHint(r.error ? `Model list unavailable (${r.error}).` : '');
-      })
-      .catch(() => { if (!cancelled) setHint('Model list unavailable.'); });
-    return () => { cancelled = true; };
-  }, [profile?.id, refreshKey]);
-  if (profileMode && models.length === 0) {
-    return (
-      <>
-        <input
-          type="text"
-          className="modal-input"
-          defaultValue={value ?? ''}
-          onBlur={(e) => { if (e.target.value !== (value ?? '')) onSave(e.target.value); }}
-          placeholder="e.g. gemma-3-4b-it"
-          disabled={disabled || !profile}
-        />
-        {hint && <span className="modal-hint">{hint}</span>}
-      </>
-    );
+  const agentRow = isSidecarAgentBackend(entry.backend);
+  const eligible = sidecarAdapters.filter((a) =>
+    entry.backend === 'agent_readonly' ? a.supportsReadOnly : a.supportsToolsOff);
+  const adapterOpts: SelectDropdownOption<string>[] = eligible.length > 0
+    ? eligible.map((a) => ({ value: a.type, label: a.label }))
+    : [{ value: '', label: 'No adapter supports this mode' }];
+  if (eligible.length > 0 && !entry.adapter) {
+    adapterOpts.unshift({ value: '', label: 'Select adapter' });
   }
-  const options: SelectDropdownOption<string>[] = profileMode
-    ? [
-        ...(value && !models.includes(value) ? [{ value, label: value }] : []),
-        ...models.map((m) => ({ value: m, label: m })),
-      ]
-    : [
-        { value: '', label: profile?.model ? `Profile default (${profile.model})` : 'Profile default' },
-        ...(value && !models.includes(value) ? [{ value, label: value }] : []),
-        ...models.map((m) => ({ value: m, label: m })),
-      ];
+  const modelOpts = modelOptionsFor(entry.adapter, entry.model);
+  const profileOpts: SelectDropdownOption<string>[] =
+    directProfiles.length > 0
+      ? directProfiles.map((p) => ({
+        value: p.id,
+        label: `${p.label}${p.configured ? '' : ' · not configured'}`,
+      }))
+      : [{ value: '', label: noProfiles ? 'No profiles available' : 'Loading…' }];
+  const adapterHint = entry.backend === 'agent_readonly'
+    ? 'Which agent binary runs the one-shot. Only adapters that can prove write and shell tools are unavailable appear here.'
+    : 'Which agent binary runs the one-shot. Only adapters that can run headless with all tools disabled appear here.';
+
   return (
-    <>
-      <SelectDropdown<string>
-        value={value ?? ''}
-        onChange={(v) => { if (v !== (value ?? '')) onSave(v); }}
-        options={options}
-        disabled={disabled || !profile}
-        searchable={models.length > 8}
-        placeholder={profileMode ? 'Select a model' : (profile?.model ? `Profile default (${profile.model})` : 'Profile default')}
-      />
-      {(hint || !profileMode) && (
-        <span className="modal-hint">{hint || 'Override the profile model for this use only.'}</span>
+    <div className={`sidecar-site-grid${agentRow ? ' sidecar-site-grid--agent' : ''}`}>
+      <div className="modal-field">
+        <span className="modal-label">Backend</span>
+        <SelectDropdown<SidecarBackend>
+          options={
+            SIDECAR_SITES_WITH_CWD.includes(site)
+              ? SIDECAR_BACKEND_OPTIONS
+              : SIDECAR_BACKEND_OPTIONS.filter((o) => o.value !== 'agent_readonly')
+          }
+          value={entry.backend}
+          onChange={(backend) => onReplace({ backend })}
+          placement="bottom"
+          disabled={disabled}
+        />
+        <span className="modal-hint">{sidecarBackendHint(entry.backend)}</span>
+      </div>
+      {entry.backend === 'direct' && (
+        <div className="modal-field">
+          <span className="modal-label">Profile</span>
+          <SelectDropdown<string>
+            options={profileOpts}
+            value={directProfiles.length > 0 ? (entry.profile ?? '') : ''}
+            onChange={(profile) => onReplace({ ...entry, backend: 'direct', profile })}
+            placement="bottom"
+            disabled={disabled || directProfiles.length === 0}
+          />
+          <span className="modal-hint">Which Direct LLM connection this job calls.</span>
+        </div>
       )}
-    </>
+      {entry.backend === 'direct' && directProfiles.length > 0 && (
+        <div className="modal-field">
+          <span className="modal-label">Model</span>
+          <DirectModelInput
+            profile={directProfiles.find((p) => p.id === entry.profile)}
+            value={entry.directModel}
+            onSave={(directModel) => onReplace({ ...entry, backend: 'direct', directModel })}
+            disabled={disabled || !entry.profile}
+          />
+        </div>
+      )}
+      {agentRow && (
+        <>
+          <div className="modal-field">
+            <span className="modal-label">Adapter</span>
+            <SelectDropdown<string>
+              options={adapterOpts}
+              value={entry.adapter ?? ''}
+              onChange={(adapter) => onReplace({ ...entry, adapter, model: undefined })}
+              placement="bottom"
+              disabled={disabled || eligible.length === 0}
+            />
+            <span className="modal-hint">{adapterHint}</span>
+          </div>
+          <div className="modal-field">
+            <span className="modal-label">Model</span>
+            {modelOpts.length === 0 ? (
+              <input
+                type="text"
+                className="modal-input"
+                key={`${entry.adapter ?? ''}:${entry.model ?? ''}`}
+                defaultValue={entry.model ?? ''}
+                onBlur={(e) => {
+                  const v = e.target.value;
+                  if (v !== (entry.model ?? '')) onReplace({ ...entry, model: v });
+                }}
+                placeholder="model id"
+                disabled={disabled}
+              />
+            ) : (
+              <SelectDropdown<string>
+                options={modelOpts}
+                value={entry.model ?? ''}
+                onChange={(model) => onReplace({ ...entry, adapter: entry.adapter, model })}
+                placement="bottom"
+                disabled={disabled}
+              />
+            )}
+            <span className="modal-hint">Which model that adapter should use for this job.</span>
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -520,6 +577,10 @@ export function SettingsModal({
     );
   }, [tabSearch]);
   const [compaction, setCompaction] = useState<CompactionSettings | null>(null);
+  const [compactionFallbackDrafts, setCompactionFallbackDrafts] = useState<string[]>([]);
+  const [compactionDup, setCompactionDup] = useState<number | null>(null);
+  const [compactionSaveError, setCompactionSaveError] = useState<string | null>(null);
+  const [fallbackDup, setFallbackDup] = useState<Partial<Record<SidecarSite, { i: number; entry: SidecarFallbackTarget }>>>({});
   /** [S3-5] Draft text for "Max deferral (hours)". null = not editing → show the persisted value. */
   const [deferHoursDraft, setDeferHoursDraft] = useState<string | null>(null);
   const [deferHoursError, setDeferHoursError] = useState<string | null>(null);
@@ -619,7 +680,10 @@ export function SettingsModal({
   const refreshWhisper = () => api.getWhisperConfig().then(setWhisperCfg).catch(() => { /* offline */ });
 
   useEffect(() => {
-    api.getCompaction().then(setCompaction);
+    api.getCompaction().then((c) => {
+      setCompaction(c);
+      setCompactionFallbackDrafts(c.fallbackProfileIds ?? []);
+    });
     api.getGeneral().then(setGeneral);
     api.listTemplates().then(setTemplates).catch(() => {});
     api.getVoiceSettings().then(setVoice).catch(() => { /* offline */ });
@@ -779,6 +843,25 @@ export function SettingsModal({
       });
   };
 
+  const persistFallbackList = (site: SidecarSite, next: SidecarFallbackTarget[], changedIndex?: number) => {
+    const current = sidecarRef.current?.[site];
+    if (!current) return;
+    if (changedIndex != null) {
+      const entry = next[changedIndex];
+      if (entry && isDuplicateFallback(next, changedIndex, entry, directProfiles)) {
+        setFallbackDup((d) => ({ ...d, [site]: { i: changedIndex, entry } }));
+        return;
+      }
+    }
+    setFallbackDup((d) => {
+      if (d[site] == null) return d;
+      const next = { ...d };
+      delete next[site];
+      return next;
+    });
+    persistSidecarSite(site, { ...current, fallbacks: next });
+  };
+
   const commitTimeout = (site: SidecarSite, raw: string) => {
     const current = sidecarRef.current?.[site];
     if (!current) return;
@@ -855,9 +938,34 @@ export function SettingsModal({
   };
 
   const saveCompaction = async (patch: Partial<CompactionSettings>) => {
-    const updated = await api.updateCompaction(patch);
-    setCompaction(updated);
-    onCompactionChanged?.(updated);
+    try {
+      setCompactionSaveError(null);
+      const updated = await api.updateCompaction(patch);
+      setCompaction(updated);
+      onCompactionChanged?.(updated);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setCompactionSaveError(msg);
+      if ('fallbackProfileIds' in patch) {
+        setCompactionFallbackDrafts(compaction?.fallbackProfileIds ?? []);
+      }
+    }
+  };
+
+  const persistCompactionFallbacks = (next: string[]) => {
+    const dupIdx = next.findIndex((id, i) =>
+      id.trim() !== '' && next.some((other, j) => j !== i && other === id));
+    if (dupIdx >= 0) {
+      setCompactionFallbackDrafts(next);
+      setCompactionDup(dupIdx);
+      return;
+    }
+    setCompactionDup(null);
+    setCompactionFallbackDrafts(next);
+    const filled = next.filter((id) => id.trim() !== '');
+    const current = compaction?.fallbackProfileIds ?? [];
+    if (filled.length === current.length && filled.every((id, i) => id === current[i])) return;
+    void saveCompaction({ fallbackProfileIds: filled });
   };
 
   const saveGeneral = async (patch: Partial<GeneralSettings>) => {
@@ -1135,6 +1243,14 @@ export function SettingsModal({
     }).map((r) => r.label);
   };
 
+  const sitesUsingProfileInFallbacks = (profileId: string): string[] => {
+    if (!sidecar) return [];
+    return SIDECAR_SITE_ROWS.filter(({ site }) => {
+      const route = sidecar[site];
+      return (route.fallbacks ?? []).some((f) => f.backend === 'direct' && f.profile === profileId);
+    }).map((r) => r.label);
+  };
+
   const noProfiles = profilesLoaded && directProfiles.length === 0;
   const selected = directProfiles.find((p) => p.id === selectedProfileId) ?? directProfiles[0];
   // Built-in ids still map to the voice/enhance blobs (refresh on save/delete).
@@ -1224,18 +1340,35 @@ export function SettingsModal({
     if (!route) return null;
     if (route.enabled === false) return { text: 'Disabled', amber: false };
 
+    const fallbackCtx = { profiles: directProfiles, adapters: sidecarAdapters };
+    const usableFallback = (route.fallbacks ?? []).some(
+      (f) => fallbackUsableForChip(fallbackProblem(site, route, f, fallbackCtx)),
+    );
+    const usingFallbacks = (): { text: string; amber: boolean } =>
+      ({ text: 'Primary not set up; using fallbacks', amber: true });
+
     if (isSidecarAgentBackend(route.backend)) {
-      if (!route.adapter?.trim()) return { text: 'Incomplete — pick an adapter. Job is off.', amber: true };
-      if (!route.model?.trim()) return { text: 'Incomplete — pick a model. Job is off.', amber: true };
+      if (!route.adapter?.trim()) {
+        return usableFallback ? usingFallbacks() : { text: 'Incomplete — pick an adapter. Job is off.', amber: true };
+      }
+      if (!route.model?.trim()) {
+        return usableFallback ? usingFallbacks() : { text: 'Incomplete — pick a model. Job is off.', amber: true };
+      }
       return { text: 'Ready ✓', amber: false };
     }
 
     if (!profilesLoaded) return null;
-    if (noProfiles) return { text: 'No profiles — feature disabled', amber: true };
+    if (noProfiles) {
+      return usableFallback ? usingFallbacks() : { text: 'No profiles — feature disabled', amber: true };
+    }
     const routedId = route.profile?.trim() || SIDECAR_SITE_DEFAULT_PROFILE[site];
     const p = directProfiles.find((x) => x.id === routedId) ?? directProfiles[0];
-    if (!p) return { text: 'No profiles — feature disabled', amber: true };
-    if (!p.configured) return { text: 'Profile not configured', amber: true };
+    if (!p) {
+      return usableFallback ? usingFallbacks() : { text: 'No profiles — feature disabled', amber: true };
+    }
+    if (!p.configured) {
+      return usableFallback ? usingFallbacks() : { text: 'Profile not configured', amber: true };
+    }
     return { text: 'Ready ✓', amber: false };
   };
 
@@ -2717,10 +2850,15 @@ export function SettingsModal({
                           <span className="modal-hint" style={{ display: 'block', marginBottom: 8 }}>
                             Delete "{selected.label}"?
                             {directProfiles.length === 1
-                              ? ' This is the last profile — every sidecar job on the Direct backend will be turned off until you create a new one.'
+                              ? ' This is the last profile — Direct jobs without an agent fallback will be turned off.'
                               : sitesUsingProfile(selected.id).length > 0
                                 ? ` ${sitesUsingProfile(selected.id).join(' and ')} will be repointed to the first remaining profile.`
-                                : ' This profile is not used by any sidecar job.'}
+                                : sitesUsingProfileInFallbacks(selected.id).length === 0
+                                  ? ' This profile is not used by any sidecar job.'
+                                  : ''}
+                            {sitesUsingProfileInFallbacks(selected.id).length > 0
+                              ? ` It will also be removed from the fallbacks of ${sitesUsingProfileInFallbacks(selected.id).join(' and ')}.`
+                              : ''}
                           </span>
                           <div style={{ display: 'flex', gap: 8 }}>
                             <button type="button" className="modal-btn" disabled={profileBusy} onClick={() => { void deleteSelectedProfile(); }}>
@@ -3101,6 +3239,51 @@ export function SettingsModal({
                                   )}
                                 </div>
                               </div>
+                              {(() => {
+                                const stored = route.fallbacks ?? [];
+                                const dup = fallbackDup[site];
+                                const siteOff = route.enabled === false;
+                                return (
+                                  <FallbackList
+                                    items={stored}
+                                    hint={fallbackBudgetHint(site, route)}
+                                    disabled={siteOff}
+                                    newItem={() => newFallback(route)}
+                                    onChange={(next) => {
+                                      if (next.length !== stored.length) {
+                                        persistFallbackList(site, next);
+                                        return;
+                                      }
+                                      const isReorder = stored.every((row) => next.includes(row));
+                                      if (isReorder) {
+                                        persistFallbackList(site, next);
+                                        return;
+                                      }
+                                      const changed = next.findIndex((row, i) => row !== stored[i]);
+                                      persistFallbackList(site, next, changed >= 0 ? changed : undefined);
+                                    }}
+                                    problem={(item, i) => {
+                                      if (dup && dup.i === i) return 'Already in this list';
+                                      return fallbackProblem(site, route, item, {
+                                        profiles: directProfiles,
+                                        adapters: sidecarAdapters,
+                                      });
+                                    }}
+                                    renderItem={(item, i, replace) => (
+                                      <SidecarFallbackFields
+                                        site={site}
+                                        entry={dup && dup.i === i ? dup.entry : item}
+                                        disabled={siteOff}
+                                        directProfiles={directProfiles}
+                                        sidecarAdapters={sidecarAdapters}
+                                        noProfiles={noProfiles}
+                                        modelOptionsFor={sidecarModelOptions}
+                                        onReplace={replace}
+                                      />
+                                    )}
+                                  />
+                                );
+                              })()}
                               <div className="sidecar-site-group">
                                 <div className="sidecar-site-grid">
                                   <div className="modal-field">
@@ -3332,13 +3515,38 @@ export function SettingsModal({
                           </div>
 
                           <div className="modal-field">
-                            <span className="modal-label">Fallback Summariser</span>
-                            <ModelSelector
-                              profiles={profiles}
-                              profilesLoaded={agentProfilesLoaded}
-                              selectedProfileId={c.fallbackProfileId}
-                              onChange={(val) => saveCompaction({ fallbackProfileId: val })}
-                              placement="bottom"
+                            <span className="modal-label" style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                              <span>Fallback summarisers</span>
+                              {compactionSaveError && (
+                                <span className="voice-warning-chip" style={{ padding: '2px 8px', fontSize: 11 }}>
+                                  Not saved — {compactionSaveError}
+                                </span>
+                              )}
+                            </span>
+                            {compactionFallbackDrafts.length === 0 && (
+                              <span className="modal-hint" style={{ display: 'block' }}>
+                                If the summariser fails, the transcript is handed over instead.
+                              </span>
+                            )}
+                            <FallbackList
+                              items={compactionFallbackDrafts}
+                              newItem={() => ''}
+                              onChange={persistCompactionFallbacks}
+                              problem={(item, i) => {
+                                if (compactionDup === i) return 'Already in this list';
+                                if (!item.trim()) return 'pick a profile';
+                                return null;
+                              }}
+                              renderItem={(item, _i, replace) => (
+                                <ModelSelector
+                                  profiles={profiles}
+                                  profilesLoaded={agentProfilesLoaded}
+                                  selectedProfileId={item}
+                                  allowEmpty
+                                  onChange={replace}
+                                  placement="bottom"
+                                />
+                              )}
                             />
                           </div>
 

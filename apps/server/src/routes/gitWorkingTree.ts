@@ -23,6 +23,7 @@ import { generateCommitMessage } from '../commitMessage.js';
 import {
   getCommitDraft, setCommitDraft, clearCommitDraft,
   beginCommitGeneration, cancelCommitGeneration, endCommitGeneration,
+  ownsCommitGeneration,
 } from '../repositories/gitCommitDrafts.js';
 
 export interface GitWorkingTreeRouteDeps {
@@ -427,7 +428,10 @@ export function registerGitWorkingTreeRoutes(app: Express, deps: GitWorkingTreeR
         let message: string | undefined;
         let error: string | undefined;
         try {
-          message = (await generateCommitMessage(db, cwd, staged, ops, remoteHostId)).message;
+          message = (await generateCommitMessage(db, cwd, staged, ops, remoteHostId, {
+            lockStartedAt: now,
+            shouldContinue: () => ownsCommitGeneration(db, draftKey, now),
+          })).message;
         } catch (err) {
           error = err instanceof Error ? err.message : String(err);
           console.warn('[commit-message] failed:', error);

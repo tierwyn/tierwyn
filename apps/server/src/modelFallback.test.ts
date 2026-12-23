@@ -1,0 +1,197 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import {
+  ModelCallError,
+  classifyModelError,
+  runWithFallbacks,
+} from './modelFallback.js';
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe('classifyModelError', () => {
+  it('returns the kind of a ModelCallError', () => {
+    expect(classifyModelError(new ModelCallError('x', 'auth', 401))).toBe('auth');
+  });
+
+  it('matches common messages and never infers refusal', () => {
+    expect(classifyModelError(new Error('cleanup timed out after 20s'))).toBe('timeout');
+    expect(classifyModelError(new Error('timeout'))).toBe('timeout');
+    expect(classifyModelError(new Error('rate-limit hit'))).toBe('rate_limit');
+    expect(classifyModelError(new Error('HTTP 429'))).toBe('rate_limit');
+    expect(classifyModelError(new Error('quota exceeded'))).toBe('rate_limit');
+    expect(classifyModelError(new Error('usage limit'))).toBe('rate_limit');
+    expect(classifyModelError(new Error('401 unauthorized'))).toBe('auth');
+    expect(classifyModelError(new Error('not logged in'))).toBe('auth');
+    expect(classifyModelError(new Error('cleanup returned empty text'))).toBe('empty');
+    expect(classifyModelError(new Error("spawn claude ENOENT"))).toBe('unavailable');
+    expect(classifyModelError(new TypeError('fetch failed'))).toBe('network');
+    expect(classifyModelError(new Error('content_filter refusal'))).toBe('failed');
+    expect(classifyModelError(new Error('secret prompt text'))).toBe('failed');
+  });
+});
+
+describe('runWithFallbacks', () => {
+  it('tries in order and stops at the first success', async () => {
+    const run = vi.fn(async (entry: { label: string }) => {
+      if (entry.label === 'A') throw new Error('nope');
+      if (entry.label === 'B') return 'ok';
+      throw new Error('C should not run');
+    });
+    const result = await runWithFallbacks(
+      [{ label: 'A' }, { label: 'B' }, { label: 'C' }],
+      run,
+      { logTag: 't', attemptSecs: 10, totalSecs: 20 },
+    );
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run.mock.calls[2]).toBeUndefined();
+    expect(result.entry.label).toBe('B');
+    expect(result.text).toBe('ok');
+    expect(result.attempts.map((a) => ({ label: a.label, kind: a.kind }))).toEqual([
+      { label: 'A', kind: 'failed' },
+      { label: 'B', kind: 'ok' },
+    ]);
+  });
+
+  it('single entry passes no budget and rethrows the same error', async () => {
+    const original = new Error('primary boom');
+    const run = vi.fn(async (_entry: { label: string }, budget: unknown) => {
+      expect(budget).toBeUndefined();
+      throw original;
+    });
+    await expect(runWithFallbacks(
+      [{ label: 'A' }],
+      run,
+      { logTag: 't', attemptSecs: 10, totalSecs: 20 },
+    )).rejects.toBe(original);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0]![1]).toBeUndefined();
+  });
+
+  it('single usable fallback gets min(attemptSecs, totalSecs)', async () => {
+    const run = vi.fn(async (_entry: { label: string }, budget: { timeoutSecs: number } | undefined) => {
+      expect(budget?.timeoutSecs).toBe(150);
+      return 'ok';
+    });
+    const result = await runWithFallbacks(
+      [{ label: 'B', fallbackIndex: 1 }],
+      run,
+      { logTag: 't', attemptSecs: 600, totalSecs: 150 },
+    );
+    expect(result.text).toBe('ok');
+    expect(run.mock.calls[0]![1]).toMatchObject({ timeoutSecs: 150 });
+  });
+
+  it('a refusal stops the list', async () => {
+    const refusal = new ModelCallError('declined', 'refusal');
+    const run = vi.fn(async (entry: { label: string }) => {
+      if (entry.label === 'A') throw refusal;
+      return 'nope';
+    });
+    await expect(runWithFallbacks(
+      [{ label: 'A' }, { label: 'B' }],
+      run,
+      { logTag: 't', attemptSecs: 10, totalSecs: 20 },
+    )).rejects.toBe(refusal);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('blank text moves on', async () => {
+    const run = vi.fn(async (entry: { label: string }) => {
+      if (entry.label === 'A') return '  ';
+      return 'from-B';
+    });
+    const result = await runWithFallbacks(
+      [{ label: 'A' }, { label: 'B' }],
+      run,
+      { logTag: 't', attemptSecs: 10, totalSecs: 20 },
+    );
+    expect(result.text).toBe('from-B');
+    expect(result.entry.label).toBe('B');
+    expect(result.attempts[0]).toMatchObject({ label: 'A', kind: 'empty' });
+  });
+
+  it('total deadline holds', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    const run = vi.fn(async (entry: { label: string }, budget: { timeoutSecs: number } | undefined) => {
+      if (entry.label === 'A') {
+        expect(budget?.timeoutSecs).toBe(120);
+        vi.advanceTimersByTime(120_000);
+        throw new Error('A');
+      }
+      if (entry.label === 'B') {
+        expect(budget?.timeoutSecs).toBe(30);
+        vi.advanceTimersByTime(30_000);
+        throw new Error('B');
+      }
+      throw new Error('C should not run');
+    });
+    await expect(runWithFallbacks(
+      [{ label: 'A' }, { label: 'B' }, { label: 'C' }],
+      run,
+      { logTag: 't', attemptSecs: 120, totalSecs: 150 },
+    )).rejects.toThrow(/1 not tried: out of time/);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('lock limit applies only after the first attempt', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    const laterDeadlineAt = Date.now() - 1;
+    const run = vi.fn(async (entry: { label: string }, budget: { timeoutSecs: number } | undefined) => {
+      if (entry.label === 'A') {
+        expect(budget?.timeoutSecs).toBe(60);
+        throw new Error('A');
+      }
+      throw new Error('B should not run');
+    });
+    await expect(runWithFallbacks(
+      [{ label: 'A' }, { label: 'B' }],
+      run,
+      { logTag: 't', attemptSecs: 60, totalSecs: 120, laterDeadlineAt },
+    )).rejects.toThrow(/1 not tried: out of time/);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('shouldContinue false starts nothing more', async () => {
+    const original = new Error('A failed');
+    const run = vi.fn(async (entry: { label: string }) => {
+      if (entry.label === 'A') throw original;
+      return 'B';
+    });
+    await expect(runWithFallbacks(
+      [{ label: 'A' }, { label: 'B' }],
+      run,
+      { logTag: 't', attemptSecs: 10, totalSecs: 20, shouldContinue: () => false },
+    )).rejects.toBe(original);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('error and logs carry no provider text', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const run = vi.fn(async (entry: { label: string }) => {
+      if (entry.label === 'A') throw new Error('secret prompt text');
+      throw new Error('secret prompt text');
+    });
+    let caught: unknown;
+    try {
+      await runWithFallbacks(
+        [{ label: 'A' }, { label: 'B' }],
+        run,
+        { logTag: 'sidecar enhance', attemptSecs: 10, totalSecs: 20 },
+      );
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(ModelCallError);
+    const message = (caught as Error).message;
+    expect(message).not.toContain('secret prompt text');
+    expect(message).toMatch(/All models failed: A \(failed\); B \(failed\)\./);
+    expect(message).not.toMatch(/not tried/);
+    const logged = warn.mock.calls.map((c) => c.map(String).join(' ')).join('\n');
+    expect(logged).not.toContain('secret prompt text');
+    expect(logged).toMatch(/\[sidecar enhance\] attempt 1\/2 A failed: failed after \d+ms/);
+  });
+});

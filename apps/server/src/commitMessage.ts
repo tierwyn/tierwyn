@@ -141,6 +141,7 @@ export async function generateCommitMessage(
   fileCount: number,
   ops: GitOps = localGitOps,
   remoteHostId?: string | null,
+  run?: { lockStartedAt: number; shouldContinue: () => boolean },
 ): Promise<{ message: string; summarised: boolean; fileCount: number }> {
   const route = getSidecarLlmSettings(db).commit;
   const maxDiffChars = route.maxInputChars;
@@ -172,6 +173,7 @@ export async function generateCommitMessage(
     timeoutSecs: COMMIT_TIMEOUT_SECS,
     cwd,
     remoteHostId,
+    ...(run ? { lockStartedAt: run.lockStartedAt, shouldContinue: run.shouldContinue } : {}),
   });
 
   return {

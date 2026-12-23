@@ -10,13 +10,13 @@ import { createConversation, listConversations } from '../repositories/conversat
 import { createSession } from '../repositories/sessions.js';
 import { appendEvent, listEventsForConversation } from '../repositories/events.js';
 import { insertBtw, completeBtw, getBtw } from '../repositories/btw.js';
-import { updateSidecarLlmSettings } from '../repositories/settings.js';
+import { updateEnhanceSettings, updateSidecarLlmSettings } from '../repositories/settings.js';
 
 const {
-  buildResumePlan, sidecarComplete, sidecarSiteReady, issueSpawnToken, makeAdapterRunner,
+  buildResumePlan, sidecarCompleteDetailed, sidecarSiteReady, issueSpawnToken, makeAdapterRunner,
 } = vi.hoisted(() => ({
   buildResumePlan: vi.fn(),
-  sidecarComplete: vi.fn(),
+  sidecarCompleteDetailed: vi.fn(),
   sidecarSiteReady: vi.fn(() => true),
   issueSpawnToken: vi.fn(),
   makeAdapterRunner: vi.fn(() => ({})),
@@ -26,7 +26,7 @@ vi.mock('../compaction/compactor.js', () => ({ buildResumePlan }));
 vi.mock('../compaction/runner.js', () => ({ makeAdapterRunner }));
 vi.mock('../sidecar.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../sidecar.js')>();
-  return { ...actual, sidecarComplete, sidecarSiteReady };
+  return { ...actual, sidecarCompleteDetailed, sidecarSiteReady };
 });
 vi.mock('../spawn/tokens.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../spawn/tokens.js')>();
@@ -69,7 +69,7 @@ describe('POST /conversations/:id/btw', () => {
     handlePrompt.mockClear();
     issueSpawnToken.mockClear();
     buildResumePlan.mockReset();
-    sidecarComplete.mockReset();
+    sidecarCompleteDetailed.mockReset();
     sidecarSiteReady.mockReset();
     sidecarSiteReady.mockReturnValue(true);
     makeAdapterRunner.mockClear();
@@ -77,7 +77,10 @@ describe('POST /conversations/:id/btw', () => {
       mode: 'transcript',
       primingPrompt: 'PRIMING\n</handoff-context>',
     });
-    sidecarComplete.mockResolvedValue('the answer');
+    sidecarCompleteDetailed.mockResolvedValue({
+      text: 'the answer',
+      answeredBy: { agentId: 'direct', model: 'm', label: 'direct', fallbackIndex: 0 },
+    });
     ({ db, app, parentId, projectId } = boot());
   });
 
@@ -103,7 +106,7 @@ describe('POST /conversations/:id/btw', () => {
       spy.mockRestore();
     }
 
-    sidecarComplete.mockRejectedValue(new Error('boom'));
+    sidecarCompleteDetailed.mockRejectedValue(new Error('boom'));
     const errorSpy = vi.spyOn(sessionHub, 'broadcastAll');
     try {
       const res = await request(app, 'POST', `/conversations/${parentId}/btw`, { question: 'q' });
@@ -127,7 +130,7 @@ describe('POST /conversations/:id/btw', () => {
       expect(row.answer).toBe('the answer');
       expect(row.child).toBeNull();
     });
-    expect(sidecarComplete).toHaveBeenCalledWith(
+    expect(sidecarCompleteDetailed).toHaveBeenCalledWith(
       db, 'btw', expect.stringContaining('why is the sky blue?'),
       expect.objectContaining({ cwd: '/tmp', timeoutSecs: 240, remoteHostId: null }),
     );
@@ -161,8 +164,8 @@ describe('POST /conversations/:id/btw', () => {
     const remote = createProject(db, { name: 'r', rootPath: '/remote/work', remoteHostId: host.id });
     const cid = createConversation(db, { projectId: remote.id, title: 'c' }).id;
     await request(app, 'POST', `/conversations/${cid}/btw`, { question: 'q' });
-    await vi.waitFor(() => expect(sidecarComplete).toHaveBeenCalled());
-    expect(sidecarComplete).toHaveBeenCalledWith(
+    await vi.waitFor(() => expect(sidecarCompleteDetailed).toHaveBeenCalled());
+    expect(sidecarCompleteDetailed).toHaveBeenCalledWith(
       db, 'btw', expect.stringContaining('q'),
       expect.objectContaining({ cwd: '/remote/work', remoteHostId: host.id, timeoutSecs: 240 }),
     );
@@ -172,8 +175,8 @@ describe('POST /conversations/:id/btw', () => {
   it('places the question after priming and outside </handoff-context>', async () => {
     const res = await request(app, 'POST', `/conversations/${parentId}/btw`, { question: 'why is the sky blue?' });
     expect(res.status).toBe(200);
-    await vi.waitFor(() => expect(sidecarComplete).toHaveBeenCalled());
-    const prompt = sidecarComplete.mock.calls[0]![2] as string;
+    await vi.waitFor(() => expect(sidecarCompleteDetailed).toHaveBeenCalled());
+    const prompt = sidecarCompleteDetailed.mock.calls[0]![2] as string;
     expect(prompt.indexOf('PRIMING')).toBeLessThan(prompt.indexOf("Operator's side question"));
     expect(prompt.indexOf('</handoff-context>')).toBeLessThan(prompt.indexOf('why is the sky blue?'));
     expect(prompt.indexOf('why is the sky blue?')).toBeGreaterThan(prompt.indexOf('</handoff-context>'));
@@ -224,8 +227,90 @@ describe('POST /conversations/:id/btw', () => {
     expect(priming.maxBytes).toBeLessThanOrEqual(500_000);
   });
 
-  it('sidecarComplete rejects → row error with the message', async () => {
-    sidecarComplete.mockRejectedValue(new Error('boom'));
+  it('clamps priming to 120_000 when a direct route has an agent fallback', async () => {
+    updateSidecarLlmSettings(db, {
+      btw: {
+        backend: 'direct',
+        maxInputChars: 500_000,
+        fallbacks: [{ backend: 'agent_oneshot', adapter: 'pi', model: 'glm' }],
+      },
+    }, [{ type: 'pi', supportsToolsOff: true, supportsReadOnly: false }]);
+    await request(app, 'POST', `/conversations/${parentId}/btw`, { question: 'q' });
+    await vi.waitFor(() => expect(buildResumePlan).toHaveBeenCalled());
+    const args = buildResumePlan.mock.calls[0] as unknown as [unknown, string, Record<string, unknown>];
+    const priming = args[2].priming as { maxBytes: number };
+    expect(priming.maxBytes).toBeLessThanOrEqual(120_000);
+  });
+
+  it('stores the answering fallback agent and model', async () => {
+    sidecarCompleteDetailed.mockResolvedValue({
+      text: 'from-pi',
+      answeredBy: { agentId: 'pi', model: 'glm', label: 'pi · glm', fallbackIndex: 1 },
+    });
+    const res = await request(app, 'POST', `/conversations/${parentId}/btw`, { question: 'q' });
+    expect(res.status).toBe(200);
+    await vi.waitFor(() => {
+      const row = getBtw(db, res.body.id)!;
+      expect(row.status).toBe('done');
+      expect(row.answer).toBe('from-pi');
+      expect(row.agentId).toBe('pi');
+      expect(row.model).toBe('glm');
+    });
+  });
+
+  it('a direct route with a leftover agent model stores the profile model', async () => {
+    updateEnhanceSettings(db, {
+      model: 'enhancer-m',
+      baseUrl: 'http://enhance.local/v1',
+    });
+    updateSidecarLlmSettings(db, {
+      btw: { backend: 'direct', model: 'leftover-opus' },
+    }, []);
+    sidecarCompleteDetailed.mockImplementation(() => new Promise(() => {}));
+    const res = await request(app, 'POST', `/conversations/${parentId}/btw`, { question: 'q' });
+    expect(res.status).toBe(200);
+    const row = getBtw(db, res.body.id)!;
+    expect(row.agentId).toBe('direct');
+    expect(row.model).toBe('enhancer-m');
+    expect(row.model).not.toBe('leftover-opus');
+  });
+
+  it('completed direct BTW with leftover agent fields and no fallbacks stores the answering profile', async () => {
+    updateEnhanceSettings(db, {
+      model: 'enhancer-m',
+      baseUrl: 'http://enhance.local/v1',
+      apiKey: 'ek',
+    });
+    updateSidecarLlmSettings(db, {
+      btw: {
+        backend: 'direct',
+        adapter: 'claude-code',
+        model: 'claude-haiku-4-5',
+      },
+    }, []);
+    const actual = await vi.importActual<typeof import('../sidecar.js')>('../sidecar.js');
+    const origClean = actual.sidecarDeps.clean;
+    sidecarCompleteDetailed.mockImplementation(actual.sidecarCompleteDetailed);
+    actual.sidecarDeps.clean = vi.fn(async () => 'from-enhancer') as never;
+    try {
+      const res = await request(app, 'POST', `/conversations/${parentId}/btw`, { question: 'q' });
+      expect(res.status).toBe(200);
+      await vi.waitFor(() => {
+        const row = getBtw(db, res.body.id)!;
+        expect(row.status).toBe('done');
+        expect(row.answer).toBe('from-enhancer');
+        expect(row.agentId).toBe('direct');
+        expect(row.model).toBe('enhancer-m');
+        expect(row.model).not.toBe('claude-haiku-4-5');
+        expect(row.agentId).not.toBe('claude-code');
+      });
+    } finally {
+      actual.sidecarDeps.clean = origClean;
+    }
+  });
+
+  it('sidecarCompleteDetailed rejects → row error with the message', async () => {
+    sidecarCompleteDetailed.mockRejectedValue(new Error('boom'));
     const res = await request(app, 'POST', `/conversations/${parentId}/btw`, { question: 'q' });
     await vi.waitFor(() => {
       const row = db.prepare('SELECT status, error_message AS err FROM btw_queries WHERE id = ?')

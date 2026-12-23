@@ -7,8 +7,9 @@ import { createProject } from '../repositories/projects.js';
 import { createConversation } from '../repositories/conversations.js';
 import { createSession } from '../repositories/sessions.js';
 import { appendEvent, listEventsForConversation } from '../repositories/events.js';
-import { getLatestSummary } from '../repositories/summaries.js';
+import { getLatestSummary, listSummaries, insertSummary } from '../repositories/summaries.js';
 import { compact, buildResumePlan, buildPrimingPrompt, BTW_OBSERVER_RULES } from './compactor.js';
+import { getCompactionSettings, updateCompactionSettings } from '../repositories/settings.js';
 
 // Force the LLM-summary path: append a transcript chunk large enough to exceed
 // outputTokenCap (default 4000), so buildResumePlan can't take the "transcript
@@ -40,8 +41,100 @@ describe('compact', () => {
     const { db, conversationId } = boot();
     const runner = vi.fn(async () => 'A'.repeat(40_000)); // ~10k tokens, over the 4k cap
     const summary = await compact(db, conversationId, runner);
-    expect(runner).toHaveBeenCalledWith('claude-code:sonnet-4.6', expect.stringContaining('build a parser'));
+    expect(runner).toHaveBeenCalledWith('claude-code:sonnet-4.6', expect.stringContaining('build a parser'), 120_000);
     expect(summary.length).toBeLessThanOrEqual(4000 * 4); // capped to ~4000 tokens of chars
+  });
+
+  it('tries three profiles in order and skips a preferred id repeated in the list', async () => {
+    const { db, conversationId } = boot();
+    const current = getCompactionSettings(db);
+    db.prepare("UPDATE settings SET value = ? WHERE key = 'compaction'").run(JSON.stringify({
+      ...current,
+      fallbackProfileIds: ['claude-code:sonnet-4.6', 'fb-a', 'fb-b'],
+    }));
+    const order: string[] = [];
+    const runner = vi.fn(async (profileId: string) => {
+      order.push(profileId);
+      if (profileId !== 'fb-b') throw new Error('nope');
+      return 'from-b';
+    });
+    expect(await compact(db, conversationId, runner)).toBe('from-b');
+    expect(order).toEqual(['claude-code:sonnet-4.6', 'fb-a', 'fb-b']);
+  });
+
+  it('empty fallback list calls the runner once', async () => {
+    const { db, conversationId } = boot();
+    updateCompactionSettings(db, { fallbackProfileIds: [] });
+    const runner = vi.fn(async () => 'only');
+    expect(await compact(db, conversationId, runner)).toBe('only');
+    expect(runner).toHaveBeenCalledTimes(1);
+    expect(runner.mock.calls[0]![2]).toBeUndefined();
+  });
+
+  it('blank from the first uses the second', async () => {
+    const { db, conversationId } = boot();
+    const runner = vi.fn(async (profileId: string) => (
+      profileId === 'claude-code:sonnet-4.6' ? '  ' : 'second'
+    ));
+    expect(await compact(db, conversationId, runner)).toBe('second');
+    expect(runner).toHaveBeenCalledTimes(2);
+  });
+
+  it('all blank persists no summaries row and buildResumePlan returns the transcript', async () => {
+    const { db, conversationId } = boot();
+    updateCompactionSettings(db, { fallbackProfileIds: [] });
+    const runner = vi.fn(async () => '   ');
+    await expect(compact(db, conversationId, runner)).rejects.toThrow();
+    expect(listSummaries(db, conversationId)).toEqual([]);
+    forceSummaryPath(db);
+    const plan = await buildResumePlan(db, conversationId, {
+      runner: vi.fn(async () => '   '),
+      isNativeAvailable: async () => false,
+      agentId: 'grok-build',
+    });
+    expect(plan.mode).toBe('transcript');
+    expect(plan.primingPrompt).toMatch(/build a parser|parser built/);
+  });
+
+  it('a blank stored summary is not reused', async () => {
+    const { db, conversationId } = boot();
+    const events = listEventsForConversation(db, conversationId);
+    insertSummary(db, {
+      conversation_id: conversationId,
+      last_event_id: events[events.length - 1]!.id,
+      summary_text: '   ',
+    });
+    const runner = vi.fn(async () => 'fresh');
+    expect(await compact(db, conversationId, runner)).toBe('fresh');
+    expect(runner).toHaveBeenCalled();
+    expect(runner.mock.calls[0]![1]).toContain('build a parser');
+    expect(runner.mock.calls[0]![1]).not.toContain('--- PRIOR SUMMARY ---');
+  });
+
+  it('shouldContinue false stops after the first failure', async () => {
+    const { db, conversationId } = boot();
+    const runner = vi.fn(async () => { throw new Error('rate limited'); });
+    await expect(compact(db, conversationId, runner, { shouldContinue: () => false }))
+      .rejects.toThrow(/rate limited/);
+    expect(runner).toHaveBeenCalledTimes(1);
+  });
+
+  it('an override is followed by the list and never by the preferred profile', async () => {
+    const { db, conversationId } = boot();
+    const current = getCompactionSettings(db);
+    db.prepare("UPDATE settings SET value = ? WHERE key = 'compaction'").run(JSON.stringify({
+      ...current,
+      fallbackProfileIds: ['fb-a'],
+    }));
+    const order: string[] = [];
+    const runner = vi.fn(async (profileId: string) => {
+      order.push(profileId);
+      if (profileId === 'fb-a') return 'from-list';
+      throw new Error('nope');
+    });
+    expect(await compact(db, conversationId, runner, { profileOverride: 'ov' })).toBe('from-list');
+    expect(order).toEqual(['ov', 'fb-a']);
+    expect(order).not.toContain('claude-code:sonnet-4.6');
   });
 
   it('falls back to the fallback profile when the preferred runner throws', async () => {

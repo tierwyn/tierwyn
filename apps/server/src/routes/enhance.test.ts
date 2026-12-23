@@ -9,6 +9,7 @@ import { seedDefaultSettings } from '../db/seed.js';
 import { DEFAULT_ENHANCE_PROJECT_PROMPT, ENHANCE_INSTRUCTION_MAX, resolveEnhancePrompt } from '@tierwyn/shared';
 import { updateEnhanceSettings, getEnhanceSettings, updateSidecarLlmSettings } from '../repositories/settings.js';
 import { sidecarDeps, sidecarComplete } from '../sidecar.js';
+import { ModelCallError } from '../modelFallback.js';
 import { appendEvent } from '../repositories/events.js';
 import { createConversation } from '../repositories/conversations.js';
 import { createProject } from '../repositories/projects.js';
@@ -450,6 +451,64 @@ describe('POST /enhance', () => {
     expect(vi.mocked(sidecarComplete).mock.calls[0]![3]).toMatchObject({ promptId: undefined });
     await waitUntil(() => vi.mocked(clean).mock.calls.length >= 1);
     expect((vi.mocked(clean).mock.calls[0]![0] as { systemPrompt: string }).systemPrompt).toBe('CUSTOM-QUICK');
+  });
+
+  it('does not start a fallback after another job takes the lock', async () => {
+    configure();
+    const oneShot = vi.fn(async () => ({ text: 'from-fallback' }));
+    sidecarDeps.createAdapter = vi.fn((t: string) => {
+      if (t === 'pi') return { oneShot, oneShotModes: ['none'] };
+      return origCreate(t);
+    }) as never;
+    updateSidecarLlmSettings(db, {
+      enhance: {
+        backend: 'direct',
+        fallbacks: [{ backend: 'agent_oneshot', adapter: 'pi', model: 'glm' }],
+      },
+    }, [{ type: 'pi', supportsToolsOff: true, supportsReadOnly: false }]);
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    vi.mocked(clean).mockImplementationOnce(async () => {
+      await held;
+      throw new ModelCallError('cleanup HTTP 429', 'rate_limit', 429);
+    });
+    upsertDraft(db, convId, 'fix it please');
+    const { status } = await post('/enhance', {
+      text: 'fix it please',
+      mode: 'quick',
+      conversationId: convId,
+    });
+    expect(status).toBe(202);
+    await waitUntil(() => vi.mocked(clean).mock.calls.length >= 1);
+    db.prepare('UPDATE draft_prompts SET processing_id = ? WHERE conversation_id = ?')
+      .run('other-job', convId);
+    release();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(oneShot).not.toHaveBeenCalled();
+    expect(vi.mocked(clean).mock.calls.length).toBe(1);
+  });
+
+  it('POST /enhance/test names the fallback that answered', async () => {
+    configure();
+    const oneShot = vi.fn(async () => ({ text: 'from-fallback' }));
+    sidecarDeps.createAdapter = vi.fn((t: string) => {
+      if (t === 'pi') return { oneShot, oneShotModes: ['none'] };
+      return origCreate(t);
+    }) as never;
+    updateSidecarLlmSettings(db, {
+      enhance: {
+        backend: 'direct',
+        fallbacks: [{ backend: 'agent_oneshot', adapter: 'pi', model: 'glm' }],
+      },
+    }, [{ type: 'pi', supportsToolsOff: true, supportsReadOnly: false }]);
+    vi.mocked(clean).mockRejectedValueOnce(new ModelCallError('cleanup HTTP 429', 'rate_limit', 429));
+    const { status, body } = await post('/enhance/test', {});
+    expect(status).toBe(200);
+    expect(body).toMatchObject({
+      ok: true,
+      reply: expect.stringMatching(/^OK \(\d+ ms, answered by fallback 1: pi · glm\): from-fallback$/),
+    });
+    expect(oneShot).toHaveBeenCalledTimes(1);
   });
 
   it('POST /enhance/test uses the sidecar resolver, not the legacy enhance blob', async () => {

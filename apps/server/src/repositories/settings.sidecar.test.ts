@@ -932,6 +932,190 @@ describe('sidecar llm settings', () => {
     expect(getSidecarLlmSettings(db).commit).not.toHaveProperty('projectAdapter');
     expect(getSidecarLlmSettings(db).commit).not.toHaveProperty('projectModel');
   });
+
+  it('a route without fallbacks reads back without the key', () => {
+    expect(getSidecarLlmSettings(db).tts).not.toHaveProperty('fallbacks');
+    updateSidecarLlmSettings(db, { tts: { backend: 'direct' } }, CAPABLE);
+    expect(getSidecarLlmSettings(db).tts).not.toHaveProperty('fallbacks');
+  });
+
+  it('keeps stored fallbacks when the patch omits the key', () => {
+    updateSidecarLlmSettings(db, {
+      commit: {
+        backend: 'direct',
+        fallbacks: [{ backend: 'agent_oneshot', adapter: 'pi', model: 'zai/glm-5.3' }],
+      },
+    }, CAPABLE);
+    const after = updateSidecarLlmSettings(db, { commit: { backend: 'direct', timeoutSecs: 90 } }, CAPABLE);
+    expect(after.commit.fallbacks).toEqual([
+      { backend: 'agent_oneshot', adapter: 'pi', model: 'zai/glm-5.3' },
+    ]);
+  });
+
+  it('null or [] clears fallbacks', () => {
+    updateSidecarLlmSettings(db, {
+      tts: { backend: 'direct', fallbacks: [{ backend: 'direct', profile: 'cleanup' }] },
+    }, CAPABLE);
+    expect(getSidecarLlmSettings(db).tts.fallbacks).toHaveLength(1);
+    updateSidecarLlmSettings(db, { tts: { backend: 'direct', fallbacks: [] } }, CAPABLE);
+    expect(getSidecarLlmSettings(db).tts).not.toHaveProperty('fallbacks');
+    updateSidecarLlmSettings(db, {
+      tts: { backend: 'direct', fallbacks: [{ backend: 'direct', profile: 'cleanup' }] },
+    }, CAPABLE);
+    updateSidecarLlmSettings(db, { tts: { backend: 'direct', fallbacks: null as never } }, CAPABLE);
+    expect(getSidecarLlmSettings(db).tts).not.toHaveProperty('fallbacks');
+  });
+
+  it('throws when fallbacks is not an array', () => {
+    expect(() => updateSidecarLlmSettings(db, {
+      tts: { backend: 'direct', fallbacks: 'nope' as never },
+    }, CAPABLE)).toThrow('fallbacks must be an array');
+  });
+
+  it('throws when there are more than 20 fallbacks', () => {
+    const fallbacks = Array.from({ length: 21 }, (_, i) => ({
+      backend: 'direct' as const, profile: 'cleanup', directModel: `m${i}`,
+    }));
+    expect(() => updateSidecarLlmSettings(db, {
+      tts: { backend: 'direct', fallbacks },
+    }, CAPABLE)).toThrow('at most 20 fallbacks');
+  });
+
+  it('throws on an invalid fallback backend', () => {
+    expect(() => updateSidecarLlmSettings(db, {
+      tts: { backend: 'direct', fallbacks: [{ backend: 'nonsense' as never }] },
+    }, CAPABLE)).toThrow('invalid sidecar backend: nonsense');
+  });
+
+  it('throws when a new read-only fallback is on a site with no working directory', () => {
+    expect(() => updateSidecarLlmSettings(db, {
+      tts: {
+        backend: 'direct',
+        fallbacks: [{ backend: 'agent_readonly', adapter: 'claude-code', model: 'm' }],
+      },
+    }, CAPABLE)).toThrow(/sidecar site tts does not support read-only mode/);
+  });
+
+  it('throws when a new fallback adapter is not capable', () => {
+    expect(() => updateSidecarLlmSettings(db, {
+      tts: {
+        backend: 'direct',
+        fallbacks: [{ backend: 'agent_oneshot', adapter: 'openclaw', model: 'x' }],
+      },
+    }, CAPABLE)).toThrow(/adapter openclaw does not support one-shot/);
+    expect(() => updateSidecarLlmSettings(db, {
+      commit: {
+        backend: 'direct',
+        fallbacks: [{ backend: 'agent_readonly', adapter: 'pi', model: 'x' }],
+      },
+    }, CAPABLE)).toThrow(/adapter pi does not support read-only one-shot/);
+  });
+
+  it('throws when a new fallback names an unknown direct profile', () => {
+    expect(() => updateSidecarLlmSettings(db, {
+      tts: { backend: 'direct', fallbacks: [{ backend: 'direct', profile: 'ghost-profile' }] },
+    }, CAPABLE)).toThrow('unknown direct llm profile: ghost-profile');
+  });
+
+  it('allows incomplete fallbacks missing profile, adapter or model', () => {
+    const next = updateSidecarLlmSettings(db, {
+      tts: { backend: 'direct', fallbacks: [{ backend: 'direct' }, { backend: 'agent_oneshot' }] },
+    }, CAPABLE);
+    expect(next.tts.fallbacks).toEqual([{ backend: 'direct' }, { backend: 'agent_oneshot' }]);
+  });
+
+  it('keeps the first of duplicate non-null keys and drops the rest', () => {
+    updateVoiceSettings(db, {
+      cleanup: { baseUrl: 'http://127.0.0.1:1234/v1', model: 'cleanup-m', apiKey: 'k' },
+    });
+    const next = updateSidecarLlmSettings(db, {
+      tts: {
+        backend: 'direct',
+        fallbacks: [
+          { backend: 'direct', profile: 'cleanup', directModel: 'same' },
+          { backend: 'direct', profile: 'cleanup', directModel: 'same' },
+          { backend: 'agent_oneshot', adapter: 'pi', model: 'm' },
+          { backend: 'agent_oneshot', adapter: 'pi', model: 'm' },
+        ],
+      },
+    }, CAPABLE);
+    expect(next.tts.fallbacks).toEqual([
+      { backend: 'direct', profile: 'cleanup', directModel: 'same' },
+      { backend: 'agent_oneshot', adapter: 'pi', model: 'm' },
+    ]);
+  });
+
+  it('order survives a round trip', () => {
+    const fallbacks = [
+      { backend: 'direct' as const, profile: 'cleanup' },
+      { backend: 'agent_oneshot' as const, adapter: 'pi', model: 'a' },
+      { backend: 'direct' as const, profile: 'enhancer' },
+    ];
+    updateSidecarLlmSettings(db, { enhance: { backend: 'direct', fallbacks } }, CAPABLE);
+    expect(getSidecarLlmSettings(db).enhance.fallbacks).toEqual(fallbacks);
+  });
+
+  it('two half-filled rows both survive', () => {
+    const next = updateSidecarLlmSettings(db, {
+      tts: { backend: 'direct', fallbacks: [{ backend: 'direct' }, { backend: 'direct' }] },
+    }, CAPABLE);
+    expect(next.tts.fallbacks).toEqual([{ backend: 'direct' }, { backend: 'direct' }]);
+  });
+
+  it('a stale stored fallback does not block a timeout-only save', () => {
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('sidecarLlm', ?)").run(JSON.stringify({
+      tts: {
+        backend: 'direct',
+        fallbacks: [{ backend: 'agent_oneshot', adapter: 'openclaw', model: 'x' }],
+      },
+    }));
+    expect(getSidecarLlmSettings(db).tts.fallbacks).toEqual([
+      { backend: 'agent_oneshot', adapter: 'openclaw', model: 'x' },
+    ]);
+    const after = updateSidecarLlmSettings(db, { tts: { backend: 'direct', timeoutSecs: 45 } }, CAPABLE);
+    expect(after.tts.timeoutSecs).toBe(45);
+    expect(after.tts.fallbacks).toEqual([
+      { backend: 'agent_oneshot', adapter: 'openclaw', model: 'x' },
+    ]);
+    const resent = updateSidecarLlmSettings(db, {
+      tts: {
+        backend: 'direct',
+        timeoutSecs: 50,
+        fallbacks: [{ backend: 'agent_oneshot', adapter: 'openclaw', model: 'x' }],
+      },
+    }, CAPABLE);
+    expect(resent.tts.timeoutSecs).toBe(50);
+    expect(resent.tts.fallbacks).toEqual([
+      { backend: 'agent_oneshot', adapter: 'openclaw', model: 'x' },
+    ]);
+  });
+
+  it('a retired primary keeps its fallbacks', () => {
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('sidecarLlm', ?)").run(JSON.stringify({
+      btw: {
+        backend: 'agent_readonly',
+        adapter: 'nonexistent-agent',
+        model: 'x',
+        fallbacks: [{ backend: 'agent_readonly', adapter: 'claude-code', model: 'claude-haiku-4-5' }],
+      },
+    }));
+    const btw = getSidecarLlmSettings(db).btw;
+    expect(btw.adapter).toBe('claude-code');
+    expect(btw.fallbacks).toEqual([
+      { backend: 'agent_readonly', adapter: 'claude-code', model: 'claude-haiku-4-5' },
+    ]);
+  });
+
+  it('keeps a fallback that matches the primary', () => {
+    const next = updateSidecarLlmSettings(db, {
+      tts: {
+        backend: 'direct',
+        profile: 'cleanup',
+        fallbacks: [{ backend: 'direct', profile: 'cleanup' }],
+      },
+    }, CAPABLE);
+    expect(next.tts.fallbacks).toEqual([{ backend: 'direct', profile: 'cleanup' }]);
+  });
 });
 
 function insertLegacyBtw(db: Database.Database, row: Record<string, unknown>): void {

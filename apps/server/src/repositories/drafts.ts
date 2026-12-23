@@ -84,6 +84,11 @@ export function beginProcessing(
   return info.changes > 0;
 }
 
+/** True while processing_id === jobId. */
+export function ownsProcessing(db: Database, conversationId: string, jobId: string): boolean {
+  return getDraft(db, conversationId)?.processingId === jobId;
+}
+
 /**
  * Release the lock IF we still own it. `text` (when provided) is written in the
  * same statement so a completing job can never lose a race with its own release.

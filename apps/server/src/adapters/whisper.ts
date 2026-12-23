@@ -22,6 +22,7 @@ import type {
 } from '@tierwyn/shared';
 import type { Database } from 'better-sqlite3';
 import { getVoiceSettings } from '../repositories/settings.js';
+import { ModelCallError, type ModelFailureKind } from '../modelFallback.js';
 
 export const WHISPER_MODELS: readonly WhisperModel[] = ['base', 'small', 'medium'] as const;
 
@@ -344,6 +345,20 @@ export async function ensureModel(
 
 // ── Optional LLM cleanup ────────────────────────────────────────────────────
 
+function httpFailureKind(status: number, code: string | undefined): ModelFailureKind {
+  if (status === 429 || status === 402) return 'rate_limit';
+  if (status === 401 || status === 403) return 'auth';
+  if (status === 404) return 'not_found';
+  if (status >= 500 && status < 600) return 'server';
+  if (status === 400 && (code === 'content_filter' || code === 'content_policy_violation')) return 'refusal';
+  if (status >= 400 && status < 500) return 'bad_request';
+  return 'failed';
+}
+
+const GEMINI_REFUSAL_FINISH = new Set([
+  'SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'RECITATION', 'SPII',
+]);
+
 async function cleanOpenAICompatible(cfg: LlmCleanupTransport, text: string, signal: AbortSignal): Promise<string> {
   const url = `${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`;
   const body = {
@@ -365,15 +380,21 @@ async function cleanOpenAICompatible(cfg: LlmCleanupTransport, text: string, sig
   }
   const resp = await fetch(url, init);
   const json = await resp.json().catch(() => null) as
-    | { error?: { message?: string }; choices?: { message?: { content?: string } }[] }
+    | {
+        error?: { message?: string; code?: string };
+        choices?: { message?: { content?: string; refusal?: string }; finish_reason?: string }[];
+      }
     | null;
   if (!resp.ok) {
     const msg = json?.error?.message ?? `HTTP ${resp.status}`;
-    throw new Error(`cleanup ${msg}`);
+    throw new ModelCallError(`cleanup ${msg}`, httpFailureKind(resp.status, json?.error?.code), resp.status);
   }
-  const out = json?.choices?.[0]?.message?.content?.trim();
+  const choice = json?.choices?.[0];
+  const out = choice?.message?.content?.trim();
   if (!out || out.length === 0) {
-    throw new Error('cleanup returned empty text');
+    const refused = Boolean(choice?.message?.refusal)
+      || choice?.finish_reason === 'content_filter';
+    throw new ModelCallError('cleanup returned empty text', refused ? 'refusal' : 'empty');
   }
   return out;
 }
@@ -396,8 +417,12 @@ async function cleanGemini(cfg: LlmCleanupTransport, text: string, signal: Abort
     safetySettings,
   };
   type GeminiJson = {
-    error?: { message?: string };
-    candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[];
+    error?: { message?: string; code?: string };
+    promptFeedback?: { blockReason?: string };
+    candidates?: {
+      finishReason?: string;
+      content?: { parts?: { text?: string; thought?: boolean }[] };
+    }[];
   };
   let json: GeminiJson | null = null;
   let lastStatus = 0;
@@ -416,16 +441,19 @@ async function cleanGemini(cfg: LlmCleanupTransport, text: string, signal: Abort
   }
   if (lastStatus < 200 || lastStatus >= 300) {
     const msg = json?.error?.message ?? `HTTP ${lastStatus}`;
-    throw new Error(`Gemini ${msg}`);
+    throw new ModelCallError(`Gemini ${msg}`, httpFailureKind(lastStatus, json?.error?.code), lastStatus);
   }
-  const parts = json?.candidates?.[0]?.content?.parts ?? [];
+  const cand = json?.candidates?.[0];
+  const parts = cand?.content?.parts ?? [];
   const out = parts
     .filter((p) => p && p.thought !== true && typeof p.text === 'string')
     .map((p) => p.text as string)
     .join('')
     .trim();
   if (!out || out.length === 0) {
-    throw new Error('Gemini: no text in response');
+    const refused = Boolean(json?.promptFeedback?.blockReason)
+      || (typeof cand?.finishReason === 'string' && GEMINI_REFUSAL_FINISH.has(cand.finishReason));
+    throw new ModelCallError('Gemini: no text in response', refused ? 'refusal' : 'empty');
   }
   return out;
 }
@@ -443,8 +471,14 @@ export async function clean(cfg: LlmCleanupTransport, text: string): Promise<str
   } catch (e) {
     // A fired timeout surfaces as a bare "This operation was aborted" DOMException
     // — translate it to something the operator can act on (endpoint slow/unreachable).
-    if (timedOut) throw new Error(`cleanup timed out after ${secs}s (endpoint slow or unreachable — check ${cfg.provider} baseUrl/model)`);
-    throw e;
+    if (e instanceof ModelCallError) throw e;
+    if (timedOut) {
+      throw new ModelCallError(
+        `cleanup timed out after ${secs}s (endpoint slow or unreachable — check ${cfg.provider} baseUrl/model)`,
+        'timeout',
+      );
+    }
+    throw new ModelCallError(e instanceof Error ? e.message : String(e), 'network');
   } finally {
     clearTimeout(timeout);
   }

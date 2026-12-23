@@ -35,12 +35,12 @@ import {
   testCleanupConnection,
   type DownloadEvent,
 } from '../adapters/whisper.js';
-import { sidecarComplete, sidecarSiteReady } from '../sidecar.js';
+import { sidecarBudget, sidecarComplete, sidecarSiteReady } from '../sidecar.js';
 import { getVoiceSettings, getSidecarLlmSettings, updateVoiceSettings } from '../repositories/settings.js';
 import {
   appendDraft, getDraft, deleteDraft, beginProcessing, endProcessing, draftCanUndo,
   stashDraftPreTextValue, setDraftAutoSend, draftAutoSendCtx, effectiveProcessing,
-  forceReleaseTranscribing,
+  forceReleaseTranscribing, ownsProcessing,
 } from '../repositories/drafts.js';
 import type { SessionManager } from '../sessionManager.js';
 import { continueEnhanceUnderLock } from './enhance.js';
@@ -67,7 +67,8 @@ export function transcribeTimeoutMs(db: Database): number {
   const cleanupSecs = route.timeoutSecs
     ?? voice.cleanup.timeoutSecs
     ?? DEFAULT_SIDECAR_TIMEOUTS.transcribe;
-  return TRANSCRIBE_BASE_TIMEOUT_MS + (cleanupSecs * 1000);
+  const secs = sidecarBudget(db, 'transcribe')?.totalSecs ?? cleanupSecs;
+  return TRANSCRIBE_BASE_TIMEOUT_MS + (secs * 1000);
 }
 
 /** Below this many trimmed chars, a transcript is treated as likely-silence and
@@ -390,6 +391,9 @@ export function registerTranscribeRoutes(
         try {
           text = await sidecarComplete(getDb(), 'transcribe', raw, {
             ...(promptId ? { promptId } : {}),
+            shouldContinue: () => !controller.signal.aborted
+              && (!holdsLock || !conversationId || ownsProcessing(getDb(), conversationId, jobId)),
+            ...(holdsLock ? { lockStartedAt: getDraft(getDb(), conversationId!)?.processingStartedAt ?? undefined } : {}),
           });
         } catch (e) {
           // ponytail: cleanup is best-effort — the raw transcript is already usable,

@@ -372,7 +372,7 @@ export type PendingHandoffMode = Extract<HandoffOverride, 'fresh' | 'summary'>;
 
 export interface CompactionSettings {
   preferredProfileId: string;
-  fallbackProfileId: string;
+  fallbackProfileIds: string[];
   maxCompactorContextTokens: number;
   summaryVerbosity: SummaryVerbosity;
   outputTokenCap: number;
@@ -1161,6 +1161,20 @@ export const SIDECAR_BACKEND_WIRE_VALUES = [
 /** On-disk legacy spellings accepted on the wire, never emitted. */
 export type SidecarBackendWire = (typeof SIDECAR_BACKEND_WIRE_VALUES)[number];
 
+export const MODEL_FALLBACKS_MAX = 20;
+
+export interface SidecarFallbackTarget {
+  backend: SidecarBackend;
+  /** direct only; no implicit default */
+  profile?: DirectLlmProfileId;
+  /** direct only */
+  directModel?: string;
+  /** agent backends only */
+  adapter?: string;
+  /** agent backends only */
+  model?: string;
+}
+
 export interface SidecarSiteRoute {
   backend: SidecarBackend;
   /** Direct-LLM profile id. Unset/unknown ⇒ SIDECAR_SITE_DEFAULT_PROFILE[site],
@@ -1170,6 +1184,8 @@ export interface SidecarSiteRoute {
   directModel?: string;
   adapter?: string;
   model?: string;
+  /** Ordered fallbacks tried after the primary. Omitted when empty. */
+  fallbacks?: SidecarFallbackTarget[];
   /** Operator kill-switch for this job. Unset ⇒ true. For `transcribe` and
    *  `describe` this is derived from the legacy flags (see D4), not stored here. */
   enabled?: boolean;
@@ -1230,6 +1246,44 @@ export const DEFAULT_SIDECAR_TIMEOUTS: Record<SidecarSite, number> = {
   commit:     120,  // commitMessage.ts COMMIT_TIMEOUT_SECS — NOT 45
   btw:        240,  // former BtwSettings.timeoutSeconds
 };
+
+type DirectTarget = Pick<DirectLlmProfile, 'provider' | 'baseUrl' | 'model'>;
+
+/** null when URL or model is blank. Trims, and drops trailing slashes from the URL. */
+export function directTargetKey(p: DirectTarget, directModel?: string): string | null {
+  const url = (p.baseUrl ?? '').trim().replace(/\/+$/, '');
+  const model = (typeof directModel === 'string' && directModel.trim())
+    ? directModel.trim()
+    : (p.model ?? '').trim();
+  if (!url || !model) return null;
+  return `${p.provider}|${url}|${model}`;
+}
+
+/** null = incomplete or unknown profile. Callers must never treat null keys as duplicates. */
+export function sidecarFallbackKey(
+  t: SidecarFallbackTarget,
+  profiles: readonly (DirectTarget & { id: string })[],
+): string | null {
+  if (isSidecarAgentBackend(t.backend)) {
+    const adapter = t.adapter?.trim();
+    const model = t.model?.trim();
+    if (!adapter || !model) return null;
+    const backend = t.backend === 'agent_readonly' ? 'agent_readonly' : 'agent_oneshot';
+    return `agent|${backend}|${adapter}|${model}`;
+  }
+  const id = t.profile?.trim();
+  if (!id) return null;
+  const p = profiles.find((x) => x.id === id);
+  if (!p) return null;
+  return directTargetKey(p, t.directModel);
+}
+
+/** 2 × attemptSecs, capped at 150 for enhance and commit. */
+export function sidecarTotalSecs(site: SidecarSite, attemptSecs: number): number {
+  const doubled = attemptSecs * 2;
+  if (site === 'enhance' || site === 'commit') return Math.min(150, doubled);
+  return doubled;
+}
 
 export const SIDECAR_TIMEOUT_MIN = 5;
 export const SIDECAR_TIMEOUT_MAX = 600;

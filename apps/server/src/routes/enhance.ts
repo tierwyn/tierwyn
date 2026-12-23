@@ -23,7 +23,7 @@ import {
   type ServerFrame,
 } from '@tierwyn/shared';
 import { clean } from '../adapters/whisper.js';
-import { enhanceProjectStatus, sidecarComplete, sidecarSiteReady } from '../sidecar.js';
+import { enhanceProjectStatus, sidecarComplete, sidecarCompleteDetailed, sidecarSiteReady } from '../sidecar.js';
 import { resolveConversationCwd } from '../git/shadowCheckpoint.js';
 import { remoteHostIdFor } from '../repositories/remoteHosts.js';
 import { buildTranscript } from '../compaction/transcript.js';
@@ -37,6 +37,7 @@ import {
   getDraft,
   getProcessing,
   clearPreText,
+  ownsProcessing,
 } from '../repositories/drafts.js';
 
 /** Default recent-prose tail for context mode — derived from the enhance budget. */
@@ -72,8 +73,12 @@ function draftHasAttachments(row: ReturnType<typeof getDraft>): boolean {
 async function testEnhanceConnection(getDb: () => Database): Promise<string> {
   const probeText = 'make this prompt clearer: hello';
   const start = Date.now();
-  const reply = await sidecarComplete(getDb(), 'enhance', probeText, { subMode: 'quick' });
-  return `OK (${Date.now() - start} ms): ${reply}`;
+  const result = await sidecarCompleteDetailed(getDb(), 'enhance', probeText, { subMode: 'quick' });
+  const ms = Date.now() - start;
+  if (result.answeredBy.fallbackIndex > 0) {
+    return `OK (${ms} ms, answered by fallback ${result.answeredBy.fallbackIndex}: ${result.answeredBy.label}): ${result.text}`;
+  }
+  return `OK (${ms} ms): ${result.text}`;
 }
 
 /** Connection-only probe of the enhancer direct transport (spec §3.3 site=enhance).
@@ -172,6 +177,8 @@ async function runEnhance(
       remoteHostId,
       trustRepoConfig,
       isolated,
+      lockStartedAt: getDraft(getDb(), cid)?.processingStartedAt ?? undefined,
+      shouldContinue: () => ownsProcessing(getDb(), cid, jobId),
     });
     const enhanced = typeof out === 'string' ? out.trim() : '';
     if (!enhanced) {

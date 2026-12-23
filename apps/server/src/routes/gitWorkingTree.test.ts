@@ -18,7 +18,7 @@ import { commitMessageDeps } from '../commitMessage.js';
 import { registerGitWorkingTreeRoutes, stripUrlCredentials } from './gitWorkingTree.js';
 import type { SessionRecord } from '../sessionManager.js';
 import {
-  getCommitDraft, setCommitDraft, beginCommitGeneration,
+  getCommitDraft, setCommitDraft, beginCommitGeneration, cancelCommitGeneration,
 } from '../repositories/gitCommitDrafts.js';
 import { sidecarDeps } from '../sidecar.js';
 
@@ -568,7 +568,12 @@ describe('git working tree routes', () => {
       expect(res.body).toEqual({ ok: true, generating: true });
       expect(commitMessageDeps.sidecarComplete).toHaveBeenCalled();
       expect(vi.mocked(commitMessageDeps.sidecarComplete).mock.calls[0]![1]).toBe('commit');
-      expect(vi.mocked(commitMessageDeps.sidecarComplete).mock.calls[0]![3]).toMatchObject({ cwd: repo });
+      expect(vi.mocked(commitMessageDeps.sidecarComplete).mock.calls[0]![3]).toMatchObject({
+        cwd: repo,
+        lockStartedAt: expect.any(Number),
+      });
+      expect(typeof vi.mocked(commitMessageDeps.sidecarComplete).mock.calls[0]![3]?.shouldContinue)
+        .toBe('function');
 
       await settle();
       expect(getCommitDraft(db, repo)).toEqual({
@@ -791,6 +796,34 @@ describe('git working tree routes', () => {
         message: '',
         generating: false,
       });
+    });
+
+    it('shouldContinue is false after cancel and after a newer generation starts', async () => {
+      stageOne();
+      configureCommitAgent();
+      let release!: () => void;
+      const held = new Promise<string>((resolve) => { release = () => resolve('feat: late'); });
+      commitMessageDeps.sidecarComplete = vi.fn(async () => held);
+
+      const genRes = await post('/files/working-tree/commit-message', { cwd: repo, projectId });
+      expect(genRes.status).toBe(200);
+      await vi.waitFor(() => expect(commitMessageDeps.sidecarComplete).toHaveBeenCalled());
+      const opts = vi.mocked(commitMessageDeps.sidecarComplete).mock.calls[0]![3] as {
+        lockStartedAt: number;
+        shouldContinue: () => boolean;
+      };
+      expect(opts.lockStartedAt).toEqual(expect.any(Number));
+      expect(opts.shouldContinue()).toBe(true);
+
+      expect(cancelCommitGeneration(db, repo)).toBe(true);
+      expect(opts.shouldContinue()).toBe(false);
+
+      const later = opts.lockStartedAt + 1;
+      expect(beginCommitGeneration(db, repo, later)).toBe(true);
+      expect(opts.shouldContinue()).toBe(false);
+
+      release();
+      await settle();
     });
 
     it('POST /files/working-tree/commit-message/cancel clears generating lock and in-flight generate does not overwrite', async () => {

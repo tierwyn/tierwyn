@@ -173,8 +173,8 @@ Tierwyn does **not** start Piper/Kokoro; those are operator systemd sidecars. If
 
 | Capability | What it does | Where in UI | Notes |
 |---|---|---|---|
-| **Prompt enhance** | LLM rewrite of draft (quick / context-aware) | ✨ on input bar; Settings → General → Prompt enhancer | Same LLM writes first-prompt **conversation descriptions** unless that toggle is off |
-| **BTW (side question)** | Ephemeral context-aware side question without derailing main turn | BTW control | Settings → Sidecar LLMs → BTW side question (answerer + priming); `routes/btw.ts`; [handoffs.md](architecture/handoffs.md#btw-one-shot-side-question) |
+| **Prompt enhance** | LLM rewrite of draft (quick / context-aware) | ✨ on input bar; Settings → General → Prompt enhancer | Same LLM writes first-prompt **conversation descriptions** unless that toggle is off. Sidecar jobs (Settings → Sidecar LLMs) can list ordered fallback models; a read-only job only falls back to read-only agents; a content refusal never falls back. |
+| **BTW (side question)** | Ephemeral context-aware side question without derailing main turn | BTW control | Settings → Sidecar LLMs → BTW side question (answerer + priming + fallbacks); `routes/btw.ts`; [handoffs.md](architecture/handoffs.md#btw-one-shot-side-question) |
 | **Saved prompts library** | Built-in presets + your own prompts; `{{variable}}` fill modal (roster-backed role dropdowns), pack import/export | Input bar → prompts button | [prompt-collection.md](architecture/prompt-collection.md) |
 | **Command picker** | Slash commands and shell commands | `/` picker | Capability-gated per agent |
 | **Operator shell** | Run allow-listed shell from UI/agent context | Shell picker; project shell allow-list | `routes/shell.ts`, Shell allow modal on project |

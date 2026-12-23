@@ -29,7 +29,7 @@ import {
 import { buildResumePlan } from '../compaction/compactor.js';
 import { makeAdapterRunner } from '../compaction/runner.js';
 import { estimateTokens } from '../compaction/tokenizer.js';
-import { sidecarComplete, sidecarSiteReady } from '../sidecar.js';
+import { firstSidecarTarget, sidecarCompleteDetailed, sidecarSiteReady } from '../sidecar.js';
 
 interface Deps {
   getDb: () => Database;
@@ -74,12 +74,14 @@ function btwPrimingMaxBytes(question: string, budget: number): number {
   return Math.max(BTW_MIN_PRIMING_BYTES, budget - Buffer.byteLength(question) - BTW_PROMPT_OVERHEAD_BYTES);
 }
 
-function effectiveBtwBudget(route: Pick<SidecarSiteRoute, 'backend' | 'maxInputChars'>): number {
+function effectiveBtwBudget(route: Pick<SidecarSiteRoute, 'backend' | 'maxInputChars' | 'fallbacks'>): number {
   const configured = route.maxInputChars ?? DEFAULT_SIDECAR_MAX_INPUT_CHARS.btw;
   // ponytail: Linux MAX_ARG_STRLEN is 128 KiB per argv string; argv oneShots
   // (claude -p) pass the whole prompt as one arg. Clamp agent backends to
   // 120k. Upgrade path: stdin-fed oneShot.
-  return isSidecarAgentBackend(route.backend) ? Math.min(configured, 120_000) : configured;
+  const anyAgent = isSidecarAgentBackend(route.backend)
+    || (route.fallbacks ?? []).some((f) => isSidecarAgentBackend(f.backend));
+  return anyAgent ? Math.min(configured, 120_000) : configured;
 }
 
 async function runBtwJob(job: BtwJob): Promise<void> {
@@ -127,13 +129,17 @@ async function runBtwJob(job: BtwJob): Promise<void> {
 
   const prompt = [primingPrompt, `Operator's side question:\n${question}`].filter(Boolean).join('\n\n');
   try {
-    const answer = await sidecarComplete(db, 'btw', prompt, {
+    const result = await sidecarCompleteDetailed(db, 'btw', prompt, {
       cwd: job.isolated ? undefined : projectRoot,
       timeoutSecs: DEFAULT_SIDECAR_TIMEOUTS.btw,
       remoteHostId: remoteHostId ?? null,
       isolated: job.isolated,
     });
-    completeBtw(db, btwId, { answer, model: route.model });
+    completeBtw(db, btwId, {
+      answer: result.text,
+      model: result.answeredBy.model,
+      agentId: result.answeredBy.agentId,
+    });
     emit('done');
   } catch (err: unknown) {
     failBtw(db, btwId, err instanceof Error ? err.message : String(err));
@@ -216,6 +222,8 @@ export function startBtw(
   }
 
   const route = getSidecarLlmSettings(db).btw;
+  const isolated = project.kind === 'isolated';
+  const first = firstSidecarTarget(db, 'btw', { isolated });
   const activeSession = sessionManager.activeSessionForConversation(parentId);
   const inflightId = activeSession?.id;
   const settings = getBtwSettings(db);
@@ -225,8 +233,8 @@ export function startBtw(
     id: btwId,
     parentConvId: parentId,
     question,
-    agentId: route.backend === 'direct' ? 'direct' : route.adapter!,
-    model: route.model,
+    agentId: first?.agentId ?? (route.backend === 'direct' ? 'direct' : route.adapter!),
+    model: first?.model ?? route.model,
   });
 
   void runBtwJob({
