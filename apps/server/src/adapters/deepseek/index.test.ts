@@ -1162,6 +1162,34 @@ describe('DeepSeekAdapter textOnly', () => {
     expect(existsSync(dirname(v.patch()))).toBe(false);
   });
 
+  it('oneShot returns the final answer from a locked-down session and cleans up', async () => {
+    const v = voice(good);
+    const result = v.adapter.oneShot('hello', { systemPrompt: 'Use {{x}}', model: 'z.ai/GLM-5.3' });
+    await vi.waitFor(() => expect(v.calls).toHaveLength(2));
+    expect(readFileSync(v.patch(), 'utf8')).toContain('personaPrefix: "Use { {x}}"');
+    v.rpc.proc.emit('spawn');
+    const cmd = await v.rpc.promptPromise;
+    const sid = (cmd.params as { sessionId: string }).sessionId;
+    emitEvent(v.rpc.proc.stdout, sid, { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'hi there' }] } } });
+    emitEvent(v.rpc.proc.stdout, sid, { type: 'turn/end', turn: 1 });
+    expect((await result).text).toBe('hi there');
+    expect(existsSync(dirname(v.patch()))).toBe(false);
+  });
+
+  it('oneShot rejects when a tool is called, when not locked down, and without a cwd for read_only', async () => {
+    const v = voice(good);
+    const result = v.adapter.oneShot('hello', { model: 'z.ai/GLM-5.3' });
+    const rejected = expect(result).rejects.toThrow('disallowed tool "bash"');
+    await vi.waitFor(() => expect(v.calls).toHaveLength(2));
+    v.rpc.proc.emit('spawn');
+    const cmd = await v.rpc.promptPromise;
+    emitEvent(v.rpc.proc.stdout, (cmd.params as { sessionId: string }).sessionId, { type: 'tool/call', data: { callId: 'c', name: 'bash', arguments: '{}' } });
+    await rejected;
+    const open = voice((p) => p.replace('allow: []', 'allow: [bash]'));
+    await expect(open.adapter.oneShot('x')).rejects.toThrow('could not be locked down');
+    await expect(open.adapter.oneShot('x', { mode: 'read_only' })).rejects.toThrow('absolute cwd');
+  });
+
   it('interruptTurn sends /cancel for the running turn', async () => {
     const v = voice(good);
     await v.adapter.start(VOICE_CFG);

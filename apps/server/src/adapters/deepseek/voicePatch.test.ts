@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { FRONT_SYSTEM_PROMPT } from '../../voiceCall/prompt.js';
-import { buildVoicePatch, voicePatchApplied, VOICE_DISABLED_ROWS } from './voicePatch.js';
+import { buildVoicePatch, READ_ONLY_TOOLS, voicePatchApplied, VOICE_DISABLED_ROWS } from './voicePatch.js';
 
 const PROMPT = 'You are the voice.\nBe brief.';
 const ROOT = '/tmp/x/sessions';
@@ -43,6 +43,28 @@ describe('buildVoicePatch', () => {
 
   it('front prompt has no dsh template syntax', () => {
     expect(FRONT_SYSTEM_PROMPT).not.toContain('{{');
+  });
+});
+
+describe('read-only tool set', () => {
+  const dump = (tools: string[]) => GOOD
+    .replace('    allow: []', ['    allow:', ...tools.map((t) => `      - ${t}`)].join('\n'))
+    .replace('- id: tool-fs\n  disabled: true', '- id: tool-fs')
+    .replace('- id: tool-fs-search\n  disabled: true', '- id: tool-fs-search');
+
+  it('allows exactly the read tools and keeps every other row off', () => {
+    const y = buildVoicePatch('p', '/s', READ_ONLY_TOOLS);
+    expect(y).toContain('    allow: [read, glob, grep]\n');
+    expect(y).not.toContain('- id: tool-fs\n');
+    expect(y).toContain('- id: tool-bash\n  disabled: true\n');
+  });
+
+  it('accepts only a dump with exactly those tools', () => {
+    expect(voicePatchApplied(dump(['read', 'glob', 'grep']), PROMPT, ROOT, READ_ONLY_TOOLS)).toBe(true);
+    expect(voicePatchApplied(dump(['read', 'glob', 'grep', 'write']), PROMPT, ROOT, READ_ONLY_TOOLS)).toBe(false);
+    expect(voicePatchApplied(dump(['read', 'glob', 'write']), PROMPT, ROOT, READ_ONLY_TOOLS)).toBe(false);
+    expect(voicePatchApplied(dump(['read', 'glob', 'grep']), PROMPT, ROOT)).toBe(false);
+    expect(voicePatchApplied(GOOD, PROMPT, ROOT, READ_ONLY_TOOLS)).toBe(false);
   });
 });
 

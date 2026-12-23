@@ -10,13 +10,20 @@ export const VOICE_DISABLED_ROWS = [
   'session-title-llm', 'session-log-deepseek', 'session-telemetry-otel', 'session-projection-cache',
 ];
 
-/** `--patch` YAML for a tool-free session that leaves nothing in the operator's DSH_HOME. */
-export function buildVoicePatch(systemPrompt: string, sessionRoot: string): string {
+/** The only tools a read-only one-shot gets, and the rows that provide them. */
+export const READ_ONLY_TOOLS: readonly string[] = ['read', 'glob', 'grep'];
+const READ_ONLY_ROWS = new Set(['tool-fs', 'tool-fs-search']);
+
+const disabledRows = (tools: readonly string[]): string[] =>
+  tools.length ? VOICE_DISABLED_ROWS.filter((id) => !READ_ONLY_ROWS.has(id)) : VOICE_DISABLED_ROWS;
+
+/** `--patch` YAML for a session with only `tools` (default none) that leaves nothing in the operator's DSH_HOME. */
+export function buildVoicePatch(systemPrompt: string, sessionRoot: string, tools: readonly string[] = []): string {
   // JSON strings are valid YAML scalars.
   return [
     '- id: tool-registry-native',
     '  config:',
-    '    allow: []',
+    `    allow: [${tools.join(', ')}]`,
     '- id: system-prompt',
     '  config:',
     '    includeHarnessIdentity: false',
@@ -25,7 +32,7 @@ export function buildVoicePatch(systemPrompt: string, sessionRoot: string): stri
     '- id: session-persistence-jsonl',
     '  config:',
     `    root: ${JSON.stringify(sessionRoot)}`,
-    ...VOICE_DISABLED_ROWS.flatMap((id) => [`- id: ${id}`, '  disabled: true']),
+    ...disabledRows(tools).flatMap((id) => [`- id: ${id}`, '  disabled: true']),
     '',
   ].join('\n');
 }
@@ -35,13 +42,22 @@ export function buildVoicePatch(systemPrompt: string, sessionRoot: string): stri
  * unknown row ids silently, so a renamed row in a later dsh must fail here
  * rather than give the voice its tools back or leave call text in DSH_HOME.
  */
-export function voicePatchApplied(dumpedConfig: string, systemPrompt: string, sessionRoot: string): boolean {
+export function voicePatchApplied(
+  dumpedConfig: string, systemPrompt: string, sessionRoot: string, tools: readonly string[] = [],
+): boolean {
   const row = (id: string): string => {
     const hits = dumpedConfig.split(/^(?=- id: )/m).filter((b) => b.split('\n', 1)[0]!.trim() === `- id: ${id}`);
     return hits.length === 1 ? hits[0]! : '';
   };
-  return /^ {4}allow: \[\]\s*$/m.test(row('tool-registry-native'))
-    && VOICE_DISABLED_ROWS.every((id) => /^ {2}disabled: true\s*$/m.test(row(id)))
+  // dsh prints an empty list inline and a filled one as a block list.
+  const registry = row('tool-registry-native');
+  const block = /^ {4}allow:[ \t]*\n((?: {4,}- .*(?:\n|$))+)/m.exec(registry)?.[1] ?? '';
+  const allowed = [...block.matchAll(/- (.*)/g)].map((m) => m[1]!.trim());
+  const toolsOk = tools.length
+    ? allowed.length === tools.length && tools.every((t) => allowed.includes(t))
+    : /^ {4}allow: \[\]\s*$/m.test(registry);
+  return toolsOk
+    && disabledRows(tools).every((id) => /^ {2}disabled: true\s*$/m.test(row(id)))
     && row('session-persistence-jsonl').split('\n').some((l) => l.replace(/['"]/g, '').trimEnd() === `    root: ${sessionRoot}`)
     // dsh re-wraps the prompt, so compare it without whitespace.
     && row('system-prompt').replace(/\s+/g, '').includes(systemPrompt.replace(/\s+/g, ''));

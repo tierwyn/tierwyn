@@ -5,11 +5,13 @@ import { envPref } from '../../config/env.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'fs';
 import * as fsp from 'fs/promises';
 import { homedir, tmpdir } from 'os';
-import { dirname, join } from 'path';
+import { randomUUID } from 'crypto';
+import { dirname, isAbsolute, join } from 'path';
 import { fileURLToPath } from 'url';
 import type {
   AgentAdapter, SessionConfig, Attachment, NormalisedEvent, ModelDescriptor, EffortLevel,
   CommandDescriptor, PromptOptions, HelperStatus, ResolvedMcpServer,
+  OneShotMode, OneShotOpts, OneShotResult,
 } from '@tierwyn/shared';
 import { toDeepSeekMcpPatch } from '../../mcp/inject.js';
 import {
@@ -21,7 +23,7 @@ import { DeepSeekRpc } from './rpc.js';
 import { mapDeepSeekEvent, sessionEventData, usageFromEvent, type UsagePartial } from './mapping.js';
 import { scanSkillDirs } from '../skillScan.js';
 import { safeNativeSessionId } from '../sessionId.js';
-import { buildVoicePatch, voicePatchApplied } from './voicePatch.js';
+import { buildVoicePatch, READ_ONLY_TOOLS, voicePatchApplied } from './voicePatch.js';
 
 type SpawnFn = (cmd: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv }) => ChildProcess;
 
@@ -219,6 +221,9 @@ export class DeepSeekAdapter implements AgentAdapter {
   private _dshHome: string;
   /** textOnly (voice) session: private temp dir holding the patch and the session log. */
   private _voiceDir: string | null = null;
+  /** Tools a textOnly session may use; only a read_only oneShot sets any. */
+  private _voiceTools: readonly string[] = [];
+  readonly oneShotModes: readonly OneShotMode[] = ['none', 'read_only'];
   /** Set on textOnly sessions only: its presence changes how sessionManager stops a normal chat. */
   interruptTurn?: () => void;
   readonly _spawn: SpawnFn;
@@ -295,9 +300,9 @@ export class DeepSeekAdapter implements AgentAdapter {
     process.once('exit', this._removeVoiceDir); // a server restart mid-call does not reach stop()
     try {
       const root = join(dir, 'sessions');
-      await fsp.writeFile(join(dir, 'voice.yml'), buildVoicePatch(systemPrompt, root), { mode: 0o600 });
-      if (!voicePatchApplied(await this._dumpConfig(), systemPrompt, root)) {
-        throw new Error('DeepSeek Harness could not be locked down for a voice call.');
+      await fsp.writeFile(join(dir, 'voice.yml'), buildVoicePatch(systemPrompt, root, this._voiceTools), { mode: 0o600 });
+      if (!voicePatchApplied(await this._dumpConfig(), systemPrompt, root, this._voiceTools)) {
+        throw new Error('DeepSeek Harness could not be locked down to a restricted tool set.');
       }
     } catch (err) {
       this._removeVoiceDir();
@@ -742,6 +747,57 @@ export class DeepSeekAdapter implements AgentAdapter {
       this._removeVoiceDir();
     }
     this._emitter.emit('end');
+  }
+
+  /** One locked-down session (same patch and check as voice) on a private adapter, then torn down. */
+  async oneShot(prompt: string, opts: OneShotOpts = {}): Promise<OneShotResult> {
+    const mode: OneShotMode = opts.mode ?? 'none';
+    if (opts.allowTools === true) throw new Error('deepseek oneShot refuses allowTools=true');
+    if (!this.oneShotModes.includes(mode)) throw new Error(`deepseek oneShot does not support mode ${mode}`);
+    const cwd = opts.cwd?.trim();
+    if (mode === 'read_only' && (!cwd || !isAbsolute(cwd))) {
+      throw new Error('deepseek oneShot read_only requires an absolute cwd');
+    }
+    const secs = opts.timeoutSecs ?? (mode === 'read_only' ? 120 : 60);
+    const session = new DeepSeekAdapter({ ...this.opts, dshHome: this._dshHome });
+    session._voiceTools = mode === 'read_only' ? READ_ONLY_TOOLS : [];
+
+    let text = '';
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const failed = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`deepseek oneShot timed out after ${secs}s`)), secs * 1000);
+      session.streamEvents().on('event', (e: NormalisedEvent) => {
+        const p = e.payload as { chunk?: string; message?: string; name?: string };
+        if (e.type === 'message') text += p.chunk ?? '';
+        else if (e.type === 'error') reject(new Error(p.message || 'deepseek oneShot failed'));
+        else if (e.type === 'tool_call') {
+          if (!session._voiceTools.includes(p.name ?? '')) {
+            reject(new Error(`deepseek oneShot invoked disallowed tool "${p.name}"`));
+          }
+          text = ''; // what came before a tool call was narration, not the answer
+        }
+      });
+    });
+    const run = async (): Promise<void> => {
+      await session.start({
+        sessionId: randomUUID(),
+        conversationId: 'one-shot',
+        cwd: cwd || tmpdir(),
+        model: opts.model ?? '',
+        textOnly: true,
+        // dsh expands {{…}} in its prompt; operator text must stay literal.
+        textOnlySystemPrompt: (opts.systemPrompt ?? '').replace(/\{(?=\{)/g, '{ '),
+      } as SessionConfig);
+      await session.sendPrompt(prompt);
+    };
+    try {
+      await Promise.race([run(), failed]);
+      if (!text.trim()) throw new Error('deepseek oneShot returned empty text');
+      return { text: text.trim() };
+    } finally {
+      clearTimeout(timer);
+      await session.stop();
+    }
   }
 
   async listModels(): Promise<ModelDescriptor[]> {
