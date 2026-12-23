@@ -189,6 +189,23 @@ export function getPendingNonOperatorTimer(db: Database, conversationId: string)
   return row ? toTimer(row) : undefined;
 }
 
+/** Highest delivered auto-resume attempt in the open episode; 0 = none. Timer rows are never
+ *  pruned, so this survives a restart. */
+export function autoResumeAttempt(db: Database, conversationId: string): number {
+  return (db.prepare(
+    `SELECT COALESCE(MAX(attempt), 0) AS n FROM conversation_timers
+      WHERE conversation_id = ? AND origin = 'auto-resume' AND fired_at IS NOT NULL`,
+  ).get(conversationId) as { n: number }).n;
+}
+
+/** Ends the episode after a success. */
+export function closeAutoResumeEpisode(db: Database, conversationId: string): void {
+  db.prepare(
+    `UPDATE conversation_timers SET attempt = 0
+      WHERE conversation_id = ? AND origin = 'auto-resume' AND fired_at IS NOT NULL AND attempt > 0`,
+  ).run(conversationId);
+}
+
 /** Tier 1: cancel every pending agent/auto resume timer for a conversation
  *  (a fresh operator or agent prompt supersedes them). Returns rows cancelled;
  *  operator rows are never touched. */

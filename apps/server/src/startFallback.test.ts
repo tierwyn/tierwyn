@@ -71,6 +71,13 @@ describe('selectStartProfile', () => {
     };
   }
 
+  it('alwaysProbeUsage probes a one-entry list', async () => {
+    const probe = vi.fn(async () => limitedCard());
+    const r = await selectStartProfile(base({ probeUsageCard: probe, alwaysProbeUsage: true }));
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(r.ok).toBe(false);
+  });
+
   it('one-entry list: winner is the primary, probe not called, no marker', async () => {
     const probe = vi.fn(async () => limitedCard());
     const r = await selectStartProfile(base({ probeUsageCard: probe }));

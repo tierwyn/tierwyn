@@ -50,6 +50,8 @@ export interface SelectStartProfileInput {
   /** False when the project does not allow this Grok Bot profile. */
   grokBotAllowed?: (profileId: string) => boolean;
   probeUsageCard?: (agentType: string, model: string) => Promise<UsageCardInput>;
+  /** Probe even a one-entry list (auto-resume must know the single candidate's state). */
+  alwaysProbeUsage?: boolean;
   /** Override PATH/host install probe. Default: discoverInstalledAgents(db). */
   isAgentInstalled?: (agentType: string) => boolean;
   /** Test seam; production uses 5 s. */
@@ -65,7 +67,7 @@ export type SelectStartProfileResult =
 const USAGE_PROBE_MS = 5_000;
 const USAGE_BUDGET_MS = 10_000;
 
-const MARKER_FRAGMENT: Record<StartSkipReason, string> = {
+export const MARKER_FRAGMENT: Record<StartSkipReason, string> = {
   limited: 'limited',
   disabled: 'disabled',
   missing: 'missing',
@@ -134,7 +136,7 @@ function skip(profileId: string, label: string, reason: StartSkipReason): StartS
 
 export async function selectStartProfile(input: SelectStartProfileInput): Promise<SelectStartProfileResult> {
   const list = walkList(input.profileIds);
-  const probeUsage = list.length > 1;
+  const probeUsage = input.alwaysProbeUsage || list.length > 1;
   const probeDeadline = Date.now() + (input.usageProbeBudgetMs ?? USAGE_BUDGET_MS);
   const skipped: StartSkip[] = [];
   const viewFn = hostViewFor(input.project, input.hostView);
