@@ -329,8 +329,31 @@ describe('DeepSeekAdapter', () => {
 
     const done = adapter.sendPrompt('hello');
     await promptPromise;
+    emitNotification(child.stdout, 'session.status', { sessionId: 'sx', status: 'running' });
     emitNotification(child.stdout, 'session.status', { sessionId: 'sx', status: 'idle' });
     await done;
+  });
+
+  it('a late idle from turn 1 does not end turn 2', async () => {
+    const { proc: child, promptPromise, waitForPrompt } = scriptedChild();
+    const adapter = new DeepSeekAdapter({ spawnFn: () => child as never });
+    await boot(adapter, child);
+    const turn1 = adapter.sendPrompt('first');
+    await promptPromise;
+    emitNotification(child.stdout, 'session.status', { sessionId: 'sx', status: 'running' });
+    emitEvent(child.stdout, 'sx', { type: 'turn/end', turn: 1 });
+    await turn1;
+
+    let settled = false;
+    const turn2 = adapter.sendPrompt('second').then(() => { settled = true; });
+    await waitForPrompt();
+    emitNotification(child.stdout, 'session.status', { sessionId: 'sx', status: 'idle' });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(settled).toBe(false);
+
+    emitNotification(child.stdout, 'session.status', { sessionId: 'sx', status: 'running' });
+    emitNotification(child.stdout, 'session.status', { sessionId: 'sx', status: 'idle' });
+    await turn2;
   });
 
   it('ignores session.event frames for a foreign sessionId', async () => {

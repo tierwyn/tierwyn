@@ -190,6 +190,8 @@ export class DeepSeekAdapter implements AgentAdapter {
   private _endResolve: (() => void) | null = null;
   /** Set when turn/end arrives before sendPrompt registers _endResolve. */
   private _turnEnded = false;
+  /** dsh reported this turn running. Until then an `idle` is the previous turn's, arriving late. */
+  private _turnRunning = false;
   /** True while `_runTurn` is waiting on the turn/end latch. */
   private _turnInFlight = false;
   /**
@@ -485,6 +487,7 @@ export class DeepSeekAdapter implements AgentAdapter {
       // stream starts fresh, so a step that replies without deltas still
       // gets its content emitted from the message itself.
       if (event.type === 'assistant/message') this._sawTextDelta = false;
+      if (event.type === 'turn/start') this._turnRunning = true;
       if (event.type === 'turn/end') this._settleTurn();
       return;
     }
@@ -492,7 +495,8 @@ export class DeepSeekAdapter implements AgentAdapter {
       const sessionId = params.sessionId as string | undefined;
       if (sessionId && sessionId !== this._dshSessionId) return;
       // 'running' is already emitted by turn/start; do not double-emit.
-      if (params.status === 'idle') this._settleTurn();
+      if (params.status === 'running') this._turnRunning = true;
+      if (params.status === 'idle' && this._turnRunning) this._settleTurn();
       return;
     }
     if (method === 'subagent.started') {
@@ -582,6 +586,7 @@ export class DeepSeekAdapter implements AgentAdapter {
     const rpc = this._rpc;
     if (!rpc) throw new Error('DeepSeekAdapter.sendPrompt called before start()');
     this._turnInFlight = true;
+    this._turnRunning = false;
     let accepted!: () => void;
     this._promptAccepted = new Promise<void>((resolve) => { accepted = resolve; });
     this._turnErrored = false;
