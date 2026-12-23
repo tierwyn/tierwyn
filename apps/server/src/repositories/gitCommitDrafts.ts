@@ -67,6 +67,15 @@ export function beginCommitGeneration(db: Database, cwd: string, now = Date.now(
   return info.changes > 0;
 }
 
+/** True while generating = 1 and generating_started_at = startedAt. */
+export function ownsCommitGeneration(db: Database, cwd: string, startedAt: number): boolean {
+  const row = db.prepare(
+    `SELECT generating, generating_started_at AS generatingStartedAt
+       FROM git_commit_drafts WHERE cwd = ?`,
+  ).get(cwd) as Pick<GitCommitDraftRow, 'generating' | 'generatingStartedAt'> | undefined;
+  return row?.generating === 1 && row.generatingStartedAt === startedAt;
+}
+
 /** Cancel in-flight generation. Clears the generating lock, keeping the message intact. */
 export function cancelCommitGeneration(db: Database, cwd: string): boolean {
   const now = Date.now();

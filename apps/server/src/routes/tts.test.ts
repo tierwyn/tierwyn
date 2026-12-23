@@ -26,6 +26,7 @@ vi.mock('../adapters/whisper.js', async (importOriginal) => {
 });
 
 import { clean } from '../adapters/whisper.js';
+import { sidecarDeps } from '../sidecar.js';
 
 describe('POST /tts/summarize', () => {
   let db: Database.Database;
@@ -1175,6 +1176,25 @@ describe('ttsTimeoutMs', () => {
 
     // 600s + 120s buffer = 720s (720_000 ms)
     expect(ttsTimeoutMs(db)).toBe(720_000);
+  });
+
+  it('with one usable fallback and default timeouts is (240 + 120) * 1000', () => {
+    const origCreate = sidecarDeps.createAdapter;
+    sidecarDeps.createAdapter = vi.fn((t: string) => {
+      if (t === 'pi') return { oneShot: async () => ({ text: 'x' }), oneShotModes: ['none'] };
+      return origCreate(t);
+    }) as never;
+    try {
+      updateSidecarLlmSettings(db, {
+        tts: {
+          backend: 'direct',
+          fallbacks: [{ backend: 'agent_oneshot', adapter: 'pi', model: 'glm' }],
+        },
+      }, [{ type: 'pi', supportsToolsOff: true, supportsReadOnly: false }]);
+      expect(ttsTimeoutMs(db)).toBe((240 + 120) * 1000);
+    } finally {
+      sidecarDeps.createAdapter = origCreate;
+    }
   });
 });
 

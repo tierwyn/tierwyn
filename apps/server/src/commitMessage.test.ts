@@ -200,6 +200,18 @@ describe('generateCommitMessage', () => {
     });
   });
 
+  it('forwards lockStartedAt and shouldContinue when a run lock is given', async () => {
+    const shouldContinue = vi.fn(() => true);
+    await generateCommitMessage(db, '/tmp/tierwyn-not-a-git-repo', 1, undefined, undefined, {
+      lockStartedAt: 42,
+      shouldContinue,
+    });
+    expect(vi.mocked(commitMessageDeps.sidecarComplete).mock.calls[0]![3]).toMatchObject({
+      lockStartedAt: 42,
+      shouldContinue,
+    });
+  });
+
   it('sizes the materialisation-failure sentinel against the live diff budget', async () => {
     updateSidecarLlmSettings(db, {
       commit: { backend: 'direct', maxInputChars: 200_000 },

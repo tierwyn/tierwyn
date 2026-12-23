@@ -5,7 +5,7 @@ import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
 import { createProject } from './projects.js';
 import { createConversation, deleteConversation } from './conversations.js';
-import { getDraft, upsertDraft, deleteDraft, appendDraft } from './drafts.js';
+import { getDraft, upsertDraft, deleteDraft, appendDraft, beginProcessing, ownsProcessing } from './drafts.js';
 
 let db: Database;
 let conversationId: string;
@@ -79,6 +79,13 @@ describe('drafts repository', () => {
   it('appendDraft on new row yields empty attachments', () => {
     appendDraft(db, conversationId, 'dictated');
     expect(getDraft(db, conversationId)).toMatchObject({ text: 'dictated', attachments: '[]' });
+  });
+
+  it('ownsProcessing is true only for the job that holds processing_id', () => {
+    expect(ownsProcessing(db, conversationId, 'job-a')).toBe(false);
+    expect(beginProcessing(db, conversationId, 'enhancing', 'job-a')).toBe(true);
+    expect(ownsProcessing(db, conversationId, 'job-a')).toBe(true);
+    expect(ownsProcessing(db, conversationId, 'job-b')).toBe(false);
   });
 
   it('persists profileId on upsertDraft and setDraftProfile', () => {

@@ -10,6 +10,7 @@ import {
   beginCommitGeneration,
   cancelCommitGeneration,
   endCommitGeneration,
+  ownsCommitGeneration,
   COMMIT_GENERATION_STALE_MS,
 } from './gitCommitDrafts.js';
 
@@ -99,6 +100,18 @@ describe('gitCommitDrafts', () => {
     expect(getCommitDraft(db, cwd).generating).toBe(true);
     expect(cancelCommitGeneration(db, cwd)).toBe(true);
     expect(getCommitDraft(db, cwd)).toEqual({ message: 'preserve my draft', generating: false });
+  });
+
+  it('ownsCommitGeneration is false after cancel and after a newer generation starts', () => {
+    const t0 = 1000;
+    const t1 = 2000;
+    expect(beginCommitGeneration(db, cwd, t0)).toBe(true);
+    expect(ownsCommitGeneration(db, cwd, t0)).toBe(true);
+    expect(cancelCommitGeneration(db, cwd)).toBe(true);
+    expect(ownsCommitGeneration(db, cwd, t0)).toBe(false);
+    expect(beginCommitGeneration(db, cwd, t1)).toBe(true);
+    expect(ownsCommitGeneration(db, cwd, t1)).toBe(true);
+    expect(ownsCommitGeneration(db, cwd, t0)).toBe(false);
   });
 
   it('endCommitGeneration with expectedStartedAt rejects stale or cancelled generation', () => {

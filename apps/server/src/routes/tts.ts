@@ -31,7 +31,7 @@ import {
   DEFAULT_SIDECAR_TIMEOUTS,
   isSidecarAgentBackend,
 } from '@tierwyn/shared';
-import { sidecarComplete, sidecarSiteReady } from '../sidecar.js';
+import { sidecarBudget, sidecarComplete, sidecarSiteReady } from '../sidecar.js';
 import { safeFetch } from '../net/outboundUrl.js';
 import { getVoiceSettings, getSidecarLlmSettings } from '../repositories/settings.js';
 import {
@@ -119,7 +119,9 @@ export function ttsTimeoutMs(db: Database): number {
   const configuredSecs = route.timeoutSecs
     ?? voice.cleanup.timeoutSecs
     ?? DEFAULT_SIDECAR_TIMEOUTS.tts;
-  return (configuredSecs + TTS_SYNTH_BUFFER_SECS) * 1000;
+  const secs = sidecarBudget(db, 'tts', { timeoutSecs: Math.max(voice.cleanup.timeoutSecs, 120) })?.totalSecs
+    ?? configuredSecs;
+  return (secs + TTS_SYNTH_BUFFER_SECS) * 1000;
 }
 
 /** Default input budget for the diff section of an explain-diff request.

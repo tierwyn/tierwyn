@@ -79,13 +79,16 @@ export function setBtwFork(db: Database, id: string, convId: string): void {
 export function completeBtw(
   db: Database,
   id: string,
-  opts: { answer: string; model?: string },
+  opts: { answer: string; model?: string; agentId?: string },
 ): void {
   db.prepare(
     `UPDATE btw_queries
-     SET status = 'done', answer = ?, model = COALESCE(?, model), completed_at = ?
+     SET status = 'done', answer = ?,
+         model = COALESCE(?, model),
+         agent_id = COALESCE(?, agent_id),
+         completed_at = ?
      WHERE id = ?`,
-  ).run(opts.answer, opts.model ?? null, Date.now(), id);
+  ).run(opts.answer, opts.model ?? null, opts.agentId ?? null, Date.now(), id);
 }
 
 export function failBtw(db: Database, id: string, errorMessage: string): void {

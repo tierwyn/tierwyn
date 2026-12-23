@@ -46,6 +46,8 @@ import { registerTranscribeRoutes, parseCleanupFlags, TRANSCRIBE_TIMEOUT_MS, tra
 import { transcribe, clean } from '../adapters/whisper.js';
 import { spawn } from 'child_process';
 import * as sidecar from '../sidecar.js';
+import { sidecarDeps } from '../sidecar.js';
+import { ModelCallError } from '../modelFallback.js';
 
 const realSpawn = (await vi.importActual<typeof import('child_process')>('child_process')).spawn;
 
@@ -1219,6 +1221,67 @@ describe('POST /transcribe/cancel', () => {
       server.close();
     }
   });
+
+  it('cancel during a failing cleanup does not start a fallback', async () => {
+    stubFfmpegSuccess();
+    seedDefaultSettings(db);
+    vi.mocked(transcribe).mockResolvedValueOnce({ text: 'raw um text', stderr: '' });
+    updateVoiceSettings(db, {
+      cleanup: { enabled: true, model: 'cleanup-model', baseUrl: 'http://127.0.0.1:1234/v1' },
+    });
+    const origCreate = sidecarDeps.createAdapter;
+    const oneShot = vi.fn(async () => ({ text: 'from-fallback' }));
+    sidecarDeps.createAdapter = vi.fn((t: string) => {
+      if (t === 'pi') return { oneShot, oneShotModes: ['none'] };
+      return origCreate(t);
+    }) as never;
+    updateSidecarLlmSettings(db, {
+      transcribe: {
+        backend: 'direct',
+        fallbacks: [{ backend: 'agent_oneshot', adapter: 'pi', model: 'glm' }],
+      },
+    }, [{ type: 'pi', supportsToolsOff: true, supportsReadOnly: false }]);
+    let releaseCleanup: () => void = () => {};
+    vi.mocked(clean).mockImplementationOnce(async () => {
+      await new Promise<void>((res) => { releaseCleanup = res; });
+      throw new ModelCallError('cleanup HTTP 429', 'rate_limit', 429);
+    });
+    const projectId = createProject(db, { name: 'p', rootPath: '/tmp/p' }).id;
+    const cid = createConversation(db, { projectId, title: 'c' }).id;
+    registerTranscribeRoutes(app, () => db, () => {}, { autoSendTranscript: () => 'dropped' });
+
+    const blob = new Blob([new Uint8Array([0, 1, 2, 3, 4])], { type: 'audio/webm' });
+    const fd = new FormData();
+    fd.append('audio', blob, 'clip.webm');
+    const server = app.listen(0);
+    const port = (server.address() as { port: number }).port;
+    try {
+      const pending = fetch(
+        `http://127.0.0.1:${port}/transcribe?model=base&conversationId=${cid}`,
+        { method: 'POST', body: fd },
+      );
+      await new Promise((r) => setTimeout(r, 80));
+      const cancelR = await fetch(`http://127.0.0.1:${port}/transcribe/cancel`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      });
+      if (cancelR.status === 404) {
+        releaseCleanup();
+        await pending;
+        return;
+      }
+      expect(cancelR.status).toBe(200);
+      releaseCleanup();
+      await pending;
+      await new Promise((r) => setTimeout(r, 40));
+      expect(oneShot).not.toHaveBeenCalled();
+    } finally {
+      releaseCleanup();
+      sidecarDeps.createAdapter = origCreate;
+      server.close();
+    }
+  });
 });
 
 describe('POST /transcribe auto-send (arm slot)', () => {
@@ -1474,6 +1537,27 @@ describe('transcribeTimeoutMs', () => {
 
     // 120s base + 240s cleanup = 360s (360_000 ms)
     expect(transcribeTimeoutMs(db)).toBe(360_000);
+  });
+
+  it('with one usable fallback and timeoutSecs 60 is (120 + 2 × 60) * 1000', () => {
+    const origCreate = sidecarDeps.createAdapter;
+    sidecarDeps.createAdapter = vi.fn((t: string) => {
+      if (t === 'pi') return { oneShot: async () => ({ text: 'x' }), oneShotModes: ['none'] };
+      return origCreate(t);
+    }) as never;
+    try {
+      updateSidecarLlmSettings(db, {
+        transcribe: {
+          backend: 'direct',
+          enabled: true,
+          timeoutSecs: 60,
+          fallbacks: [{ backend: 'agent_oneshot', adapter: 'pi', model: 'glm' }],
+        },
+      }, [{ type: 'pi', supportsToolsOff: true, supportsReadOnly: false }]);
+      expect(transcribeTimeoutMs(db)).toBe((120 + 2 * 60) * 1000);
+    } finally {
+      sidecarDeps.createAdapter = origCreate;
+    }
   });
 });
 
