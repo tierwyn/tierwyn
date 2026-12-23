@@ -34,6 +34,7 @@ import { forkClaudeJsonl, locateJsonlFile, exciseTurnFromJsonl } from '../native
 import { applyModelSettings, readClaudeModelCatalog, readClaudeModelSettings } from './modelCatalog.js';
 import { claudeExecutableOpt, claudeSupportsInitializeMcp } from './executable.js';
 import { safeNativeSessionId } from '../sessionId.js';
+import { ModelCallError } from '../../modelFallback.js';
 
 // Tool names used by Claude Code for file operations
 const FILE_TOOLS = new Set(['str_replace_editor', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
@@ -1802,10 +1803,17 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       if (!last) throw new Error('claude-code oneShot returned empty text');
       if (last.is_error) {
         const errors = last.errors as string[] | undefined;
-        throw new Error(errors?.join('; ') || 'claude-code oneShot error');
+        const message = errors?.join('; ') || 'claude-code oneShot error';
+        if (last.stop_reason === 'refusal') throw new ModelCallError(message, 'refusal');
+        throw new Error(message);
       }
       const text = String(last.result ?? '').trim();
-      if (!text) throw new Error('claude-code oneShot returned empty text');
+      if (!text) {
+        if (last.stop_reason === 'refusal') {
+          throw new ModelCallError('claude-code oneShot returned empty text', 'refusal');
+        }
+        throw new Error('claude-code oneShot returned empty text');
+      }
       return { text, raw: last };
     } catch (err) {
       if (timedOut || ac.signal.aborted) {

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { DEFAULT_VOICE_CLEANUP_PROMPT, defaultVoiceProviderValues, type VoiceCleanupSettings } from '@tierwyn/shared';
 import { cleanTranscript, findBin, WHISPER_MODELS, modelPath, dataDir, clean, buildTranscribeArgv, sanitiseWhisperPrompt, parseWhisperJsonFull } from './whisper.js';
+import { ModelCallError } from '../modelFallback.js';
 
 describe('cleanTranscript', () => {
   it('strips [BLANK_AUDIO] annotation lines', () => {
@@ -309,7 +310,185 @@ describe('clean — OpenAI-compatible provider', () => {
       prompts: [],
     };
 
-    await expect(clean(cfg, 'hello world')).rejects.toThrow(/timed out after 1s/);
+    const err = await clean(cfg, 'hello world').then(() => null, (e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toMatch(/timed out after 1s/);
+    expect(err.kind).toBe('timeout');
+  });
+});
+
+function openaiCfg(overrides: Partial<VoiceCleanupSettings> = {}): VoiceCleanupSettings {
+  return {
+    enabled: true,
+    provider: 'lmstudio',
+    providerValues: defaultVoiceProviderValues(),
+    baseUrl: 'http://localhost:1234/v1',
+    apiKey: '',
+    model: 'qwen2.5-7b-instruct',
+    systemPrompt: DEFAULT_VOICE_CLEANUP_PROMPT,
+    timeoutSecs: 20,
+    selectedPromptId: 'builtin-1',
+    prompts: [],
+    ...overrides,
+  };
+}
+
+function geminiCfg(): VoiceCleanupSettings {
+  return openaiCfg({
+    provider: 'gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com',
+    apiKey: 'test-key',
+    model: 'gemini-2.0-flash',
+  });
+}
+
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+}
+
+describe('clean — typed ModelCallError kinds', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('HTTP 429 is rate_limit and keeps the cleanup message', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(429, { error: { message: 'too many' } })));
+    await expect(clean(openaiCfg(), 'hello world')).rejects.toMatchObject({
+      name: 'ModelCallError',
+      kind: 'rate_limit',
+      status: 429,
+      message: 'cleanup too many',
+    });
+  });
+
+  it('HTTP 402 is rate_limit', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(402, {})));
+    const err = await clean(openaiCfg(), 'x').then(() => null, (e) => e);
+    expect(err).toBeInstanceOf(ModelCallError);
+    expect(err.kind).toBe('rate_limit');
+    expect(err.status).toBe(402);
+    expect(err.message).toBe('cleanup HTTP 402');
+  });
+
+  it('HTTP 401 is auth', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(401, {})));
+    await expect(clean(openaiCfg(), 'x')).rejects.toMatchObject({ kind: 'auth', status: 401, message: 'cleanup HTTP 401' });
+  });
+
+  it('HTTP 403 is auth', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(403, {})));
+    await expect(clean(openaiCfg(), 'x')).rejects.toMatchObject({ kind: 'auth', status: 403 });
+  });
+
+  it('HTTP 404 is not_found', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(404, {})));
+    await expect(clean(openaiCfg(), 'x')).rejects.toMatchObject({ kind: 'not_found', status: 404 });
+  });
+
+  it('HTTP 5xx is server', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(503, { error: { message: 'overload' } })));
+    await expect(clean(openaiCfg(), 'x')).rejects.toMatchObject({
+      kind: 'server',
+      status: 503,
+      message: 'cleanup overload',
+    });
+  });
+
+  it('HTTP 400 content_filter is refusal', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(400, { error: { message: 'blocked', code: 'content_filter' } })));
+    await expect(clean(openaiCfg(), 'x')).rejects.toMatchObject({
+      kind: 'refusal',
+      status: 400,
+      message: 'cleanup blocked',
+    });
+  });
+
+  it('HTTP 400 content_policy_violation is refusal', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(400, { error: { code: 'content_policy_violation' } })));
+    await expect(clean(openaiCfg(), 'x')).rejects.toMatchObject({ kind: 'refusal', status: 400 });
+  });
+
+  it('other 4xx is bad_request', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(422, {})));
+    await expect(clean(openaiCfg(), 'x')).rejects.toMatchObject({
+      kind: 'bad_request',
+      status: 422,
+      message: 'cleanup HTTP 422',
+    });
+  });
+
+  it('fetch reject without our timer is network', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed'); }));
+    const err = await clean(openaiCfg(), 'x').then(() => null, (e) => e);
+    expect(err).toBeInstanceOf(ModelCallError);
+    expect(err.kind).toBe('network');
+    expect(err.message).toBe('fetch failed');
+  });
+
+  it('OpenAI 200 no text with message.refusal is refusal, same empty message', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, {
+      choices: [{ message: { content: '', refusal: 'nope' } }],
+    })));
+    await expect(clean(openaiCfg(), 'x')).rejects.toMatchObject({
+      kind: 'refusal',
+      message: 'cleanup returned empty text',
+    });
+  });
+
+  it('OpenAI 200 no text with finish_reason content_filter is refusal', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, {
+      choices: [{ message: { content: '' }, finish_reason: 'content_filter' }],
+    })));
+    await expect(clean(openaiCfg(), 'x')).rejects.toMatchObject({
+      kind: 'refusal',
+      message: 'cleanup returned empty text',
+    });
+  });
+
+  it('OpenAI 200 no text without a refusal marker is empty', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, { choices: [{ message: { content: '' } }] })));
+    await expect(clean(openaiCfg(), 'x')).rejects.toMatchObject({
+      kind: 'empty',
+      message: 'cleanup returned empty text',
+    });
+  });
+
+  it('OpenAI text with a refusal marker is still an answer', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, {
+      choices: [{ message: { content: 'here you go', refusal: 'partial' }, finish_reason: 'content_filter' }],
+    })));
+    expect(await clean(openaiCfg(), 'x')).toBe('here you go');
+  });
+
+  it('Gemini 200 no text with promptFeedback.blockReason is refusal', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, {
+      promptFeedback: { blockReason: 'SAFETY' },
+      candidates: [],
+    })));
+    await expect(clean(geminiCfg(), 'x')).rejects.toMatchObject({
+      kind: 'refusal',
+      message: 'Gemini: no text in response',
+    });
+  });
+
+  it('Gemini 200 no text with SAFETY finishReason is refusal', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, {
+      candidates: [{ finishReason: 'SAFETY', content: { parts: [] } }],
+    })));
+    await expect(clean(geminiCfg(), 'x')).rejects.toMatchObject({
+      kind: 'refusal',
+      message: 'Gemini: no text in response',
+    });
+  });
+
+  it('Gemini 200 no text without a refusal marker is empty', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, {
+      candidates: [{ content: { parts: [] } }],
+    })));
+    await expect(clean(geminiCfg(), 'x')).rejects.toMatchObject({
+      kind: 'empty',
+      message: 'Gemini: no text in response',
+    });
   });
 });
 

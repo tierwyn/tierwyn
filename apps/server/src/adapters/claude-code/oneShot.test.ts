@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { ClaudeCodeAdapter } from './index.js';
+import { ModelCallError } from '../../modelFallback.js';
 
 function resultIterable(msg: Record<string, unknown>) {
   return {
@@ -142,5 +143,49 @@ describe('ClaudeCodeAdapter.oneShot', () => {
     });
 
     await expect(adapter.oneShot('fail')).rejects.toThrow(/boom; more/);
+  });
+
+  it('stop_reason refusal with a blank result gives kind refusal', async () => {
+    const adapter = new ClaudeCodeAdapter({
+      queryFn: (() => resultIterable({
+        type: 'result',
+        is_error: false,
+        stop_reason: 'refusal',
+        result: '  ',
+      })) as never,
+    });
+    const err = await adapter.oneShot('fail').then(() => null, (e) => e);
+    expect(err).toBeInstanceOf(ModelCallError);
+    expect(err.kind).toBe('refusal');
+    expect(err.message).toBe('claude-code oneShot returned empty text');
+  });
+
+  it('stop_reason refusal with is_error uses the same error message', async () => {
+    const adapter = new ClaudeCodeAdapter({
+      queryFn: (() => resultIterable({
+        type: 'result',
+        is_error: true,
+        stop_reason: 'refusal',
+        errors: ['declined'],
+        result: '',
+      })) as never,
+    });
+    await expect(adapter.oneShot('fail')).rejects.toMatchObject({
+      kind: 'refusal',
+      message: 'declined',
+    });
+  });
+
+  it('stop_reason refusal with text still returns the text', async () => {
+    const adapter = new ClaudeCodeAdapter({
+      queryFn: (() => resultIterable({
+        type: 'result',
+        is_error: false,
+        stop_reason: 'refusal',
+        result: '  still an answer  ',
+      })) as never,
+    });
+    const out = await adapter.oneShot('ok');
+    expect(out.text).toBe('still an answer');
   });
 });
