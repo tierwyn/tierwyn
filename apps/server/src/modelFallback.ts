@@ -76,7 +76,7 @@ function logFailure(
   console.warn(`[${logTag}] attempt ${index}/${total} ${label} failed: ${kind}${statusBit} after ${ms}ms`);
 }
 
-export async function runWithFallbacks<E extends { label: string }>(
+export async function runWithFallbacks<E extends { label: string; fallbackIndex?: number }>(
   entries: readonly E[],
   run: (entry: E, budget: AttemptBudget | undefined) => Promise<string>,
   opts: {
@@ -90,7 +90,15 @@ export async function runWithFallbacks<E extends { label: string }>(
   if (entries.length === 1) {
     const entry = entries[0]!;
     const t0 = Date.now();
-    const text = await run(entry, undefined);
+    // Primary-only keeps today's undefined budget. A lone usable fallback
+    // (primary skipped) still has to honour the list ceiling.
+    const budget: AttemptBudget | undefined = (entry.fallbackIndex ?? 0) > 0
+      ? {
+        timeoutSecs: Math.max(1, Math.floor(Math.min(opts.attemptSecs, opts.totalSecs))),
+        remainingSecs: () => remainingFrom(t0, opts.totalSecs, undefined, false),
+      }
+      : undefined;
+    const text = await run(entry, budget);
     return { text, entry, attempts: [{ label: entry.label, kind: 'ok', ms: Date.now() - t0 }] };
   }
 

@@ -106,7 +106,12 @@ export function fallbackBudgetHint(site: SidecarSite, route: SidecarSiteRoute): 
     const attempt = Math.min(t, total);
     return `Tried in order when a model fails. The whole list gets up to ${total} s. If the first model hangs for its full ${attempt} s, ${total - attempt} s is left for the rest.`;
   }
-  let text = "Tried in order when a model fails. The whole list gets up to twice this job's timeout.";
+  let text = "Tried in order when a model fails. The whole list gets up to twice this job's timeout";
   if (site === 'enhance') text += ', at most 150 s';
-  return text;
+  return `${text}.`;
+}
+
+/** Chip readiness: enhance can still run a tools-off fallback marked unused for project reads. */
+export function fallbackUsableForChip(problem: string | null): boolean {
+  return problem == null || problem === 'not used for project reads';
 }

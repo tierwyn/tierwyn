@@ -228,7 +228,8 @@ export function getCompactionSettings(db: Database): CompactionSettings {
   liftLegacyFallback(parsed);
   const ids = sanitiseReadFallbackProfileIds(parsed.fallbackProfileIds);
   const merged = { ...COMPACTION_DEFAULTS, ...parsed } as CompactionSettings;
-  if (ids !== undefined) merged.fallbackProfileIds = ids;
+  // Non-array stored values must not survive the spread; use the default list.
+  merged.fallbackProfileIds = ids ?? [...COMPACTION_DEFAULTS.fallbackProfileIds];
   return normaliseMesh(merged);
 }
 

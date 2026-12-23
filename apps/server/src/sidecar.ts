@@ -106,14 +106,17 @@ function agentProblem(
   model: string | undefined,
   mode: OneShotMode,
   cwd?: string,
+  probeAdapters = true,
 ): string | undefined {
   if (!adapter?.trim() || !model?.trim()) return 'missing adapter or model';
-  try {
-    const a = sidecarDeps.createAdapter(adapter);
-    if (typeof a.oneShot !== 'function') return 'no oneShot';
-    if (!(a.oneShotModes ?? ['none']).includes(mode)) return 'mode unsupported';
-  } catch {
-    return 'adapter unavailable';
+  if (probeAdapters) {
+    try {
+      const a = sidecarDeps.createAdapter(adapter);
+      if (typeof a.oneShot !== 'function') return 'no oneShot';
+      if (!(a.oneShotModes ?? ['none']).includes(mode)) return 'mode unsupported';
+    } catch {
+      return 'adapter unavailable';
+    }
   }
   if (mode === 'read_only' && cwd !== undefined && (!cwd.trim() || !isAbsolute(cwd.trim()))) {
     return 'read-only needs an absolute cwd';
@@ -125,10 +128,11 @@ function resolveTargets(
   db: Database,
   site: SidecarSite,
   route: SidecarSiteRoute,
-  opts: { override?: OneShotMode; isolated?: boolean; cwd?: string } = {},
+  opts: { override?: OneShotMode; isolated?: boolean; cwd?: string; probeAdapters?: boolean } = {},
 ): ResolvedSidecarTarget[] {
   const isolated = opts.isolated === true;
   const override = opts.override;
+  const probeAdapters = opts.probeAdapters !== false;
   const needsRead = !isolated && (override === 'read_only' || (override === undefined && route.backend === 'agent_readonly'));
   const cwd = isolated ? undefined : opts.cwd;
   const profiles = listDirectLlmProfiles(db);
@@ -145,7 +149,7 @@ function resolveTargets(
     if (needsRead && backend !== 'agent_readonly' && fallbackIndex > 0) {
       problem = 'cannot read the repo';
     } else {
-      problem = agentProblem(adapter, model, mode, cwd);
+      problem = agentProblem(adapter, model, mode, cwd, probeAdapters);
     }
     const a = adapter?.trim() || '';
     const m = model?.trim() || '';
@@ -581,7 +585,7 @@ async function completeViaAgent(
         why = `remote_failed: ${errMsg(e)}`;
       }
     }
-    console.warn('[sidecar %s] remote host %s unavailable (%s); falling back to hub tools-off', site, hostId, why);
+    console.warn('[sidecar %s] remote host %s unavailable (%s); falling back to hub tools-off', site, hostId, redactAll(why));
     const hubTimeout = budget
       ? Math.min(
         opts.timeoutSecs ?? (mode === 'read_only' ? READ_ONLY_TIMEOUT_FLOOR_SECS : 60),
@@ -735,17 +739,23 @@ export async function sidecarCompleteDetailed(
     : undefined;
 
   const fallbacksConfigured = (route.fallbacks?.length ?? 0) > 0;
-  const targets = fallbacksConfigured
-    ? resolveTargets(db, site, route, { override, isolated, cwd: callOpts.cwd })
-    : [];
-  const usable = fallbacksConfigured ? usableTargets(targets) : [];
+  const targets = resolveTargets(db, site, route, {
+    override, isolated, cwd: callOpts.cwd, probeAdapters: fallbacksConfigured,
+  });
+  const usable = usableTargets(targets);
   const hasUsableFallback = usable.some((t) => t.fallbackIndex > 0);
 
+  const needsRead = !isolated && (
+    override === 'read_only'
+    || (override === undefined && route.backend === 'agent_readonly')
+  );
+  if (needsRead && !callOpts.remoteHostId?.trim()) {
+    // Hub-local read-only: fail once with the directory error, not "All models failed".
+    safeLocalCwd(callOpts.cwd, 'read_only', site);
+  }
+
   if (!hasUsableFallback) {
-    const primary = targets[0] ?? {
-      fallbackIndex: 0, label: site, key: null, backend: route.backend,
-      mode: 'none' as OneShotMode, agentId: route.adapter ?? 'direct', model: route.model ?? '',
-    };
+    const primary = targets[0]!;
     const result = await runWithFallbacks(
       [{ label: primary.label }],
       async () => runPrimaryToday(db, site, route, prompt, callOpts, override),
@@ -753,7 +763,7 @@ export async function sidecarCompleteDetailed(
     );
     return {
       text: result.text,
-      answeredBy: toAnsweredBy({ ...primary, label: primary.label }),
+      answeredBy: toAnsweredBy(primary),
       attempts: result.attempts,
     };
   }

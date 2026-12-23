@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   fallbackBudgetHint,
   fallbackProblem,
+  fallbackUsableForChip,
   isDuplicateFallback,
   moveItem,
   newFallback,
@@ -158,5 +159,22 @@ describe('fallbackBudgetHint', () => {
   it('transcribe hint without a site timeout contains no number', () => {
     const hint = fallbackBudgetHint('transcribe', { backend: 'direct' });
     expect(hint).not.toMatch(/\d/);
+  });
+
+  it('enhance hint without a site timeout mentions the 150 s cap without a double period', () => {
+    const hint = fallbackBudgetHint('enhance', { backend: 'direct' });
+    expect(hint).toContain('150');
+    expect(hint).toMatch(/timeout, at most 150 s\.$/);
+    expect(hint).not.toMatch(/\.\./);
+    expect(hint).not.toMatch(/timeout\.,/);
+  });
+});
+
+describe('fallbackUsableForChip', () => {
+  it('counts not used for project reads as usable', () => {
+    expect(fallbackUsableForChip(null)).toBe(true);
+    expect(fallbackUsableForChip('not used for project reads')).toBe(true);
+    expect(fallbackUsableForChip('cannot read the repo')).toBe(false);
+    expect(fallbackUsableForChip('pick a profile')).toBe(false);
   });
 });

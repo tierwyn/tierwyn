@@ -1,5 +1,6 @@
 import React from 'react';
 import { MODEL_FALLBACKS_MAX } from '@tierwyn/shared';
+import { moveItem } from '../sidecarFallbacks.js';
 
 export interface FallbackListProps<T> {
   items: readonly T[];
@@ -27,13 +28,9 @@ export function FallbackList<T>({
     onChange(out);
   };
   const move = (i: number, delta: -1 | 1) => {
-    const j = i + delta;
-    if (j < 0 || j >= items.length) return;
-    const out = items.slice();
-    const tmp = out[i]!;
-    out[i] = out[j]!;
-    out[j] = tmp;
-    onChange(out);
+    const next = moveItem(items, i, delta);
+    if (next.every((v, idx) => v === items[idx])) return;
+    onChange(next);
   };
   const remove = (i: number) => {
     onChange(items.filter((_, idx) => idx !== i));

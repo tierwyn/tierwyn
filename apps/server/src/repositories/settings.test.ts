@@ -512,6 +512,20 @@ describe('compaction fallbackProfileIds', () => {
     expect(getCompactionSettings(db).fallbackProfileIds).toEqual([]);
   });
 
+  it('a stored non-array fallbackProfileIds uses the default list', () => {
+    const db = freshDb();
+    const base = {
+      preferredProfileId: 'claude-code:sonnet-4.6',
+      maxCompactorContextTokens: 100_000,
+      summaryVerbosity: 'medium',
+      outputTokenCap: 4000,
+    };
+    for (const bad of [null, 'x', {}]) {
+      writeCompaction(db, { ...base, fallbackProfileIds: bad });
+      expect(getCompactionSettings(db).fallbackProfileIds).toEqual(['claude-code:opus-4.8']);
+    }
+  });
+
   it('a patch with the old key is treated as a one-item list and the old key is gone after save', () => {
     const db = freshDb();
     seedCatalogue(db);

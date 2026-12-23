@@ -80,7 +80,7 @@ import {
 } from '../voiceSettings.js';
 import { DirectModelInput } from './DirectModelInput.js';
 import { FallbackList } from './FallbackList.js';
-import { fallbackBudgetHint, fallbackProblem, isDuplicateFallback, newFallback } from '../sidecarFallbacks.js';
+import { fallbackBudgetHint, fallbackProblem, fallbackUsableForChip, isDuplicateFallback, newFallback } from '../sidecarFallbacks.js';
 
 export type SettingsTab = 'general' | 'notifications' | 'schedules' | 'voice' | 'directLlm' | 'compaction' | 'sandbox' | 'agents' | 'grokBot' | 'super' | 'assistants' | 'agentUsage' | 'plugins' | 'mcp' | 'remoteHosts' | 'mesh' | 'globalTasks' | 'rulePresets' | 'templates' | 'capabilityProfiles';
 type Tab = SettingsTab;
@@ -579,6 +579,7 @@ export function SettingsModal({
   const [compaction, setCompaction] = useState<CompactionSettings | null>(null);
   const [compactionFallbackDrafts, setCompactionFallbackDrafts] = useState<string[]>([]);
   const [compactionDup, setCompactionDup] = useState<number | null>(null);
+  const [compactionSaveError, setCompactionSaveError] = useState<string | null>(null);
   const [fallbackDup, setFallbackDup] = useState<Partial<Record<SidecarSite, { i: number; entry: SidecarFallbackTarget }>>>({});
   /** [S3-5] Draft text for "Max deferral (hours)". null = not editing → show the persisted value. */
   const [deferHoursDraft, setDeferHoursDraft] = useState<string | null>(null);
@@ -937,9 +938,21 @@ export function SettingsModal({
   };
 
   const saveCompaction = async (patch: Partial<CompactionSettings>) => {
-    const updated = await api.updateCompaction(patch);
-    setCompaction(updated);
-    onCompactionChanged?.(updated);
+    try {
+      setCompactionSaveError(null);
+      const updated = await api.updateCompaction(patch);
+      setCompaction(updated);
+      onCompactionChanged?.(updated);
+      if ('fallbackProfileIds' in patch) {
+        setCompactionFallbackDrafts(updated.fallbackProfileIds ?? []);
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setCompactionSaveError(msg);
+      if ('fallbackProfileIds' in patch) {
+        setCompactionFallbackDrafts(compaction?.fallbackProfileIds ?? []);
+      }
+    }
   };
 
   const persistCompactionFallbacks = (next: string[]) => {
@@ -1332,7 +1345,7 @@ export function SettingsModal({
 
     const fallbackCtx = { profiles: directProfiles, adapters: sidecarAdapters };
     const usableFallback = (route.fallbacks ?? []).some(
-      (f) => fallbackProblem(site, route, f, fallbackCtx) == null,
+      (f) => fallbackUsableForChip(fallbackProblem(site, route, f, fallbackCtx)),
     );
     const usingFallbacks = (): { text: string; amber: boolean } =>
       ({ text: 'Primary not set up; using fallbacks', amber: true });
@@ -3244,6 +3257,11 @@ export function SettingsModal({
                                         persistFallbackList(site, next);
                                         return;
                                       }
+                                      const isReorder = stored.every((row) => next.includes(row));
+                                      if (isReorder) {
+                                        persistFallbackList(site, next);
+                                        return;
+                                      }
                                       const changed = next.findIndex((row, i) => row !== stored[i]);
                                       persistFallbackList(site, next, changed >= 0 ? changed : undefined);
                                     }}
@@ -3500,7 +3518,14 @@ export function SettingsModal({
                           </div>
 
                           <div className="modal-field">
-                            <span className="modal-label">Fallback summarisers</span>
+                            <span className="modal-label" style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                              <span>Fallback summarisers</span>
+                              {compactionSaveError && (
+                                <span className="voice-warning-chip" style={{ padding: '2px 8px', fontSize: 11 }}>
+                                  Not saved — {compactionSaveError}
+                                </span>
+                              )}
+                            </span>
                             {compactionFallbackDrafts.length === 0 && (
                               <span className="modal-hint" style={{ display: 'block' }}>
                                 If the summariser fails, the transcript is handed over instead.

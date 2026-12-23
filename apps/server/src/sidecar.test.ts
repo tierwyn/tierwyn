@@ -21,6 +21,7 @@ import { seedDefaultSettings, VOICE_DEFAULTS } from './db/seed.js';
 import { registry } from './registry.js';
 import { sidecarComplete, sidecarCompleteDetailed, sidecarBudget, sidecarDeps, sidecarSiteReady, listOneShotCapableAdapters, resolveSidecarPrompt, enhanceProjectStatus, remoteIneligible, sidecarHostAdvisories, LOCK_FALLBACK_DEADLINE_MS } from './sidecar.js';
 import { ModelCallError } from './modelFallback.js';
+import { setExtraRedactor } from './secrets/redactAll.js';
 import { RpcError } from './node/rpc.js';
 import type { AdapterFactoryOpts } from './registry.js';
 import {
@@ -1487,6 +1488,7 @@ describe('sidecar fallbacks', () => {
     sidecarDeps.clean = origClean;
     sidecarDeps.createAdapter = origCreate;
     sidecarDeps.hostView = origHostView;
+    setExtraRedactor(undefined);
     vi.useRealTimers();
     vi.restoreAllMocks();
     db.close();
@@ -1747,6 +1749,68 @@ describe('sidecar fallbacks', () => {
     expect((oneShot.mock.calls[0]![1] as { timeoutSecs: number }).timeoutSecs).toBe(60);
   });
 
+  it('direct route with leftover agent fields and no fallbacks records the profile that answered', async () => {
+    sidecarDeps.clean = vi.fn(async () => 'ok') as never;
+    updateSidecarLlmSettings(db, {
+      btw: {
+        backend: 'direct',
+        adapter: 'claude-code',
+        model: 'claude-haiku-4-5',
+      },
+    }, CAP);
+    const result = await sidecarCompleteDetailed(db, 'btw', 'q', { systemPrompt: 'SP' });
+    expect(result.answeredBy.agentId).toBe('direct');
+    expect(result.answeredBy.model).toBe('enhance-m');
+    expect(result.answeredBy.fallbackIndex).toBe(0);
+    expect(result.answeredBy.agentId).not.toBe('claude-code');
+    expect(result.answeredBy.model).not.toBe('claude-haiku-4-5');
+  });
+
+  it('one usable fallback behind an unusable primary is capped at the list total', async () => {
+    const clean = vi.fn(async (cfg: { timeoutSecs?: number }) => {
+      expect(cfg.timeoutSecs).toBe(150);
+      return 'ok';
+    });
+    sidecarDeps.clean = clean as never;
+    updateSidecarLlmSettings(db, {
+      enhance: {
+        backend: 'agent_oneshot', adapter: 'pi', timeoutSecs: 600,
+        fallbacks: [{ backend: 'direct', profile: 'enhancer' }],
+      },
+    }, CAP);
+    expect(await sidecarComplete(db, 'enhance', 'body', { systemPrompt: 'SP' })).toBe('ok');
+    expect(clean).toHaveBeenCalledOnce();
+    expect((clean.mock.calls[0]![0] as { timeoutSecs: number }).timeoutSecs).toBe(150);
+  });
+
+  it('missing working directory with fallbacks surfaces the directory error', async () => {
+    const oneShot = vi.fn(async () => ({ text: 'nope' }));
+    sidecarDeps.createAdapter = vi.fn((t: string) => {
+      if (t === 'claude-code' || t === 'pi') {
+        return { oneShot, oneShotModes: ['none', 'read_only'] };
+      }
+      return origCreate(t);
+    }) as never;
+    updateSidecarLlmSettings(db, {
+      commit: {
+        backend: 'agent_readonly', adapter: 'claude-code', model: 'haiku',
+        fallbacks: [{ backend: 'agent_readonly', adapter: 'claude-code', model: 'opus' }],
+      },
+    }, CAP);
+    const missingCwd = await sidecarComplete(db, 'commit', 'diff', { systemPrompt: 'SP' })
+      .then(() => { throw new Error('expected throw'); }, (e: unknown) => e);
+    const missingCwdMsg = missingCwd instanceof Error ? missingCwd.message : String(missingCwd);
+    expect(missingCwdMsg).toMatch(/requires an absolute working directory/);
+    expect(missingCwdMsg).not.toMatch(/All models failed/);
+    const missingDir = await sidecarComplete(db, 'commit', 'diff', {
+      cwd: '/no/such/sidecar-cwd', systemPrompt: 'SP',
+    }).then(() => { throw new Error('expected throw'); }, (e: unknown) => e);
+    const missingDirMsg = missingDir instanceof Error ? missingDir.message : String(missingDir);
+    expect(missingDirMsg).toMatch(/does not exist on this host/);
+    expect(missingDirMsg).not.toMatch(/All models failed/);
+    expect(oneShot).not.toHaveBeenCalled();
+  });
+
   it('commit at 120 s: second attempt gets 30 s', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
@@ -1858,6 +1922,41 @@ describe('sidecar fallbacks', () => {
     });
     expect(out).toBe('from-fb');
     expect(fallback).toHaveBeenCalledOnce();
+  });
+
+  it('redacts remote errors in the hub fallback warning', async () => {
+    setExtraRedactor((t) => t.replaceAll('SECRET_TOKEN', '[REDACTED]'));
+    sidecarDeps.hostView = () => ({
+      id: 'h1', name: 'host', state: 'connected',
+      hello: { agents: { 'claude-code': { installed: true, methods: ['oneShot'], oneShotModes: ['none'] } }, models: { 'claude-code': ['haiku'] } },
+      allowMcpSecrets: true, createdAt: 0,
+    }) as never;
+    sidecarDeps.createAdapter = vi.fn((t: string, opts?: AdapterFactoryOpts) => {
+      if (t === 'claude-code') {
+        return {
+          oneShot: opts?.remoteHostId
+            ? async () => { throw new Error('remote boom SECRET_TOKEN'); }
+            : async () => ({ text: 'hub-ok' }),
+          oneShotModes: ['none'],
+        };
+      }
+      return origCreate(t);
+    }) as never;
+    updateSidecarLlmSettings(db, {
+      tts: { backend: 'agent_oneshot', adapter: 'claude-code', model: 'haiku' },
+    }, CAP);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(await sidecarComplete(db, 'tts', 'body', {
+        systemPrompt: 'SP', remoteHostId: 'h1',
+      })).toBe('hub-ok');
+      const line = warn.mock.calls.find((c) => String(c[0]).includes('falling back to hub'));
+      expect(line).toBeDefined();
+      expect(JSON.stringify(line)).not.toContain('SECRET_TOKEN');
+      expect(JSON.stringify(line)).toContain('[REDACTED]');
+    } finally {
+      setExtraRedactor(undefined);
+    }
   });
 
   it('refusal from the primary does not call the fallback', async () => {

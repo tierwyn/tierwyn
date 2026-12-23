@@ -275,6 +275,40 @@ describe('POST /conversations/:id/btw', () => {
     expect(row.model).not.toBe('leftover-opus');
   });
 
+  it('completed direct BTW with leftover agent fields and no fallbacks stores the answering profile', async () => {
+    updateEnhanceSettings(db, {
+      model: 'enhancer-m',
+      baseUrl: 'http://enhance.local/v1',
+      apiKey: 'ek',
+    });
+    updateSidecarLlmSettings(db, {
+      btw: {
+        backend: 'direct',
+        adapter: 'claude-code',
+        model: 'claude-haiku-4-5',
+      },
+    }, []);
+    const actual = await vi.importActual<typeof import('../sidecar.js')>('../sidecar.js');
+    const origClean = actual.sidecarDeps.clean;
+    sidecarCompleteDetailed.mockImplementation(actual.sidecarCompleteDetailed);
+    actual.sidecarDeps.clean = vi.fn(async () => 'from-enhancer') as never;
+    try {
+      const res = await request(app, 'POST', `/conversations/${parentId}/btw`, { question: 'q' });
+      expect(res.status).toBe(200);
+      await vi.waitFor(() => {
+        const row = getBtw(db, res.body.id)!;
+        expect(row.status).toBe('done');
+        expect(row.answer).toBe('from-enhancer');
+        expect(row.agentId).toBe('direct');
+        expect(row.model).toBe('enhancer-m');
+        expect(row.model).not.toBe('claude-haiku-4-5');
+        expect(row.agentId).not.toBe('claude-code');
+      });
+    } finally {
+      actual.sidecarDeps.clean = origClean;
+    }
+  });
+
   it('sidecarCompleteDetailed rejects → row error with the message', async () => {
     sidecarCompleteDetailed.mockRejectedValue(new Error('boom'));
     const res = await request(app, 'POST', `/conversations/${parentId}/btw`, { question: 'q' });

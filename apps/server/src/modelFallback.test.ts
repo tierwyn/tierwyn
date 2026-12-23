@@ -69,6 +69,20 @@ describe('runWithFallbacks', () => {
     expect(run.mock.calls[0]![1]).toBeUndefined();
   });
 
+  it('single usable fallback gets min(attemptSecs, totalSecs)', async () => {
+    const run = vi.fn(async (_entry: { label: string }, budget: { timeoutSecs: number } | undefined) => {
+      expect(budget?.timeoutSecs).toBe(150);
+      return 'ok';
+    });
+    const result = await runWithFallbacks(
+      [{ label: 'B', fallbackIndex: 1 }],
+      run,
+      { logTag: 't', attemptSecs: 600, totalSecs: 150 },
+    );
+    expect(result.text).toBe('ok');
+    expect(run.mock.calls[0]![1]).toMatchObject({ timeoutSecs: 150 });
+  });
+
   it('a refusal stops the list', async () => {
     const refusal = new ModelCallError('declined', 'refusal');
     const run = vi.fn(async (entry: { label: string }) => {
