@@ -9,7 +9,7 @@ import { randomUUID } from 'crypto';
 import { rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { extname, join } from 'path';
-import { agentDisplayName, voiceCallName, type AgentStatus, type AgentUsageAgentView, type Project, type VoiceCallFlag, type TranscriptEvent, type WhisperModel } from '@tierwyn/shared';
+import { agentDisplayName, isVoiceFrontProfile, voiceCallName, type AgentStatus, type AgentUsageAgentView, type Project, type VoiceCallFlag, type TranscriptEvent, type WhisperModel } from '@tierwyn/shared';
 import { catalogue } from '../catalogue.js';
 import { registry } from '../registry.js';
 import { rejectBearer } from '../auth/rejectBearer.js';
@@ -82,7 +82,7 @@ export interface VoiceCallRouteDeps {
   getDb: () => Database;
   dataDir: string;
   createAdapter?: CreateAdapter;
-  createBackend?: (opts: { model: string; cwd: string; createAdapter: CreateAdapter }) => FrontBackend;
+  createBackend?: (opts: { agentType: string; model: string; cwd: string; createAdapter: CreateAdapter }) => FrontBackend;
   transcribe?: (opts: {
     inputPath: string;
     model: WhisperModel;
@@ -135,6 +135,8 @@ interface CallState {
   turnChain: Promise<void>;
   turnAbort: AbortController | null;
   idleTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Agent running the session front. Fixed for the life of the call. */
+  agentType: string;
   model: string;
   cwd: string;
   /** Set when the call runs on the Direct LLM front (backend A). */
@@ -186,18 +188,27 @@ function resolveDirectTransport(db: Database, conversationId: string, projectId:
   };
 }
 
-function resolveSessionModel(db: Database): { model: string } | { error: string } {
-  const settings = getVoiceSettings(db).call;
-  if (settings.sessionProfileId) {
-    const named = catalogue.getProfile(settings.sessionProfileId);
-    if (named?.enabled && named.agentType === 'claude-code' && named.model) {
-      return { model: named.model };
+function resolveSessionFront(
+  db: Database, conversationId: string, projectId: string,
+): { agentType: string; model: string } | { error: string } {
+  const id = getVoiceSettings(db).call.sessionProfileId;
+  if (id) {
+    const named = catalogue.getProfile(id);
+    const agentType = named?.agentType ?? id.split(':')[0]!;
+    if (agentType === 'claude-code') {
+      if (named?.enabled && named.model) return { agentType, model: named.model };
+    } else if (agentType === 'pi') {
+      // Private Assistant and Super chats stay on Claude, whatever the operator picked.
+      if (getProject(db, projectId)?.kind !== 'isolated' && !getSuperByConversationId(db, conversationId)) {
+        if (named?.enabled && named.model) return { agentType, model: named.model };
+        return { error: 'The selected voice model is not available. Pick another in Settings → Voice.' };
+      }
     }
   }
   const haiku = catalogue.listProfiles().find(
-    (p) => p.agentType === 'claude-code' && /haiku/i.test(`${p.id} ${p.model} ${p.label}`),
+    (p) => p.agentType === 'claude-code' && isVoiceFrontProfile(p),
   );
-  if (haiku?.model) return { model: haiku.model };
+  if (haiku?.model) return { agentType: 'claude-code', model: haiku.model };
   return { error: 'No enabled Claude Code Haiku profile. Enable one in Settings → Agents.' };
 }
 
@@ -228,10 +239,12 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
   const createAdapter: CreateAdapter = deps.createAdapter
     ?? ((type, opts) => registry.create(type, opts));
   const transcribeFn = deps.transcribe ?? transcribeBuffer;
-  const makeBackend = (model: string, cwd: string, direct?: DirectTransport): FrontBackend => {
-    if (deps.createBackend) return deps.createBackend({ model, cwd, createAdapter });
+  const makeBackend = (
+    { agentType, model, cwd, direct }: Pick<CallState, 'agentType' | 'model' | 'cwd' | 'direct'>,
+  ): FrontBackend => {
+    if (deps.createBackend) return deps.createBackend({ agentType, model, cwd, createAdapter });
     if (direct) return new DirectBackend({ transport: direct });
-    return new SessionBackend({ createAdapter, model, cwd });
+    return new SessionBackend({ createAdapter, agentType, model, cwd });
   };
 
   const calls = new Map<string, CallState>();
@@ -263,7 +276,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
     const fired = call.idleTimer;
     const run = async (): Promise<void> => {
       if (!isLive(call) || call.idleTimer !== fired) return;
-      const next = makeBackend(call.model, call.cwd, call.direct);
+      const next = makeBackend(call);
       const old = call.backend;
       call.backend = next;
       call.cold = true;
@@ -315,7 +328,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
     if (call.rotating || call.exchangeCount < limit) return;
     call.rotating = true;
     const seed = rotationSeed(call.history);
-    const next = makeBackend(call.model, call.cwd, call.direct);
+    const next = makeBackend(call);
     try {
       await next.prepare?.();
       if (!isLive(call)) {
@@ -398,14 +411,16 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
       }
       // `direct` with no configured profile (or on an isolated / Super chat) falls back to the session front.
       const direct = resolveDirectTransport(db, conversationId, conv.projectId);
-      const resolved = direct ? { model: direct.model } : resolveSessionModel(db);
+      const resolved = direct
+        ? { agentType: 'claude-code', model: direct.model }
+        : resolveSessionFront(db, conversationId, conv.projectId);
       if ('error' in resolved) {
         if (!res.headersSent) res.status(400).json({ error: resolved.error });
         return;
       }
-      const model = resolved.model;
+      const { agentType, model } = resolved;
       const cwd = join(deps.dataDir, 'voice-call-cwd');
-      const backend = makeBackend(model, cwd, direct);
+      const backend = makeBackend({ agentType, model, cwd, direct });
       try {
         await backend.prepare?.();
       } catch (err) {
@@ -437,6 +452,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         turnChain: Promise.resolve(),
         turnAbort: null,
         idleTimer: undefined,
+        agentType,
         model,
         cwd,
         direct,

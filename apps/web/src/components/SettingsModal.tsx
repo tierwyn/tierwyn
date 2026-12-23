@@ -40,6 +40,7 @@ import {
   USAGE_AUTO_RESUME_OPTIONS,
   VOICE_CALL_DEFAULTS,
   voiceProviderValuesFor,
+  isVoiceFrontProfile,
 } from '@tierwyn/shared';
 import { api, apiBase, UnauthorizedError, type BackupEntry, type DesignationCatalogue, type OneShotCapableAdapter, type PiperInstalledVoice } from '../api.js';
 import { setTtsConfig } from '../speak.js';
@@ -1081,11 +1082,9 @@ export function SettingsModal({
   })();
 
   const callSessionProfileOptions: SelectDropdownOption<string>[] = (() => {
-    const rows = profiles.filter(
-      (p) => p.agentType === 'claude-code' && /haiku/i.test(`${p.id} ${p.model} ${p.label}`),
-    );
+    const rows = profiles.filter(isVoiceFrontProfile);
     const opts: SelectDropdownOption<string>[] = [
-      { value: '', label: 'Default (first Haiku)' },
+      { value: '', label: 'Default (first Claude Haiku)' },
       ...rows.map((p) => ({ value: p.id, label: p.label })),
     ];
     const saved = voice?.call?.sessionProfileId;
@@ -2541,7 +2540,7 @@ export function SettingsModal({
                           <span className="modal-label">Front backend</span>
                           <SelectDropdown<'session' | 'direct'>
                             options={[
-                              { value: 'session', label: 'Session (Claude Code Haiku)' },
+                              { value: 'session', label: 'Agent session (Claude Code or Pi)' },
                               { value: 'direct', label: 'Direct LLM profile' },
                             ]}
                             value={call.backend}
@@ -2582,7 +2581,7 @@ export function SettingsModal({
                             onChange={(val) => saveVoice({ call: { sessionProfileId: val } })}
                             placement="bottom"
                           />
-                          <span className="modal-hint">Held-open Claude Code Haiku session that talks during the call. Uses your Claude plan allowance.</span>
+                          <span className="modal-hint">The model that talks during the call. It has no tools. Uses that agent's own login or API key. Fast, non-reasoning models work best. Private Assistant and Super chats always use Claude Haiku.</span>
                         </div>
                         <div className="modal-field" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
                           <div>

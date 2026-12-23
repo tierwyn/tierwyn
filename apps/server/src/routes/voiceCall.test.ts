@@ -140,6 +140,71 @@ describe('voice-call routes', () => {
     }
   });
 
+  describe('front profile', () => {
+    type Opts = { agentType: string; model: string };
+    const PI = 'pi:openai-codex/gpt-6-luna';
+
+    function addPi(enabled = 1): void {
+      db.prepare("INSERT OR IGNORE INTO agents (id, type, label, enabled_flag, created_at) VALUES ('pi', 'pi', 'Pi', 1, 0)").run();
+      db.prepare("INSERT OR REPLACE INTO agent_models (id, agent_id, model_name, label, enabled_flag, created_at) VALUES (?, 'pi', 'openai-codex/gpt-6-luna', 'Pi · gpt-6-luna', ?, 0)").run(PI, enabled);
+      catalogue.load(db);
+    }
+
+    async function startWith(sessionProfileId: string, extra: Record<string, unknown> = {}) {
+      updateVoiceSettings(db, { call: { sessionProfileId } });
+      const seen: Opts[] = [];
+      const app = appWith(scriptedBackend(['N\nhi']), {
+        createBackend: (o) => { seen.push(o); return scriptedBackend(['N\nhi']); },
+        ...extra,
+      });
+      const { base, close } = await listen(app);
+      const res = await post(`${base}/voice-call/start`, { conversationId: cid });
+      return { base, close, seen, status: res.status, body: await res.json() as { callId: string; error?: string } };
+    }
+
+    it('empty setting uses Claude Haiku', async () => {
+      const r = await startWith('');
+      await r.close();
+      expect(r.seen[0]?.agentType).toBe('claude-code');
+      expect(r.seen[0]?.model).toMatch(/haiku/i);
+    });
+
+    it('a Pi profile runs the front on Pi', async () => {
+      addPi();
+      const r = await startWith(PI);
+      await r.close();
+      expect(r.seen[0]).toMatchObject({ agentType: 'pi', model: 'openai-codex/gpt-6-luna' });
+    });
+
+    it.each([['disabled', true], ['missing', false]])('a %s Pi profile is a 400, not a quiet switch to Haiku', async (_n, exists) => {
+      if (exists) addPi(0);
+      const r = await startWith(PI);
+      await r.close();
+      expect(r.status).toBe(400);
+      expect(r.body.error).toBe('The selected voice model is not available. Pick another in Settings → Voice.');
+      expect(r.seen).toHaveLength(0);
+    });
+
+    it('a Private Assistant stays on Claude Haiku', async () => {
+      addPi();
+      db.prepare("UPDATE projects SET kind = 'isolated' WHERE id = (SELECT project_id FROM conversations WHERE id = ?)").run(cid);
+      const r = await startWith(PI);
+      await r.close();
+      expect(r.seen[0]?.agentType).toBe('claude-code');
+    });
+
+    it('rotation keeps the front the call started with', async () => {
+      addPi();
+      const r = await startWith(PI, { rotateAfter: 1 });
+      try {
+        updateVoiceSettings(db, { call: { sessionProfileId: '' } });
+        await (await turn(r.base, r.body.callId, { kind: 'flush', prefix: 'hello there' })).text();
+        await vi.waitFor(() => expect(r.seen).toHaveLength(2));
+        expect(r.seen[1]?.agentType).toBe('pi');
+      } finally { await r.close(); }
+    });
+  });
+
   it('start → hello NDJSON: decision then say then done', async () => {
     const backend = scriptedBackend(['N\nI am here and ready.\n']);
     const app = appWith(backend);

@@ -773,9 +773,9 @@ export type VoiceCallInputMode = 'auto' | 'push';
 
 /** Hands-free voice-call settings, stored as `voice.call` in the voice row. */
 export interface VoiceCallSettings {
-  /** Phase 1 only implements `session` (held-open Haiku). `direct` is Phase 2. */
+  /** `session` = held-open tool-free agent session; `direct` = a Direct LLM profile. */
   backend: VoiceCallBackend;
-  /** Catalogue id of a TEXT_ONLY_SESSION_ADAPTERS (claude-code) Haiku profile. Empty = first enabled Haiku. */
+  /** Catalogue id of a voice front profile (`isVoiceFrontProfile`). Empty = first enabled Claude Haiku. */
   sessionProfileId: string;
   /** Direct LLM profile id for Phase 2 backends A/B. Unused in Phase 1. */
   directProfileId: string;

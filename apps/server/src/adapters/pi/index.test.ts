@@ -1174,3 +1174,52 @@ describe('PiAdapter — conversation effort', () => {
     expect(thinking(argvs[1])).toBe('max');
   });
 });
+
+describe('PiAdapter textOnly', () => {
+  const TOOL_FREE = [
+    '--no-tools', '--no-mcp', '--no-session', '--no-extensions', '--no-skills', '--no-themes',
+    '--no-prompt-templates', '--no-context-files', '--thinking', 'off',
+  ];
+  const cfg = { sessionId: 'sx', conversationId: '', cwd: '/tmp', model: 'openai-codex/gpt-6-luna' };
+
+  it('spawns without tools, MCP, discovery or a session, and keeps one process across prompts', async () => {
+    const child = scriptedChild((cmd, h) => {
+      if (cmd.type !== 'prompt') return false;
+      h.ok();
+      h.stdout.write('{"type":"agent_end"}\n');
+      return true;
+    });
+    const spawns: string[][] = [];
+    const adapter = new PiAdapter({ spawnFn: (_c, a) => { spawns.push([...a]); return child; } });
+    await adapter.start({ ...cfg, textOnly: true, textOnlySystemPrompt: 'be a voice', nativeSessionId: '/sess/s1.jsonl', effort: 'high' });
+    (child as unknown as { stdout: PassThrough }).stdout.write('{"type":"ready"}\n');
+    await adapter.sendPrompt('one');
+    await adapter.sendPrompt('two');
+    expect(spawns).toHaveLength(1);
+    const args = spawns[0]!;
+    expect(args).not.toContain('--session-dir');
+    expect(args.join(' ')).toContain('--provider openai-codex --model gpt-6-luna');
+    expect(args.join(' ')).toContain(TOOL_FREE.join(' '));
+    expect(args.filter((a) => a === '--thinking')).toHaveLength(1);
+    expect(args.slice(-2)).toEqual(['--system-prompt', 'be a voice']);
+  });
+
+  it('leaves a normal session unchanged', async () => {
+    const spawns: string[][] = [];
+    const adapter = new PiAdapter({ spawnFn: (_c, a) => { spawns.push([...a]); return scriptedChild(); } });
+    await adapter.start(cfg);
+    expect(spawns[0]).toContain('--session-dir');
+    expect(spawns[0]).not.toContain('--no-tools');
+  });
+
+  it('sendPrompt rejects when pi refuses the prompt (signed out) instead of hanging', async () => {
+    const child = scriptedChild((cmd, h) => {
+      if (cmd.type !== 'prompt') return false;
+      h.fail('No API key found for groq.');
+      return true;
+    });
+    const adapter = new PiAdapter({ spawnFn: () => child });
+    await startPi(adapter, child);
+    await expect(adapter.sendPrompt('hi')).rejects.toThrow('No API key found for groq.');
+  }, 2000);
+});

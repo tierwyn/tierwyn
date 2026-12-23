@@ -62,7 +62,7 @@ describe('SessionBackend', () => {
   it('starts textOnly with the front system prompt and streams two turns', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'voice-call-be-'));
     const fake = holdOpenAdapter();
-    const backend = new SessionBackend({
+    const backend = new SessionBackend({ agentType: 'claude-code',
       createAdapter: () => fake.adapter,
       model: 'claude-haiku-4-5',
       cwd,
@@ -122,7 +122,7 @@ describe('SessionBackend', () => {
       loadSession: async () => {},
       listModels: async () => [],
     };
-    const backend = new SessionBackend({
+    const backend = new SessionBackend({ agentType: 'claude-code',
       createAdapter: () => adapter,
       model: 'claude-haiku-4-5',
       cwd,
@@ -183,7 +183,7 @@ describe('SessionBackend', () => {
       loadSession: async () => {},
       listModels: async () => [],
     };
-    const backend = new SessionBackend({
+    const backend = new SessionBackend({ agentType: 'claude-code',
       createAdapter: () => adapter,
       model: 'claude-haiku-4-5',
       cwd,
@@ -260,5 +260,146 @@ describe('DirectBackend', () => {
     await backend.close();
     for await (const c of backend.streamReply(turn('x'), new AbortController().signal)) out.push(c);
     expect(out).toEqual([]);
+  });
+});
+
+describe('SessionBackend prompt mode (pi)', () => {
+  type Emit = {
+    msg: (chunk: string) => void;
+    status: (status: string) => void;
+    error: (message: string) => void;
+    end: () => void;
+  };
+  type Script = (text: string, emit: Emit, fake: { interrupted: Promise<void> }) => Promise<void>;
+
+  const reply = (text: string): Script => async (_t, e) => { e.msg(text); e.status('done'); e.end(); };
+
+  /** One script per sendPrompt across every adapter created. Mirrors PiAdapter: 'end' fires after each turn. */
+  function harness(scripts: Script[], opts: { turnTimeoutMs?: number; abortDrainMs?: number; agentType?: string } = {}) {
+    const created: string[] = [];
+    const configs: SessionConfig[] = [];
+    const prompts: string[] = [];
+    let interrupts = 0;
+    const createAdapter = (agentType: string): AgentAdapter => {
+      created.push(agentType);
+      const emitter = new EventEmitter();
+      let release = () => {};
+      const interrupted = new Promise<void>((r) => { release = r; });
+      const ev = (type: string, payload: unknown) => emitter.emit('event', { type, sessionId: 's', seq: 1, ts: 1, payload });
+      const emit: Emit = {
+        msg: (chunk) => ev('message', { chunk, final: false }),
+        status: (status) => ev('status', { status }),
+        error: (message) => ev('error', { message }),
+        end: () => emitter.emit('end'),
+      };
+      return {
+        streamEvents: () => emitter,
+        start: async (cfg) => { configs.push(cfg); },
+        sendPrompt: async (text: string) => { prompts.push(text); await scripts.shift()!(text, emit, { interrupted }); },
+        interruptTurn: () => { interrupts += 1; release(); },
+        stop: async () => { emitter.emit('end'); },
+        listSessions: async () => [],
+        loadSession: async () => {},
+        listModels: async () => [],
+      };
+    };
+    const cwd = mkdtempSync(join(tmpdir(), 'voice-pi-'));
+    const backend = new SessionBackend({
+      createAdapter, agentType: opts.agentType ?? 'pi', model: 'openai-codex/gpt-6-luna', cwd,
+      turnTimeoutMs: opts.turnTimeoutMs, abortDrainMs: opts.abortDrainMs,
+    });
+    return { backend, created, configs, prompts, interrupts: () => interrupts, cleanup: () => rmSync(cwd, { recursive: true, force: true }) };
+  }
+
+  const input = (utterance: string) => ({ utterance, kind: 'utterance' as const, digest: '', agentStatus: 'idle' as const });
+  async function say(b: SessionBackend, utterance: string, signal = new AbortController().signal): Promise<string> {
+    let out = '';
+    for await (const c of b.streamReply(input(utterance), signal)) out += c;
+    return out;
+  }
+
+  it('runs two turns on one adapter even though end fires after each', async () => {
+    const h = harness([reply('N one'), reply('N two')]);
+    try {
+      expect(await say(h.backend, 'a')).toBe('N one');
+      expect(await say(h.backend, 'b')).toBe('N two');
+      expect(h.created).toEqual(['pi']);
+      expect(h.prompts).toHaveLength(2);
+      expect(h.configs[0]).toMatchObject({ textOnly: true, textOnlySystemPrompt: FRONT_SYSTEM_PROMPT });
+      expect(h.configs[0]!.getNextSteer).toBeUndefined();
+    } finally { await h.backend.close(); h.cleanup(); }
+  });
+
+  it('throws the first line of the adapter error when nothing was said, then recovers', async () => {
+    const h = harness([
+      async (_t, e) => { e.status('error'); e.error('429 quota\nsee /some/path'); e.end(); },
+      reply('N back'),
+    ]);
+    try {
+      await expect(say(h.backend, 'a')).rejects.toThrow(/^429 quota$/);
+      expect(await say(h.backend, 'b')).toBe('N back');
+      expect(h.created).toHaveLength(2);
+    } finally { await h.backend.close(); h.cleanup(); }
+  });
+
+  it('throws when sendPrompt rejects (signed out)', async () => {
+    const h = harness([async () => { throw new Error('No API key found for groq.\n\nUse /login'); }]);
+    try {
+      await expect(say(h.backend, 'a')).rejects.toThrow(/^No API key found for groq\.$/);
+    } finally { await h.backend.close(); h.cleanup(); }
+  });
+
+  it('throws on an empty reply, but not while priming', async () => {
+    const h = harness([reply(''), reply('')]);
+    try {
+      for await (const _ of h.backend.streamReply({ ...input(''), kind: 'priming' }, new AbortController().signal)) { /* */ }
+      expect(h.created).toHaveLength(1);
+      await expect(say(h.backend, 'a')).rejects.toThrow('The voice model returned no reply.');
+    } finally { await h.backend.close(); h.cleanup(); }
+  });
+
+  it('times out a hung model, then recovers', async () => {
+    const h = harness([() => new Promise(() => {}), reply('N back')], { turnTimeoutMs: 20 });
+    try {
+      await expect(say(h.backend, 'a')).rejects.toThrow('The voice model did not reply in time.');
+      expect(await say(h.backend, 'b')).toBe('N back');
+      expect(h.created).toHaveLength(2);
+    } finally { await h.backend.close(); h.cleanup(); }
+  });
+
+  it('an interrupt keeps the session, although pi reports it as an error', async () => {
+    const h = harness([
+      async (_t, e, f) => { e.msg('N long'); await f.interrupted; e.status('error'); e.error('Request was aborted'); e.end(); },
+      reply('N next'),
+    ]);
+    try {
+      const ac = new AbortController();
+      for await (const _ of h.backend.streamReply(input('a'), ac.signal)) { ac.abort(); break; }
+      expect(h.interrupts()).toBe(1);
+      expect(await say(h.backend, 'b')).toBe('N next');
+      expect(h.created).toHaveLength(1);
+    } finally { await h.backend.close(); h.cleanup(); }
+  });
+
+  it('an interrupt wakes a turn that has not said anything yet', async () => {
+    const h = harness([async (_t, e, f) => { await f.interrupted; e.end(); }, reply('N next')]);
+    try {
+      const ac = new AbortController();
+      setTimeout(() => ac.abort(), 10);
+      expect(await say(h.backend, 'a', ac.signal)).toBe('');
+      expect(await say(h.backend, 'b')).toBe('N next');
+      expect(h.created).toHaveLength(1);
+    } finally { await h.backend.close(); h.cleanup(); }
+  });
+
+  it('an ignored interrupt does not block the next turn', async () => {
+    const h = harness([() => new Promise(() => {}), reply('N next')], { abortDrainMs: 20 });
+    try {
+      const ac = new AbortController();
+      setTimeout(() => ac.abort(), 5);
+      expect(await say(h.backend, 'a', ac.signal)).toBe('');
+      expect(await say(h.backend, 'b')).toBe('N next');
+      expect(h.created).toHaveLength(2);
+    } finally { await h.backend.close(); h.cleanup(); }
   });
 });

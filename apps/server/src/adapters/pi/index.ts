@@ -103,6 +103,9 @@ export class PiAdapter implements AgentAdapter {
   private _resumeSessionPath = '';
   private _seq = 0;
   private _model = '';
+  /** Tool-free, unsaved session (voice front, summariser). */
+  private _textOnly = false;
+  private _textOnlySystemPrompt: string | undefined;
   private _sessionDir: string;
   private _cwd = '';
   private _endResolve: (() => void) | null = null;
@@ -148,16 +151,24 @@ export class PiAdapter implements AgentAdapter {
 
   private _baseSpawnArgs(): string[] {
     const { provider, modelId } = splitModel(this._model);
-    const args = ['--session-dir', this._sessionDir];
+    const args = this._textOnly ? [] : ['--session-dir', this._sessionDir];
     if (provider) args.push('--provider', provider);
     if (modelId) args.push('--model', modelId);
+    if (this._textOnly) {
+      args.push(
+        '--no-tools', '--no-mcp', '--no-session', '--no-extensions', '--no-skills', '--no-themes',
+        '--no-prompt-templates', '--no-context-files', '--thinking', 'off',
+      );
+      if (this._textOnlySystemPrompt) args.push('--system-prompt', this._textOnlySystemPrompt);
+    }
     return args;
   }
 
   /** Spawn (or respawn) Pi RPC. Does not await ready — callers write the ready frame in tests first. */
   private _beginRpc(options?: PromptOptions | null): void {
     const args = this._baseSpawnArgs();
-    appendPiPromptOptionArgs(args, options, this._effort);
+    // Prompt options could re-enable tools (`--tools`), so a textOnly session ignores them.
+    if (!this._textOnly) appendPiPromptOptionArgs(args, options, this._effort);
     this._spawnedOptionsFp = piOptionsFingerprint(options, this._effort);
 
     const rpc = new PiRpc({ spawnFn: this.opts.spawnFn, bin: this.opts.bin });
@@ -200,7 +211,9 @@ export class PiAdapter implements AgentAdapter {
     this._model = config.model;
     this._effort = config.effort;
     this._cwd = config.cwd ?? '';
-    this._resumeSessionPath = safePersistedNativeSessionId(config.nativeSessionId) ?? '';
+    this._textOnly = config.textOnly === true;
+    this._textOnlySystemPrompt = config.textOnlySystemPrompt;
+    this._resumeSessionPath = this._textOnly ? '' : (safePersistedNativeSessionId(config.nativeSessionId) ?? '');
     this._seq = 0;
     this._agentEnded = false;
     this._endResolve = null;
@@ -374,7 +387,7 @@ export class PiAdapter implements AgentAdapter {
 
     // Argv flags bind at RPC spawn. Respawn when this turn's options differ.
     const fp = piOptionsFingerprint(options, this._effort);
-    if (fp !== this._spawnedOptionsFp) {
+    if (!this._textOnly && fp !== this._spawnedOptionsFp) {
       const old = this._rpc;
       old.removeAllListeners();
       old.kill();
@@ -410,7 +423,9 @@ export class PiAdapter implements AgentAdapter {
         if (this._agentEnded) resolve();
       });
       this._agentEnded = false;
-      await rpc.request({ type: 'prompt', message: turnText, images: turnImages, streamingBehavior: 'followUp' });
+      const res = await rpc.request({ type: 'prompt', message: turnText, images: turnImages, streamingBehavior: 'followUp' });
+      // A refused prompt (signed out, no API key) never produces agent_end.
+      if (!res.success) throw new Error(res.error ?? 'Pi did not accept the message');
       await endPromise;
     };
 

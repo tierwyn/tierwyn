@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  isVoiceFrontProfile,
   PERMISSION_CAPABLE_ADAPTERS,
   permissionModeCaveat,
   IMAGE_CAPABLE_ADAPTERS,
@@ -413,5 +414,15 @@ describe('permissionModeCaveat', () => {
   it('is undefined for agents with native permission prompts', () => {
     expect(permissionModeCaveat('claude-code')).toBeUndefined();
     expect(permissionModeCaveat(undefined)).toBeUndefined();
+  });
+});
+
+describe('isVoiceFrontProfile', () => {
+  const p = (agentType: string, model: string) => ({ id: `${agentType}:${model}`, agentType, model, label: model });
+  it('allows Claude Haiku and any Pi model only', () => {
+    expect(isVoiceFrontProfile(p('claude-code', 'claude-haiku-4-5'))).toBe(true);
+    expect(isVoiceFrontProfile(p('claude-code', 'claude-opus-5-6'))).toBe(false);
+    expect(isVoiceFrontProfile(p('pi', 'openai-codex/gpt-6-luna'))).toBe(true);
+    expect(isVoiceFrontProfile(p('codex', 'gpt-6-luna'))).toBe(false);
   });
 });

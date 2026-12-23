@@ -166,6 +166,13 @@ export function agentSupportsPermissionMode(agentType: string | undefined | null
   return PERMISSION_CAPABLE_ADAPTERS.has(agentType);
 }
 
+/** Profiles that may be the voice of a hands-free call. Only agents whose `textOnly`
+ *  session is proven tool-free belong here. */
+export function isVoiceFrontProfile(p: { id: string; agentType: string; model: string; label: string }): boolean {
+  if (p.agentType === 'claude-code') return /haiku/i.test(`${p.id} ${p.model} ${p.label}`);
+  return p.agentType === 'pi';
+}
+
 /** Adapters that are consumer chat surfaces rather than Tierwyn-API-capable coding
  *  agents. No delegation/schedule preamble or Bearer (the preamble would hand out
  *  a token we do not want in their chat surface). Handoff/resume priming still

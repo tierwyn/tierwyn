@@ -26,13 +26,26 @@ The Call button is hidden when `getUserMedia` or AudioWorklet is missing. It is 
 
 ---
 
-## Front tier (Phase 1)
+## Front tier
 
-Phase 1 uses a held-open **Claude Code** `textOnly` session (Haiku): `tools: []`, no MCP, no persisted native session, empty cwd under the data dir. No spawn token is minted. Settings → Voice → Voice call picks the session profile (first enabled Haiku by default).
+The front is the model that talks. It is separate from the conversation's own agent, which does the work. By default it is a held-open, tool-free `textOnly` agent session in an empty cwd under the data dir, with no MCP, no project instructions and no saved native session. No spawn token is minted.
 
-Cloud Direct-LLM backends (A/B) are not implemented yet. Stored `backend: 'direct'` is coerced to `session`. A later cloud backend must be refused on Private Assistant and Super inbox conversations.
+Settings → Voice → Voice call picks the session profile (first enabled Claude Haiku by default):
 
-If the conversation's agent is a non-Anthropic or local model, the redacted activity digest still goes to Anthropic through the Haiku front session.
+| Agent | Profiles offered | How tools are removed |
+|---|---|---|
+| Claude Code | Haiku | `tools: []`, no setting sources |
+| Pi | Any enabled Pi model | `--no-tools --no-mcp --no-extensions`, plus `--no-session` and no skills, templates or context files |
+
+Pi uses its own login or API key, one process per call and one prompt per turn. A provider that exists only through a Pi extension cannot be the voice. A Pi turn that produces nothing within 30 s, a provider error, or a signed-out provider ends the turn with that error, and the next turn starts a fresh process. Interrupting a reply keeps the process and its memory of the call.
+
+If the chosen Pi profile is disabled or gone, the call does not start (400) instead of quietly switching to Claude. A call keeps the front it started with; a settings change applies to the next call.
+
+`backend: 'direct'` uses a Direct LLM profile instead, one stateless request per turn. It falls back to the session front when the profile is not configured.
+
+Private Assistant and Super inbox conversations never use Pi or Direct LLM: they stay on Claude Code.
+
+The caller's transcribed words and the redacted activity digest go to whichever provider runs the front, even when the conversation's agent uses another provider or a local model.
 
 Each turn carries the current project and conversation name, so the voice can answer "which project is this?" itself.
 
@@ -94,10 +107,10 @@ Stored as `voice.call` in the existing `voice` settings row. No migration.
 | Send delay | 1500 ms (0–5000; 0 sends immediately) |
 | Talk mode | `auto` (hands-free VAD) or `push` (hold Space / the chip, or click the chip to lock) |
 | Longest locked recording | 180 s (30–600; read when a call starts) |
-| Session profile | first enabled Claude Code Haiku |
+| Session profile | first enabled Claude Haiku (Claude Code Haiku or any Pi model) |
 | Max utterance | 30 s (clamped 5–60; 2 MB upload ≈ 60 s of 16 kHz PCM16) |
 
-TTS voice and provider inherit Settings → Voice → Read aloud. A stored `backend: 'direct'` is coerced to `session` until Phase 2.
+TTS voice and provider inherit Settings → Voice → Read aloud.
 
 ---
 
@@ -106,7 +119,7 @@ TTS voice and provider inherit Settings → Voice → Read aloud. A stored `back
 - Front session is tool-free; digest of agent activity is redacted (`redactAll`) and wrapped as untrusted.
 - **Q** read-only forwarding uses a hidden adapter-only note (persisted prompt/steer text stays verbatim); the low-confidence confirm gate still applies, and misclassification is bounded by the read-only note plus the agent's own sandbox.
 - **B** side-question answers are delivered over the operator-global `btw_updated` WebSocket frame so a call can hear them from any chat. The on-screen BTW panel still refetches only for the open conversation. An unfinished `{ kind: 'btw' }` turn is dropped and stays pending until the answer is ready. The server drops any `{ kind: 'btw', btwId }` turn whose `btwId` is not owned by that call.
-- Private Assistant / Super inbox conversations use the session backend only (Phase 1).
+- Private Assistant / Super inbox conversations use the Claude Code session front only.
 - `getUserMedia` constraints request echoCancellation, noiseSuppression, and autoGainControl. While TTS plays, onset is raised ×1.8 and barge-in needs ≥ 250 ms of voiced audio.
 
 ---

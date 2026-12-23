@@ -36,9 +36,15 @@ export interface FrontBackend {
 
 export type CreateAdapter = (agentType: string, opts?: AdapterFactoryOpts) => AgentAdapter;
 
+/** Prompt mode: a reply must finish within this, or the turn fails. */
+export const FRONT_TURN_TIMEOUT_MS = 30_000;
+/** Prompt mode: how long an interrupted turn may take to stop before the session is replaced. */
+export const FRONT_ABORT_DRAIN_MS = 5_000;
+
 /**
- * Held-open claude-code textOnly session (backend C).
- * Subsequent turns are fed via getNextSteer so the SDK query stays alive.
+ * Held-open textOnly agent session (backend C).
+ * claude-code: turns after the first are fed via getNextSteer so the SDK query stays alive.
+ * Any other agent ("prompt mode"): one sendPrompt per turn on the same process.
  */
 export class SessionBackend implements FrontBackend {
   private adapter: AgentAdapter;
@@ -55,11 +61,18 @@ export class SessionBackend implements FrontBackend {
   constructor(
     private readonly opts: {
       createAdapter: CreateAdapter;
+      agentType: string;
       model: string;
       cwd: string;
+      turnTimeoutMs?: number;
+      abortDrainMs?: number;
     },
   ) {
-    this.adapter = opts.createAdapter('claude-code', { interactionMode: 'bypass' });
+    this.adapter = opts.createAdapter(opts.agentType, { interactionMode: 'bypass' });
+  }
+
+  private get promptMode(): boolean {
+    return this.opts.agentType !== 'claude-code';
   }
 
   async prepare(): Promise<void> {
@@ -72,7 +85,7 @@ export class SessionBackend implements FrontBackend {
       model: this.opts.model,
       textOnly: true,
       textOnlySystemPrompt: FRONT_SYSTEM_PROMPT,
-      getNextSteer: () => this.pull(),
+      ...(this.promptMode ? {} : { getNextSteer: () => this.pull() }),
     });
     this.started = true;
   }
@@ -90,7 +103,7 @@ export class SessionBackend implements FrontBackend {
 
   private async resetAdapter(): Promise<void> {
     try { await this.adapter.stop(); } catch { /* already gone */ }
-    this.adapter = this.opts.createAdapter('claude-code', { interactionMode: 'bypass' });
+    this.adapter = this.opts.createAdapter(this.opts.agentType, { interactionMode: 'bypass' });
     this.started = false;
     this.queryStarted = false;
     this.dead = false;
@@ -112,6 +125,14 @@ export class SessionBackend implements FrontBackend {
     if (this.closed || signal.aborted) return;
     this.turnBusy = true;
     const text = assembleUserMessage(input);
+    if (this.promptMode) {
+      try {
+        yield* this.promptTurn(text, input.kind === 'priming', signal);
+      } finally {
+        this.releaseTurn();
+      }
+      return;
+    }
     const pending: string[] = [];
     let finished = false;
     let notify: (() => void) | undefined;
@@ -167,9 +188,80 @@ export class SessionBackend implements FrontBackend {
     } finally {
       emitter.off('event', onEvent);
       emitter.off('end', onEnd);
-      this.turnBusy = false;
-      const next = this.turnWait.shift();
-      next?.();
+      this.releaseTurn();
+    }
+  }
+
+  private releaseTurn(): void {
+    this.turnBusy = false;
+    this.turnWait.shift()?.();
+  }
+
+  /** One sendPrompt = one turn. The adapter's 'end' fires after every turn here, so it is ignored. */
+  private async *promptTurn(text: string, allowEmpty: boolean, signal: AbortSignal): AsyncIterable<string> {
+    const adapter = this.adapter;
+    const pending: string[] = [];
+    let failure: string | undefined;
+    let settled = false;
+    let said = false;
+    let notify: (() => void) | undefined;
+    const wake = () => { notify?.(); };
+    const fail = (message: string) => {
+      // An interrupted turn reports itself as an error; that must not cost the session its memory.
+      if (signal.aborted) return;
+      failure ??= message.trim().split('\n')[0] || 'The voice model failed.';
+      this.dead = true;
+      wake();
+    };
+    const onEvent = (e: NormalisedEvent) => {
+      if (e.type === 'message') {
+        const chunk = String(e.payload.chunk ?? '');
+        if (chunk) pending.push(chunk);
+        wake();
+      } else if (e.type === 'error') {
+        fail(String(e.payload.message ?? ''));
+      }
+    };
+    const emitter = adapter.streamEvents();
+    emitter.on('event', onEvent);
+    signal.addEventListener('abort', wake);
+    const timer = setTimeout(
+      () => fail('The voice model did not reply in time.'),
+      this.opts.turnTimeoutMs ?? FRONT_TURN_TIMEOUT_MS,
+    );
+    const turn = adapter.sendPrompt(text)
+      .catch((err: unknown) => fail(err instanceof Error ? err.message : String(err)))
+      .then(() => { settled = true; wake(); });
+
+    try {
+      while (!signal.aborted) {
+        if (pending.length) {
+          said = true;
+          yield pending.shift()!;
+          continue;
+        }
+        if (settled || failure) break;
+        await new Promise<void>((resolve) => { notify = resolve; });
+      }
+      if (signal.aborted || said) return;
+      if (!failure && !allowEmpty) fail('The voice model returned no reply.');
+      if (failure) throw new Error(failure);
+    } finally {
+      clearTimeout(timer);
+      if (!settled) {
+        void adapter.interruptTurn?.();
+        if (!this.dead) {
+          let drain: ReturnType<typeof setTimeout> | undefined;
+          await Promise.race([
+            turn,
+            new Promise<void>((resolve) => { drain = setTimeout(resolve, this.opts.abortDrainMs ?? FRONT_ABORT_DRAIN_MS); }),
+          ]);
+          clearTimeout(drain);
+          if (!settled) this.dead = true;
+        }
+      }
+      signal.removeEventListener('abort', wake);
+      emitter.off('event', onEvent);
     }
   }
 
