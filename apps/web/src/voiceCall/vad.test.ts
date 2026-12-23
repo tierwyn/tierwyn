@@ -162,6 +162,22 @@ describe('createVad', () => {
     expect(collect(vad, long).some((e) => e.type === 'utteranceStart')).toBe(true);
   });
 
+  it('reports mic levels and playback timing with the onset', () => {
+    const vad = createVad(cfg);
+    const settle = settleThen(0.01, 0.01, 1);
+    collect(vad, settle);
+    vad.setPlayback(true);
+    const t0 = settle[settle.length - 1]!.t;
+    const ev = collect(vad, frames([...Array(10).fill(0.01), ...Array(20).fill(0.2)], t0 + 20));
+    const start = ev.find((e) => e.type === 'utteranceStart');
+    if (start?.type !== 'utteranceStart') throw new Error('no onset');
+    expect(start.onset.tts).toBe(true);
+    expect(start.onset.ttsMs).toBe(480); // 220 ms to the first loud frame + 260 ms candidate
+    expect(start.onset.rms).toBeCloseTo(0.2);
+    expect(start.onset.peak).toBeCloseTo(0.2);
+    expect(start.onset.threshold).toBeCloseTo(start.onset.floor * 2.8 * 1.8);
+  });
+
   it('does not raise the floor while speaking', () => {
     const vad = createVad(cfg);
     const idle = settleThen(0.01, 0.1, 20);

@@ -52,6 +52,37 @@ export interface ContentLogEntry {
   reading?: string;
   digestLen?: number;
   forward?: boolean;
+  mic?: MicStats;
+}
+
+type MicNumbers = Record<string, number | boolean>;
+export type MicStats = MicNumbers & { onsets?: MicNumbers[] };
+
+const MIC_KEYS = ['clipRms', 'endFloor'];
+const ONSET_KEYS = ['rms', 'peak', 'floor', 'threshold', 'tts', 'ttsMs'];
+
+function pickNumbers(v: unknown, keys: string[]): MicNumbers {
+  const out: MicNumbers = {};
+  if (!v || typeof v !== 'object') return out;
+  for (const k of keys) {
+    const x = (v as Record<string, unknown>)[k];
+    if (typeof x === 'boolean') out[k] = x;
+    else if (typeof x === 'number' && Number.isFinite(x)) out[k] = Math.round(x * 1e5) / 1e5;
+  }
+  return out;
+}
+
+/** Client mic measurements: known numeric keys only, so no text can reach the log through here. */
+export function parseMicStats(raw: unknown): MicStats | undefined {
+  if (typeof raw !== 'string' || raw.length > 4096) return undefined;
+  try {
+    const v = JSON.parse(raw) as { onsets?: unknown } | null;
+    if (!v || typeof v !== 'object') return undefined;
+    const onsets = Array.isArray(v.onsets) ? v.onsets.slice(0, 8).map((o) => pickNumbers(o, ONSET_KEYS)) : [];
+    return Object.assign(pickNumbers(v, MIC_KEYS), { onsets }) as MicStats;
+  } catch {
+    return undefined;
+  }
 }
 
 function redactValue(v: unknown): unknown {

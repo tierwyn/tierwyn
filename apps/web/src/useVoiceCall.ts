@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentStatus, BtwUpdatedFrame, NormalisedEvent, TtsProvider, VoiceCallInputMode, VoiceCallSettings } from '@tierwyn/shared';
 import { VOICE_CALL_DEFAULTS, VOICE_CALL_ONSET_RATIO, voiceCallName } from '@tierwyn/shared';
 import { api, ApiError } from './api.js';
-import { createVad, type Vad, type VadEvent } from './voiceCall/vad.js';
+import { createVad, type Vad, type VadEvent, type VadOnset } from './voiceCall/vad.js';
 import { SampleRing } from './voiceCall/ringBuffer.js';
 import { sliceAndEncodeWav } from './voiceCall/wav.js';
 import { createTtsQueue, type TtsQueue } from './voiceCall/ttsQueue.js';
@@ -200,6 +200,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const announcingRef = useRef<{ conversationId: string; at: number } | null>(null);
   const announceEndedAtRef = useRef<number | null>(null);
   const speechGuardRef = useRef(false);
+  /** Onsets since the last posted clip; more than one means earlier ones cut TTS but were too short to post. */
+  const onsetsRef = useRef<VadOnset[]>([]);
   const lastSoundAtRef = useRef(Date.now());
   const hearingRef = useRef(false);
   const statusesSyncedRef = useRef(opts.statusesSynced);
@@ -265,7 +267,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     | { kind: 'hello' | 'report' | 'progress' }
     | { kind: 'flush'; prefix: string }
     | { kind: 'btw'; btwId: string }
-    | { audio: Blob; durationSec?: number; hold?: boolean; releaseSend?: boolean; guard?: boolean; rec?: number };
+    | { audio: Blob; durationSec?: number; hold?: boolean; releaseSend?: boolean; guard?: boolean; rec?: number; mic?: string };
   const postTurnRef = useRef<(line: CallLine, init: PostTurnInit) => Promise<void>>(async () => {});
 
   const drainNext = (line: CallLine, next: DrainNext<Blob> | null) => {
@@ -277,6 +279,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         releaseSend: next.item.releaseSend,
         guard: next.item.guard,
         rec: next.item.rec,
+        mic: next.item.mic,
       });
       return;
     }
@@ -410,6 +413,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
           releaseSend: init.releaseSend,
           guard: init.guard,
           rec: init.rec,
+          mic: init.mic,
         });
       }
       return;
@@ -453,6 +457,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         if (init.hold) fd.append('hold', '1');
         if (line.sendWindow.pending) fd.append('pendingSend', '1');
         if (guard) fd.append('guard', '1');
+        if (init.mic) fd.append('mic', init.mic);
         res = await api.voiceCallTurn(callId, fd, ac.signal);
       } else if (init.kind === 'flush') {
         sentFlush = true;
@@ -628,7 +633,16 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     }
     const wav = sliceAndEncodeWav(samples, sampleRateRef.current);
     const durationSec = samples.length / sampleRateRef.current;
+    const mic = inputModeRef.current === 'auto'
+      ? JSON.stringify({
+        clipRms: Math.sqrt(samples.reduce((sum, x) => sum + x * x, 0) / samples.length),
+        endFloor: vadRef.current?.getFloor(),
+        onsets: onsetsRef.current,
+      })
+      : undefined;
+    onsetsRef.current = [];
     void postTurn(line, {
+      mic,
       audio: wav,
       durationSec,
       hold,
@@ -653,6 +667,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     const line = lineRef.current;
     if (!line || line.ended) return;
     if (e.type === 'utteranceStart') {
+      onsetsRef.current = [...onsetsRef.current, e.onset].slice(-8);
       if (line.sendWindow.pause()) line.sendHeld = true;
       markSpeechStart(line);
       const playing = ttsRef.current?.playing;
@@ -661,15 +676,6 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         const talking = line.speaking > 0;
         ttsRef.current?.stop();
         if (talking) abortTurn(line);
-        // Diagnostic: log mic level vs noise floor at barge-in so over-sensitivity is measurable.
-        const vad = vadRef.current;
-        if (vad) {
-          console.warn(
-            '[voice] barge-in fired during TTS — floor:', vad.getFloor().toFixed(5),
-            '| talking:', talking,
-            '| speakingMs:', line.speaking,
-          );
-        }
       }
       hearingRef.current = true;
       setHearing(true);
@@ -879,6 +885,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       bargeInMinMs: 400,
     });
     vadRef.current = vad;
+    onsetsRef.current = [];
 
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {

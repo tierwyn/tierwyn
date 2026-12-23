@@ -6,8 +6,22 @@
 
 export type VadState = 'idle' | 'speaking' | 'pause';
 
+/** Mic measurements at the moment speech was detected, for the call log. */
+export interface VadOnset {
+  /** Mean / peak RMS over the onset candidate. */
+  rms: number;
+  peak: number;
+  floor: number;
+  /** RMS the frames had to exceed (includes the playback boost). */
+  threshold: number;
+  /** TTS was playing. */
+  tts: boolean;
+  /** Ms since TTS last started (`tts`) or stopped; absent if it has not changed since calibration. */
+  ttsMs?: number;
+}
+
 export type VadEvent =
-  | { type: 'utteranceStart'; startT: number }
+  | { type: 'utteranceStart'; startT: number; onset: VadOnset }
   | { type: 'resumed' }
   | { type: 'tentativeEnd'; startT: number; endT: number }
   | { type: 'utteranceEnd'; startT: number; endT: number; capped?: true };
@@ -75,6 +89,10 @@ export function createVad(cfg: VadConfig): Vad {
   let frozenFloor = FLOOR_MIN;
   let playback = false;
   let floorFreezeUntil = 0;
+  let playbackChangedT: number | null = null;
+  let onsetSum = 0;
+  let onsetPeak = 0;
+  let onsetFrames = 0;
   let muted = false;
   let lastT = 0;
   let firstT: number | null = null;
@@ -105,6 +123,7 @@ export function createVad(cfg: VadConfig): Vad {
     tentativeEmitted = false;
     lastT = 0;
     floorFreezeUntil = 0;
+    playbackChangedT = null;
     firstT = null;
     calibrated = false;
     calibValues = [];
@@ -159,7 +178,13 @@ export function createVad(cfg: VadConfig): Vad {
     switch (state) {
       case 'idle': {
         if (frame.rms > onset) {
-          if (onsetCandidateSince === null) onsetCandidateSince = frame.t;
+          if (onsetCandidateSince === null) {
+            onsetCandidateSince = frame.t;
+            onsetSum = onsetPeak = onsetFrames = 0;
+          }
+          onsetSum += frame.rms;
+          onsetPeak = Math.max(onsetPeak, frame.rms);
+          onsetFrames++;
           if (frame.t - onsetCandidateSince >= minOnset) {
             startT = onsetCandidateSince - cfg.preRollMs;
             lastVoicedT = frame.t;
@@ -169,7 +194,18 @@ export function createVad(cfg: VadConfig): Vad {
             state = 'speaking';
             onsetCandidateSince = null;
             tentativeEmitted = false;
-            events.push({ type: 'utteranceStart', startT });
+            events.push({
+              type: 'utteranceStart',
+              startT,
+              onset: {
+                rms: onsetSum / onsetFrames,
+                peak: onsetPeak,
+                floor,
+                threshold: onset,
+                tts: playback,
+                ...(playbackChangedT !== null ? { ttsMs: frame.t - playbackChangedT } : {}),
+              },
+            });
           }
         } else {
           onsetCandidateSince = null;
@@ -261,6 +297,7 @@ export function createVad(cfg: VadConfig): Vad {
     setPlayback(on: boolean) {
       // Transition only: the TTS queue reports "stopped" more than once.
       if (playback && !on) floorFreezeUntil = lastT + POST_PLAYBACK_FREEZE_MS;
+      if (playback !== on && lastT > 0) playbackChangedT = lastT;
       playback = on;
     },
     setMuted(on: boolean) { muted = on; if (on) reset(); },

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
-import { mkdtempSync, rmSync, readFileSync, existsSync } from 'fs';
+import { mkdtempSync, rmSync, readFileSync, readdirSync, existsSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import Database from 'better-sqlite3';
@@ -826,6 +826,7 @@ describe('voice-call routes', () => {
       const fd = new FormData();
       fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
       fd.append('durationSec', '8');
+      fd.append('mic', JSON.stringify({ clipRms: 0.02, onsets: [{ rms: 0.05, tts: true }] }));
       const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
       expect(turn.status).toBe(200);
       expect(calls).toHaveLength(2);
@@ -837,6 +838,9 @@ describe('voice-call routes', () => {
         { t: 'say', text: 'On it.' },
         { t: 'done' },
       ]);
+      const dir = join(dataDir, 'voice-call-log');
+      const row = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]!), 'utf8').trim().split('\n').at(-1)!);
+      expect(row.mic).toEqual({ clipRms: 0.02, onsets: [{ rms: 0.05, tts: true }] });
     } finally {
       await close();
     }

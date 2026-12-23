@@ -7,6 +7,7 @@ import {
   appendVoiceCallLog,
   formatJournalLine,
   logVoiceCallTurn,
+  parseMicStats,
   sweepVoiceCallLogs,
   VOICE_CALL_LOG_TTL_MS,
 } from './callLog.js';
@@ -95,6 +96,13 @@ describe('appendVoiceCallLog + sweep', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('keeps only known numeric mic fields', () => {
+    expect(parseMicStats(JSON.stringify({
+      clipRms: 0.0123456, note: 'text', onsets: [{ rms: 0.05, tts: true, ttsMs: 1240, floor: 'x', heard: 'secret' }],
+    }))).toEqual({ clipRms: 0.01235, onsets: [{ rms: 0.05, tts: true, ttsMs: 1240 }] });
+    for (const bad of [undefined, 'nope', 'null', '1', 'x'.repeat(5000)]) expect(parseMicStats(bad)).toBeUndefined();
   });
 
   it('ignores a non-uuid call id', () => {

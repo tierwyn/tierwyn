@@ -11,6 +11,8 @@ export interface QueuedUtterance<TAudio> {
   guard?: boolean;
   /** Held segment of this push-to-talk recording, so a cancel can drop it. */
   rec?: number;
+  /** JSON mic measurements for the server's call log. */
+  mic?: string;
 }
 
 export type DrainNext<TAudio> =

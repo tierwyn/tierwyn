@@ -56,6 +56,7 @@ import {
 } from '../voiceCall/prompt.js';
 import {
   logVoiceCallTurn,
+  parseMicStats,
   sweepVoiceCallLogs,
   type JournalTag,
 } from '../voiceCall/callLog.js';
@@ -609,6 +610,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
                 reading: extra.reading,
                 digestLen,
                 forward: extra.forward,
+                mic: parseMicStats(body.mic),
               },
             });
           } catch { /* journal/log never fail the turn */ }
