@@ -26,3 +26,14 @@ export function stepTurnWatch(watch: TurnWatch, i: TurnWatchInput): { watch: Tur
   if (!watch.sawRunning) return { watch: IDLE_TURN_WATCH, edge: null };
   return { watch: IDLE_TURN_WATCH, edge: watch.gap ? 'end-after-gap' : 'end' };
 }
+
+/**
+ * Spoken-message cursor once a turn's report is posted. The server's report covers
+ * everything up to now, so the same reply must not be reported again when it lands
+ * on screen later (chat switched back, transcript refetched, late event flush).
+ * `viewedTs` is the call chat's latest message, null when another chat is on screen;
+ * it wins when this device's clock runs behind the server's.
+ */
+export function cursorAfterReport(viewedTs: number | null, now: number): number {
+  return Math.max(viewedTs ?? 0, now);
+}

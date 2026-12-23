@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { isCallRunning } from './callRunning.js';
-import { IDLE_TURN_WATCH, stepTurnWatch, type TurnEdge, type TurnWatchInput } from './turnWatch.js';
+import { cursorAfterReport, IDLE_TURN_WATCH, stepTurnWatch, type TurnEdge, type TurnWatchInput } from './turnWatch.js';
 
 const run = (inputs: TurnWatchInput[]): Array<TurnEdge | null> => {
   let watch = IDLE_TURN_WATCH;
@@ -43,6 +43,22 @@ describe('stepTurnWatch', () => {
       { running: false, synced: false }, { running: true, synced: false },
       { running: false, synced: false }, { running: false, synced: true },
     ])).toEqual([null, null, null, null]);
+  });
+});
+
+describe('cursorAfterReport', () => {
+  it('covers a reply that only lands on screen after its report', () => {
+    const replyTs = 1_000;
+    expect(replyTs > cursorAfterReport(null, 1_050)).toBe(false);
+    expect(2_000 > cursorAfterReport(null, 1_050)).toBe(true);
+  });
+  it('keeps the on-screen message covered when the device clock is behind', () => {
+    expect(cursorAfterReport(1_000, 400)).toBe(1_000);
+  });
+  it('is set before every end-of-turn report, never from another chat\'s events', () => {
+    const src = readFileSync(new URL('../useVoiceCall.ts', import.meta.url), 'utf8');
+    expect(src).toMatch(/cursorAfterReport\(viewedTs, Date\.now\(\)\);\s*void postTurn\(line, \{ kind: 'report' \}\);/);
+    expect(src).toContain('const viewedTs = opts.conversationId === callConversationId ? latestFinalMsgTs(opts.events) : null;');
   });
 });
 

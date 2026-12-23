@@ -33,7 +33,7 @@ import {
   replyGuarded,
   settleAnnouncement,
 } from './voiceCall/announce.js';
-import { IDLE_TURN_WATCH, stepTurnWatch } from './voiceCall/turnWatch.js';
+import { cursorAfterReport, IDLE_TURN_WATCH, stepTurnWatch } from './voiceCall/turnWatch.js';
 import { clampSendDelayMs } from './voiceCall/sendWindow.js';
 import {
   beginPtt,
@@ -1233,19 +1233,18 @@ function latestFinalMsgTs(events: NormalisedEvent[]): number | null {
       if (edge === 'start') line.runningSince = Date.now();
     } else if (edge) {
       line.runningSince = null;
-      if (edge === 'end-after-gap') {
-        // The transcript is still being refetched: let the server summarise, and
-        // don't report the same turn again when its message lands on screen.
-        line.lastSpokenMsgTs = Date.now();
-      } else if (opts.conversationId === callConversationId) {
-        const ts = latestFinalMsgTs(opts.events);
-        if (ts !== null) line.lastSpokenMsgTs = ts;
+      // opts.events belongs to the chat on screen, which may not be the call's.
+      const viewedTs = opts.conversationId === callConversationId ? latestFinalMsgTs(opts.events) : null;
+      // After a gap the transcript is still being refetched: let the server summarise.
+      if (edge === 'end' && opts.conversationId === callConversationId) {
         const direct = shortPlainProseFromEvents(opts.events);
         if (direct) {
+          if (viewedTs !== null) line.lastSpokenMsgTs = viewedTs;
           speak(line, direct);
           return;
         }
       }
+      line.lastSpokenMsgTs = cursorAfterReport(viewedTs, Date.now());
       void postTurn(line, { kind: 'report' });
     } else if (opts.conversationId === callConversationId) {
       // Catch fast pure-prose replies where callRunning === true was never observed by React.
