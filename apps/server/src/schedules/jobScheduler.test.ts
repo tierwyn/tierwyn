@@ -1530,3 +1530,74 @@ describe('JobScheduler start fallbacks', () => {
     expect(seen?.profile?.id).toBe('claude-code:opus-4.8');
   });
 });
+
+describe('JobScheduler start selection failures', () => {
+  const FALLBACK = 'claude-code:haiku-4.5';
+
+  async function seed() {
+    const { seedCatalogue, enableAllAgents, seedDefaultSettings } = await import('../db/seed.js');
+    const { catalogue } = await import('../catalogue.js');
+    const { setDb } = await import('../db/index.js');
+    seedDefaultSettings(db);
+    seedCatalogue(db);
+    enableAllAgents(db);
+    setDb(db);
+    catalogue.load(db);
+  }
+
+  it('a throw during selection fails the run instead of leaving it pending', async () => {
+    await seed();
+    const job = seedJob({ fallbackProfileIds: [FALLBACK], carryContextEnabled: true });
+    setPendingContext(db, job.id, { text: 'keep me', source: 'operator' });
+    const dispatchTick = vi.fn(async () => {});
+    await new JobScheduler({
+      getDb: () => db, dispatchTick,
+      isAgentInstalled: () => { throw new Error('boom'); },
+    }).tickOnce();
+    expect(dispatchTick).not.toHaveBeenCalled();
+    expect(listRunsForJob(db, job.id)[0]).toMatchObject({ status: 'failed', error: 'start_failed: boom' });
+    expect(listSteps(db, job.id)[0]!.status).toBe('ready');
+    expect(JSON.stringify(getJob(db, job.id))).toContain('keep me');
+  });
+
+  it('reclaims a pending run orphaned by a restart, but not one still selecting', async () => {
+    await seed();
+    const job = seedJob({ fallbackProfileIds: [FALLBACK] });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const first = new JobScheduler({
+      getDb: () => db, dispatchTick: async () => {}, isAgentInstalled: () => true,
+      probeUsageCard: async () => { await gate; return { groups: [], installed: true }; },
+    });
+    const inFlight = first.tickOnce();
+    await vi.waitFor(() => expect(listRunsForJob(db, job.id)[0]?.status).toBe('pending'));
+    expect(first.reclaimStuck()).toBe(0);
+    // A second instance on the same DB stands in for the restarted process.
+    const restarted = new JobScheduler({ getDb: () => db, dispatchTick: async () => {} });
+    expect(restarted.reclaimStuck()).toBe(1);
+    expect(listRunsForJob(db, job.id)[0]).toMatchObject({ status: 'failed', error: 'reclaimed_pending' });
+    release();
+    await inFlight;
+  });
+
+  it('a disconnected host with fallbacks still auto-disables the job', async () => {
+    await seed();
+    const { createPendingHost } = await import('../repositories/remoteHosts.js');
+    const host = createPendingHost(db, 'box', 'tok', Date.now() + 60_000);
+    const rProj = createProject(db, { name: 'rp', rootPath: '/tmp/rp', remoteHostId: host.id });
+    const rHome = createConversation(db, { projectId: rProj.id, title: 'h', kind: 'schedule_home' }).id;
+    const job = seedJob({ projectId: rProj.id, homeConversationId: rHome, fallbackProfileIds: [FALLBACK] });
+    let clock = Date.now();
+    const scheduler = new JobScheduler({
+      getDb: () => db, dispatchTick: async () => {}, now: () => clock,
+      remoteHostView: () => ({ id: host.id, name: 'box', state: 'disconnected', allowMcpSecrets: true, createdAt: 0 }),
+    });
+    for (let i = 0; i < HOST_MISS_AUTO_DISABLE; i++) {
+      await scheduler.tickOnce();
+      clock += 3_600_000;
+    }
+    expect(listRunsForJob(db, job.id)[0]!.error)
+      .toBe('host_disconnected: profile claude-code:opus-4.8 not available on host');
+    expect(getJob(db, job.id)!.enabled).toBe(false);
+  });
+});

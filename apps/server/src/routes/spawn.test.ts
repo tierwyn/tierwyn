@@ -1473,7 +1473,49 @@ describe('Spawn role fallbacks', () => {
     expect(spy).toHaveBeenCalledWith(expect.objectContaining({ profileId: FALLBACK }));
     expect(lastSessionForConversation(getDb(), (await res.json() as { conversationId: string }).conversationId)?.agentModelId)
       .toBe(FALLBACK);
-    expect(markers.some((m) => m.text.includes('Started on'))).toBe(true);
+    const spawned = markers.find((m) => m.kind === 'spawned')!;
+    expect(spawned.fallbackNote).toContain('Started on');
+    await vi.waitFor(() => expect(markers.some((m) => m.kind === 'fallback')).toBe(true));
+    expect(markers.find((m) => m.kind === 'fallback')).toMatchObject({ childConversationId: '' });
+  });
+
+  it('a fallback child\'s ◀ result marker and notify lead with the fallback note', async () => {
+    attachFallbacks(PRIMARY, [FALLBACK]);
+    dbDisable(PRIMARY);
+    const watchMod = await import('../spawn/watch.js');
+    vi.spyOn(watchMod, 'watchChildResult').mockImplementationOnce(() => ({
+      promise: Promise.resolve({ prose: 'ok', degenerate: false, errored: false }),
+      cancel: () => {},
+      fail: () => {},
+    }));
+    vi.spyOn(mgr, 'handlePrompt').mockResolvedValue('s1');
+    const markers: { kind: string; text: string }[] = [];
+    vi.spyOn(mgr, 'recordSpawnMarker').mockImplementation((_id, marker) => { markers.push(marker); });
+    const res = await post({ parentConversationId: parentId, role: 'impl', prompt: 'x', wait: true });
+    expect(res.status).toBe(200);
+    expect(markers.find((m) => m.kind === 'result')!.text).toMatch(/^Started on .*\n\n◀ result: ok$/);
+  });
+
+  it('a role-less approval keeps the role, so approve re-selects on that list', async () => {
+    updateCompactionSettings(getDb(), { spawnApprovalRequired: true });
+    // FALLBACK is a fallback of `impl` and the primary of `other`.
+    saveTemplate(getDb(), {
+      name: 'dual',
+      roles: [
+        { role: 'impl', profileId: PRIMARY, when: 't', fallbackProfileIds: [FALLBACK, THIRD] },
+        { role: 'other', profileId: FALLBACK, when: 't' },
+      ],
+    });
+    getDb().prepare('UPDATE conversations SET template_name = ? WHERE id = ?').run('dual', parentId);
+    dbDisable(PRIMARY);
+    const pending = await post({ parentConversationId: parentId, profileId: PRIMARY, prompt: 'x', wait: false });
+    expect(pending.status).toBe(202);
+    const { requestId } = await pending.json() as { requestId: string };
+    expect(listPendingForConversation(getDb(), parentId)[0]).toMatchObject({ role: 'impl', profileId: FALLBACK });
+    dbDisable(FALLBACK);
+    const spy = vi.spyOn(mgr, 'handlePrompt').mockResolvedValue('s1');
+    expect((await approve(requestId, true)).status).toBe(200);
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ profileId: THIRD }));
   });
 
   it('bearer naming the fallback profile id still starts the primary when it is usable', async () => {

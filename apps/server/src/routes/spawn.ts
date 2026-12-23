@@ -1,7 +1,7 @@
 import type { Express, Request, Response } from 'express';
 import type { Database } from 'better-sqlite3';
 import type { SpawnEdgeOutcome, SpawnRequest, SpawnResponse, SpawnResultResponse, SpawnTemplateRole, SpawnStopResponse, GrokBotLifecycleStatus, RemoteHostView, HandoffOverride } from '@tierwyn/shared';
-import { agentSupportsPermissionMode, agentTakesBarePrompt, grokBotUsable, hostHasFeature, interactionModeRequiresPermissionCapable, isolatedAgentAllowed, monotonicChildSandbox, profileAvailableOnHost, resolveSpawnWorkdir, resolveSpawnDesignation, resolveTimerFireAt, TIMER_MAX_PROMPT_CHARS, agentDeferCapError, BARE_PROMPT_ADAPTERS, roleProfileIds } from '@tierwyn/shared';
+import { agentSupportsPermissionMode, findRoleForProfile, agentTakesBarePrompt, grokBotUsable, hostHasFeature, interactionModeRequiresPermissionCapable, isolatedAgentAllowed, monotonicChildSandbox, profileAvailableOnHost, resolveSpawnWorkdir, resolveSpawnDesignation, resolveTimerFireAt, TIMER_MAX_PROMPT_CHARS, agentDeferCapError, BARE_PROMPT_ADAPTERS, roleProfileIds } from '@tierwyn/shared';
 import { frameSubagentProse, failureHint, proseFromEvents, sanitizeToken, shortReason } from '../spawn/prose.js';
 import { tryMeshCallerRate } from '../mesh/rate.js';
 import { watchChildResult, type ChildWatchResult } from '../spawn/watch.js';
@@ -109,11 +109,6 @@ interface Deps {
   probeUsageCard?: (agentType: string, model: string) => Promise<UsageCardInput>;
   /** Missing in tests → treat every agent as installed. */
   isAgentInstalled?: (agentType: string) => boolean;
-}
-
-function findRoleForProfile(roles: SpawnTemplateRole[], profileId: string): SpawnTemplateRole | undefined {
-  return roles.find((r) => r.profileId === profileId)
-    ?? roles.find((r) => (r.fallbackProfileIds ?? []).includes(profileId));
 }
 
 interface SpawnAuth {
@@ -260,8 +255,10 @@ async function dispatchSpawnInner(
     // Selection always starts at the role primary. Naming a fallback does not skip it.
     profileId = templateRole.profileId;
   } else {
-    // Manual (operator cookie) — unrestricted: any enabled catalogue profile,
-    // template optional. Fallbacks run only when the operator named a role.
+    // Manual (operator cookie): any enabled catalogue profile, template optional.
+    // With a role (and optional profileId on that role's list) it behaves like a
+    // bearer spawn: the profileId must be on the list and selection starts at the
+    // primary. profileId without role is used exactly, with no fallbacks.
     if (!profileId && role) {
       templateRole = template?.roles.find((r) => r.role === role);
       if (!templateRole) { res.status(400).json({ error: `role "${role}" not found in the conversation template`, ...helpHint('spawn') }); return; }
@@ -296,6 +293,14 @@ async function dispatchSpawnInner(
       mcpServers: templateRole!.mcpServers,
       grokBotBusy: sessionManager.activeSessions().some((s) => s.agentType === 'grok-bot'),
       grokBotUsable: grokBotUsable(deps.grokBotStatus?.()),
+      grokBotAllowed: (id) => {
+        try {
+          assertGrokBotAllowedInProject(db, parent.id, parent.projectId, id, 'grok-bot');
+          return true;
+        } catch {
+          return false;
+        }
+      },
       probeUsageCard: deps.probeUsageCard,
       isAgentInstalled: deps.isAgentInstalled ?? (() => true),
     });
@@ -322,8 +327,6 @@ async function dispatchSpawnInner(
         return;
       }
     }
-  } else if (!profile) {
-    res.status(400).json({ error: `unknown or disabled profile: ${profileId}` }); return;
   }
   if (!profile) { res.status(400).json({ error: `unknown or disabled profile: ${profileId}` }); return; }
 
@@ -369,7 +372,8 @@ async function dispatchSpawnInner(
     const pendingRow = createSpawnRequest(db, {
       parentConversationId: parent.id,
       parentSessionId,
-      role,
+      // Stored even when the caller sent only profileId, so approval re-selects on the same role.
+      role: role ?? templateRole?.role,
       profileId,
       prompt: redactAll(body.prompt),
       workdir: body.workdir,
@@ -579,7 +583,10 @@ async function dispatchSpawnInner(
   sessionManager.recordSpawnMarker(parent.id, {
     kind: 'spawned', childConversationId: child.id, childTitle: child.title,
     text: `⇪ spawned → ${child.title} — ${firstLine}${byNote}${suppressionNote}${fallbackMarker ? ` — ${fallbackMarker}` : ''}`, role, workdir: workdirPath,
+    ...(fallbackMarker ? { fallbackNote: fallbackMarker } : {}),
   });
+  // Server-authored, so it sits outside any untrusted frame.
+  const withFallback = (text: string) => (fallbackMarker ? `${fallbackMarker}\n\n${text}` : text);
 
   // Stall owns its side-effects (marker + edge + optional server-authored notify).
   // Rejection must NOT also call onResult → no fake `◀ result:` with mid-turn prose.
@@ -593,8 +600,9 @@ async function dispatchSpawnInner(
       const durationMs = spawnEdgeDurationMs(edge.createdAt);
       sessionManager.recordSpawnMarker(parent.id, {
         kind: 'stalled', childConversationId: childId,
-        text: `⏱ ${childId} stalled: no output for ${Math.round(silentMs / 1000)}s`,
+        text: withFallback(`⏱ ${childId} stalled: no output for ${Math.round(silentMs / 1000)}s`),
         role, workdir: workdirPath,
+        ...(fallbackMarker ? { fallbackNote: fallbackMarker } : {}),
         ...(durationMs !== undefined ? { durationMs } : {}),
       });
       const stuck = sessionManager.activeSessionForConversation(childId);
@@ -605,9 +613,11 @@ async function dispatchSpawnInner(
         const who = role ?? profile.label;
         sessionManager.notifyParentSubagentResult(
           parent.id,
-          `Sub-agent (${who}) stalled after ${Math.round(silentMs / 1000)}s with no output. `
-            + `Its partial transcript is available via GET /spawn/${childId}/result`
-            + `?parentConversationId=${parent.id}. Re-spawn it if the task still matters.`,
+          withFallback(
+            `Sub-agent (${who}) stalled after ${Math.round(silentMs / 1000)}s with no output. `
+              + `Its partial transcript is available via GET /spawn/${childId}/result`
+              + `?parentConversationId=${parent.id}. Re-spawn it if the task still matters.`,
+          ),
           { role: who, childConversationId: childId },
         );
       }
@@ -632,7 +642,8 @@ async function dispatchSpawnInner(
     const durationMs = spawnEdgeDurationMs(edge.createdAt);
     sessionManager.recordSpawnMarker(parent.id, {
       kind: 'result', childConversationId: child.id,
-      text: marker, role, workdir: workdirPath,
+      text: withFallback(marker), role, workdir: workdirPath,
+      ...(fallbackMarker ? { fallbackNote: fallbackMarker } : {}),
       ...(durationMs !== undefined ? { durationMs } : {}),
     });
     const sid = childSessionId ?? sessionManager.activeSessionForConversation(child.id)?.id;
@@ -655,7 +666,7 @@ async function dispatchSpawnInner(
           : frameSubagentProse(prose, { role: who, childConversationId: child.id });
       sessionManager.notifyParentSubagentResult(
         parent.id,
-        fallbackMarker ? `${fallbackMarker}\n\n${notifyText}` : notifyText,
+        withFallback(notifyText),
         { role: who, childConversationId: child.id },
       );
     }
@@ -691,7 +702,8 @@ async function dispatchSpawnInner(
     childSessionId = sid;
     if (sid && fallbackMarker) {
       sessionManager.recordSpawnMarker(child.id, {
-        kind: 'spawned', childConversationId: child.id,
+        // Empty child id: a note in the child's own chat, not a self-linked spawn card.
+        kind: 'fallback', childConversationId: '',
         text: fallbackMarker, role, workdir: workdirPath,
       });
     }

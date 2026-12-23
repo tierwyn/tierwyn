@@ -346,8 +346,8 @@ export function createScheduleDispatch(
           tickSessionId = sessionId;
           if (sessionId && fallbackMarker) {
             deps.sessionManager.recordSpawnMarker(convId, {
-              kind: 'spawned',
-              childConversationId: convId,
+              kind: 'fallback',
+              childConversationId: '',
               text: fallbackMarker,
             });
           }

@@ -790,6 +790,10 @@ export function listStuckRunningRuns(db: Database, olderThanMs: number): Schedul
   ).map(toRun);
 }
 
+export function listPendingRuns(db: Database): ScheduleRun[] {
+  return (db.prepare(`SELECT * FROM schedule_runs WHERE status = 'pending'`).all() as RunRow[]).map(toRun);
+}
+
 export function hasActiveRun(db: Database, jobId: string): boolean {
   const row = db.prepare(
     `SELECT 1 FROM schedule_runs WHERE job_id = ? AND status IN ('pending','running') LIMIT 1`

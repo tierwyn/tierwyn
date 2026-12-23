@@ -297,4 +297,30 @@ describe('selectStartProfile', () => {
     expect(r.profile.id).toBe(CLAUDE);
     expect(r.marker).toContain('unavailable');
   });
+
+  it('stops probing once the total budget is spent and takes the next entry', async () => {
+    const probe = vi.fn((_a: string, _m: string) => new Promise<UsageCardInput>(() => {}));
+    const r = await selectStartProfile({
+      db,
+      profileIds: ['claude-code:opus-4.8', 'claude-code:haiku-4.5', 'claude-code:sonnet-4.6'],
+      project,
+      isAgentInstalled: () => true,
+      probeUsageCard: probe,
+      usageProbeBudgetMs: 0,
+    });
+    expect(r.ok).toBe(true);
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it('skips a Grok Bot the project does not allow', async () => {
+    const r = await selectStartProfile({
+      db,
+      profileIds: ['grok-bot:default', 'claude-code:haiku-4.5'],
+      project,
+      isAgentInstalled: () => true,
+      grokBotAllowed: () => false,
+    });
+    expect(r.ok && r.profile.id).toBe('claude-code:haiku-4.5');
+    expect(r.skipped[0]?.reason).toBe('grok_bot');
+  });
 });

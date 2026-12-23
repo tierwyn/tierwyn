@@ -33,10 +33,6 @@ export interface StartSkip {
   reason: StartSkipReason;
 }
 
-export interface StartCandidate {
-  profileId: string;
-}
-
 export interface SelectStartProfileInput {
   db: Database;
   profileIds: readonly string[];
@@ -51,11 +47,15 @@ export interface SelectStartProfileInput {
   needsVision?: boolean;
   grokBotBusy?: boolean;
   grokBotUsable?: boolean;
+  /** False when the project does not allow this Grok Bot profile. */
+  grokBotAllowed?: (profileId: string) => boolean;
   probeUsageCard?: (agentType: string, model: string) => Promise<UsageCardInput>;
   /** Override PATH/host install probe. Default: discoverInstalledAgents(db). */
   isAgentInstalled?: (agentType: string) => boolean;
   /** Test seam; production uses 5 s. */
   usageProbeTimeoutMs?: number;
+  /** Cap on all probes together (default 10 s); later entries count as available. */
+  usageProbeBudgetMs?: number;
 }
 
 export type SelectStartProfileResult =
@@ -63,6 +63,7 @@ export type SelectStartProfileResult =
   | { ok: false; error: string; skipped: StartSkip[] };
 
 const USAGE_PROBE_MS = 5_000;
+const USAGE_BUDGET_MS = 10_000;
 
 const MARKER_FRAGMENT: Record<StartSkipReason, string> = {
   limited: 'limited',
@@ -134,6 +135,7 @@ function skip(profileId: string, label: string, reason: StartSkipReason): StartS
 export async function selectStartProfile(input: SelectStartProfileInput): Promise<SelectStartProfileResult> {
   const list = walkList(input.profileIds);
   const probeUsage = list.length > 1;
+  const probeDeadline = Date.now() + (input.usageProbeBudgetMs ?? USAGE_BUDGET_MS);
   const skipped: StartSkip[] = [];
   const viewFn = hostViewFor(input.project, input.hostView);
   const installedCache = input.isAgentInstalled
@@ -204,16 +206,20 @@ export async function selectStartProfile(input: SelectStartProfileInput): Promis
       continue;
     }
 
-    if (profile.agentType === 'grok-bot' && (input.grokBotUsable === false || input.grokBotBusy)) {
+    if (
+      profile.agentType === 'grok-bot'
+      && (input.grokBotUsable === false || input.grokBotBusy || input.grokBotAllowed?.(profileId) === false)
+    ) {
       skipped.push(skip(profileId, label, 'grok_bot'));
       continue;
     }
 
-    if (probeUsage && input.probeUsageCard) {
+    const probeLeft = probeDeadline - Date.now();
+    if (probeUsage && input.probeUsageCard && probeLeft > 0) {
       try {
         const card = await withTimeout(
           input.probeUsageCard(profile.agentType, profile.model),
-          input.usageProbeTimeoutMs ?? USAGE_PROBE_MS,
+          Math.min(input.usageProbeTimeoutMs ?? USAGE_PROBE_MS, probeLeft),
         );
         if (classifyUsageCard(card).kind === 'limited') {
           skipped.push(skip(profileId, label, 'limited'));

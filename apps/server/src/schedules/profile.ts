@@ -71,6 +71,15 @@ export async function selectJobStartProfile(
     grokBotUsable: opts.grokBotUsable,
     isAgentInstalled: opts.isAgentInstalled,
   });
-  if (!selected.ok) return { ok: false, error: selected.error };
+  if (!selected.ok) {
+    // Scheduler auto-disable matches the `host_disconnected` prefix.
+    const miss = selected.skipped.find((s) => s.reason === 'host_disconnected');
+    return {
+      ok: false,
+      error: miss
+        ? `host_disconnected: profile ${miss.profileId} not available on host`
+        : selected.error,
+    };
+  }
   return selected;
 }

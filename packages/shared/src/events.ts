@@ -71,12 +71,14 @@ export interface PromptAttachment {
 
 export interface SpawnMarker {
   // heartbeat is no longer emitted; kept so old transcript rows parse and the UI can hide them
-  kind: 'spawned' | 'result' | 'heartbeat' | 'stalled' | 'denied' | 'expired' | 'message' | 'stopped' | 'handover';
+  kind: 'spawned' | 'result' | 'heartbeat' | 'stalled' | 'denied' | 'expired' | 'message' | 'stopped' | 'handover' | 'fallback';
   childConversationId: string;  // ponytail: '' for denied/expired (no child created), keeps web grouping compat
   childTitle?: string;
   text: string;
   role?: string;
   workdir?: string;
+  /** Server-authored "Started on X because Y was …" for a child that started on a fallback. */
+  fallbackNote?: string;
   /** Wall-clock ms from spawn_edges.created_at to resolve/stall. Absent on non-terminal markers. */
   durationMs?: number;
 }

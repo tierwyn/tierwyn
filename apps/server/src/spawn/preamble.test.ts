@@ -1271,3 +1271,16 @@ describe('preamble progressive disclosure', () => {
   });
 });
 
+
+describe('filterRolesForMode one entry must pass every check', () => {
+  it('drops a role whose checks are only met by different profiles', () => {
+    const template = { name: 't', roles: [{ role: 'x', profileId: 'claude-code:a', when: 'w', fallbackProfileIds: ['pi:b'] }] };
+    const out = filterRolesForMode(
+      template, 'prompt',
+      (id) => id.split(':')[0],
+      undefined,
+      (id) => id !== 'claude-code:a',
+    );
+    expect(out).toEqual([]);
+  });
+});

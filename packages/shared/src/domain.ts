@@ -1389,6 +1389,15 @@ export interface SpawnTemplateRole {
   fallbackProfileIds?: string[];
 }
 
+/** The role naming this profile; a primary match wins over a fallback match. */
+export function findRoleForProfile<T extends Pick<SpawnTemplateRole, 'profileId' | 'fallbackProfileIds'>>(
+  roles: readonly T[],
+  profileId: string,
+): T | undefined {
+  return roles.find((r) => r.profileId === profileId)
+    ?? roles.find((r) => (r.fallbackProfileIds ?? []).includes(profileId));
+}
+
 /** Primary first, then fallbacks, trimmed, blanks dropped, first occurrence kept. */
 export function roleProfileIds(role: Pick<SpawnTemplateRole, 'profileId' | 'fallbackProfileIds'>): string[] {
   const out: string[] = [];

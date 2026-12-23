@@ -60,23 +60,16 @@ export function filterRolesForMode(
 ): SpawnTemplateRole[] {
   const permissionGated = interactionModeRequiresPermissionCapable(parentInteractionMode);
   let roles = template.roles;
-  if (permissionGated && resolveAgentType) {
-    roles = roles.filter((r) =>
-      roleProfileIds(r).some((id) => PERMISSION_CAPABLE_ADAPTERS.has(resolveAgentType(id) ?? '')),
-    );
-  }
-  if (isAgentUsable && resolveAgentType) {
-    roles = roles.filter((r) =>
-      roleProfileIds(r).some((id) => {
-        const t = resolveAgentType(id);
-        if (!t) return true;
-        return isAgentUsable(t);
-      }),
-    );
-  }
-  if (isProfileUsable) {
-    roles = roles.filter((r) => roleProfileIds(r).some((id) => isProfileUsable(id)));
-  }
+  // One entry must pass every check; separate `.some()` passes could mix profiles.
+  roles = roles.filter((r) =>
+    roleProfileIds(r).some((id) => {
+      if (isProfileUsable && !isProfileUsable(id)) return false;
+      if (!resolveAgentType) return true;
+      const t = resolveAgentType(id);
+      if (permissionGated && !PERMISSION_CAPABLE_ADAPTERS.has(t ?? '')) return false;
+      return !isAgentUsable || !t || isAgentUsable(t);
+    }),
+  );
   return roles;
 }
 

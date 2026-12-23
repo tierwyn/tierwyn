@@ -1380,6 +1380,10 @@ describe('schedule job start fallbacks', () => {
       return typeof p.chunk === 'string' ? p.chunk : '';
     });
     expect(texts.some((t) => /Started on .* because .* was disabled/.test(t))).toBe(true);
+    const marker = listEventsForConversation(db, run.conversationId!)
+      .map((e) => (e.payload as { spawnMarker?: unknown }).spawnMarker)
+      .find(Boolean);
+    expect(marker).toMatchObject({ kind: 'fallback', childConversationId: '' });
   });
 
   it('confirmed limited primary is skipped; unclassified starts the primary', async () => {

@@ -210,6 +210,11 @@ describe('POST /projects/:projectId/schedules', () => {
     expect((await bad.json() as { error: string }).error).toMatch(/fallbacks are not supported/);
   });
 
+  it('rejects Grok Bot as a fallback', async () => {
+    const { res } = await createJobViaApi({ fallbackProfileIds: ['grok-bot:default'] });
+    expect(res.status).toBe(400);
+  });
+
   it('404s for an unknown project', async () => {
     const res = await fetch(`${base}/projects/nope/schedules`, {
       method: 'POST',

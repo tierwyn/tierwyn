@@ -24,7 +24,7 @@ export function ScheduleFallbackField({ items, onChange, primaryId, profiles, pr
         problem={(item, i) => roleFallbackProblem(item, i, items, primaryId, profiles)}
         renderItem={(item, _i, replace) => (
           <ModelSelector
-            profiles={profiles}
+            profiles={profiles.filter((p) => p.agentType !== 'grok-bot')}
             profilesLoaded={profilesLoaded}
             selectedProfileId={item}
             allowEmpty

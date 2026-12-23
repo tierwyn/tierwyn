@@ -7,7 +7,7 @@ import { agentTakesBarePrompt, SCHEDULE_INHERIT_PROFILE_ID } from '@tierwyn/shar
 import {
   claimDueJobs, hasActiveRun, createRun, updateRun, selectCurrentStep,
   updateStepStatus, setNextFireAt, setJobEnabled, getJob, getStep, getRun,
-  listStuckRunningRuns, listSteps, consumePendingContext, healInfraBlockedSteps,
+  listPendingRuns, listStuckRunningRuns, listSteps, consumePendingContext, healInfraBlockedSteps,
   pruneInertOperatorHoleRows, setDeferredFire, claimDeferredFire,
   listJobsWithDeferredFire, listRunsForJob,
 } from '../repositories/schedules.js';
@@ -118,6 +118,7 @@ export interface JobSchedulerDeps {
 export class JobScheduler {
   private timer: ReturnType<typeof setInterval> | undefined;
   private ticking = false;
+  private readonly starting = new Set<string>();
   /** In-memory map: conversationId → active schedule run binding (no DB hit for mid-run status). */
   private readonly activeRunsByConversation = new Map<string, ActiveRunBinding>();
 
@@ -382,66 +383,85 @@ export class JobScheduler {
     const run = createRun(db, { jobId: job.id, stepId: step?.id, status: 'pending', firedAt: now });
     if (step) updateStepStatus(db, step.id, 'running');
 
-    // Consume-once: only on non-skip tick start, and only when carry is enabled.
-    // Skipped overlap fires never reach this method.
-    let pendingContext: string | undefined;
-    if (job.carryContextEnabled) {
-      pendingContext = consumePendingContext(db, job.id);
-    }
-
-    const project = getProject(db, job.projectId);
-    const hostView = project?.remoteHostId
-      ? this.deps.remoteHostView?.(project.remoteHostId)
-      : undefined;
-    const fallbacks = job.fallbackProfileIds ?? [];
-    const useFallbacks = fallbacks.length > 0
-      && job.profileId !== SCHEDULE_INHERIT_PROFILE_ID
-      && job.executionMode !== 'resume_conversation';
-
+    // Selection awaits usage probes, so the row can sit in 'pending'. Track it so
+    // reclaimStuck can tell a live selection from an orphan (restart).
     let chosen: AgentProfile | undefined;
     let fallbackMarker: string | undefined;
-    if (useFallbacks) {
-      if (!project) {
-        this.finalizeRun(run.id, { status: 'failed', stepUpdated: false, error: 'project not found' });
-        return run;
-      }
-      const selected = await selectJobStartProfile(db, job, hostView, {
-        project,
-        interactionMode: getCompactionSettings(db).interactionMode ?? 'bypass',
-        probeUsageCard: this.deps.probeUsageCard,
-        isAgentInstalled: this.deps.isAgentInstalled,
-      });
-      if (!selected.ok) {
-        this.finalizeRun(run.id, { status: 'failed', stepUpdated: false, error: selected.error });
-        return run;
-      }
-      chosen = selected.profile;
-      fallbackMarker = selected.marker;
-    } else {
-      const selected = await selectJobStartProfile(db, job, hostView, {
-        project: project ?? { id: job.projectId, name: '', rootPath: '', createdAt: 0 },
-        interactionMode: 'bypass',
-      });
-      if (selected.ok) chosen = selected.profile;
-    }
+    let runToken = '';
+    let prompt = '';
+    this.starting.add(run.id);
+    try {
+      const project = getProject(db, job.projectId);
+      const hostView = project?.remoteHostId
+        ? this.deps.remoteHostView?.(project.remoteHostId)
+        : undefined;
+      const fallbacks = job.fallbackProfileIds ?? [];
+      const useFallbacks = fallbacks.length > 0
+        && job.profileId !== SCHEDULE_INHERIT_PROFILE_ID
+        && job.executionMode !== 'resume_conversation';
 
-    // Bare agents (Grok Bot): no run token — rebindRunToken('', …) is already a no-op.
-    const bare = !!chosen && agentTakesBarePrompt(chosen.agentType);
-    const runToken = bare
-      ? ''
-      : issueRunToken({ jobId: job.id, runId: run.id, conversationId: '' });
-    const prompt = renderTickPrompt({
-      promptTemplate: job.promptTemplate,
-      job,
-      step,
-      steps: listSteps(db, job.id),
-      runId: run.id,
-      stepApiBase: this.deps.stepApiBase ?? '',
-      runToken,
-      steer: job.steer,
-      pendingContext,
-      barePrompt: bare,
-    });
+      if (useFallbacks) {
+        if (!project) {
+          this.finalizeRun(run.id, { status: 'failed', stepUpdated: false, error: 'project not found' });
+          return run;
+        }
+        const selected = await selectJobStartProfile(db, job, hostView, {
+          project,
+          interactionMode: getCompactionSettings(db).interactionMode ?? 'bypass',
+          probeUsageCard: this.deps.probeUsageCard,
+          isAgentInstalled: this.deps.isAgentInstalled,
+        });
+        if (!selected.ok) {
+          this.finalizeRun(run.id, { status: 'failed', stepUpdated: false, error: selected.error });
+          return run;
+        }
+        chosen = selected.profile;
+        fallbackMarker = selected.marker;
+      } else {
+        const selected = await selectJobStartProfile(db, job, hostView, {
+          project: project ?? { id: job.projectId, name: '', rootPath: '', createdAt: 0 },
+          interactionMode: 'bypass',
+        });
+        if (selected.ok) chosen = selected.profile;
+      }
+
+      // Consume-once: only on non-skip tick start, and only when carry is enabled.
+      // Skipped overlap fires never reach this method. Consumed after selection so a
+      // start failure keeps the context for the next fire.
+      let pendingContext: string | undefined;
+      if (job.carryContextEnabled) {
+        pendingContext = consumePendingContext(db, job.id);
+      }
+
+      // Bare agents (Grok Bot): no run token — rebindRunToken('', …) is already a no-op.
+      const bare = !!chosen && agentTakesBarePrompt(chosen.agentType);
+      runToken = bare
+        ? ''
+        : issueRunToken({ jobId: job.id, runId: run.id, conversationId: '' });
+      prompt = renderTickPrompt({
+        promptTemplate: job.promptTemplate,
+        job,
+        step,
+        steps: listSteps(db, job.id),
+        runId: run.id,
+        stepApiBase: this.deps.stepApiBase ?? '',
+        runToken,
+        steer: job.steer,
+        pendingContext,
+        barePrompt: bare,
+      });
+    } catch (e) {
+      console.warn(`[schedules] job ${job.id} start failed:`, e);
+      this.finalizeRun(run.id, {
+        status: 'failed',
+        stepUpdated: false,
+        error: `start_failed: ${e instanceof Error ? e.message : String(e)}`,
+      });
+      return run;
+    } finally {
+      // Synchronous from here to updateRun('running'), so nothing can reclaim in between.
+      this.starting.delete(run.id);
+    }
 
     const running = updateRun(db, run.id, { status: 'running' }) ?? { ...run, status: 'running' as const };
     // conversationId often still empty — dispatch binds it after createConversation.
@@ -621,8 +641,14 @@ export class JobScheduler {
   reclaimStuck(): number {
     const db = this.deps.getDb();
     const now = this.now();
-    const candidates = listStuckRunningRuns(db, now);
     let count = 0;
+    // A 'pending' row this process is not starting was orphaned by a restart.
+    for (const run of listPendingRuns(db)) {
+      if (this.starting.has(run.id)) continue;
+      this.finalizeRun(run.id, { status: 'failed', stepUpdated: false, error: 'reclaimed_pending' });
+      count++;
+    }
+    const candidates = listStuckRunningRuns(db, now);
     for (const run of candidates) {
       const job = getJob(db, run.jobId);
       if (!job) continue;

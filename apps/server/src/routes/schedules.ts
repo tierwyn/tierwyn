@@ -8,7 +8,7 @@ import type {
 import {
   jobNameToSlug, agentSupportsPermissionMode, interactionModeRequiresPermissionCapable,
   parseScheduleVariables, checkPipelineRoles, fillStageRoles, monotonicChildSandbox,
-  MODEL_FALLBACKS_MAX, roleProfileIds, SCHEDULE_INHERIT_PROFILE_ID,
+  MODEL_FALLBACKS_MAX, findRoleForProfile, roleProfileIds, SCHEDULE_INHERIT_PROFILE_ID,
 } from '@tierwyn/shared';
 import {
   computeNextFireAt, computeUpcoming, parseIntervalExpr, parseOnceExpr,
@@ -968,10 +968,13 @@ export function registerScheduleAgentRoutes(app: Express, deps: AgentDeps): void
           }
           body.profileId = templateRole.profileId;
         } else if (body.profileId) {
-          if (!template.roles.some((r) => roleProfileIds(r).includes(body.profileId!))) {
+          // Same as /spawn: naming a role's fallback still stores that role's primary.
+          const owner = findRoleForProfile(template.roles, body.profileId);
+          if (!owner) {
             res.status(400).json({ error: 'profile not in parent template roster' });
             return;
           }
+          body.profileId = owner.profileId;
         }
       }
     }
@@ -1008,18 +1011,8 @@ export function registerScheduleAgentRoutes(app: Express, deps: AgentDeps): void
     // fire time; catching it here too means the operator learns immediately instead of
     // discovering a dead job at first tick.
     const globalMode = getCompactionSettings(db).interactionMode;
-    const creatorTemplateName = body.templateName
-      ?? (auth.conversationId ? getConversation(db, auth.conversationId)?.templateName : undefined);
-    const creatorTemplate = creatorTemplateName ? getTemplate(db, creatorTemplateName) : undefined;
-    const permissionRole = body.role
-      ? creatorTemplate?.roles.find((r) => r.role === body.role)
-      : creatorTemplate?.roles.find((r) => roleProfileIds(r).includes(profileId!));
-    const permissionIds = permissionRole ? roleProfileIds(permissionRole) : [profileId];
-    const anyPermissionCapable = permissionIds.some((id) => {
-      const p = catalogue.getProfile(id);
-      return p && agentSupportsPermissionMode(p.agentType);
-    });
-    if (interactionModeRequiresPermissionCapable(globalMode) && !anyPermissionCapable) {
+    // Only the stored profile counts: agent-created jobs carry no fallbacks.
+    if (interactionModeRequiresPermissionCapable(globalMode) && !agentSupportsPermissionMode(profile.agentType)) {
       res.status(400).json({
         error: `Agent ${profile.label} (${profile.agentType}) does not support permission mode '${globalMode}' — use claude-code, codex, or hermes`,
       });
@@ -1717,6 +1710,9 @@ function parseJobFallbacks(
     const id = item.trim();
     if (seen.has(id)) continue;
     seen.add(id);
+    if (catalogue.getProfile(id)?.agentType === 'grok-bot') {
+      return { ok: false, error: 'Grok Bot cannot be a schedule fallback' };
+    }
     if (!stored.has(id)) {
       const p = catalogue.getProfile(id);
       if (!p || !profileEnabledForProject(p, opts.project, opts.view)) {
