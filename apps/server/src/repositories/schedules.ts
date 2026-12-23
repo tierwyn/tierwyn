@@ -46,6 +46,8 @@ export interface CreateJobInput {
   /** Creating conversation's capability profile. Null/omit = `all`. */
   capabilityProfile?: string | null;
   variables?: Record<string, string>;
+  /** Ordered fallback catalogue ids. Absent/empty stored as NULL. */
+  fallbackProfileIds?: string[];
 }
 
 interface JobRow {
@@ -81,6 +83,7 @@ interface JobRow {
   updated_at: number;
   variables: string | null;
   capability_profile: string | null;
+  fallback_profile_ids: string | null;
 }
 
 interface StepRow {
@@ -134,6 +137,24 @@ function serialiseVars(v: Record<string, string> | null | undefined): string | n
   return JSON.stringify(v);
 }
 
+/** Defensive column parse — a corrupt row must not take down the job list. */
+function parseFallbackProfileIds(s: string | null): string[] | undefined {
+  if (s == null || s === '') return undefined;
+  try {
+    const v = JSON.parse(s) as unknown;
+    if (!Array.isArray(v) || !v.every((item) => typeof item === 'string')) return undefined;
+    const out = v.map((item) => item.trim()).filter(Boolean);
+    return out.length > 0 ? out : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function serialiseFallbackProfileIds(ids: string[] | null | undefined): string | null {
+  if (ids == null || ids.length === 0) return null;
+  return JSON.stringify(ids);
+}
+
 function toJob(r: JobRow): ScheduleJob {
   return {
     id: r.id,
@@ -167,6 +188,7 @@ function toJob(r: JobRow): ScheduleJob {
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     variables: parseVariablesColumn(r.variables),
+    fallbackProfileIds: parseFallbackProfileIds(r.fallback_profile_ids),
   };
 }
 
@@ -251,8 +273,9 @@ export function createJob(db: Database, input: CreateJobInput): ScheduleJob {
          overlap_policy, execution_mode, profile_id, role, bound_conversation_id,
          home_conversation_id, prompt_template, steer, variables, run_timeout_ms, next_fire_at,
          agent_may_complete, carry_context_enabled, workdir, template_name,
-         created_by, created_by_conversation_id, capability_profile, created_at, updated_at
-       ) VALUES (?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+         created_by, created_by_conversation_id, capability_profile, fallback_profile_ids,
+         created_at, updated_at
+       ) VALUES (?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
     ).run(
       id, input.projectId, input.name, input.enabled === false ? 0 : 1,
       input.timezone, input.scheduleKind, input.scheduleExpr,
@@ -262,7 +285,9 @@ export function createJob(db: Database, input: CreateJobInput): ScheduleJob {
       serialiseVars(input.variables),
       input.runTimeoutMs ?? 1_800_000,
       input.nextFireAt, input.agentMayComplete ? 1 : 0, input.carryContextEnabled ? 1 : 0,
-      workdir, templateName, createdBy, createdByConversationId, capabilityProfile, now, now,
+      workdir, templateName, createdBy, createdByConversationId, capabilityProfile,
+      serialiseFallbackProfileIds(input.fallbackProfileIds),
+      now, now,
     );
 
     const steps = input.steps ?? [];
@@ -323,6 +348,9 @@ export function updateJob(db: Database, id: string, patch: OperatorJobPatch): Sc
   }
   if (patch.variables !== undefined) {
     set('variables', serialiseVars(patch.variables));
+  }
+  if (patch.fallbackProfileIds !== undefined) {
+    set('fallback_profile_ids', serialiseFallbackProfileIds(patch.fallbackProfileIds));
   }
 
   if (fields.length === 0) return getJob(db, id);

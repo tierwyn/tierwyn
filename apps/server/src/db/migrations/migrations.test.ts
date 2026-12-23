@@ -658,4 +658,66 @@ describe('baseline schema', () => {
       expect(plan).toContain('idx_events_agent_model');
     });
   });
+
+  describe('011 schedule_jobs.fallback_profile_ids', () => {
+    type Col = { name: string; type: string; notnull: number; dflt_value: string | null };
+    const col = (db: Database.Database) =>
+      (db.prepare('PRAGMA table_info(schedule_jobs)').all() as Col[])
+        .find((c) => c.name === 'fallback_profile_ids');
+    const versions = (db: Database.Database) =>
+      (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as { version: number }[])
+        .map((r) => r.version);
+
+    function seedJob(db: Database.Database) {
+      db.prepare("INSERT INTO projects (id, name, root_path, created_at) VALUES ('p','P','/p',1)").run();
+      db.prepare(
+        'INSERT INTO conversations (id, project_id, title, created_at, updated_at) VALUES (?,?,?,?,?)',
+      ).run('h', 'p', 'home', 1, 1);
+      db.prepare(
+        `INSERT INTO schedule_jobs (
+           id, project_id, name, timezone, schedule_kind, schedule_expr,
+           profile_id, home_conversation_id, prompt_template, next_fire_at, created_at, updated_at
+         ) VALUES ('j1','p','job','UTC','once','{"atMs":1}','claude-code:opus-4.8','h','do it',1,1,1)`,
+      ).run();
+    }
+
+    it('adds a nullable TEXT column with no default', () => {
+      const db = fresh();
+      expect(col(db)).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null });
+      seedJob(db);
+      expect(db.prepare('SELECT fallback_profile_ids FROM schedule_jobs WHERE id = ?').get('j1'))
+        .toEqual({ fallback_profile_ids: null });
+    });
+
+    it('applies on a DB stamped through 10, leaving pre-existing jobs NULL', () => {
+      const db = new Database(':memory:');
+      db.pragma('foreign_keys = ON');
+      runMigrations(db, migrations.filter((m) => m.version <= 10));
+      expect(versions(db).includes(11)).toBe(false);
+      expect(col(db)).toBeUndefined();
+      seedJob(db);
+      db.prepare('UPDATE schema_migrations SET applied_at = 12345 WHERE version = 10').run();
+
+      runMigrations(db, migrations);
+
+      expect(versions(db)).toContain(11);
+      expect(col(db)).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null });
+      expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 10').get())
+        .toEqual({ applied_at: 12345 });
+      expect(db.prepare('SELECT fallback_profile_ids FROM schedule_jobs WHERE id = ?').get('j1'))
+        .toEqual({ fallback_profile_ids: null });
+    });
+
+    it('is a no-op once stamped (ADD COLUMN would fail on a second run)', () => {
+      const db = fresh();
+      const snap = () => JSON.stringify(db.prepare(
+        'SELECT type, name, sql FROM sqlite_master ORDER BY type, name',
+      ).all());
+      const before = snap();
+      const stamped = versions(db);
+      runMigrations(db, migrations);
+      expect(snap()).toBe(before);
+      expect(versions(db)).toEqual(stamped);
+    });
+  });
 });
