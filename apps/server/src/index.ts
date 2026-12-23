@@ -1797,8 +1797,12 @@ app.get('/settings/compaction', (_req, res) => {
 });
 
 app.post('/settings/compaction', (req, res) => {
-  const body: CompactionSettingsResponse = { settings: updateCompactionSettings(db, req.body) };
-  res.json(body);
+  try {
+    const body: CompactionSettingsResponse = { settings: updateCompactionSettings(db, req.body) };
+    res.json(body);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'invalid compaction settings' });
+  }
 });
 
 registerGeneralSettingsRoutes(app, () => db, () => grokSupervisor.refresh());

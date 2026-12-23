@@ -1981,6 +1981,7 @@ export class SessionManager {
         // Infinity for a real number changes WHEN compaction auto-fallback
         // fires, which is a handoff-behaviour change needing its own roster row
         // and verification. Usage reporting (the FW-7 scope) is unaffected.
+        shouldContinue: () => !record.abortController.signal.aborted,
         getTargetContextWindow: async () => {
           try {
             if (!registry.has(input.agent)) return Infinity;
@@ -2824,6 +2825,7 @@ export class SessionManager {
         override: resumeOverride,
         nonNativeFallback: isSuper ? 'fresh' : undefined,
         priming: ARGV_PROMPT_ADAPTERS.has(input.agent) ? { framing: 'resume', maxBytes: ARGV_PRIMING_BYTES } : undefined,
+        shouldContinue: () => !record.abortController.signal.aborted,
         getTargetContextWindow: async () => {
           try {
             if (!registry.has(input.agent)) return Infinity;

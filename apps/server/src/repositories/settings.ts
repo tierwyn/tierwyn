@@ -171,22 +171,79 @@ export function applyTimeoutSettings(
   setSpawnStallTimeoutMs(settings.spawnStallTimeoutMinutes * 60_000);
 }
 
+/** Convert the old single fallback key on the parsed row, before merging defaults. */
+function liftLegacyFallback(raw: Record<string, unknown>): void {
+  if (!('fallbackProfileIds' in raw) && typeof raw.fallbackProfileId === 'string') {
+    const id = raw.fallbackProfileId.trim();
+    raw.fallbackProfileIds = id ? [id] : [];
+  }
+  delete raw.fallbackProfileId;
+}
+
+/** undefined → keep COMPACTION_DEFAULTS; array (incl. empty) → trimmed, deduped, capped. */
+function sanitiseReadFallbackProfileIds(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const id = item.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length >= MODEL_FALLBACKS_MAX) break;
+  }
+  return out;
+}
+
+function assertWritableFallbackProfileIds(raw: unknown, stored: readonly string[]): string[] {
+  if (!Array.isArray(raw)) throw new Error('fallbackProfileIds must be an array');
+  if (raw.length > MODEL_FALLBACKS_MAX) {
+    throw new Error(`fallbackProfileIds: at most ${MODEL_FALLBACKS_MAX} entries`);
+  }
+  const storedSet = new Set(stored);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== 'string') throw new Error('fallbackProfileIds items must be strings');
+    const id = item.trim();
+    if (!id) throw new Error('fallbackProfileIds items must be non-empty strings');
+    if (seen.has(id)) continue;
+    if (!storedSet.has(id) && !catalogue.getProfile(id)) {
+      throw new Error(`unknown profile: ${id}`);
+    }
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
 export function getCompactionSettings(db: Database): CompactionSettings {
   const row = db.prepare("SELECT value FROM settings WHERE key = 'compaction'").get() as { value: string } | undefined;
   if (!row) throw new Error('compaction settings missing — seedDefaultSettings not run');
   // Merge with defaults so legacy rows (seeded before new keys were added)
   // gain the new fields with safe values without requiring a SQL migration.
-  const parsed = JSON.parse(row.value) as Partial<CompactionSettings> & { sandbox?: unknown };
+  const parsed = JSON.parse(row.value) as Record<string, unknown>;
   delete parsed.sandbox;
-  return normaliseMesh({ ...COMPACTION_DEFAULTS, ...parsed });
+  liftLegacyFallback(parsed);
+  const ids = sanitiseReadFallbackProfileIds(parsed.fallbackProfileIds);
+  const merged = { ...COMPACTION_DEFAULTS, ...parsed } as CompactionSettings;
+  if (ids !== undefined) merged.fallbackProfileIds = ids;
+  return normaliseMesh(merged);
 }
 
 export function updateCompactionSettings(
-  db: Database, patch: Partial<CompactionSettings>
+  db: Database, patch: Partial<CompactionSettings> & { fallbackProfileId?: string },
 ): CompactionSettings {
+  const raw = { ...patch } as Record<string, unknown>;
+  liftLegacyFallback(raw);
   const current = getCompactionSettings(db);
-  const next = normaliseMesh({ ...current, ...patch });
-  delete (next as unknown as { sandbox?: unknown }).sandbox;
+  if ('fallbackProfileIds' in raw) {
+    raw.fallbackProfileIds = assertWritableFallbackProfileIds(raw.fallbackProfileIds, current.fallbackProfileIds);
+  }
+  const next = normaliseMesh({ ...current, ...raw } as CompactionSettings);
+  delete (next as unknown as { sandbox?: unknown; fallbackProfileId?: unknown }).sandbox;
+  delete (next as unknown as { fallbackProfileId?: unknown }).fallbackProfileId;
   db.prepare("UPDATE settings SET value = ? WHERE key = 'compaction'").run(JSON.stringify(next));
   applyTimeoutSettings(next);
   return next;

@@ -32,7 +32,7 @@ describe('shared domain types', () => {
       sender: 'user', seq: 0, ts: 1,
     };
     const c: CompactionSettings = {
-      preferredProfileId: 'x', fallbackProfileId: 'y',
+      preferredProfileId: 'x', fallbackProfileIds: ['y'],
       maxCompactorContextTokens: 100, summaryVerbosity: 'medium', outputTokenCap: 4000,
       compactionEnabled: true, handoffMode: 'summary',
       maxTranscriptHandoffTokens: 150_000, transcriptContextSafetyFactor: 0.5,

@@ -17,7 +17,7 @@ import type { CompactRunner } from './compactor.js';
 // the user turn forever — buildResumePlan awaits this before the target adapter
 // starts. On timeout we reject; compact() tries the fallback profile; if that
 // also fails, buildResumePlan falls back to a capped transcript slice.
-const DEFAULT_TIMEOUT_MS = 120_000;
+export const SUMMARISER_TIMEOUT_MS = 120_000;
 
 // ponytail: Linux MAX_ARG_STRLEN is 128 KiB per argv string. Argv-based oneShot
 // (claude -p, pi, copilot, cursor) fails with E2BIG above that. If an adapter
@@ -47,8 +47,8 @@ export function makeAdapterRunner(deps: {
   /** When true, never start a session that could have tools. Isolated chats and BTW priming. */
   toolFreeOnly?: boolean;
 }): CompactRunner {
-  const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  return async (profileId, prompt) => {
+  return async (profileId, prompt, callTimeoutMs) => {
+    const timeoutMs = callTimeoutMs ?? deps.timeoutMs ?? SUMMARISER_TIMEOUT_MS;
     const agentType = profileId.split(':')[0]!;
     // Summarisers are one-shot, text-only, non-interactive — never inherit the
     // operator's permission mode (questions/prompt) or they'll stall on gates.

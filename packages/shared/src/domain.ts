@@ -372,7 +372,7 @@ export type PendingHandoffMode = Extract<HandoffOverride, 'fresh' | 'summary'>;
 
 export interface CompactionSettings {
   preferredProfileId: string;
-  fallbackProfileId: string;
+  fallbackProfileIds: string[];
   maxCompactorContextTokens: number;
   summaryVerbosity: SummaryVerbosity;
   outputTokenCap: number;

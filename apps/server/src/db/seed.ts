@@ -259,7 +259,7 @@ export const COMPACTION_DEFAULTS: CompactionSettings = {
   // falls back to a capped transcript. We do not auto-pick an arbitrary enabled
   // catalogue profile — most adapters are not tool-free summariser-capable.
   preferredProfileId: 'claude-code:sonnet-4.6',
-  fallbackProfileId: 'claude-code:opus-4.8',
+  fallbackProfileIds: ['claude-code:opus-4.8'],
   maxCompactorContextTokens: 100_000,
   summaryVerbosity: 'medium',
   outputTokenCap: 4000,

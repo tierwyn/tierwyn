@@ -9,8 +9,9 @@ import { estimateTokens } from './tokenizer.js';
 import { capForArgvSpawn, MAX_PRIMING_BYTES } from './primingCap.js';
 import { collectAllHandoffAttachments } from './handoffAttachments.js';
 import { frameHandoffContext } from '../spawn/prose.js';
+import { runWithFallbacks } from '../modelFallback.js';
 
-export type CompactRunner = (profileId: string, prompt: string) => Promise<string>;
+export type CompactRunner = (profileId: string, prompt: string, timeoutMs?: number) => Promise<string>;
 
 const VERBOSITY_HINT = {
   low: 'Be terse: 5-8 bullet points of only the load-bearing facts.',
@@ -158,10 +159,12 @@ export async function compact(
      *  information relevant to this question. Used by /btw question-aware mode. */
     focusQuestion?: string;
     /** Profile override for the primary summariser call.
-     *  Wins over settings.preferredProfileId. When it throws, falls back to
-     *  settings.fallbackProfileId (NOT preferredProfileId — the override was
+     *  Wins over settings.preferredProfileId. When it throws, the configured
+     *  fallbackProfileIds are tried (NOT preferredProfileId — the override was
      *  explicit; honour the failure rather than silently switching summarisers). */
     profileOverride?: string;
+    /** Stop starts no further summariser attempt. */
+    shouldContinue?: () => boolean;
     /** /btw inflight mode: keep this session's events up to the last completed
      *  boundary instead of excluding it entirely. Mutually exclusive with
      *  excludeSessionId (only one is ever set). */
@@ -183,7 +186,8 @@ export async function compact(
     const n = countSummaries(db, conversationId);
     return n > 0 && n % FULL_RESUMMARY_EVERY === 0;
   })();
-  const prior = forceFull ? undefined : getLatestSummary(db, conversationId);
+  const stored = forceFull ? undefined : getLatestSummary(db, conversationId);
+  const prior = stored?.summary_text.trim() ? stored : undefined;
   let deltaEvents = allEvents;
   let priorBlock = '';
   if (prior) {
@@ -227,15 +231,27 @@ export async function compact(
     `${priorBlock}--- TRANSCRIPT ---\n${defangSummariserDelimiters(transcript)}\n--- END ---`;
 
   const primaryProfile = deps.profileOverride ?? settings.preferredProfileId;
-  let summary: string;
-  try {
-    summary = await runner(primaryProfile, prompt);
-  } catch {
-    // ponytail: when profileOverride is set and throws, fall back to fallbackProfileId
-    // (not preferredProfileId — the override was explicit; honour the failure).
-    summary = await runner(settings.fallbackProfileId, prompt);
+  const seen = new Set<string>();
+  const entries: { id: string; label: string }[] = [];
+  for (const id of [primaryProfile, ...settings.fallbackProfileIds]) {
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    entries.push({ id, label: id });
   }
-  summary = capToTokens(summary, settings.outputTokenCap, deps.estimate);
+  const result = await runWithFallbacks(entries, async (entry, budget) => {
+    const timeoutMs = budget ? budget.timeoutSecs * 1000 : undefined;
+    return runner(entry.id, prompt, timeoutMs);
+  }, {
+    logTag: 'compaction',
+    attemptSecs: 120,
+    totalSecs: 240,
+    shouldContinue: deps.shouldContinue,
+  });
+  const summary = capToTokens(result.text, settings.outputTokenCap, deps.estimate);
+  if (!summary.trim()) {
+    throw new Error('empty summary');
+  }
+  console.log(`[compaction] answered by ${result.entry.label}`);
 
   // Persist this summarization point, keyed to the last event it covers.
   // ponytail: skipPersist=true lets /btw compute-and-use a summary without mutating
@@ -275,6 +291,8 @@ export async function buildResumePlan(
     focusQuestion?: string;
     /** Override the profile used for the summariser call; null/undefined = use compaction default. */
     profileOverride?: string;
+    /** Stop starts no further summariser attempt. */
+    shouldContinue?: () => boolean;
     /** /btw inflight mode: keep this session's events up to the last completed
      *  boundary instead of excluding it. Mutually exclusive with excludeId
      *  (which is about session-selection for native resume, not event truncation).
@@ -417,10 +435,11 @@ export async function buildResumePlan(
       skipPersist: deps.skipPersist,
       focusQuestion: deps.focusQuestion,
       profileOverride: deps.profileOverride,
+      shouldContinue: deps.shouldContinue,
       inflightId: deps.inflightId,
     });
     console.log(`[compaction] summarised in ${((Date.now() - t0) / 1000).toFixed(1)}s ` +
-      `(${getCompactionSettings(db).preferredProfileId} → ${summary.length} chars)`);
+      `(${summary.length} chars)`);
   } catch (err) {
     console.warn(
       `[compaction] summariser failed for ${conversationId}, falling back to transcript:`,
