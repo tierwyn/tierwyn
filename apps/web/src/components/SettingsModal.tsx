@@ -579,6 +579,8 @@ export function SettingsModal({
   const [compaction, setCompaction] = useState<CompactionSettings | null>(null);
   const [compactionFallbackDrafts, setCompactionFallbackDrafts] = useState<string[]>([]);
   const [compactionDup, setCompactionDup] = useState<number | null>(null);
+  /** null = not editing → show the persisted list. Holds the blank row being picked. */
+  const [chatFallbackDrafts, setChatFallbackDrafts] = useState<string[] | null>(null);
   const [compactionSaveError, setCompactionSaveError] = useState<string | null>(null);
   const [fallbackDup, setFallbackDup] = useState<Partial<Record<SidecarSite, { i: number; entry: SidecarFallbackTarget }>>>({});
   /** [S3-5] Draft text for "Max deferral (hours)". null = not editing → show the persisted value. */
@@ -966,6 +968,15 @@ export function SettingsModal({
     const current = compaction?.fallbackProfileIds ?? [];
     if (filled.length === current.length && filled.every((id, i) => id === current[i])) return;
     void saveCompaction({ fallbackProfileIds: filled });
+  };
+
+  const persistChatFallbacks = (next: string[]) => {
+    setChatFallbackDrafts(next);
+    // A blank or duplicate row stays on screen until it is fixed; nothing is saved meanwhile.
+    const filled = next.filter((id) => id.trim() !== '');
+    if (new Set(filled).size !== filled.length) return;
+    if (filled.join('\n') === (compaction?.chatFallbackProfileIds ?? []).join('\n')) return;
+    void saveCompaction({ chatFallbackProfileIds: filled });
   };
 
   const saveGeneral = async (patch: Partial<GeneralSettings>) => {
@@ -3695,8 +3706,39 @@ export function SettingsModal({
                           onChange={(e) => saveCompaction({ usageAutoResumeMaxAttempts: Number(e.target.value) })}
                         />
                       </div>
+                      <div className="modal-field">
+                        <span className="modal-label">Main chat fallbacks</span>
+                        <span className="modal-hint" style={{ display: 'block' }}>
+                          Used for main chats. Spawned children use the fallback list of their role.
+                        </span>
+                        {compactionSaveError && (
+                          <span className="voice-warning-chip" style={{ padding: '2px 8px', fontSize: 11 }}>
+                            Not saved — {compactionSaveError}
+                          </span>
+                        )}
+                        <FallbackList
+                          items={chatFallbackDrafts ?? c.chatFallbackProfileIds}
+                          newItem={() => ''}
+                          onChange={persistChatFallbacks}
+                          problem={(item, i) => {
+                            if (!item.trim()) return 'pick a profile';
+                            const items = chatFallbackDrafts ?? c.chatFallbackProfileIds;
+                            return items.indexOf(item) !== i ? 'Already in this list' : null;
+                          }}
+                          renderItem={(item, _i, replace) => (
+                            <ModelSelector
+                              profiles={profiles}
+                              profilesLoaded={agentProfilesLoaded}
+                              selectedProfileId={item}
+                              allowEmpty
+                              onChange={replace}
+                              placement="bottom"
+                            />
+                          )}
+                        />
+                      </div>
                       <div className="modal-field" style={{ fontStyle: 'italic', opacity: 0.7, fontSize: '12px' }}>
-                        Parents can still switch a child's profile immediately. This setting only gates automatic recovery and how long anything may park a resume.
+                        After a confirmed usage limit, the chat continues on the next listed model. If none can start, it waits for the reset, up to the maximum deferral. Set the deferral to 0 to switch models but never wait.
                       </div>
                     </div>
                   </div>

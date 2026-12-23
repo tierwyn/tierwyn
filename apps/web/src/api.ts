@@ -33,7 +33,7 @@ import type {
   SuperAgentDto, SuperAgentListItem, SuperAgentsListResponse, SuperGlobalSettings,
   McpNativeRemoveResult, McpNativeView, McpNativeWriteScope, McpSecretKind, McpServerDef, McpServerInput,
   BtwAskResponse, BtwListResponse, BtwSettings, BtwAvailability, BtwForkResponse,
-  ConversationTimer, ConversationTimerResponse, ConversationTimersResponse,
+  ConversationTimer, ConversationTimerResponse, ConversationTimersResponse, ContinueOption, ContinueOptionsResponse, ContinueResponse,
   PendingTimersResponse,
   CreateConversationTimerRequest, UpdateConversationTimerRequest,
   Checkpoint, CheckpointsResponse, RewindConversationResponse,
@@ -1281,6 +1281,16 @@ export const api = {
       }),
   pendingTimers: (signal?: AbortSignal): Promise<PendingTimersResponse> =>
     getJson<PendingTimersResponse>('/timers/pending', signal),
+  continueOptions: (conversationId: string): Promise<ContinueOption[]> =>
+    getJson<ContinueOptionsResponse>(`/conversations/${conversationId}/continue-options`)
+      .then((r) => r.options),
+  continueConversation: (conversationId: string, profileId: string): Promise<void> =>
+    postJson<ContinueResponse>(`/conversations/${conversationId}/continue`, { profileId })
+      .then((r) => {
+        window.dispatchEvent(new CustomEvent('conversation-timers-changed', {
+          detail: { conversationId, timerId: r.timerId, action: 'created' },
+        }));
+      }),
 
   // ── Global Tasks (operator-global) ───────────────────────────────────────
   globalTasks: (view: GlobalTaskView, projectId?: string, signal?: AbortSignal) =>

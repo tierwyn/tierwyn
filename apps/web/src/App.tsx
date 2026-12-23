@@ -4830,6 +4830,8 @@ function Shell({ onDeauthenticate }: ShellProps) {
             <TranscriptErrorBoundary resetKey={conversation?.id ?? ''}>
             <OutputPane
               events={events}
+              isChildConversation={!!conversation?.parentConversationId}
+              onOpenUsageSettings={() => { setSettingsTab('compaction'); setShowSettings(true); }}
               activeConversationIds={activeConversationIds}
               helpersByToolUseId={helpersByToolUseId}
               onOpenHelper={(k, hq) => { setHelperFocus(k); setHelperHighlightQuery(hq); setShowHelpers(true); }}

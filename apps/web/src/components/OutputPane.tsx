@@ -1,4 +1,6 @@
 import { copyText } from '../clipboard';
+import { UsageLimitCard } from './UsageLimitCard.js';
+import { activeUsageLimitEvent } from '../usageLimitCard.js';
 import { spawnCardNote, spawnResultBody } from '../spawnCard.js';
 import { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, memo, Fragment } from 'react';
 import { formatElapsedMs, type NormalisedEvent, type PromptAttachment, type Handoff, type VoiceTtsSettings, type Checkpoint } from '@tierwyn/shared';
@@ -22,7 +24,7 @@ import {
   type SpeakScopeItem,
   ttsSupported,
 } from '../speak.js';
-import type { TtsRecordingSource } from '@tierwyn/shared';
+import type { TtsRecordingSource, SpawnMarker } from '@tierwyn/shared';
 import { SpeakChoiceModal } from './SpeakChoiceModal.js';
 import { SpeakScopeModal, type SpeakScope } from './SpeakScopeModal.js';
 import { TtsSpeakIcon } from './TtsSpeakIcon.js';
@@ -121,6 +123,9 @@ interface Props {
   onOpenMemory?: (id: string) => void;
   /** Open another conversation (used by spawn breadcrumb markers). */
   onOpenConversation?: (conversationId: string) => void;
+  /** Usage-limit card: a spawned child has a role list, not the chat setting. */
+  isChildConversation?: boolean;
+  onOpenUsageSettings?: () => void;
   /** Pre-fill the input bar with the sub-agent's result text so the user
    *  can review/edit it before sending it to the parent agent. */
   onInjectText?: (text: string) => void;
@@ -357,6 +362,8 @@ function turnProfileId(turn: PromptTurn): string | undefined {
 
 export function OutputPane({
   events,
+  isChildConversation = false,
+  onOpenUsageSettings,
   agentStatus,
   liveSessionId,
   profileLabels,
@@ -403,6 +410,8 @@ export function OutputPane({
   helpersByToolUseId,
   onOpenHelper,
 }: Props) {
+  const activeLimit = activeUsageLimitEvent(events);
+  const activeLimitMarker = activeLimit?.type === 'message' ? activeLimit.payload.spawnMarker : undefined;
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollPaneRef = useRef<HTMLDivElement>(null);
   const scrollRafRef = useRef<number | null>(null);
@@ -1399,6 +1408,9 @@ export function OutputPane({
                 previousCumulativeMs={(previousCumulativeByIndex[idx] ?? 0) + unloadedSelfMs}
                 helpersByToolUseId={helpersByToolUseId}
                 onOpenHelper={onOpenHelper}
+                activeLimitMarker={activeLimitMarker}
+                isChildConversation={isChildConversation}
+                onOpenUsageSettings={onOpenUsageSettings}
               />
             );
           })}
@@ -1792,6 +1804,10 @@ interface TurnBlockProps {
   previousCumulativeMs: number;
   helpersByToolUseId?: ReadonlyMap<string, HelperRun>;
   onOpenHelper?: (key: string, highlightQuery?: string) => void;
+  /** Marker of the current usage-limit notice, if any. */
+  activeLimitMarker?: SpawnMarker;
+  isChildConversation: boolean;
+  onOpenUsageSettings?: () => void;
 }
 
 function HelperLine({ run, onOpen, eventId }: { run: HelperRun; onOpen?: () => void; eventId?: string }) {
@@ -1874,6 +1890,8 @@ function turnPropsEqual(prev: TurnBlockProps, next: TurnBlockProps): boolean {
     prev.highlightActiveMatchIdx === next.highlightActiveMatchIdx &&
     prev.previousCumulativeMs === next.previousCumulativeMs &&
     prev.helpersByToolUseId === next.helpersByToolUseId &&
+    prev.activeLimitMarker === next.activeLimitMarker &&
+    prev.isChildConversation === next.isChildConversation &&
     // Next/prev only re-renders the turn that lost --current and the one that gained it.
     !(
       prev.highlightCurrentDomId !== next.highlightCurrentDomId &&
@@ -1956,6 +1974,9 @@ const TurnBlock = memo(function TurnBlock({
   previousCumulativeMs,
   helpersByToolUseId,
   onOpenHelper,
+  activeLimitMarker,
+  isChildConversation,
+  onOpenUsageSettings,
 }: TurnBlockProps) {
   const getChunkText = (m: MergedItem): string => {
     const eventKey = `event-${m.event.seq || m.event.ts}`;
@@ -2792,6 +2813,19 @@ const TurnBlock = memo(function TurnBlock({
               const sm = eventToRender.type === 'message' ? eventToRender.payload.spawnMarker : undefined;
               if (sm) {
                 if (sm.kind === 'heartbeat') return null;
+                if (sm.kind === 'usage_limit') {
+                  return (
+                    <UsageLimitCard
+                      key={i}
+                      marker={sm}
+                      active={sm === activeLimitMarker}
+                      conversationId={conversationId}
+                      isChild={isChildConversation}
+                      onOpenSettings={onOpenUsageSettings}
+                      onOpenConversation={onOpenConversation}
+                    />
+                  );
+                }
                 const cardClass = sm.kind === 'result' ? ' spawn-result' : sm.kind === 'stalled' || sm.kind === 'stopped' ? ' spawn-stalled' : sm.kind === 'denied' ? ' spawn-denied' : sm.kind === 'expired' ? ' spawn-expired' : '';
                 const icon = sm.kind === 'handover' || sm.kind === 'fallback' ? '⇄' : sm.kind === 'spawned' ? '⇪' : sm.kind === 'result' ? '◀' : sm.kind === 'denied' ? '✗' : sm.kind === 'expired' ? '⌛' : sm.kind === 'stopped' ? '◼' : '⚠';
                 const label = sm.kind === 'fallback' ? 'Model fallback' : sm.kind === 'handover' ? 'Grok Bot moved' : sm.kind === 'spawned' ? 'Agent Spawn' : sm.kind === 'result' ? 'Result' : sm.kind === 'denied' ? 'Spawn Denied' : sm.kind === 'expired' ? 'Spawn Expired' : sm.kind === 'stopped' ? 'Stopped' : 'Stalled';
