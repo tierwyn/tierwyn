@@ -20,7 +20,8 @@ const here = dirname(fileURLToPath(import.meta.url));
  * 008 adds projects.kind / projects.isolation and isolated_grants (Private Assistants).
  * 009 folds the retired `cursor` agent into `grok-build` (unified CLI): remaps profile ids everywhere.
  * 010 renames the `cursor-usage` plugin id to `grok-build-usage` (secrets, invocations, settings).
- * The next new migration must be **11**.
+ * 011 adds schedule_jobs.fallback_profile_ids (nullable JSON array of catalogue ids).
+ * The next new migration must be **12**.
  */
 export const migrations: Migration[] = [
   { version: 1, sql: readFileSync(join(here, '001_baseline.sql'), 'utf-8') },
@@ -33,4 +34,5 @@ export const migrations: Migration[] = [
   { version: 8, sql: readFileSync(join(here, '008_isolated_projects.sql'), 'utf-8') },
   { version: 9, sql: '', up: unifyCursorIntoGrokBuild },
   { version: 10, sql: '', up: renameCursorUsagePlugin },
+  { version: 11, sql: readFileSync(join(here, '011_schedule_job_fallback_profile_ids.sql'), 'utf-8') },
 ];

@@ -1323,3 +1323,163 @@ describe('createScheduleDispatch: remote host availability (Task 11)', () => {
     })));
   });
 });
+
+describe('schedule job start fallbacks', () => {
+  const FALLBACK = 'claude-code:haiku-4.5';
+
+  function disable(id: string) {
+    db.prepare('UPDATE agent_models SET enabled_flag = 0 WHERE id = ?').run(id);
+    catalogue.load(db);
+  }
+
+  it('NULL / missing fallbacks: tick uses the primary and does not probe usage', async () => {
+    registry.register('claude-code', () => new ConsolidatingFakeAdapter());
+    const probe = vi.fn(async () => ({ groups: [{ id: 'd', label: 'd', fiveHourPct: 99 }], installed: true }));
+    seedJob();
+    const completions: { runId: string; result: unknown }[] = [];
+    const dispatchTick = createScheduleDispatch({
+      sessionManager: makeSessionManager(),
+      getDb: () => db,
+      onComplete: (runId, result) => completions.push({ runId, result }),
+      probeUsageCard: probe,
+      isAgentInstalled: () => true,
+    });
+    await new JobScheduler({
+      getDb: () => db, dispatchTick, probeUsageCard: probe, isAgentInstalled: () => true,
+    }).tickOnce();
+    await vi.waitFor(() => expect(completions).toHaveLength(1));
+    expect(probe).not.toHaveBeenCalled();
+    expect(completions[0].result).toMatchObject({ status: 'succeeded' });
+  });
+
+  it('disabled primary + enabled fallback starts the fallback and records a marker', async () => {
+    registry.register('claude-code', () => new ConsolidatingFakeAdapter());
+    disable(PROFILE);
+    const job = seedJob({ fallbackProfileIds: [FALLBACK] });
+    const completions: { runId: string; result: unknown }[] = [];
+    const sessionManager = makeSessionManager();
+    const handlePrompt = vi.spyOn(sessionManager, 'handlePrompt');
+    const dispatchTick = createScheduleDispatch({
+      sessionManager,
+      getDb: () => db,
+      onComplete: (runId, result) => completions.push({ runId, result }),
+      isAgentInstalled: () => true,
+    });
+    await new JobScheduler({
+      getDb: () => db, dispatchTick, isAgentInstalled: () => true,
+    }).tickOnce();
+    await vi.waitFor(() => expect(completions).toHaveLength(1));
+    expect(handlePrompt).toHaveBeenCalledWith(expect.objectContaining({ profileId: FALLBACK }));
+    const result = completions[0].result as { status: string; outcomeSummary?: string };
+    expect(result.status).toBe('succeeded');
+    expect(result.outcomeSummary).toMatch(/Started on .* because .* was disabled/);
+    const run = getRun(db, listRunsForJob(db, job.id)[0].id)!;
+    const { listEventsForConversation } = await import('../repositories/events.js');
+    const texts = listEventsForConversation(db, run.conversationId!).map((e) => {
+      const p = e.payload as { chunk?: string };
+      return typeof p.chunk === 'string' ? p.chunk : '';
+    });
+    expect(texts.some((t) => /Started on .* because .* was disabled/.test(t))).toBe(true);
+    const marker = listEventsForConversation(db, run.conversationId!)
+      .map((e) => (e.payload as { spawnMarker?: unknown }).spawnMarker)
+      .find(Boolean);
+    expect(marker).toMatchObject({ kind: 'fallback', childConversationId: '' });
+  });
+
+  it('confirmed limited primary is skipped; unclassified starts the primary', async () => {
+    registry.register('claude-code', () => new ConsolidatingFakeAdapter());
+    const limited = vi.fn(async (_a: string, model: string) => ({
+      groups: [{ id: 'd', label: 'd', fiveHourPct: String(model).includes('opus') ? 99 : 10 }],
+      installed: true,
+    }));
+    seedJob({ fallbackProfileIds: [FALLBACK] });
+    const sessionManager = makeSessionManager();
+    const handlePrompt = vi.spyOn(sessionManager, 'handlePrompt');
+    const completions: unknown[] = [];
+    const dispatchTick = createScheduleDispatch({
+      sessionManager,
+      getDb: () => db,
+      onComplete: (_id, result) => completions.push(result),
+      probeUsageCard: limited,
+      isAgentInstalled: () => true,
+    });
+    await new JobScheduler({
+      getDb: () => db, dispatchTick, probeUsageCard: limited, isAgentInstalled: () => true,
+    }).tickOnce();
+    await vi.waitFor(() => expect(completions).toHaveLength(1));
+    expect(handlePrompt).toHaveBeenCalledWith(expect.objectContaining({ profileId: FALLBACK }));
+
+    handlePrompt.mockClear();
+    completions.length = 0;
+    const unclassified = vi.fn(async () => ({ error: 'no usage card' }));
+    const job2 = seedJob({
+      name: 'unclassified',
+      fallbackProfileIds: [FALLBACK],
+      nextFireAt: Date.now() - 1,
+    });
+    const dispatch2 = createScheduleDispatch({
+      sessionManager,
+      getDb: () => db,
+      onComplete: (_id, result) => completions.push(result),
+      probeUsageCard: unclassified,
+      isAgentInstalled: () => true,
+    });
+    await new JobScheduler({
+      getDb: () => db, dispatchTick: dispatch2, probeUsageCard: unclassified, isAgentInstalled: () => true,
+    }).tickOnce();
+    await vi.waitFor(() => expect(getRun(db, listRunsForJob(db, job2.id)[0].id)!.status).not.toBe('pending'));
+    expect(handlePrompt).toHaveBeenCalledWith(expect.objectContaining({ profileId: PROFILE }));
+  });
+
+  it('inherit and resume jobs ignore stored fallback lists', async () => {
+    const bound = createConversation(db, { projectId, title: 'bound' });
+    createSession(db, {
+      id: 'sess-bound', conversationId: bound.id,
+      agentId: 'claude-code', agentModelId: PROFILE,
+    });
+    disable(PROFILE);
+    const inheritJob = seedJob({
+      name: 'inherit',
+      profileId: SCHEDULE_INHERIT_PROFILE_ID,
+      executionMode: 'resume_conversation',
+      boundConversationId: bound.id,
+      fallbackProfileIds: [FALLBACK],
+      steps: [],
+      promptTemplate: 'resume',
+    });
+    const completions: { result: unknown }[] = [];
+    const sessionManager = makeSessionManager();
+    const handlePrompt = vi.spyOn(sessionManager, 'handlePrompt');
+    const dispatchTick = createScheduleDispatch({
+      sessionManager,
+      getDb: () => db,
+      onComplete: (_id, result) => completions.push({ result }),
+      isAgentInstalled: () => true,
+    });
+    await new JobScheduler({
+      getDb: () => db, dispatchTick, isAgentInstalled: () => true,
+    }).tickOnce();
+    await vi.waitFor(() => expect(completions.length).toBeGreaterThan(0));
+    // Primary inherit target is disabled and fallbacks must not run.
+    expect(handlePrompt).not.toHaveBeenCalled();
+    expect(completions[0].result).toMatchObject({
+      status: 'failed',
+      error: expect.stringContaining('unknown or disabled profile'),
+    });
+    expect(listRunsForJob(db, inheritJob.id)[0].conversationId).toBeFalsy();
+  });
+
+  it('all entries unavailable fails the run with All profiles unavailable', async () => {
+    disable(PROFILE);
+    disable(FALLBACK);
+    const job = seedJob({ fallbackProfileIds: [FALLBACK] });
+    const dispatchTick = vi.fn(async () => {});
+    await new JobScheduler({
+      getDb: () => db, dispatchTick, isAgentInstalled: () => true,
+    }).tickOnce();
+    expect(dispatchTick).not.toHaveBeenCalled();
+    const fired = listRunsForJob(db, job.id);
+    expect(fired[0].status).toBe('failed');
+    expect(fired[0].error).toMatch(/All profiles unavailable/);
+  });
+});

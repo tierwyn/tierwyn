@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { Project, TranscriptEvent, CompactionSettings, RoleWhenPreset, GrokBotLifecycleStatus } from './index.js';
 import {
   matchWhenPreset,
+  roleProfileIds,
   grokBotUsable,
   clampSidecarMaxInputChars,
   DEFAULT_SIDECAR_MAX_INPUT_CHARS,
@@ -294,5 +295,25 @@ describe('directTargetKey / sidecarTotalSecs', () => {
     expect(sidecarFallbackKey({ backend: 'agent_oneshot', adapter: 'pi' }, profiles)).toBeNull();
     expect(sidecarFallbackKey({ backend: 'direct', profile: 'cleanup' }, profiles))
       .toBe('openai|https://api.example.com/v1|gpt-4o');
+  });
+});
+
+describe('roleProfileIds', () => {
+  it('puts primary first, then fallbacks', () => {
+    expect(roleProfileIds({
+      profileId: 'primary',
+      fallbackProfileIds: ['a', 'b'],
+    })).toEqual(['primary', 'a', 'b']);
+  });
+
+  it('drops blanks and later duplicates', () => {
+    expect(roleProfileIds({
+      profileId: '  primary  ',
+      fallbackProfileIds: ['', '  ', 'primary', 'a', ' a ', 'b', 'a'],
+    })).toEqual(['primary', 'a', 'b']);
+  });
+
+  it('ignores a missing fallbackProfileIds', () => {
+    expect(roleProfileIds({ profileId: 'only' })).toEqual(['only']);
   });
 });

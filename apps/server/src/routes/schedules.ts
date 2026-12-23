@@ -8,6 +8,7 @@ import type {
 import {
   jobNameToSlug, agentSupportsPermissionMode, interactionModeRequiresPermissionCapable,
   parseScheduleVariables, checkPipelineRoles, fillStageRoles, monotonicChildSandbox,
+  MODEL_FALLBACKS_MAX, findRoleForProfile, roleProfileIds, SCHEDULE_INHERIT_PROFILE_ID,
 } from '@tierwyn/shared';
 import {
   computeNextFireAt, computeUpcoming, parseIntervalExpr, parseOnceExpr,
@@ -444,6 +445,10 @@ function parseAgentCreate(
     return { ok: false, status: 400, error: 'body must be a JSON object' };
   }
   const obj = body as Record<string, unknown>;
+
+  if (Object.prototype.hasOwnProperty.call(obj, 'fallbackProfileIds')) {
+    return { ok: false, status: 400, error: 'fallbackProfileIds is operator-only' };
+  }
 
   // name
   if (typeof obj.name !== 'string' || !obj.name.trim()) {
@@ -955,7 +960,7 @@ export function registerScheduleAgentRoutes(app: Express, deps: AgentDeps): void
             res.status(400).json({ error: `role "${body.role}" not found in the conversation template` });
             return;
           }
-          if (body.profileId && body.profileId !== templateRole.profileId) {
+          if (body.profileId && !roleProfileIds(templateRole).includes(body.profileId)) {
             res.status(400).json({
               error: `role "${body.role}" maps to profile ${templateRole.profileId}, not ${body.profileId}`,
             });
@@ -963,10 +968,13 @@ export function registerScheduleAgentRoutes(app: Express, deps: AgentDeps): void
           }
           body.profileId = templateRole.profileId;
         } else if (body.profileId) {
-          if (!template.roles.some((r) => r.profileId === body.profileId)) {
+          // Same as /spawn: naming a role's fallback still stores that role's primary.
+          const owner = findRoleForProfile(template.roles, body.profileId);
+          if (!owner) {
             res.status(400).json({ error: 'profile not in parent template roster' });
             return;
           }
+          body.profileId = owner.profileId;
         }
       }
     }
@@ -1003,6 +1011,7 @@ export function registerScheduleAgentRoutes(app: Express, deps: AgentDeps): void
     // fire time; catching it here too means the operator learns immediately instead of
     // discovering a dead job at first tick.
     const globalMode = getCompactionSettings(db).interactionMode;
+    // Only the stored profile counts: agent-created jobs carry no fallbacks.
     if (interactionModeRequiresPermissionCapable(globalMode) && !agentSupportsPermissionMode(profile.agentType)) {
       res.status(400).json({
         error: `Agent ${profile.label} (${profile.agentType}) does not support permission mode '${globalMode}' — use claude-code, codex, or hermes`,
@@ -1666,6 +1675,55 @@ function validateClock(
   return null;
 }
 
+function parseJobFallbacks(
+  raw: unknown,
+  primaryId: string,
+  executionMode: string | undefined,
+  opts: {
+    project: Project;
+    stored?: string[];
+    view?: (hostId: string) => RemoteHostView | undefined;
+  },
+): { ok: true; ids: string[] | null } | { ok: false; error: string } {
+  if (
+    executionMode === 'resume_conversation'
+    || primaryId === SCHEDULE_INHERIT_PROFILE_ID
+  ) {
+    if (Array.isArray(raw) && raw.length === 0) return { ok: true, ids: null };
+    if (raw == null) return { ok: true, ids: null };
+    return { ok: false, error: 'fallbacks are not supported for inherit or resume jobs' };
+  }
+  if (raw == null) return { ok: true, ids: null };
+  if (!Array.isArray(raw)) return { ok: false, error: 'fallbackProfileIds must be an array' };
+  if (raw.length > MODEL_FALLBACKS_MAX) {
+    return { ok: false, error: `fallbackProfileIds: at most ${MODEL_FALLBACKS_MAX} entries` };
+  }
+  const seen = new Set<string>();
+  const primary = primaryId.trim();
+  if (primary) seen.add(primary);
+  const out: string[] = [];
+  const stored = new Set(opts.stored ?? []);
+  for (const item of raw) {
+    if (typeof item !== 'string' || !item.trim()) {
+      return { ok: false, error: 'fallbackProfileIds items must be non-empty strings' };
+    }
+    const id = item.trim();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (catalogue.getProfile(id)?.agentType === 'grok-bot') {
+      return { ok: false, error: 'Grok Bot cannot be a schedule fallback' };
+    }
+    if (!stored.has(id)) {
+      const p = catalogue.getProfile(id);
+      if (!p || !profileEnabledForProject(p, opts.project, opts.view)) {
+        return { ok: false, error: `unknown or disabled profile: ${id}` };
+      }
+    }
+    out.push(id);
+  }
+  return { ok: true, ids: out.length > 0 ? out : null };
+}
+
 function validateCreate(db: Database, body: CreateScheduleJobRequest): string | null {
   if (!body.name?.trim()) return 'name required';
   if (!body.timezone?.trim()) return 'timezone required';
@@ -2309,6 +2367,18 @@ export function registerScheduleRoutes(app: Express, deps: Deps): void {
       return;
     }
 
+    let operatorFallbacks: string[] | undefined;
+    if (Object.prototype.hasOwnProperty.call(body, 'fallbackProfileIds')) {
+      const parsedFb = parseJobFallbacks(
+        body.fallbackProfileIds,
+        targetCheck.profileId,
+        body.executionMode ?? 'spawn_child',
+        { project, view: deps.remoteHostView },
+      );
+      if (!parsedFb.ok) { res.status(400).json({ error: parsedFb.error }); return; }
+      operatorFallbacks = parsedFb.ids ?? undefined;
+    }
+
     let packFiles: string[] | undefined;
     let packRollback: (() => Promise<void>) | undefined;
     if (pendingFiles?.length) {
@@ -2371,6 +2441,7 @@ export function registerScheduleRoutes(app: Express, deps: Deps): void {
         steps: body.steps,
         enabled: body.enabled,
         variables: body.variables,
+        fallbackProfileIds: operatorFallbacks,
       }));
       linkHomeConversation(db, home.id, job.id);
       if (goal) setPendingContext(db, job.id, { text: goal, source: 'operator' });
@@ -2484,6 +2555,22 @@ export function registerScheduleRoutes(app: Express, deps: Deps): void {
       const v = parseScheduleVariables(patch.variables);
       if (!v.ok) { res.status(400).json({ error: v.error }); return; }
       patch.variables = v.value ?? null;
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'fallbackProfileIds')) {
+      const jobProject = getProject(db, job.projectId);
+      if (!jobProject) { res.status(404).json({ error: 'no such project' }); return; }
+      const parsedFb = parseJobFallbacks(
+        patch.fallbackProfileIds,
+        (patch.profileId ?? job.profileId).trim(),
+        job.executionMode,
+        {
+          project: jobProject,
+          stored: job.fallbackProfileIds,
+          view: deps.remoteHostView,
+        },
+      );
+      if (!parsedFb.ok) { res.status(400).json({ error: parsedFb.error }); return; }
+      patch.fallbackProfileIds = parsedFb.ids;
     }
 
     // Empty promptTemplate on resume (create already rejects via validateCreate).

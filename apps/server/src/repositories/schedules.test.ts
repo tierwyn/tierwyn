@@ -186,6 +186,66 @@ describe('schedule_jobs repository', () => {
     db.prepare('UPDATE schedule_jobs SET variables = ? WHERE id = ?').run('{"a":1,"b":"ok"}', job.id);
     expect(getJob(db, job.id)!.variables).toEqual({ b: 'ok' });
   });
+
+  it('round-trips fallbackProfileIds; omit stores NULL; patch [] or null clears', () => {
+    const listed = createJob(db, {
+      projectId, name: 'listed', timezone: 'UTC', scheduleKind: 'interval',
+      scheduleExpr: JSON.stringify({ everyMs: 60_000 }),
+      profileId: 'claude-code:opus-4.8', homeConversationId: homeId,
+      promptTemplate: 'x', nextFireAt: 1,
+      fallbackProfileIds: ['claude-code:haiku-4.5', 'pi:glm'],
+    });
+    expect(getJob(db, listed.id)!.fallbackProfileIds).toEqual(['claude-code:haiku-4.5', 'pi:glm']);
+    expect(
+      (db.prepare('SELECT fallback_profile_ids FROM schedule_jobs WHERE id = ?').get(listed.id) as {
+        fallback_profile_ids: string | null;
+      }).fallback_profile_ids,
+    ).toBe(JSON.stringify(['claude-code:haiku-4.5', 'pi:glm']));
+
+    const omitted = createJob(db, {
+      projectId, name: 'omitted', timezone: 'UTC', scheduleKind: 'interval',
+      scheduleExpr: JSON.stringify({ everyMs: 60_000 }),
+      profileId: 'claude-code:opus-4.8', homeConversationId: homeId,
+      promptTemplate: 'x', nextFireAt: 1,
+    });
+    expect(getJob(db, omitted.id)!.fallbackProfileIds).toBeUndefined();
+    expect(
+      (db.prepare('SELECT fallback_profile_ids FROM schedule_jobs WHERE id = ?').get(omitted.id) as {
+        fallback_profile_ids: string | null;
+      }).fallback_profile_ids,
+    ).toBeNull();
+
+    updateJob(db, listed.id, { fallbackProfileIds: [] });
+    expect(getJob(db, listed.id)!.fallbackProfileIds).toBeUndefined();
+    expect(
+      (db.prepare('SELECT fallback_profile_ids FROM schedule_jobs WHERE id = ?').get(listed.id) as {
+        fallback_profile_ids: string | null;
+      }).fallback_profile_ids,
+    ).toBeNull();
+
+    updateJob(db, omitted.id, { fallbackProfileIds: ['claude-code:haiku-4.5'] });
+    expect(getJob(db, omitted.id)!.fallbackProfileIds).toEqual(['claude-code:haiku-4.5']);
+    updateJob(db, omitted.id, { fallbackProfileIds: null });
+    expect(getJob(db, omitted.id)!.fallbackProfileIds).toBeUndefined();
+  });
+
+  it('toJob treats corrupt fallback_profile_ids as no fallbacks and does not throw', () => {
+    const job = createJob(db, {
+      projectId, name: 'j', timezone: 'UTC', scheduleKind: 'interval',
+      scheduleExpr: JSON.stringify({ everyMs: 60_000 }),
+      profileId: 'claude-code:opus-4.8', homeConversationId: homeId,
+      promptTemplate: 'x', nextFireAt: 1,
+    });
+    const set = (raw: string) =>
+      db.prepare('UPDATE schedule_jobs SET fallback_profile_ids = ? WHERE id = ?').run(raw, job.id);
+    for (const bad of ['not-json', '{"a":1}', '"string"', '[1,2]', '["ok",1]']) {
+      set(bad);
+      expect(() => getJob(db, job.id)).not.toThrow();
+      expect(getJob(db, job.id)!.fallbackProfileIds).toBeUndefined();
+    }
+    set('[]');
+    expect(getJob(db, job.id)!.fallbackProfileIds).toBeUndefined();
+  });
 });
 
 describe('listRunsForJob excludeHoleRows', () => {

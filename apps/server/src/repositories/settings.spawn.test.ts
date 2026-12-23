@@ -6,6 +6,7 @@ import { seedDefaultSettings, seedCatalogue, enableAllAgents } from '../db/seed.
 import { catalogue } from '../catalogue.js';
 import {
   listTemplates, saveTemplate, deleteTemplate, getTemplate, invalidTemplateProfile, invalidTemplateEffort,
+  sanitiseTemplateFallbacks,
   listRoleWhenPresets, saveRoleWhenPreset, deleteRoleWhenPreset,
   listCustomDesignations, addCustomDesignation, deleteCustomDesignation, listDesignationCatalogue,
 } from './settings.js';
@@ -45,6 +46,79 @@ describe('spawn templates', () => {
       name: 't',
       roles: [{ role: 'x', profileId: 'claude-code:opus', when: '', effort: 'turbo' as never }],
     })).toBe('turbo');
+  });
+
+  it('a role with two fallbacks round-trips in order', () => {
+    const [a, b, c] = catalogue.listProfiles().filter((p) => p.enabled);
+    const sanitised = sanitiseTemplateFallbacks({
+      name: 'team',
+      roles: [{ role: 'impl', profileId: a.id, when: '', fallbackProfileIds: [b.id, c.id] }],
+    });
+    saveTemplate(db, sanitised);
+    expect(getTemplate(db, 'team')!.roles[0]!.fallbackProfileIds).toEqual([b.id, c.id]);
+  });
+
+  it('a fallback equal to the primary is dropped', () => {
+    const [a, b] = catalogue.listProfiles().filter((p) => p.enabled);
+    const sanitised = sanitiseTemplateFallbacks({
+      name: 'team',
+      roles: [{ role: 'impl', profileId: a.id, when: '', fallbackProfileIds: [a.id, b.id, b.id] }],
+    });
+    expect(sanitised.roles[0]!.fallbackProfileIds).toEqual([b.id]);
+  });
+
+  it('21 fallbacks throw', () => {
+    const good = catalogue.listProfiles().find((p) => p.enabled)!.id;
+    const ids = Array.from({ length: 21 }, (_, i) => `p-${i}`);
+    expect(() => sanitiseTemplateFallbacks({
+      name: 't',
+      roles: [{ role: 'x', profileId: good, when: '', fallbackProfileIds: ids }],
+    })).toThrow(/at most 20 fallbacks/);
+  });
+
+  it('a new unknown fallback is rejected; a stored stale fallback does not block a save', () => {
+    const [a, b] = catalogue.listProfiles().filter((p) => p.enabled);
+    expect(invalidTemplateProfile({
+      name: 't',
+      roles: [{ role: 'x', profileId: a.id, when: '', fallbackProfileIds: ['ghost-model'] }],
+    })).toBe('ghost-model');
+
+    saveTemplate(db, {
+      name: 'stale',
+      roles: [{ role: 'x', profileId: a.id, when: '', fallbackProfileIds: [b.id] }],
+    });
+    db.prepare('UPDATE agent_models SET enabled_flag = 0 WHERE id = ?').run(b.id);
+    catalogue.load(db);
+    expect(invalidTemplateProfile({
+      name: 'stale',
+      roles: [{ role: 'x', profileId: a.id, when: '', fallbackProfileIds: [b.id] }],
+    }, getTemplate(db, 'stale'))).toBeUndefined();
+  });
+
+  it('invalidTemplateProfile still returns a bad primary id', () => {
+    expect(invalidTemplateProfile({ name: 't', roles: [{ role: 'x', profileId: 'nope', when: '' }] })).toBe('nope');
+  });
+
+  it('a template with no fallbackProfileIds reads back without the key', () => {
+    const good = catalogue.listProfiles().find((p) => p.enabled)!.id;
+    const sanitised = sanitiseTemplateFallbacks({
+      name: 'plain',
+      roles: [{ role: 'x', profileId: good, when: '' }],
+    });
+    saveTemplate(db, sanitised);
+    expect(getTemplate(db, 'plain')!.roles[0]!).not.toHaveProperty('fallbackProfileIds');
+  });
+
+  it('null or empty fallbacks omit the key', () => {
+    const good = catalogue.listProfiles().find((p) => p.enabled)!.id;
+    expect(sanitiseTemplateFallbacks({
+      name: 't',
+      roles: [{ role: 'x', profileId: good, when: '', fallbackProfileIds: [] }],
+    }).roles[0]!).not.toHaveProperty('fallbackProfileIds');
+    expect(sanitiseTemplateFallbacks({
+      name: 't',
+      roles: [{ role: 'x', profileId: good, when: '', fallbackProfileIds: null as never }],
+    }).roles[0]!).not.toHaveProperty('fallbackProfileIds');
   });
 
   it('passes when effort is omitted or a known level', () => {

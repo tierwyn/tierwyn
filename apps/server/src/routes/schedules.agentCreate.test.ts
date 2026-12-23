@@ -721,6 +721,60 @@ describe('Bearer schedule-create roster lock', () => {
     expect(body.job.profileId).toBe(profileId);
   });
 
+  it('bearer create with fallbackProfileIds → 400 operator-only', async () => {
+    const res = await postAgent(agentBody({
+      profileId,
+      fallbackProfileIds: [offRoster()],
+    }));
+    expect(res.status).toBe(400);
+    expect((await res.json() as { error: string }).error).toBe('fallbackProfileIds is operator-only');
+  });
+
+  it('bearer create with a role fallback profile id stores the role primary', async () => {
+    const fallback = offRoster();
+    saveTemplate(getDb(), {
+      name: 'team-fb',
+      roles: [{ role: 'impl', profileId, when: 'test', fallbackProfileIds: [fallback] }],
+    });
+    getDb().prepare('UPDATE conversations SET template_name = ? WHERE id = ?').run('team-fb', rootConvId);
+    const res = await postAgent(agentBody({ role: 'impl', profileId: fallback }));
+    expect(res.status).toBe(201);
+    const body = await res.json() as { job: { profileId: string; fallbackProfileIds?: string[] } };
+    expect(body.job.profileId).toBe(profileId);
+    expect(body.job.fallbackProfileIds).toBeUndefined();
+  });
+
+  it('bearer naming only a role fallback profile id stores the role primary', async () => {
+    const fallback = offRoster();
+    saveTemplate(getDb(), {
+      name: 'team-fb',
+      roles: [{ role: 'impl', profileId, when: 'test', fallbackProfileIds: [fallback] }],
+    });
+    getDb().prepare('UPDATE conversations SET template_name = ? WHERE id = ?').run('team-fb', rootConvId);
+    const res = await postAgent(agentBody({ profileId: fallback }));
+    expect(res.status).toBe(201);
+    expect((await res.json() as { job: { profileId: string } }).job.profileId).toBe(profileId);
+  });
+
+  it('prompt mode: a bypass-only primary is rejected even when a role fallback is capable', async () => {
+    const bypassOnly = 'openclaw:test-bypass';
+    getDb().prepare(
+      `INSERT INTO agent_models (id, agent_id, model_name, label, created_at)
+       SELECT ?, id, 'm', 'OC', 0 FROM agents WHERE type = 'openclaw' LIMIT 1`,
+    ).run(bypassOnly);
+    getDb().prepare("UPDATE agents SET enabled_flag = 1 WHERE type = 'openclaw'").run();
+    catalogue.load(getDb());
+    saveTemplate(getDb(), {
+      name: 'mixed',
+      roles: [{ role: 'impl', profileId: bypassOnly, when: 'test', fallbackProfileIds: [profileId] }],
+    });
+    getDb().prepare('UPDATE conversations SET template_name = ? WHERE id = ?').run('mixed', rootConvId);
+    updateCompactionSettings(getDb(), { interactionMode: 'prompt' });
+    const res = await postAgent(agentBody({ role: 'impl' }));
+    expect(res.status).toBe(400);
+    expect((await res.json() as { error: string }).error).toContain('does not support permission mode');
+  });
+
   it('cookie + off-roster profileId stays unrestricted', async () => {
     isAuthed = true;
     attachRoster(rootConvId, profileId);

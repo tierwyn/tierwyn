@@ -2,7 +2,7 @@ import type { Database } from 'better-sqlite3';
 import type {
   BtwSettings, CompactionSettings, DirectLlmProfile, DirectLlmProfileId, EnhanceSettings,
   DecisionSettings, GeneralSettings, NotificationSettings, TagCatalogueParseResult, TagCatalogueSettings,
-  PublicDecisionSettings, PublicNotificationSettings, PromptCollectionEntry, RoleWhenPreset, SpawnTemplate,
+  PublicDecisionSettings, PublicNotificationSettings, PromptCollectionEntry, RoleWhenPreset, SpawnTemplate, SpawnTemplateRole,
   GlobalTasksSettings,
   PrivateAssistantsGlobal,
   SuperGlobalSettings,
@@ -1541,14 +1541,64 @@ export function getBtwPrimingProfileId(db: Database): string | undefined {
   return id && catalogue.getProfile(id)?.enabled ? id : undefined;
 }
 
+/**
+ * Drop blanks/duplicates on each role's fallback list; omit the key when empty.
+ * Throws for a non-array, over-cap list, or non-string item — the route maps that to 400.
+ */
+export function sanitiseTemplateFallbacks(t: SpawnTemplate): SpawnTemplate {
+  return {
+    ...t,
+    roles: (t.roles ?? []).map(sanitiseRoleFallbacks),
+  };
+}
+
+function sanitiseRoleFallbacks(r: SpawnTemplateRole): SpawnTemplateRole {
+  if (!Object.prototype.hasOwnProperty.call(r, 'fallbackProfileIds') || r.fallbackProfileIds == null) {
+    const { fallbackProfileIds: _omit, ...rest } = r;
+    return rest;
+  }
+  const raw = r.fallbackProfileIds as unknown;
+  if (!Array.isArray(raw)) throw new Error('fallbackProfileIds must be an array');
+  if (raw.length > MODEL_FALLBACKS_MAX) throw new Error('at most 20 fallbacks');
+  const primary = typeof r.profileId === 'string' ? r.profileId.trim() : '';
+  const seen = new Set<string>(primary ? [primary] : []);
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string' || !item.trim()) {
+      throw new Error('fallbackProfileIds items must be non-empty strings');
+    }
+    const id = item.trim();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  if (out.length === 0) {
+    const { fallbackProfileIds: _omit, ...rest } = r;
+    return rest;
+  }
+  return { ...r, fallbackProfileIds: out };
+}
+
 /** First role.profileId that is unknown or disabled in the catalogue, else
  *  undefined. Used by the POST /settings/templates route to reject templates
  *  that would point at non-spawnable profiles. ponytail: linear scan of N
- *  roles against a Map lookup — O(N), N is tiny (template roles ≤ ~5). */
-export function invalidTemplateProfile(t: SpawnTemplate): string | undefined {
-  for (const r of t.roles) {
+ *  roles against a Map lookup — O(N), N is tiny (template roles ≤ ~5).
+ *  Fallback ids are rejected only when they are new (not already stored on
+ *  the same template name + role); a stale stored id may remain. */
+export function invalidTemplateProfile(t: SpawnTemplate, stored?: SpawnTemplate): string | undefined {
+  for (const r of t.roles ?? []) {
     const p = catalogue.getProfile(r.profileId);
     if (!p || !p.enabled) return r.profileId;
+    const storedIds = new Set(
+      stored?.roles.find((x) => x.role === r.role)?.fallbackProfileIds ?? [],
+    );
+    for (const id of r.fallbackProfileIds ?? []) {
+      const fp = catalogue.getProfile(id);
+      if (!fp || !fp.enabled) {
+        if (storedIds.has(id)) continue;
+        return id;
+      }
+    }
   }
   return undefined;
 }

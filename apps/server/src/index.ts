@@ -79,7 +79,8 @@ import { JobScheduler } from './schedules/jobScheduler.js';
 import { createScheduleDispatch } from './schedules/dispatch.js';
 import { bindEnsureGrokBot } from './schedules/grokBotEnsure.js';
 import { createConversationTimerSweep } from './schedules/conversationTimerSweep.js';
-import { createUsageLimitWatcher, findUsageProvider, findBuiltinUsageCard, type UsageWatcherNotification } from './schedules/usageLimitWatcher.js';
+import { createUsageLimitWatcher, type UsageWatcherNotification } from './schedules/usageLimitWatcher.js';
+import { createUsageCardProbe } from './usageProbe.js';
 import { registerTranscribeRoutes } from './routes/transcribe.js';
 import { registerVoiceCallRoutes } from './routes/voiceCall.js';
 import { sweepVoiceCallLogs } from './voiceCall/callLog.js';
@@ -111,7 +112,7 @@ import { listConversations, createConversation, markConversationViewed, getConve
 import { listEventsForConversation, listEventsForConversationPage, deleteEvent } from './repositories/events.js';
 import { lastSessionForConversation, getConversationUsage, closeStaleSessions, applyStatusLineUsage, applyGrokSignalsUsage, applyLiveAdapterContextUsage } from './repositories/sessions.js';
 import { pruneInertOperatorHoleRows } from './repositories/schedules.js';
-import { getCompactionSettings, updateCompactionSettings, getGeneralSettings, getVoiceSettings, updateVoiceSettings, updateEnhanceSettings, getSidecarLlmSettings, updateSidecarLlmSettings, listTemplates, saveTemplate, deleteTemplate, invalidTemplateProfile, invalidTemplateDesignation, invalidTemplateMcp, invalidTemplateEffort, listRoleWhenPresets, saveRoleWhenPreset, deleteRoleWhenPreset, getBtwSettings, updateBtwSettings, getPluginState, listCustomDesignations, listDesignationCatalogue, addCustomDesignation, deleteCustomDesignation, getNotificationSettings, getDecisionSettings, getGlobalTasksSettings, getSessionFloorMs, bumpSessionFloor } from './repositories/settings.js';
+import { getCompactionSettings, updateCompactionSettings, getGeneralSettings, getVoiceSettings, updateVoiceSettings, updateEnhanceSettings, getSidecarLlmSettings, updateSidecarLlmSettings, listTemplates, saveTemplate, deleteTemplate, getTemplate, sanitiseTemplateFallbacks, invalidTemplateProfile, invalidTemplateDesignation, invalidTemplateMcp, invalidTemplateEffort, listRoleWhenPresets, saveRoleWhenPreset, deleteRoleWhenPreset, getBtwSettings, updateBtwSettings, getPluginState, listCustomDesignations, listDesignationCatalogue, addCustomDesignation, deleteCustomDesignation, getNotificationSettings, getDecisionSettings, getGlobalTasksSettings, getSessionFloorMs, bumpSessionFloor } from './repositories/settings.js';
 import { insertDecisionUsage, pruneDecisionUsage, summariseDecisionUsage } from './repositories/decisionUsage.js';
 import { setTimersChangedListener } from './repositories/conversationTimers.js';
 import { decideDeps } from './decide.js';
@@ -529,22 +530,14 @@ function pushUsageWatcherNotification(push: UsageWatcherNotification): void {
 
 const usageWatcher = createUsageLimitWatcher({
   getDb: () => db,
-  probeCard: async (agentType, model) => {
-    const body = await buildUnifiedUsage(agentUsageDeps, pluginHost, { kind: 'operator' });
-    // [S2-4b] Profile-routed lookup only: a provider whose stamped profiles
-    // carry this exact agentType+model, else a builtin whose stamped profiles
-    // carry the exact model. No id-equality and no any-model fallback — an
-    // unmatched combo is unprobeable and the watcher classifies that as
-    // unclassified (notify, never resume).
-    return (
-      findUsageProvider(body.providers, agentType, model) ??
-      findBuiltinUsageCard(body.builtins, agentType, model) ?? {
-        id: agentType,
-        label: agentType,
-        error: `no usage card for ${agentType}:${model}`,
-      }
-    );
-  },
+  // [S2-4b] Profile-routed lookup only (createUsageCardProbe): a provider whose
+  // stamped profiles carry this exact agentType+model, else a builtin whose
+  // stamped profiles carry the exact model. No id-equality and no any-model
+  // fallback — an unmatched combo is unprobeable and the watcher classifies
+  // that as unclassified (notify, never resume).
+  probeCard: createUsageCardProbe({
+    buildUsage: () => buildUnifiedUsage(agentUsageDeps, pluginHost, { kind: 'operator' }),
+  }),
   // Notify stays ungated by usageAutoResume in Phase 5: the operator always
   // hears about a suspected limit, even with auto-resume off. [S2-5] bespoke
   // tierwyn:usage:<id> tag + [usage-watcher] identity — never the completion
@@ -580,7 +573,18 @@ jobScheduler = new JobScheduler({
     // grokSupervisor is declared ~L227, before this JobScheduler block.
     ensureGrokBot: bindEnsureGrokBot(grokSupervisor),
     remoteHostView: viewRemoteHost,
+    probeUsageCard: createUsageCardProbe({
+      buildUsage: () => buildUnifiedUsage(agentUsageDeps, pluginHost, { kind: 'operator' }),
+    }),
+    isAgentInstalled: (agentType) =>
+      discoverInstalledAgents(db).find((d) => d.agentType === agentType)?.installed ?? false,
   }),
+  remoteHostView: viewRemoteHost,
+  probeUsageCard: createUsageCardProbe({
+    buildUsage: () => buildUnifiedUsage(agentUsageDeps, pluginHost, { kind: 'operator' }),
+  }),
+  isAgentInstalled: (agentType) =>
+    discoverInstalledAgents(db).find((d) => d.agentType === agentType)?.installed ?? false,
   broadcastScheduleUpdated: (projectId, jobId, detail) => {
     sessionHub.broadcastAll({ type: 'schedule_updated', projectId, jobId, ...detail });
   },
@@ -754,6 +758,12 @@ registerSpawnRoutes(app, {
   remoteHosts: { view: viewRemoteHost },
   nodeHub: { link: (id) => nodeHub.link(id) },
   onSpawnEdge: (parentId) => superTracker?.noteActivity(parentId),
+  // Closures: agentUsageDeps is declared below; spawn only probes on a live start.
+  probeUsageCard: createUsageCardProbe({
+    buildUsage: () => buildUnifiedUsage(agentUsageDeps, pluginHost, { kind: 'operator' }),
+  }),
+  isAgentInstalled: (agentType) =>
+    discoverInstalledAgents(db).find((d) => d.agentType === agentType)?.installed ?? false,
 });
 // Shared agent-usage deps: insights routes use it directly; /agent/usage is the
 // unified builder (builtins + plugin providers, profiles stamped after the
@@ -1895,15 +1905,23 @@ app.post('/settings/sidecar-llm', (req, res) => {
 // Spawn delegation templates (named role rosters stored as a settings blob).
 app.get('/settings/templates', (_req, res) => res.json({ templates: listTemplates(db) }));
 app.post('/settings/templates', (req, res) => {
-  const bad = invalidTemplateProfile(req.body);
+  let body: typeof req.body;
+  try {
+    body = sanitiseTemplateFallbacks(req.body);
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+    return;
+  }
+  const stored = typeof body?.name === 'string' ? getTemplate(db, body.name) : undefined;
+  const bad = invalidTemplateProfile(body, stored);
   if (bad) { res.status(400).json({ error: `template role points at unknown or disabled profile: ${bad}` }); return; }
-  const badDes = invalidTemplateDesignation(req.body, listCustomDesignations(db));
+  const badDes = invalidTemplateDesignation(body, listCustomDesignations(db));
   if (badDes) { res.status(400).json({ error: `unknown designation: ${badDes}` }); return; }
-  const badMcp = invalidTemplateMcp(req.body);
+  const badMcp = invalidTemplateMcp(body);
   if (badMcp) { res.status(400).json({ error: badMcp }); return; }
-  const badEffort = invalidTemplateEffort(req.body);
+  const badEffort = invalidTemplateEffort(body);
   if (badEffort) { res.status(400).json({ error: `invalid effort: ${badEffort}` }); return; }
-  res.json({ templates: saveTemplate(db, req.body) });
+  res.json({ templates: saveTemplate(db, body) });
 });
 app.delete('/settings/templates/:name', (req, res) => res.json({ templates: deleteTemplate(db, req.params.name) }));
 

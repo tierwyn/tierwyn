@@ -1,5 +1,5 @@
 import type { ResolvedAgentSearchScope, ResolvedCapabilityProfile, SpawnTemplate, SpawnTemplateRole } from '@tierwyn/shared';
-import { PERMISSION_CAPABLE_ADAPTERS, interactionModeRequiresPermissionCapable, profileAllowsCapability } from '@tierwyn/shared';
+import { PERMISSION_CAPABLE_ADAPTERS, interactionModeRequiresPermissionCapable, profileAllowsCapability, roleProfileIds } from '@tierwyn/shared';
 import { rulesFpExtra, rulesLines, type RulesView } from './rules.js';
 
 /**
@@ -60,19 +60,16 @@ export function filterRolesForMode(
 ): SpawnTemplateRole[] {
   const permissionGated = interactionModeRequiresPermissionCapable(parentInteractionMode);
   let roles = template.roles;
-  if (permissionGated && resolveAgentType) {
-    roles = roles.filter((r) => PERMISSION_CAPABLE_ADAPTERS.has(resolveAgentType(r.profileId) ?? ''));
-  }
-  if (isAgentUsable && resolveAgentType) {
-    roles = roles.filter((r) => {
-      const t = resolveAgentType(r.profileId);
-      if (!t) return true;
-      return isAgentUsable(t);
-    });
-  }
-  if (isProfileUsable) {
-    roles = roles.filter((r) => isProfileUsable(r.profileId));
-  }
+  // One entry must pass every check; separate `.some()` passes could mix profiles.
+  roles = roles.filter((r) =>
+    roleProfileIds(r).some((id) => {
+      if (isProfileUsable && !isProfileUsable(id)) return false;
+      if (!resolveAgentType) return true;
+      const t = resolveAgentType(id);
+      if (permissionGated && !PERMISSION_CAPABLE_ADAPTERS.has(t ?? '')) return false;
+      return !isAgentUsable || !t || isAgentUsable(t);
+    }),
+  );
   return roles;
 }
 
@@ -141,7 +138,7 @@ export function spawnFpPayload(args: {
   memoryEnabled?: boolean;
 }): {
   t: string;
-  r: [string, string, string][];
+  r: Array<[string, string, string] | [string, string, string, string]>;
   i: string;
   a: boolean;
   m: string;
@@ -161,7 +158,12 @@ export function spawnFpPayload(args: {
   const filtered = filterRolesForMode(args.template, args.parentInteractionMode, args.resolveAgentType, args.isAgentUsable, args.isProfileUsable);
   return {
     t: args.template.name,
-    r: filtered.map((r) => [r.role, r.profileId, r.when]),
+    r: filtered.map((r) => {
+      const fb = (r.fallbackProfileIds ?? []).join(',');
+      return fb
+        ? [r.role, r.profileId, r.when, fb] as [string, string, string, string]
+        : [r.role, r.profileId, r.when] as [string, string, string];
+    }),
     i: args.template.delegationInstructions?.trim() ?? '',
     a: args.spawnApprovalRequired ?? false,
     m: args.parentInteractionMode ?? 'bypass',
@@ -420,7 +422,11 @@ export function buildDelegationPreamble(args: {
   const unavailableOmitted = permissionKept.length - filteredRoles.length;
 
   const roster = filteredRoles
-    .map((r) => `- **${r.role}** (${r.profileId}) — use when: ${r.when}`)
+    .map((r) => {
+      const fb = (r.fallbackProfileIds ?? []).filter(Boolean);
+      const fbNote = fb.length ? ` (fallbacks: ${fb.join(', ')})` : '';
+      return `- **${r.role}** (${r.profileId})${fbNote} — use when: ${r.when}`;
+    })
     .join('\n');
   const exampleRole = filteredRoles[0]?.role ?? 'REPLACE_WITH_ROLE_NAME';
   // Safe to interpolate unescaped: spawnToken is a server-issued UUID (no quotes) and parentConversationId is a server UUID. Not a general user-input sink.

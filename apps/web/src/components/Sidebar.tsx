@@ -104,6 +104,7 @@ function SuperExposureIcon({ mode }: { mode: 'observe' | 'request' }) {
   );
 }
 import { ModelSelector } from './ModelSelector.js';
+import { ScheduleFallbackField } from './ScheduleFallbackField.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 import { Modal } from './Modal.js';
 import { CronBuilderModal, describeCron } from './CronBuilderModal.js';
@@ -1539,6 +1540,7 @@ export function Sidebar({
   const [newScheduleCron, setNewScheduleCron] = useState('0 9 * * *');
   const [cronBuilderOpen, setCronBuilderOpen] = useState(false);
   const [newScheduleProfileId, setNewScheduleProfileId] = useState('');
+  const [newScheduleFallbacks, setNewScheduleFallbacks] = useState<string[]>([]);
   const [newScheduleTimezone, setNewScheduleTimezone] = useState(
     () => {
       try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; }
@@ -1990,6 +1992,7 @@ export function Sidebar({
     }
     // Resume / Remote Agents defaults to inherit; spawn waits for /profiles.
     setNewScheduleProfileId(forceResume ? SCHEDULE_INHERIT_PROFILE_ID : '');
+    setNewScheduleFallbacks([]);
     setCreateScheduleBusy(false);
     fetch('/profiles', { credentials: 'include' })
       .then((r) => r.ok ? r.json() as Promise<{ profiles: AgentProfile[] }> : { profiles: [] })
@@ -2353,6 +2356,7 @@ export function Sidebar({
       barePrompt: bareScheduleProfile,
       executionMode: newScheduleExecutionMode,
       boundConversationId: newScheduleBoundConversationId,
+      fallbackProfileIds: newScheduleFallbacks,
     });
     setCreateScheduleBusy(true);
     try {
@@ -7374,6 +7378,15 @@ export function Sidebar({
                       ))}
                     </div>
                   </div>
+                )}
+                {!resumeScheduleMode && newScheduleProfileId !== SCHEDULE_INHERIT_PROFILE_ID && (
+                  <ScheduleFallbackField
+                    items={newScheduleFallbacks}
+                    onChange={setNewScheduleFallbacks}
+                    primaryId={newScheduleProfileId}
+                    profiles={createModalProfiles}
+                    profilesLoaded={profilesLoaded}
+                  />
                 )}
                 {resumeScheduleMode && (
                   <div className="modal-help-text">

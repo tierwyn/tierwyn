@@ -6,6 +6,7 @@ import { api, type AaModelListItem, type AaStatus, type AaSuggestResponse } from
 import { pickerEffortLevels } from '../effortLevels.js';
 import { ModelSelector } from './ModelSelector.js';
 import { SelectDropdown, type SelectDropdownOption } from './SelectDropdown.js';
+import { FallbackList } from './FallbackList.js';
 
 const emptyRole = (): SpawnTemplateRole => ({ role: '', profileId: '', when: '' });
 const emptyDraft = (): SpawnTemplate => ({
@@ -15,10 +16,19 @@ const emptyDraft = (): SpawnTemplate => ({
   spawnApprovalRequired: false,
 });
 
-function normalizeRole(r: SpawnTemplateRole): SpawnTemplateRole {
+export function normalizeRole(r: SpawnTemplateRole): SpawnTemplateRole {
   const workdir = r.defaultWorkdir === 'worktree' ? 'worktree' : undefined;
   const designation = r.defaultDesignation?.trim();
   const mcpServers = r.mcpServers && r.mcpServers.length > 0 ? r.mcpServers : undefined;
+  const primary = r.profileId.trim();
+  const seen = new Set<string>(primary ? [primary] : []);
+  const fallbacks: string[] = [];
+  for (const raw of r.fallbackProfileIds ?? []) {
+    const id = typeof raw === 'string' ? raw.trim() : '';
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    fallbacks.push(id);
+  }
   return {
     role: r.role.trim(),
     profileId: r.profileId,
@@ -27,7 +37,25 @@ function normalizeRole(r: SpawnTemplateRole): SpawnTemplateRole {
     ...(designation ? { defaultDesignation: designation } : {}),
     ...(mcpServers ? { mcpServers } : {}),
     ...(r.effort ? { effort: r.effort } : {}),
+    ...(fallbacks.length > 0 ? { fallbackProfileIds: fallbacks } : {}),
   };
+}
+
+export function roleFallbackProblem(
+  id: string,
+  index: number,
+  list: readonly string[],
+  primaryId: string,
+  profiles: readonly AgentProfile[],
+): string | null {
+  const trimmed = id.trim();
+  if (!trimmed) return 'pick a model';
+  if (trimmed === primaryId.trim()) return 'same as the primary';
+  if (list.findIndex((x) => x.trim() === trimmed) !== index) return 'already in this list';
+  const profile = profiles.find((p) => p.id === trimmed);
+  if (!profile) return 'unknown';
+  if (!profile.enabled) return 'disabled';
+  return null;
 }
 
 export function stripUninjectableMcp(r: SpawnTemplateRole, agentType: string | undefined): SpawnTemplateRole {
@@ -103,6 +131,16 @@ export function matchesRoleSearch(
 
   if (role.defaultDesignation && role.defaultDesignation.toLowerCase().includes(q)) return true;
 
+  for (const id of role.fallbackProfileIds ?? []) {
+    if (id.toLowerCase().includes(q)) return true;
+    const fb = profileMap.get(id);
+    if (fb) {
+      if (fb.label?.toLowerCase().includes(q)) return true;
+      if (fb.agentType?.toLowerCase().includes(q)) return true;
+      if (fb.model?.toLowerCase().includes(q)) return true;
+    }
+  }
+
   return false;
 }
 
@@ -115,6 +153,7 @@ function draftFromTemplate(t: SpawnTemplate, enabledIds: Set<string>): SpawnTemp
       // invalidTemplateProfile check doesn't reject Save. With allowEmpty on
       // ModelSelector, a cleared profileId renders as "Select model".
       profileId: r.profileId && enabledIds.has(r.profileId) ? r.profileId : '',
+      fallbackProfileIds: r.fallbackProfileIds ? [...r.fallbackProfileIds] : undefined,
       mcpServers: r.mcpServers ? [...r.mcpServers] : undefined,
     })),
     delegationInstructions: t.delegationInstructions ?? '',
@@ -720,6 +759,30 @@ export function TemplateSettings({
                             onChange={(val) => setRole(i, { profileId: val })}
                             placement="bottom"
                             allowEmpty
+                          />
+                        </div>
+                        <div className="modal-field" style={{ marginTop: 8 }}>
+                          <span className="modal-label">Fallback models</span>
+                          <span className="modal-hint" style={{ display: 'block' }}>
+                            Tried in order if this role cannot start. The agent still asks for the role; the server picks the model.
+                          </span>
+                          <FallbackList
+                            items={r.fallbackProfileIds ?? []}
+                            newItem={() => ''}
+                            onChange={(fallbackProfileIds) => setRole(i, { fallbackProfileIds })}
+                            problem={(item, idx) => roleFallbackProblem(
+                              item, idx, r.fallbackProfileIds ?? [], r.profileId, profiles,
+                            )}
+                            renderItem={(item, _idx, replace) => (
+                              <ModelSelector
+                                profiles={profiles}
+                                profilesLoaded={profilesLoaded}
+                                selectedProfileId={item}
+                                allowEmpty
+                                onChange={replace}
+                                placement="bottom"
+                              />
+                            )}
                           />
                         </div>
                         <div className="template-role-row template-role-row--secondary">

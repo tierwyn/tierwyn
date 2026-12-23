@@ -185,6 +185,36 @@ describe('POST /projects/:projectId/schedules', () => {
     expect(badBody.error).toMatch(/invalid key/);
   });
 
+  it('persists fallbackProfileIds on create; PATCH [] clears; resume jobs reject a list', async () => {
+    const fb = 'claude-code:haiku-4.5';
+    const { res, body } = await createJobViaApi({ fallbackProfileIds: [fb] });
+    expect(res.status).toBe(201);
+    expect(getJob(getDb(), body.job.id)!.fallbackProfileIds).toEqual([fb]);
+
+    const cleared = await fetch(`${base}/projects/${projectId}/schedules/${body.job.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fallbackProfileIds: [] }),
+    });
+    expect(cleared.status).toBe(200);
+    expect(getJob(getDb(), body.job.id)!.fallbackProfileIds).toBeUndefined();
+
+    const resume = await createJobViaApi(grokResumeOverrides());
+    expect(resume.res.status).toBe(201);
+    const bad = await fetch(`${base}/projects/${projectId}/schedules/${resume.body.job.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fallbackProfileIds: [fb] }),
+    });
+    expect(bad.status).toBe(400);
+    expect((await bad.json() as { error: string }).error).toMatch(/fallbacks are not supported/);
+  });
+
+  it('rejects Grok Bot as a fallback', async () => {
+    const { res } = await createJobViaApi({ fallbackProfileIds: ['grok-bot:default'] });
+    expect(res.status).toBe(400);
+  });
+
   it('404s for an unknown project', async () => {
     const res = await fetch(`${base}/projects/nope/schedules`, {
       method: 'POST',

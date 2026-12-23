@@ -16,7 +16,7 @@ import { putSandboxSettings } from '../repositories/sandboxSettings.js';
 import { SessionManager } from '../sessionManager.js';
 import { registerSpawnRoutes, pendingMessageWaits, pendingSpawnCount } from './spawn.js';
 import { issueSpawnToken, peekSpawnToken, SPAWN_TOKEN_TTL_MS } from '../spawn/tokens.js';
-import { createSession } from '../repositories/sessions.js';
+import { createSession, lastSessionForConversation } from '../repositories/sessions.js';
 import * as bwrap from '../sandbox/bwrap.js';
 import { listPendingForConversation } from '../repositories/spawnRequests.js';
 import { sessionHub } from '../sessionHub.js';
@@ -27,6 +27,7 @@ import type { GrokBotLifecycleStatus, RemoteHostView, SpawnTemplateRole } from '
 
 let server: Server; let base: string; let mgr: SessionManager; let parentId: string;
 let grokBotStatus: GrokBotLifecycleStatus | undefined;
+let usageProbe: ((agentType: string, model: string) => Promise<{ groups?: { id: string; label: string; fiveHourPct?: number }[]; installed?: boolean; error?: string; ok?: boolean }>) | undefined;
 const hostViews = new Map<string, RemoteHostView>();
 const hostLinks = new Map<string, { request<T = unknown>(m: string, p?: unknown): Promise<T> }>();
 
@@ -63,6 +64,9 @@ function mountSpawnApp(isAuthed = false) {
         return l;
       },
     },
+    probeUsageCard: (agentType, model) => usageProbe
+      ? usageProbe(agentType, model)
+      : Promise.resolve({ groups: [{ id: 'd', label: 'd', fiveHourPct: 10 }], installed: true }),
   });
   return app;
 }
@@ -75,6 +79,7 @@ function spawnChildIds(parent: string): string[] {
 
 beforeEach(async () => {
   grokBotStatus = undefined;
+  usageProbe = undefined;
   hostViews.clear();
   hostLinks.clear();
   const db = openDb(':memory:');
@@ -1346,7 +1351,7 @@ describe('Bearer spawn roster lock', () => {
     db.prepare('UPDATE conversations SET template_name = ? WHERE id = ?').run('two-roles', parentId);
     const res = await post({ parentConversationId: parentId, role: 'impl', profileId: offRoster(), prompt: 'x' });
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toContain('maps to profile');
+    expect((await res.json()).error).toContain('does not include profile');
   });
 
   it('bearer + role and profileId agree → 200', async () => {
@@ -1438,6 +1443,234 @@ describe('Bearer spawn roster lock', () => {
     expect(row.status).toBe('dispatched');
   });
 });
+
+describe('Spawn role fallbacks', () => {
+  const PRIMARY = 'claude-code:opus-4.8';
+  const FALLBACK = 'claude-code:haiku-4.5';
+  const THIRD = 'claude-code:sonnet-4.6';
+
+  function attachFallbacks(primary: string, fallbacks: string[], role = 'impl') {
+    const db = getDb();
+    const name = `fb-${parentId.slice(0, 8)}`;
+    saveTemplate(db, { name, roles: [{ role, profileId: primary, when: 'test', fallbackProfileIds: fallbacks }] });
+    db.prepare('UPDATE conversations SET template_name = ? WHERE id = ?').run(name, parentId);
+  }
+
+  it('bearer role spawn with disabled primary starts the fallback and records a marker', async () => {
+    attachFallbacks(PRIMARY, [FALLBACK]);
+    dbDisable(PRIMARY);
+    const spy = vi.spyOn(mgr, 'handlePrompt').mockImplementation(async (input) => {
+      createSession(getDb(), {
+        id: 's-fb', conversationId: input.conversationId,
+        agentId: input.agent, agentModelId: input.profileId,
+      });
+      return 's-fb';
+    });
+    const markers: { text: string }[] = [];
+    vi.spyOn(mgr, 'recordSpawnMarker').mockImplementation((_id, marker) => { markers.push(marker); });
+    const res = await post({ parentConversationId: parentId, role: 'impl', prompt: 'x', wait: false });
+    expect(res.status).toBe(200);
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ profileId: FALLBACK }));
+    expect(lastSessionForConversation(getDb(), (await res.json() as { conversationId: string }).conversationId)?.agentModelId)
+      .toBe(FALLBACK);
+    const spawned = markers.find((m) => m.kind === 'spawned')!;
+    expect(spawned.fallbackNote).toContain('Started on');
+    await vi.waitFor(() => expect(markers.some((m) => m.kind === 'fallback')).toBe(true));
+    expect(markers.find((m) => m.kind === 'fallback')).toMatchObject({ childConversationId: '' });
+  });
+
+  it('a fallback child\'s ◀ result marker and notify lead with the fallback note', async () => {
+    attachFallbacks(PRIMARY, [FALLBACK]);
+    dbDisable(PRIMARY);
+    const watchMod = await import('../spawn/watch.js');
+    vi.spyOn(watchMod, 'watchChildResult').mockImplementationOnce(() => ({
+      promise: Promise.resolve({ prose: 'ok', degenerate: false, errored: false }),
+      cancel: () => {},
+      fail: () => {},
+    }));
+    vi.spyOn(mgr, 'handlePrompt').mockResolvedValue('s1');
+    const markers: { kind: string; text: string }[] = [];
+    vi.spyOn(mgr, 'recordSpawnMarker').mockImplementation((_id, marker) => { markers.push(marker); });
+    const res = await post({ parentConversationId: parentId, role: 'impl', prompt: 'x', wait: true });
+    expect(res.status).toBe(200);
+    expect(markers.find((m) => m.kind === 'result')!.text).toMatch(/^Started on .*\n\n◀ result: ok$/);
+  });
+
+  it('a role-less approval keeps the role, so approve re-selects on that list', async () => {
+    updateCompactionSettings(getDb(), { spawnApprovalRequired: true });
+    // FALLBACK is a fallback of `impl` and the primary of `other`.
+    saveTemplate(getDb(), {
+      name: 'dual',
+      roles: [
+        { role: 'impl', profileId: PRIMARY, when: 't', fallbackProfileIds: [FALLBACK, THIRD] },
+        { role: 'other', profileId: FALLBACK, when: 't' },
+      ],
+    });
+    getDb().prepare('UPDATE conversations SET template_name = ? WHERE id = ?').run('dual', parentId);
+    dbDisable(PRIMARY);
+    const pending = await post({ parentConversationId: parentId, profileId: PRIMARY, prompt: 'x', wait: false });
+    expect(pending.status).toBe(202);
+    const { requestId } = await pending.json() as { requestId: string };
+    expect(listPendingForConversation(getDb(), parentId)[0]).toMatchObject({ role: 'impl', profileId: FALLBACK });
+    dbDisable(FALLBACK);
+    const spy = vi.spyOn(mgr, 'handlePrompt').mockResolvedValue('s1');
+    expect((await approve(requestId, true)).status).toBe(200);
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ profileId: THIRD }));
+  });
+
+  it('bearer naming the fallback profile id still starts the primary when it is usable', async () => {
+    attachFallbacks(PRIMARY, [FALLBACK]);
+    const spy = vi.spyOn(mgr, 'handlePrompt').mockResolvedValue('s1');
+    const res = await post({ parentConversationId: parentId, profileId: FALLBACK, prompt: 'x', wait: false });
+    expect(res.status).toBe(200);
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ profileId: PRIMARY }));
+  });
+
+  it('bearer naming an off-list profile still 400 roster', async () => {
+    attachFallbacks(PRIMARY, [FALLBACK]);
+    const res = await post({ parentConversationId: parentId, profileId: THIRD, prompt: 'x' });
+    expect(res.status).toBe(400);
+    expect((await res.json() as { error: string }).error).toBe('profile not in parent template roster');
+  });
+
+  it('bearer naming a fallback id with a mismatched role 400', async () => {
+    const db = getDb();
+    saveTemplate(db, {
+      name: 'two',
+      roles: [
+        { role: 'impl', profileId: PRIMARY, when: 't', fallbackProfileIds: [FALLBACK] },
+        { role: 'plan', profileId: THIRD, when: 't' },
+      ],
+    });
+    db.prepare('UPDATE conversations SET template_name = ? WHERE id = ?').run('two', parentId);
+    const res = await post({ parentConversationId: parentId, role: 'plan', profileId: FALLBACK, prompt: 'x' });
+    expect(res.status).toBe(400);
+    expect((await res.json() as { error: string }).error).toContain('does not include profile');
+  });
+
+  it('confirmed limited primary starts the fallback; unclassified starts the primary', async () => {
+    attachFallbacks(PRIMARY, [FALLBACK]);
+    usageProbe = vi.fn(async (_agentType, model) => {
+      if (String(model).includes('opus')) {
+        return { groups: [{ id: 'd', label: 'd', fiveHourPct: 99 }], installed: true };
+      }
+      return { groups: [{ id: 'd', label: 'd', fiveHourPct: 10 }], installed: true };
+    });
+    const spy = vi.spyOn(mgr, 'handlePrompt').mockResolvedValue('s1');
+    const limited = await post({ parentConversationId: parentId, role: 'impl', prompt: 'x', wait: false });
+    expect(limited.status).toBe(200);
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ profileId: FALLBACK }));
+
+    usageProbe = vi.fn(async () => ({ error: 'boom', groups: [] }));
+    spy.mockClear();
+    const ok = await post({ parentConversationId: parentId, role: 'impl', prompt: 'x', wait: false });
+    expect(ok.status).toBe(200);
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ profileId: PRIMARY }));
+  });
+
+  it('empty fallbacks: existing roster tests still pass; probe is not called', async () => {
+    attachRoster(parentId, PRIMARY);
+    usageProbe = vi.fn(async () => ({ groups: [{ id: 'd', label: 'd', fiveHourPct: 99 }], installed: true }));
+    const spy = vi.spyOn(mgr, 'handlePrompt').mockResolvedValue('s1');
+    const res = await post({ parentConversationId: parentId, role: 'impl', prompt: 'x', wait: false });
+    expect(res.status).toBe(200);
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ profileId: PRIMARY }));
+    expect(usageProbe).not.toHaveBeenCalled();
+  });
+
+  it('approval queues the chosen fallback; approve re-selects when it becomes limited', async () => {
+    updateCompactionSettings(getDb(), { spawnApprovalRequired: true });
+    attachFallbacks(PRIMARY, [FALLBACK, THIRD]);
+    dbDisable(PRIMARY);
+    const pendingRes = await post({ parentConversationId: parentId, role: 'impl', prompt: 'x', wait: false });
+    expect(pendingRes.status).toBe(202);
+    const { requestId } = await pendingRes.json() as { requestId: string };
+    const queued = listPendingForConversation(getDb(), parentId)[0]!;
+    expect(queued.profileId).toBe(FALLBACK);
+
+    usageProbe = vi.fn(async (agentType, model) => {
+      if (model.includes('haiku')) return { groups: [{ id: 'd', label: 'd', fiveHourPct: 99 }], installed: true };
+      return { groups: [{ id: 'd', label: 'd', fiveHourPct: 10 }], installed: true };
+    });
+    const spy = vi.spyOn(mgr, 'handlePrompt').mockResolvedValue('s1');
+    const approveRes = await approve(requestId, true);
+    expect(approveRes.status).toBe(200);
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ profileId: THIRD }));
+  });
+
+  it('approve rejects if the template role list no longer contains the stored id', async () => {
+    updateCompactionSettings(getDb(), { spawnApprovalRequired: true });
+    attachFallbacks(PRIMARY, [FALLBACK]);
+    dbDisable(PRIMARY);
+    const pendingRes = await post({ parentConversationId: parentId, role: 'impl', prompt: 'x', wait: false });
+    const { requestId } = await pendingRes.json() as { requestId: string };
+    saveTemplate(getDb(), {
+      name: `fb-${parentId.slice(0, 8)}`,
+      roles: [{ role: 'impl', profileId: PRIMARY, when: 'test', fallbackProfileIds: [THIRD] }],
+    });
+    const approveRes = await approve(requestId, true);
+    expect(approveRes.status).toBe(400);
+    expect((await approveRes.json() as { error: string }).error).toContain('does not include profile');
+  });
+
+  it('all entries unavailable → 400 All profiles unavailable', async () => {
+    attachFallbacks(PRIMARY, [FALLBACK]);
+    dbDisable(PRIMARY);
+    dbDisable(FALLBACK);
+    const res = await post({ parentConversationId: parentId, role: 'impl', prompt: 'x' });
+    expect(res.status).toBe(400);
+    expect((await res.json() as { error: string }).error).toMatch(/^All profiles unavailable/);
+  });
+
+  it('cookie spawn by raw profile id that is not on a role does not consult fallbacks', async () => {
+    attachFallbacks(PRIMARY, [FALLBACK]);
+    dbDisable(PRIMARY);
+    const cookieApp = mountSpawnApp(true);
+    const cookieServer = await new Promise<Server>((r) => { const s = cookieApp.listen(0, () => r(s)); });
+    const port = (cookieServer.address() as { port: number }).port;
+    const spy = vi.spyOn(mgr, 'handlePrompt').mockResolvedValue('s1');
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/spawn`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ parentConversationId: parentId, profileId: THIRD, prompt: 'x', wait: false }),
+      });
+      expect(res.status).toBe(200);
+      expect(spy).toHaveBeenCalledWith(expect.objectContaining({ profileId: THIRD }));
+    } finally {
+      await new Promise<void>((r) => cookieServer.close(() => r()));
+    }
+  });
+
+  it('wait:true response includes fallbackNote only when a fallback started', async () => {
+    attachFallbacks(PRIMARY, [FALLBACK]);
+    dbDisable(PRIMARY);
+    vi.spyOn(mgr, 'handlePrompt').mockImplementation(async (input) => {
+      queueMicrotask(() => settleWatchersFor(input.conversationId, { prose: 'ok', degenerate: false, errored: false }));
+      return 's1';
+    });
+    const res = await post({ parentConversationId: parentId, role: 'impl', prompt: 'x', wait: true });
+    expect(res.status).toBe(200);
+    const body = await res.json() as { fallbackNote?: string };
+    expect(body.fallbackNote).toContain('Started on');
+
+    getDb().prepare('UPDATE agent_models SET enabled_flag = 1 WHERE id = ?').run(PRIMARY);
+    catalogue.load(getDb());
+    attachRoster(parentId, PRIMARY);
+    vi.spyOn(mgr, 'handlePrompt').mockImplementation(async (input) => {
+      queueMicrotask(() => settleWatchersFor(input.conversationId, { prose: 'ok', degenerate: false, errored: false }));
+      return 's1';
+    });
+    const primaryOnly = await post({ parentConversationId: parentId, role: 'impl', prompt: 'x', wait: true });
+    expect(primaryOnly.status).toBe(200);
+    expect((await primaryOnly.json() as { fallbackNote?: string }).fallbackNote).toBeUndefined();
+  });
+});
+
+function dbDisable(id: string): void {
+  getDb().prepare('UPDATE agent_models SET enabled_flag = 0 WHERE id = ?').run(id);
+  catalogue.load(getDb());
+}
 
 // ── GET /spawn/:childConversationId/result ───────────────────────────────────
 

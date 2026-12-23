@@ -122,6 +122,17 @@ The route is mounted **before** `requireAuth` so bearer-token agent calls
    and `profileId` both sent must agree. Operator (cookie) spawns are
    unrestricted; any enabled catalogue profile, template optional. Either
    way, 4xx if the resolved profile is unknown/disabled.
+   - **Role fallbacks.** A template role may list `fallbackProfileIds`. When
+     the role's model cannot start (disabled, missing, unavailable on the
+     host, incompatible, or showing a confirmed usage-limit card), the server
+     tries the list top to bottom. Unknown usage counts as available. This
+     happens only before the child starts; a running child is never switched.
+     The agent still asks for the role (or any profile id on that role's list;
+     a healthy primary still wins). When a fallback starts, a marker line
+     naming the skipped primary and the reason appears on the parent spawn
+     line, the child transcript and the result. If nothing is usable the
+     spawn fails with `All profiles unavailable: …`. An empty list behaves as
+     before.
 4. **Breadth cap (Q11)**: agent/bearer spawns only; manual bypasses it. Cap
    = *spawner* profile's `maxConcurrentSpawns`. 0/unset = spawning disabled
    (fail-closed). 429 on overflow.

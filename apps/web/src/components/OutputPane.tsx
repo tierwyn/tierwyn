@@ -1,4 +1,5 @@
 import { copyText } from '../clipboard';
+import { spawnCardNote, spawnResultBody } from '../spawnCard.js';
 import { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, memo, Fragment } from 'react';
 import { formatElapsedMs, type NormalisedEvent, type PromptAttachment, type Handoff, type VoiceTtsSettings, type Checkpoint } from '@tierwyn/shared';
 import { EventItem } from './EventItem.js';
@@ -15,7 +16,6 @@ import {
   collectMessageChunksFromIndex,
   joinSpeakChunks,
   playWithMode,
-  spawnResultSpeakText,
   speakChunks,
   type SpeakMeta,
   type SpeakMode,
@@ -742,7 +742,7 @@ export function OutputPane({
           if (sm.kind === 'result') {
             items.push({
               type: 'message',
-              chunk: spawnResultSpeakText(sm.text ?? ''),
+              chunk: spawnResultBody(sm),
               isSpawnMarker: true,
               spawnKind: 'result',
               role: 'subagent',
@@ -2793,12 +2793,13 @@ const TurnBlock = memo(function TurnBlock({
               if (sm) {
                 if (sm.kind === 'heartbeat') return null;
                 const cardClass = sm.kind === 'result' ? ' spawn-result' : sm.kind === 'stalled' || sm.kind === 'stopped' ? ' spawn-stalled' : sm.kind === 'denied' ? ' spawn-denied' : sm.kind === 'expired' ? ' spawn-expired' : '';
-                const icon = sm.kind === 'handover' ? '⇄' : sm.kind === 'spawned' ? '⇪' : sm.kind === 'result' ? '◀' : sm.kind === 'denied' ? '✗' : sm.kind === 'expired' ? '⌛' : sm.kind === 'stopped' ? '◼' : '⚠';
-                const label = sm.kind === 'handover' ? 'Grok Bot moved' : sm.kind === 'spawned' ? 'Agent Spawn' : sm.kind === 'result' ? 'Result' : sm.kind === 'denied' ? 'Spawn Denied' : sm.kind === 'expired' ? 'Spawn Expired' : sm.kind === 'stopped' ? 'Stopped' : 'Stalled';
+                const icon = sm.kind === 'handover' || sm.kind === 'fallback' ? '⇄' : sm.kind === 'spawned' ? '⇪' : sm.kind === 'result' ? '◀' : sm.kind === 'denied' ? '✗' : sm.kind === 'expired' ? '⌛' : sm.kind === 'stopped' ? '◼' : '⚠';
+                const label = sm.kind === 'fallback' ? 'Model fallback' : sm.kind === 'handover' ? 'Grok Bot moved' : sm.kind === 'spawned' ? 'Agent Spawn' : sm.kind === 'result' ? 'Result' : sm.kind === 'denied' ? 'Spawn Denied' : sm.kind === 'expired' ? 'Spawn Expired' : sm.kind === 'stopped' ? 'Stopped' : 'Stalled';
                 const childLabel = sm.childTitle ?? sm.childConversationId;
                 const speakId = `${eventToRender.sessionId}:${eventToRender.seq || eventToRender.ts}`;
                 const resultSpeakKey = `result-${speakId}`;
-                const resultText = sm.kind === 'result' ? spawnResultSpeakText(sm.text ?? '') : '';
+                const resultText = sm.kind === 'result' ? spawnResultBody(sm) : '';
+                const cardNote = spawnCardNote(sm);
                 const resultSpeaking = cardSpeakingKey === resultSpeakKey;
                 const terminal = sm.childConversationId ? terminalSpawnMap.get(sm.childConversationId) : undefined;
                 const ranLabel = (sm.kind === 'result' || sm.kind === 'stalled') && sm.durationMs != null && Number.isFinite(sm.durationMs)
@@ -2849,7 +2850,7 @@ const TurnBlock = memo(function TurnBlock({
                       )}
                     </div>
                     <div className="spawn-card-body">
-                      {sm.kind === 'handover' && sm.text && <div className="spawn-card-text" style={{ marginBottom: 4 }}>{sm.text}</div>}
+                      {cardNote && <div className="spawn-card-text" style={{ marginBottom: 4 }}>{cardNote}</div>}
                       {sm.childConversationId
                         ? <button className="spawn-card-link" onClick={() => onOpenConversation?.(sm.childConversationId)}>{childLabel}</button>
                         : <div className="spawn-card-text">{sm.text}</div>}
