@@ -2540,7 +2540,7 @@ export function SettingsModal({
                           <span className="modal-label">Front backend</span>
                           <SelectDropdown<'session' | 'direct'>
                             options={[
-                              { value: 'session', label: 'Agent session (Claude Code or Pi)' },
+                              { value: 'session', label: 'Agent session (Claude Code, Pi or DeepSeek)' },
                               { value: 'direct', label: 'Direct LLM profile' },
                             ]}
                             value={call.backend}

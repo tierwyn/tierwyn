@@ -86,6 +86,8 @@ export class SessionBackend implements FrontBackend {
       textOnly: true,
       textOnlySystemPrompt: FRONT_SYSTEM_PROMPT,
       ...(this.promptMode ? {} : { getNextSteer: () => this.pull() }),
+      // dsh's lowest setting; other agents keep their default.
+      ...(this.opts.agentType === 'deepseek' ? { effort: 'low' as const } : {}),
     });
     this.started = true;
   }

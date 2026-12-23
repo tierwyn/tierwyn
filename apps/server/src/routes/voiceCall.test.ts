@@ -185,6 +185,16 @@ describe('voice-call routes', () => {
       expect(r.seen[0]).toMatchObject({ agentType: 'pi', model: 'openai-codex/gpt-6-luna' });
     });
 
+    it('a DeepSeek profile runs the front on DeepSeek', async () => {
+      db.prepare("INSERT OR IGNORE INTO agents (id, type, label, enabled_flag, created_at) VALUES ('deepseek', 'deepseek', 'DeepSeek', 1, 0)").run();
+      db.prepare("UPDATE agents SET enabled_flag = 1 WHERE id = 'deepseek'").run();
+      db.prepare("INSERT OR REPLACE INTO agent_models (id, agent_id, model_name, label, enabled_flag, created_at) VALUES ('deepseek:voice-test', 'deepseek', 'deepseek-official/voice-test', 'Voice test', 1, 0)").run();
+      catalogue.load(db);
+      const r = await startWith('deepseek:voice-test');
+      await r.close();
+      expect(r.seen[0]).toMatchObject({ agentType: 'deepseek', model: 'deepseek-official/voice-test' });
+    });
+
     it.each([['disabled', true], ['missing', false]])('a %s Pi profile is a 400, not a quiet switch to Haiku', async (_n, exists) => {
       if (exists) addPi(0);
       const r = await startWith(PI);

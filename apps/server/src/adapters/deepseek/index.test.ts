@@ -1094,3 +1094,80 @@ describe('DeepSeekAdapter live steer plugin', () => {
     expect(cmds.map((c) => c.method)).toEqual(['initialize', 'session/resume', 'session/prompt']);
   });
 });
+
+describe('DeepSeekAdapter textOnly', () => {
+  const GOOD_DUMP = '- id: tool-registry-native\n  config:\n    allow: []\n- id: tool-registry-ptc\n  disabled: true\n- id: session-log-deepseek\n  disabled: true\n';
+  const VOICE_CFG = { ...CFG, textOnly: true, textOnlySystemPrompt: 'Be brief.', nativeSessionId: 'old-session' };
+
+  function voice(dump: string) {
+    const rpc = scriptedChild();
+    const calls: Array<{ args: string[]; env: NodeJS.ProcessEnv }> = [];
+    const adapter = new DeepSeekAdapter({
+      spawnFn: ((_c: string, args: string[], o: { env: NodeJS.ProcessEnv }) => {
+        calls.push({ args, env: o.env });
+        if (!args.includes('--dump-config')) return rpc.proc;
+        const d = scriptedChild().proc;
+        setImmediate(() => { d.stdout.write(dump); setImmediate(() => d.emit('close', 0)); });
+        return d;
+      }) as never,
+    });
+    const patch = () => calls[0]!.args[calls[0]!.args.lastIndexOf('--patch') + 1]!;
+    return { adapter, calls, rpc, patch };
+  }
+
+  it('refuses to start when dsh does not show the empty tool list', async () => {
+    const v = voice(GOOD_DUMP.replace('allow: []', 'allow: [bash]'));
+    await expect(v.adapter.start(VOICE_CFG)).rejects.toThrow('could not be locked down');
+    expect(v.calls).toHaveLength(1);
+    expect(existsSync(dirname(v.patch()))).toBe(false);
+  });
+
+  it('starts read-only with the voice patch last, never resumes, and cleans up on stop', async () => {
+    const v = voice(GOOD_DUMP);
+    await v.adapter.start(VOICE_CFG);
+    v.rpc.proc.emit('spawn');
+    expect(v.calls).toHaveLength(2);
+    const { args, env } = v.calls[1]!;
+    expect(env.DSH_PERMISSION_MODE).toBe('read-only');
+    expect(args[args.length - 1]).toBe(v.patch());
+    expect(v.calls[0]!.args.slice(0, -1)).toEqual(args);
+    expect(readFileSync(v.patch(), 'utf8')).toContain('personaPrefix: "Be brief."');
+    expect(v.adapter.nativeSessionId).toBe('sx');
+    await v.adapter.stop();
+    expect(existsSync(dirname(v.patch()))).toBe(false);
+  });
+
+  it('interruptTurn sends /cancel for the running turn', async () => {
+    const v = voice(GOOD_DUMP);
+    await v.adapter.start(VOICE_CFG);
+    v.rpc.proc.emit('spawn');
+    const done = v.adapter.sendPrompt('hello');
+    await v.rpc.promptPromise;
+    v.adapter.interruptTurn!();
+    const q = await v.rpc.waitForQuery();
+    expect(q.params).toMatchObject({ sessionId: 'sx', contentBlocks: [{ type: 'text', text: '/cancel' }] });
+    emitEvent(v.rpc.proc.stdout, 'sx', { type: 'turn/end', turn: 1 });
+    await done;
+    await v.adapter.stop();
+  });
+
+  it('leaves a normal session alone, and MCP secrets reach dsh', async () => {
+    const v = voice(GOOD_DUMP);
+    const home = join(tmpdir(), `dsh-mcp-env-${process.pid}`);
+    (v.adapter as unknown as { _dshHome: string })._dshHome = home;
+    try {
+      await v.adapter.start({
+        ...CFG,
+        mcpServers: [{ id: 'g', name: 'g', transport: 'stdio', command: 'x', args: [], env: { TOKEN: 'secret-123' }, headers: {}, secretEnvKeys: ['TOKEN'], secretHeaderKeys: [] }] as never,
+      });
+      v.rpc.proc.emit('spawn');
+      expect(v.calls).toHaveLength(1);
+      expect(v.calls[0]!.env.DSH_PERMISSION_MODE).toBe(process.env.DSH_PERMISSION_MODE);
+      expect(v.adapter.interruptTurn).toBeUndefined();
+      expect(Object.values(v.calls[0]!.env)).toContain('secret-123');
+      await v.adapter.stop();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});

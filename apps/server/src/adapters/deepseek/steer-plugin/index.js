@@ -1,4 +1,4 @@
-/** Tierwyn in-tree dsh plugin: /steer calls agent.steer() (import-free ESM). */
+/** Tierwyn in-tree dsh plugin: /steer calls agent.steer(), /cancel calls agent.cancel() (import-free ESM). */
 export const name = 'tierwyn-steer';
 
 export function apply(ctx) {
@@ -32,6 +32,16 @@ export function apply(ctx) {
           source: { kind: 'user' },
         });
         return { kind: 'success', text: 'Steered.' };
+      },
+    });
+    // The SDK wire has no prompt-cancel method. Only voice sessions send this.
+    commandCtx.commands.register({
+      definitionId: '@deepseek-ai/dsh-plan-mode',
+      name: 'cancel',
+      description: 'Stop the running turn',
+      handler: ({ agent }) => {
+        agent.cancel({ kind: 'user' });
+        return { kind: 'success', text: 'Cancelled.' };
       },
     });
   });

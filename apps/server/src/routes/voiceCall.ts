@@ -197,7 +197,7 @@ function resolveSessionFront(
     const agentType = named?.agentType ?? id.split(':')[0]!;
     if (agentType === 'claude-code') {
       if (named?.enabled && named.model) return { agentType, model: named.model };
-    } else if (agentType === 'pi') {
+    } else if (agentType === 'pi' || agentType === 'deepseek') {
       // Private Assistant and Super chats stay on Claude, whatever the operator picked.
       if (getProject(db, projectId)?.kind !== 'isolated' && !getSuperByConversationId(db, conversationId)) {
         if (named?.enabled && named.model) return { agentType, model: named.model };

@@ -2,9 +2,9 @@ import { EventEmitter } from 'events';
 import { spawn, type ChildProcess } from 'child_process';
 import { buildChildEnv } from '../../childEnv.js';
 import { envPref } from '../../config/env.js';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'fs';
 import * as fsp from 'fs/promises';
-import { homedir } from 'os';
+import { homedir, tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import type {
@@ -21,8 +21,9 @@ import { DeepSeekRpc } from './rpc.js';
 import { mapDeepSeekEvent, sessionEventData, usageFromEvent, type UsagePartial } from './mapping.js';
 import { scanSkillDirs } from '../skillScan.js';
 import { safeNativeSessionId } from '../sessionId.js';
+import { buildVoicePatch, voicePatchApplied } from './voicePatch.js';
 
-type SpawnFn = (cmd: string, args: string[], opts: { cwd?: string }) => ChildProcess;
+type SpawnFn = (cmd: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv }) => ChildProcess;
 
 /** Split a stored model name of form "provider/modelId" into its parts. */
 function splitModel(model: string): { provider?: string; modelId: string } {
@@ -82,6 +83,9 @@ export function ensurePiAiProviderPatch(dshHome: string, provider?: string): str
 
 const DEEPSEEK_REASONING = new Set(['low', 'high', 'max']);
 const HELPER_SUMMARY_CAP = 4000;
+const VOICE_DUMP_TIMEOUT_MS = 10_000;
+/** Second barrier behind the empty tool list. */
+const VOICE_ENV = { DSH_PERMISSION_MODE: 'read-only' };
 const STEER_IMAGE_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 
 /** Live `/steer` plugin via `--patch`. Default on; `0`/`false`/`off`/`no` disables. */
@@ -211,6 +215,10 @@ export class DeepSeekAdapter implements AgentAdapter {
   private _mcpServers: ResolvedMcpServer[] = [];
   private _mcpPatchPath: string | null = null;
   private _dshHome: string;
+  /** textOnly (voice) session: private temp dir holding the patch and the session log. */
+  private _voiceDir: string | null = null;
+  /** Set on textOnly sessions only: its presence changes how sessionManager stops a normal chat. */
+  interruptTurn?: () => void;
   readonly _spawn: SpawnFn;
 
   constructor(private opts: { spawn?: SpawnFn; spawnFn?: SpawnFn; bin?: string; dshHome?: string } = {}) {
@@ -218,7 +226,12 @@ export class DeepSeekAdapter implements AgentAdapter {
     const extraEnv: NodeJS.ProcessEnv = {};
     if (process.env.ZAI_API_KEY) extraEnv.ZAI_API_KEY = process.env.ZAI_API_KEY;
     const inner = opts.spawn ?? opts.spawnFn ?? spawn;
-    this._spawn = (c, a, o) => inner(c, a, { ...o, stdio: ['pipe', 'pipe', 'pipe'], env: buildChildEnv(extraEnv, undefined, 'deepseek') });
+    this._spawn = (c, a, o) => inner(c, a, {
+      ...o,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      // DeepSeekRpc passes a scrubbed env that also carries the per-session extras (MCP secrets).
+      env: o.env ?? buildChildEnv(extraEnv, undefined, 'deepseek'),
+    } as Parameters<SpawnFn>[2]);
     this.opts = { ...opts, spawnFn: this._spawn };
   }
 
@@ -258,6 +271,7 @@ export class DeepSeekAdapter implements AgentAdapter {
     this._mcpPatchPath = null;
 
     this._refreshContextWindow();
+    if (config.textOnly) await this._prepareVoice(config.textOnlySystemPrompt ?? '');
     this._beginRpc(config.effort);
   }
 
@@ -267,6 +281,73 @@ export class DeepSeekAdapter implements AgentAdapter {
     }).catch(() => {
       this._contextWindowSize = adapterContextWindow('deepseek', [], this._model);
     });
+  }
+
+  /** Write the tool-free patch and prove dsh honours it. Rejects otherwise: no fallback to a session with tools. */
+  private async _prepareVoice(systemPrompt: string): Promise<void> {
+    this._dshSessionId = this._sessionId;
+    this._needsResume = false;
+    this._hasPrompted = false;
+    const dir = await fsp.mkdtemp(join(tmpdir(), 'tierwyn-dsh-voice-')); // 0700
+    this._voiceDir = dir;
+    process.once('exit', this._removeVoiceDir); // a server restart mid-call does not reach stop()
+    try {
+      await fsp.writeFile(join(dir, 'voice.yml'), buildVoicePatch(systemPrompt, join(dir, 'sessions')), { mode: 0o600 });
+      if (!voicePatchApplied(await this._dumpConfig())) {
+        throw new Error('DeepSeek Harness could not be locked down for a voice call.');
+      }
+    } catch (err) {
+      this._removeVoiceDir();
+      throw err;
+    }
+    this.interruptTurn = () => {
+      void (async () => {
+        await this._promptAccepted;
+        if (this._turnInFlight) {
+          await this._rpc?.request('session/query', {
+            sessionId: this._dshSessionId, contentBlocks: [{ type: 'text', text: '/cancel' }],
+          });
+        }
+      })().catch(() => { /* the caller replaces a session that does not stop */ });
+    };
+  }
+
+  private _dumpConfig(): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const child = this._spawn(
+        this.opts.bin ?? 'dsh',
+        ['--profile', 'sdk', ...this._patchArgs(), '--dump-config'],
+        { cwd: this._voiceDir!, env: buildChildEnv(VOICE_ENV, undefined, 'deepseek') },
+      );
+      let out = '';
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL');
+        reject(new Error('DeepSeek Harness did not start in time.'));
+      }, VOICE_DUMP_TIMEOUT_MS);
+      child.stdout?.on('data', (d: Buffer) => { out += d.toString(); });
+      child.stderr?.resume();
+      child.on('error', (err) => { clearTimeout(timer); reject(err); });
+      child.on('close', (code) => { clearTimeout(timer); resolve(code === 0 ? out : ''); });
+    });
+  }
+
+  private _removeVoiceDir = (): void => {
+    process.off('exit', this._removeVoiceDir);
+    if (this._voiceDir) rmSync(this._voiceDir, { recursive: true, force: true });
+  };
+
+  private _patchArgs(): string[] {
+    const args: string[] = [];
+    // Voice sessions need the plugin's /cancel even when live steering is off.
+    if (this._voiceDir || isDeepSeekSteerEnabled()) {
+      const steerPatch = deepSeekSteerPatchPath();
+      if (existsSync(steerPatch)) args.push('--patch', steerPatch);
+    }
+    const patchPath = ensurePiAiProviderPatch(this._dshHome, toDshInit(this._model).provider);
+    if (patchPath) args.push('--patch', patchPath);
+    // Last, so it wins over the operator's own ~/.dsh patches.
+    if (this._voiceDir) args.push('--patch', join(this._voiceDir, 'voice.yml'));
+    return args;
   }
 
   /** Kill the live RPC and spawn a new one (model and/or effort bind at initialize). */
@@ -305,17 +386,11 @@ export class DeepSeekAdapter implements AgentAdapter {
       }
       this._settleTurn();
       this._rpc = null;
+      this._removeVoiceDir(); // again after stop(): a dying dsh may still flush its log
     });
 
-    const args: string[] = [];
-    if (isDeepSeekSteerEnabled()) {
-      const steerPatch = deepSeekSteerPatchPath();
-      if (existsSync(steerPatch)) args.push('--patch', steerPatch);
-    }
-    const patchPath = ensurePiAiProviderPatch(this._dshHome, provider);
-    if (patchPath) args.push('--patch', patchPath);
-
-    let mcpEnv: Record<string, string> | undefined;
+    const args = this._patchArgs();
+    let childEnv: Record<string, string> | undefined = this._voiceDir ? VOICE_ENV : undefined;
     if (this._mcpServers.length > 0) {
       const built = toDeepSeekMcpPatch(this._mcpServers);
       if (built.yaml) {
@@ -326,7 +401,7 @@ export class DeepSeekAdapter implements AgentAdapter {
           writeFileSync(file, built.yaml, { mode: 0o600 });
           this._mcpPatchPath = file;
           args.push('--patch', file);
-          mcpEnv = built.env;
+          childEnv = built.env;
         } catch {
           // ignore unwritable dshHome
         }
@@ -336,7 +411,7 @@ export class DeepSeekAdapter implements AgentAdapter {
     rpc.start({
       cwd: this._cwd || undefined,
       args: args.length ? args : undefined,
-      env: mcpEnv,
+      env: childEnv,
     });
 
     this._readyPromise = rpc.ready().then(async () => {
@@ -658,6 +733,7 @@ export class DeepSeekAdapter implements AgentAdapter {
         try { unlinkSync(this._mcpPatchPath); } catch { /* ignore */ }
         this._mcpPatchPath = null;
       }
+      this._removeVoiceDir();
     }
     this._emitter.emit('end');
   }

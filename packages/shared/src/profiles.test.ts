@@ -419,10 +419,11 @@ describe('permissionModeCaveat', () => {
 
 describe('isVoiceFrontProfile', () => {
   const p = (agentType: string, model: string) => ({ id: `${agentType}:${model}`, agentType, model, label: model });
-  it('allows Claude Haiku and any Pi model only', () => {
+  it('allows Claude Haiku and any Pi or DeepSeek model only', () => {
     expect(isVoiceFrontProfile(p('claude-code', 'claude-haiku-4-5'))).toBe(true);
     expect(isVoiceFrontProfile(p('claude-code', 'claude-opus-5-6'))).toBe(false);
     expect(isVoiceFrontProfile(p('pi', 'openai-codex/gpt-6-luna'))).toBe(true);
+    expect(isVoiceFrontProfile(p('deepseek', 'deepseek-official/deepseek-chat'))).toBe(true);
     expect(isVoiceFrontProfile(p('codex', 'gpt-6-luna'))).toBe(false);
   });
 });

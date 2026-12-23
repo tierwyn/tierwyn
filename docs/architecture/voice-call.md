@@ -36,14 +36,17 @@ Settings → Voice → Voice call picks the session profile (first enabled Claud
 |---|---|---|
 | Claude Code | Haiku | `tools: []`, no setting sources |
 | Pi | Any enabled Pi model | `--no-tools --no-mcp --no-extensions`, plus `--no-session` and no skills, templates or context files |
+| DeepSeek | Any enabled DeepSeek Harness model | A `--patch` with an empty tool allow-list, plus `DSH_PERMISSION_MODE=read-only` |
 
 Pi uses its own login or API key, one process per call and one prompt per turn. A provider that exists only through a Pi extension cannot be the voice. A Pi turn that produces nothing within 30 s, a provider error, or a signed-out provider ends the turn with that error, and the next turn starts a fresh process. Interrupting a reply keeps the process and its memory of the call.
 
-If the chosen Pi profile is disabled or gone, the call does not start (400) instead of quietly switching to Claude. A call keeps the front it started with; a settings change applies to the next call.
+DeepSeek works the same way, at its lowest reasoning effort. `dsh` silently ignores patch rows it does not know, so before each call Tierwyn runs `dsh --dump-config` with the same patches and refuses to start the call (502) unless the tool list is empty and the session-log upload is off. After a `dsh` upgrade that renames those rows, the call fails instead of running with tools. The session log lives in a private temp folder that is deleted when the call ends or the server exits. The SDK protocol has no cancel request, so interrupts go through a `/cancel` command in Tierwyn's in-tree `dsh` plugin.
+
+If the chosen Pi or DeepSeek profile is disabled or gone, the call does not start (400) instead of quietly switching to Claude. A call keeps the front it started with; a settings change applies to the next call.
 
 `backend: 'direct'` uses a Direct LLM profile instead, one stateless request per turn. It falls back to the session front when the profile is not configured.
 
-Private Assistant and Super inbox conversations never use Pi or Direct LLM: they stay on Claude Code.
+Private Assistant and Super inbox conversations never use Pi, DeepSeek or Direct LLM: they stay on Claude Code.
 
 The caller's transcribed words and the redacted activity digest go to whichever provider runs the front, even when the conversation's agent uses another provider or a local model.
 

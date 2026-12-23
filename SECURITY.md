@@ -386,6 +386,10 @@ See the [MCP Servers operator guide](docs/architecture/mcp-servers.md) for confi
 
 ---
 
+## Voice call front
+
+The voice of a hands-free call hears untrusted agent output, so it runs with no tools on every supported agent (Claude Code, Pi, DeepSeek). DeepSeek Harness is checked before each call: if its dumped config does not show an empty tool list, the call is refused. See [`docs/architecture/voice-call.md`](docs/architecture/voice-call.md) § Front tier.
+
 ## Per-agent env vault
 
 Provider keys (`OPENAI_API_KEY`, `ZAI_API_KEY`, `COPILOT_GITHUB_TOKEN`, …) can live in the existing AES-256-GCM vault (`plugin_secrets`, `plugin_id = 'tierwyn:agents'`, key `env.<agentType>.<NAME>`) instead of `/etc/tierwyn/prod.env`. `buildChildEnv()` deletes every vault-managed name from **all** children (agent, MCP stdio, shell), then injects the matching agent's own vars. Putting a key in the vault therefore removes it from every other process even if the operator forgot to delete it from `prod.env`.

@@ -318,6 +318,14 @@ describe('SessionBackend prompt mode (pi)', () => {
     return out;
   }
 
+  it.each([['deepseek', 'low'], ['pi', undefined]])('%s starts with effort %s', async (agentType, effort) => {
+    const h = harness([reply('N hi')], { agentType });
+    try {
+      await say(h.backend, 'a');
+      expect(h.configs[0]?.effort).toBe(effort);
+    } finally { await h.backend.close(); h.cleanup(); }
+  });
+
   it('runs two turns on one adapter even though end fires after each', async () => {
     const h = harness([reply('N one'), reply('N two')]);
     try {
