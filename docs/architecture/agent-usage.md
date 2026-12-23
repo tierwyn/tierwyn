@@ -152,6 +152,20 @@ After editing env files: restart `tierwyn-prod` in prod (`npm run deploy:prod:fu
   each panel open retries, so a fixed key recovers without a server restart
   for the built-in path; the plugin path requires the key at boot capture.
 
+## Usage limits and auto-resume
+
+A turn counts as limited only when both hold: it ended with quota-shaped text
+(or nothing) and the agent's usage card is at its limit. Anything else is
+reported as suspected and left alone. Settings → Compaction holds the controls:
+`usageAutoResume` (`off` / `delegates` / `all`; default `delegates`), the attempt
+and deferral caps, and **Main chat fallbacks**. Spawned children use their role's
+model list. What happens next:
+[`conversation-timers.md`](./conversation-timers.md#usage-limit-auto-resume-auto-resume).
+
+> [!NOTE]
+> The default already covers spawned children, so a role with fallback models
+> auto-resumes without further setup. Set `usageAutoResume` to `off` to stop it.
+
 ## Agent access
 
 Agents get the same telemetry the operator panel does, in two agent-facing

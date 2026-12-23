@@ -260,6 +260,7 @@ export const COMPACTION_DEFAULTS: CompactionSettings = {
   // catalogue profile — most adapters are not tool-free summariser-capable.
   preferredProfileId: 'claude-code:sonnet-4.6',
   fallbackProfileIds: ['claude-code:opus-4.8'],
+  chatFallbackProfileIds: [],
   maxCompactorContextTokens: 100_000,
   summaryVerbosity: 'medium',
   outputTokenCap: 4000,

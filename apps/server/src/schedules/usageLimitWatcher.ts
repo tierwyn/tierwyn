@@ -2,9 +2,11 @@ import type { Database } from 'better-sqlite3';
 import type {
   AgentUsageAgentView,
   AgentUsageGroup,
-  CompactionSettings,
+  EffortLevel,
+  PromptOptions,
   UsageProviderCard,
 } from '@tierwyn/shared';
+import { redactAll } from '../secrets/redactAll.js';
 
 export const USAGE_CONFIRM_PCT = 99;
 export const RESET_GRACE_MS = 120_000;
@@ -19,6 +21,8 @@ export interface LimitCandidate {
   sessionId: string;
   at: number;
   reason: 'error_text' | 'final_prose' | 'degenerate';
+  effort?: EffortLevel;
+  options?: PromptOptions;
 }
 
 export type ProbeVerdict =
@@ -64,10 +68,16 @@ export function isLimitedGroup(g: AgentUsageGroup): boolean {
   );
 }
 
-export function earliestResetsAt(g: AgentUsageGroup): number | undefined {
-  const candidates = [g.fiveHourResetsAt, g.sevenDayResetsAt, g.monthlyResetsAt]
-    .filter((t): t is number => t != null);
-  return candidates.length ? Math.min(...candidates) : undefined;
+/** Latest reset among the EXHAUSTED windows of a group; undefined if any of them has none. */
+export function limitedResetsAt(g: AgentUsageGroup): number | undefined {
+  const resets: Array<number | undefined> = [];
+  if (g.fiveHourPct != null && g.fiveHourPct >= USAGE_CONFIRM_PCT) resets.push(g.fiveHourResetsAt);
+  if (g.sevenDayPct != null && g.sevenDayPct >= USAGE_CONFIRM_PCT) resets.push(g.sevenDayResetsAt);
+  if (g.monthlyPct != null && g.monthlyPct >= USAGE_CONFIRM_PCT) resets.push(g.monthlyResetsAt);
+  if (g.creditsLimit != null && g.creditsUsed != null && g.creditsUsed >= g.creditsLimit) {
+    resets.push(g.monthlyResetsAt);
+  }
+  return resets.length && resets.every((t) => t != null) ? Math.max(...(resets as number[])) : undefined;
 }
 
 /**
@@ -108,12 +118,10 @@ export function classifyUsageCard(card: UsageCardInput): ProbeVerdict {
   if (groups.length === 0) return { kind: 'unclassified' };
   const limited = groups.filter(isLimitedGroup);
   if (limited.length > 0) {
-    const resets = limited
-      .map(earliestResetsAt)
-      .filter((t): t is number => t != null);
+    const resets = limited.map(limitedResetsAt);
     return {
       kind: 'limited',
-      resetsAt: resets.length ? Math.min(...resets) : null,
+      resetsAt: resets.every((t) => t != null) ? Math.max(...(resets as number[])) : null,
       cardLabel: card.label ?? card.id ?? '',
     };
   }
@@ -129,10 +137,10 @@ export interface UsageLimitWatcherDeps {
   /** [S2-5] False means this agent/model has no usage card at all — quota
    * text on such an agent is noise, so arm() drops it (and says so). */
   hasUsageCard?: (agentType: string, model: string) => boolean;
-  listProfiles?: () => Array<{ id: string; agentType: string; model: string; enabled: boolean }>;
-  findUsageProviderForAgent?: (agentType?: string, model?: string) => { pluginId: string } | undefined;
-  hasLiveSession?: (conversationId: string) => boolean;
-  getSettings?: () => CompactionSettings;
+  /** Acts on a confirmed limit; returns the server-authored sentence for the log and push. */
+  onLimited?: (c: LimitCandidate, verdict: Extract<ProbeVerdict, { kind: 'limited' }>) => Promise<string>;
+  /** The probe showed headroom: any auto-resume episode is over. */
+  onRecovered?: (conversationId: string) => void;
 }
 
 export interface UsageLimitWatcher {
@@ -175,6 +183,8 @@ export function createUsageLimitWatcher(deps: UsageLimitWatcherDeps): UsageLimit
     return row?.title ?? undefined;
   }
 
+  let draining = false;
+
   return {
     arm(c: LimitCandidate): void {
       // [S2-5] Never arm an agent with no usage card at all — quota-looking
@@ -191,85 +201,101 @@ export function createUsageLimitWatcher(deps: UsageLimitWatcherDeps): UsageLimit
       armed.set(c.conversationId, c);
     },
 
-    async drainLayer2(_now: number): Promise<Layer2Action[]> {
-      const candidates = [...armed.values()];
-      armed.clear();
-      if (candidates.length === 0) return [];
-
-      // Group candidates by the signalling session's agentType:model BEFORE
-      // probing, so 10 children on the same pool cost one probe, not ten.
-      const groups = new Map<string, { probe: ResolvedAgent; candidates: LimitCandidate[] }>();
-      for (const c of candidates) {
-        const resolved = sessionAgent(c.sessionId);
-        if (!resolved) {
-          // [S2-5] every drop is logged, never silent.
-          log(`dropped arm for conversation ${c.conversationId} — no session row for the signal`);
-          continue;
-        }
-        const key = `${resolved.agentType}:${resolved.model}`;
-        const bucket = groups.get(key);
-        if (bucket) bucket.candidates.push(c);
-        else groups.set(key, { probe: resolved, candidates: [c] });
+    async drainLayer2(now: number): Promise<Layer2Action[]> {
+      if (draining) return [];
+      draining = true;
+      try {
+        return await drain(now);
+      } finally {
+        draining = false;
       }
-
-      const actions: Layer2Action[] = [];
-      for (const { probe, candidates: bucket } of groups.values()) {
-        // [S3-1] A throwing probe must not nuke the whole drain — the armed
-        // map is already cleared above, so an escaped rejection would lose
-        // every remaining candidate. Degrade this bucket to the unclassified
-        // path and keep going.
-        let verdict: ProbeVerdict;
-        try {
-          verdict = classifyUsageCard(await deps.probeCard(probe.agentType, probe.model));
-        } catch (err) {
-          log(
-            `probe threw for ${probe.agentType}:${probe.model} — ` +
-              `${err instanceof Error ? err.message : String(err)}; treating as unclassified`,
-          );
-          verdict = { kind: 'unclassified' };
-        }
-        if (verdict.kind === 'headroom') {
-          // [S2-5] drop with reason — never silent.
-          for (const c of bucket) {
-            log(`dropped arm for conversation ${c.conversationId} — probe shows headroom`);
-          }
-          continue;
-        }
-        for (const c of bucket) {
-          actions.push({ conversationId: c.conversationId, verdict });
-          const title = conversationTitle(c.conversationId);
-          const resetsSuffix =
-            verdict.kind === 'limited' && verdict.resetsAt != null
-              ? ` (resets ${new Date(verdict.resetsAt).toISOString()})`
-              : '';
-          if (verdict.kind === 'limited') {
-            log(
-              `confirmed limited for conversation ${c.conversationId} (${verdict.cardLabel}` +
-                `${resetsSuffix}) — ` +
-                'watcher did NOT resume (notification only)',
-            );
-          } else {
-            log(
-              `unclassified probe for conversation ${c.conversationId} (suspected: ${c.reason}) — ` +
-                'watcher did NOT resume (notification only)',
-            );
-          }
-          // [S2-5] Distinct tag + [usage-watcher] identity: this must never
-          // render as a failed-conversation completion push.
-          deps.notify?.({
-            tag: `tierwyn:usage:${c.conversationId}`,
-            title: `[usage-watcher] ${title ?? c.conversationId}`,
-            body:
-              verdict.kind === 'limited'
-                ? `[usage-watcher] usage limit confirmed: ${verdict.cardLabel}${resetsSuffix} — ` +
-                  'watcher did NOT resume (notification only)'
-                : `[usage-watcher] usage limit suspected: ${c.reason} — probe unclassified; ` +
-                  'watcher did NOT resume (notification only)',
-            conversationId: c.conversationId,
-          });
-        }
-      }
-      return actions;
     },
   };
+
+  async function drain(now: number): Promise<Layer2Action[]> {
+    // The rest stays armed for the next tick.
+    const candidates = [...armed.values()].slice(0, AUTO_RESUME_SWEEP_CAP);
+    for (const c of candidates) armed.delete(c.conversationId);
+    if (candidates.length === 0) return [];
+
+    // Group candidates by the signalling session's agentType:model BEFORE
+    // probing, so 10 children on the same pool cost one probe, not ten.
+    const groups = new Map<string, { probe: ResolvedAgent; candidates: LimitCandidate[] }>();
+    for (const c of candidates) {
+      const resolved = sessionAgent(c.sessionId);
+      if (!resolved) {
+        // [S2-5] every drop is logged, never silent.
+        log(`dropped arm for conversation ${c.conversationId} — no session row for the signal`);
+        continue;
+      }
+      const key = `${resolved.agentType}:${resolved.model}`;
+      const bucket = groups.get(key);
+      if (bucket) bucket.candidates.push(c);
+      else groups.set(key, { probe: resolved, candidates: [c] });
+    }
+
+    const actions: Layer2Action[] = [];
+    for (const { probe, candidates: bucket } of groups.values()) {
+      // [S3-1] A throwing probe must not nuke the whole drain — the armed
+      // map is already cleared above, so an escaped rejection would lose
+      // every remaining candidate. Degrade this bucket to the unclassified
+      // path and keep going.
+      let verdict: ProbeVerdict;
+      try {
+        verdict = classifyUsageCard(await deps.probeCard(probe.agentType, probe.model));
+      } catch (err) {
+        log(redactAll(
+          `probe threw for ${probe.agentType}:${probe.model} — ` +
+            `${err instanceof Error ? err.message : String(err)}; treating as unclassified`,
+        ));
+        verdict = { kind: 'unclassified' };
+      }
+      if (verdict.kind === 'headroom') {
+        // [S2-5] drop with reason — never silent.
+        for (const c of bucket) {
+          log(`dropped arm for conversation ${c.conversationId} — probe shows headroom`);
+          try {
+            deps.onRecovered?.(c.conversationId);
+          } catch (err) {
+            log(redactAll(`onRecovered failed — ${err instanceof Error ? err.message : String(err)}`));
+          }
+        }
+        continue;
+      }
+      for (const c of bucket) {
+        actions.push({ conversationId: c.conversationId, verdict });
+        const title = conversationTitle(c.conversationId);
+        const resetsSuffix =
+          verdict.kind === 'limited' && verdict.resetsAt != null
+            ? ` (resets ${new Date(verdict.resetsAt).toISOString()})`
+            : '';
+        let outcome = 'watcher did NOT resume (notification only)';
+        if (verdict.kind === 'limited' && deps.onLimited) {
+          try {
+            outcome = await deps.onLimited(c, verdict);
+          } catch (err) {
+            log(redactAll(`auto-resume failed — ${err instanceof Error ? err.message : String(err)}`));
+          }
+        }
+        log(redactAll(
+          verdict.kind === 'limited'
+            ? `confirmed limited for conversation ${c.conversationId} (${verdict.cardLabel}${resetsSuffix}) — ${outcome}`
+            : `unclassified probe for conversation ${c.conversationId} (suspected: ${c.reason}) — ${outcome}`,
+        ));
+        // [S2-5] Distinct tag + [usage-watcher] identity: this must never
+        // render as a failed-conversation completion push.
+        deps.notify?.({
+          tag: `tierwyn:usage:${c.conversationId}`,
+          title: `[usage-watcher] ${title ?? c.conversationId}`,
+          body: redactAll(
+            verdict.kind === 'limited'
+              ? `[usage-watcher] usage limit confirmed: ${verdict.cardLabel}${resetsSuffix} — ${outcome}`
+              : `[usage-watcher] usage limit suspected: ${c.reason} — probe unclassified; ${outcome}`,
+          ),
+          conversationId: c.conversationId,
+        });
+      }
+    }
+    return actions;
+  }
 }

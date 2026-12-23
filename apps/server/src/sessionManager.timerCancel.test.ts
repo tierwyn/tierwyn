@@ -84,4 +84,38 @@ describe('[S2-2] fresh prompts cancel pending non-operator resume timers', () =>
     // Sanity: the repo helper the wiring uses leaves operator rows alone.
     expect(cancelPendingNonOperatorTimers(db, conversationId, Date.now())).toBe(0);
   });
+
+  it('a fresh prompt cancels a pending auto-resume and leaves an operator timer pending', async () => {
+    const { db, projectId, conversationId } = boot();
+    registry.register('deepseek', () => new StandardFakeAdapter());
+    const mgr = new SessionManager({ broadcast: () => {} });
+    const base = { conversationId, profileId: 'deepseek:GLM-5.3', fireAtMs: Date.now() + 60_000 };
+    const auto = createTimer(db, { ...base, prompt: 'resume', origin: 'auto-resume' });
+    const mine = createTimer(db, { ...base, prompt: 'remind', origin: 'operator' });
+
+    await mgr.handlePrompt({
+      projectId, conversationId, agent: 'deepseek',
+      model: 'GLM-5.3', profileId: 'deepseek:GLM-5.3', text: 'typed',
+    });
+
+    expect(getTimer(db, auto.id)?.cancelledAt).not.toBeNull();
+    expect(listPendingTimers(db, conversationId).map((t) => t.id)).toEqual([mine.id]);
+  });
+
+  it('a slash command cancels a pending auto-resume too', async () => {
+    const { db, projectId, conversationId } = boot();
+    registry.register('deepseek', () => new StandardFakeAdapter());
+    const mgr = new SessionManager({ broadcast: () => {} });
+    const auto = createTimer(db, {
+      conversationId, prompt: 'resume', profileId: 'deepseek:GLM-5.3',
+      fireAtMs: Date.now() + 60_000, origin: 'auto-resume',
+    });
+
+    await mgr.handleCommand({
+      projectId, conversationId, agent: 'deepseek',
+      model: 'GLM-5.3', profileId: 'deepseek:GLM-5.3', name: 'review',
+    });
+
+    expect(getTimer(db, auto.id)?.cancelledAt).not.toBeNull();
+  });
 });

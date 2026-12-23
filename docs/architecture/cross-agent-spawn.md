@@ -295,6 +295,19 @@ Compaction labels these `SUBAGENT (role):` rather than `USER:`.
 Mid-turn injection (parent session still live) is unchanged: it still flows
 through `steerSession` and renders as **Steer / Injection:**.
 
+### A child that hits a usage limit
+
+A failed child's result tells the parent what happened and, when the server
+could continue that child on another model from the same role, says so. The
+parent should **stop the child before re-spawning the work**
+(`POST /spawn/:childId/stop`), otherwise both may do it. A stop, a new message
+or a deferred resume from the parent cancels the pending auto-resume. A parent
+that ignores the hint can still duplicate work.
+
+The parent's transcript also gets a plain notice when the child is scheduled to
+switch or wait, or when attempts run out. A resumed child reports its result up
+as usual. See [`conversation-timers.md`](./conversation-timers.md#usage-limit-auto-resume-auto-resume).
+
 ## Workdir (Q13)
 
 Precedence: **request `workdir` → target profile's `defaultWorkdir` → `shared`.**

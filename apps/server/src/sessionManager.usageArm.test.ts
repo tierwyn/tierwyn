@@ -142,3 +142,117 @@ describe('SessionManager usage-watcher arming', () => {
     expect(arm).not.toHaveBeenCalled();
   });
 });
+
+describe('SessionManager per-turn arming and success signal', () => {
+  const running = { type: 'status', payload: { status: 'running' } };
+  const done = { type: 'status', payload: { status: 'done' } };
+  const failed = { type: 'status', payload: { status: 'error' } };
+  const quota = { type: 'error', payload: { message: "You've hit your usage limit" } };
+  const text = (chunk: string) => ({ type: 'message', payload: { chunk } });
+
+  async function turn(adapter: AgentAdapter, extra: Record<string, unknown> = {}) {
+    const { projectId, conversationId } = boot();
+    registry.register('claude-code', () => adapter);
+    const arm = vi.fn();
+    const succeeded = vi.fn();
+    const mgr = new SessionManager({ broadcast: () => {}, usageWatcher: { arm, succeeded } });
+    await mgr.handlePrompt({
+      projectId, conversationId, agent: 'claude-code',
+      model: 'claude-opus-4-8', profileId: 'claude-code:opus-4.8', text: 'go', ...extra,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    return { arm, succeeded, mgr, conversationId };
+  }
+
+  it('arms once, after the terminal status, with effort and options', async () => {
+    const { projectId, conversationId } = boot();
+    const arm = vi.fn();
+    let armedBeforeTerminal = 0;
+    const a = new ScriptedAdapter([]);
+    a.sendPrompt = async () => {
+      const emit = (e: Emitted) => a.streamEvents().emit('event', { ...e, sessionId: '', seq: 1, ts: Date.now() });
+      emit(running);
+      emit(quota);
+      armedBeforeTerminal = arm.mock.calls.length;
+      emit(failed);
+      a.streamEvents().emit('end');
+    };
+    registry.register('claude-code', () => a);
+    const mgr = new SessionManager({ broadcast: () => {}, usageWatcher: { arm } });
+    await mgr.handlePrompt({
+      projectId, conversationId, agent: 'claude-code', model: 'claude-opus-4-8',
+      profileId: 'claude-code:opus-4.8', text: 'go', effort: 'high', options: { restricted: true },
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(armedBeforeTerminal).toBe(0);
+    expect(arm).toHaveBeenCalledTimes(1);
+    expect(arm.mock.calls[0]![0]).toMatchObject({
+      reason: 'error_text', effort: 'high', options: { restricted: true },
+    });
+  });
+
+  it('arms on end when no terminal status came', async () => {
+    const { arm } = await turn(new ScriptedAdapter([running, quota]));
+    expect(arm).toHaveBeenCalledTimes(1);
+  });
+
+  it('arms from the adapter error emitter only for quota text', async () => {
+    const emitting = (message: string) => {
+      const a = new ScriptedAdapter([running]);
+      a.sendPrompt = async () => { a.streamEvents().emit('error', new Error(message)); };
+      return a;
+    };
+    expect((await turn(emitting('rate limit exceeded'))).arm).toHaveBeenCalledTimes(1);
+    expect((await turn(emitting('spawn ENOENT'))).arm).not.toHaveBeenCalled();
+  });
+
+  it('arms when start() throws quota text', async () => {
+    const a = new ScriptedAdapter([]);
+    a.start = async () => { throw new Error('usage limit reached'); };
+    const { arm } = await turn(a);
+    expect(arm).toHaveBeenCalledTimes(1);
+  });
+
+  it('arms each limited turn of one session', async () => {
+    const { arm, succeeded } = await turn(new ScriptedAdapter([running, quota, failed, running, quota, failed]));
+    expect(arm).toHaveBeenCalledTimes(2);
+    expect(succeeded).not.toHaveBeenCalled();
+  });
+
+  it('arms the limited turn and reports success for the next', async () => {
+    const { arm, succeeded } = await turn(new ScriptedAdapter([running, quota, failed, running, text('ok'), done]));
+    expect(arm).toHaveBeenCalledTimes(1);
+    expect(succeeded).toHaveBeenCalledTimes(1);
+  });
+
+  it('two done statuses after normal prose do not arm', async () => {
+    const { arm, succeeded } = await turn(new ScriptedAdapter([running, text('all fine'), done, done]));
+    expect(arm).not.toHaveBeenCalled();
+    expect(succeeded).toHaveBeenCalledTimes(1);
+  });
+
+  it('never reports success for quota prose, an error status or an operator stop', async () => {
+    expect((await turn(new ScriptedAdapter([running, text("you've hit your usage limit"), done]))).succeeded)
+      .not.toHaveBeenCalled();
+    expect((await turn(new ScriptedAdapter([running, text('x'), failed]))).succeeded).not.toHaveBeenCalled();
+    const interrupted = { type: 'status', payload: { status: 'done', cause: 'operator_interrupt' } };
+    expect((await turn(new ScriptedAdapter([running, text('x'), interrupted]))).succeeded).not.toHaveBeenCalled();
+  });
+});
+
+describe('SessionManager abandonIf', () => {
+  it('starts nothing when the check inside the conversation gate says so', async () => {
+    const { db, projectId, conversationId } = boot();
+    const adapter = new ScriptedAdapter([]);
+    const send = vi.spyOn(adapter, 'sendPrompt');
+    registry.register('claude-code', () => adapter);
+    const mgr = new SessionManager({ broadcast: () => {} });
+    const sid = await mgr.handlePrompt({
+      projectId, conversationId, agent: 'claude-code', model: 'claude-opus-4-8',
+      profileId: 'claude-code:opus-4.8', text: 'go', abandonIf: () => true,
+    });
+    expect(sid).toBe('');
+    expect(send).not.toHaveBeenCalled();
+    expect(db.prepare('SELECT COUNT(*) AS n FROM sessions').get()).toEqual({ n: 0 });
+  });
+});

@@ -7,6 +7,8 @@ export interface SelectDropdownOption<T extends string = string> {
   description?: string;
   /** Small pill rendered after the label — e.g. origin tag. Matched by search. */
   badge?: string;
+  /** Shown but not selectable. */
+  disabled?: boolean;
 }
 
 interface SelectDropdownBaseProps<T extends string> {
@@ -14,6 +16,8 @@ interface SelectDropdownBaseProps<T extends string> {
   disabled?: boolean;
   placement?: 'top' | 'bottom';
   searchable?: boolean;
+  /** Called each time the panel opens (lazy option loading). */
+  onOpen?: () => void;
 }
 
 interface SingleProps<T extends string> extends SelectDropdownBaseProps<T> {
@@ -196,6 +200,7 @@ export function SelectDropdown<T extends string = string>(props: SelectDropdownP
   // Reset highlight + focus search when panel opens
   useEffect(() => {
     if (open) {
+      props.onOpen?.();
       setQuery('');
       if (props.multiple) {
         setHighlighted(0);
@@ -232,6 +237,7 @@ export function SelectDropdown<T extends string = string>(props: SelectDropdownP
   }, [open]);
 
   const select = useCallback((val: T) => {
+    if (options.find((o) => o.value === val)?.disabled) return;
     if (props.multiple) {
       props.onChange(toggleMultiValue(options, props.value, val));
       return;
@@ -297,6 +303,8 @@ export function SelectDropdown<T extends string = string>(props: SelectDropdownP
               className={`ms-item${idx === highlighted ? ' ms-item--hi' : ''}${isSelected ? ' ms-item--sel' : ''}`}
               role="option"
               aria-selected={isSelected}
+              aria-disabled={option.disabled || undefined}
+              style={option.disabled ? { opacity: 0.55, cursor: 'default' } : undefined}
               onMouseDown={(e) => { if (props.multiple) e.preventDefault(); select(option.value); }}
               onMouseEnter={() => setHighlighted(idx)}
               title={option.description}

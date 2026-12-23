@@ -1,4 +1,5 @@
 import type { EffortLevel } from './profiles.js';
+import type { PromptOptions } from './promptOptions.js';
 
 export type AgentStatus = 'running' | 'idle' | 'waiting' | 'error' | 'done';
 
@@ -71,7 +72,7 @@ export interface PromptAttachment {
 
 export interface SpawnMarker {
   // heartbeat is no longer emitted; kept so old transcript rows parse and the UI can hide them
-  kind: 'spawned' | 'result' | 'heartbeat' | 'stalled' | 'denied' | 'expired' | 'message' | 'stopped' | 'handover' | 'fallback';
+  kind: 'spawned' | 'result' | 'heartbeat' | 'stalled' | 'denied' | 'expired' | 'message' | 'stopped' | 'handover' | 'fallback' | 'usage_limit';
   childConversationId: string;  // ponytail: '' for denied/expired (no child created), keeps web grouping compat
   childTitle?: string;
   text: string;
@@ -81,6 +82,22 @@ export interface SpawnMarker {
   fallbackNote?: string;
   /** Wall-clock ms from spawn_edges.created_at to resolve/stall. Absent on non-terminal markers. */
   durationMs?: number;
+  /** Set on the 'usage_limit' notice in the chat that hit the limit. */
+  usageLimit?: UsageLimitNotice;
+}
+
+export interface UsageLimitNotice {
+  profileId: string;            // the pair that hit the limit
+  label: string;
+  resetsAt?: number;            // epoch ms
+  outcome: 'switching' | 'waiting' | 'manual' | 'gave_up';
+  nextLabel?: string;           // switching only
+  fireAtMs?: number;            // switching | waiting
+  attempt?: number;
+  maxAttempts?: number;
+  /** Snapshot of the failed turn, so a manual continue can carry them. */
+  effort?: EffortLevel;
+  options?: PromptOptions;
 }
 
 /** File an agent sent (Grok Bot today). Bytes live on disk under

@@ -2980,6 +2980,22 @@ describe('POST /spawn/:childId/message (downward talk-back)', () => {
     expect(err.error).toMatch(/already/i);
   });
 
+  it('deferral supersedes a pending auto-resume but not an agent-resume', async () => {
+    const { l1 } = chain();
+    attachRoster(parentId, onRoster());
+    const last = catalogue.getProfile(onRoster())!;
+    createSession(getDb(), { id: randomUUID(), conversationId: l1.id, agentId: last.agentType, agentModelId: last.id });
+    const { createTimer, getTimer, listPendingTimers } = await import('../repositories/conversationTimers.js');
+    const auto = createTimer(getDb(), {
+      conversationId: l1.id, prompt: 'resume', profileId: last.id, fireAtMs: Date.now() + 600_000, origin: 'auto-resume',
+    });
+    const res = await message(l1.id, { parentConversationId: parentId, text: 'mine now', fireInMs: 120_000 });
+    expect(res.status).toBe(200);
+    const { timerId } = await res.json() as { timerId: string };
+    expect(getTimer(getDb(), auto.id)?.cancelledAt).toBeTruthy();
+    expect(listPendingTimers(getDb(), l1.id).map((t) => t.id)).toEqual([timerId]);
+  });
+
   it('[S3-4] operator (cookie) deferral stamps origin operator, not agent-resume', async () => {
     // Restart the app with isAuthed: () => true — the cookie/operator path.
     await new Promise<void>((r) => server.close(() => r()));

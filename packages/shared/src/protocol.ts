@@ -1132,3 +1132,16 @@ export interface LoginResponse { ok: true; }
  * cannot succeed and the UI should prompt the operator to configure `.env`.
  */
 export interface SessionResponse { authenticated: boolean; configured: boolean; }
+
+export interface ContinueOption {
+  profileId: string; label: string; agentType: string; model: string;
+  /** Known to be at its limit. Still selectable. */
+  limited?: boolean;
+  /** Cannot start. Not selectable. Server-authored reason. */
+  unavailable?: string;
+  /** The failed turn had per-turn options that this agent cannot take. */
+  dropsOptions?: boolean;
+}
+export interface ContinueOptionsResponse { options: ContinueOption[] }
+export interface ContinueRequest { profileId: string }
+export interface ContinueResponse { ok: true; timerId: string }

@@ -17,7 +17,41 @@ Every timer row in `conversation_timers` carries an `origin` column defining its
 | `auto-resume` | Usage-limit watcher on quota exhaustion | `auto` | Yes (`cancelPendingNonOperatorTimers`) | Yes |
 | `agent-self` | Autonomous agent via `POST /conversations/:id/timers/agent` | `self` | Yes (`cancelPendingNonOperatorTimers`) | Yes |
 
-When any new prompt is delivered into a conversation (operator message, child `subagent_notify`, parent message, every `handlePrompt`) or a parent stops it, all pending non-operator timers (`agent-resume`, `auto-resume`, `agent-self`) are cancelled via `cancelPendingNonOperatorTimers`. Existing `operator` timers are never cancelled by automated flows.
+When any new prompt is delivered into a conversation (operator message, child `subagent_notify`, parent message, every `handlePrompt`, and slash commands) or a parent stops it, all pending non-operator timers (`agent-resume`, `auto-resume`, `agent-self`) are cancelled via `cancelPendingNonOperatorTimers`. Existing `operator` timers are never cancelled by automated flows.
+
+---
+
+## Usage-limit auto-resume (`auto-resume`)
+
+**Code:** `apps/server/src/schedules/autoResume.ts`, `apps/server/src/routes/continueWith.ts`
+
+When a turn ends on a **confirmed** usage limit (quota-shaped text or an empty turn, and the usage card says the account is at its limit), the watcher may write one `auto-resume` timer. The failed prompt is never sent again: the resumed turn gets fixed server text asking the agent to check state before repeating any step. An unclassified probe creates no timer and offers no button.
+
+- **Which conversations:** `usageAutoResume` in Settings → Compaction is `off`, `delegates` (default: spawned children only) or `all`. Archived, system, Private Assistant, Super Agent and bare-prompt conversations are untouched. Schedule runs are notify-only.
+- **Which model:** a child stays inside its role's model list (roster lock); it never waits on a model the role no longer lists. A main chat uses `chatFallbackProfileIds` (Main chat fallbacks). An empty list means a notice and no timer.
+- **When:** about a minute if a fallback can start now; otherwise at the reported reset time, within `usageAutoResumeMaxDeferMs`. A turn with per-message options only falls back to the same agent, so a restriction is never dropped automatically.
+- **Attempts:** capped by `usageAutoResumeMaxAttempts`. The count is stored on the timer rows, so it survives a restart, and only a turn that succeeds clears it. After giving up the allowance stays used until then.
+- **Coexistence:** only one non-operator timer may be pending. Operator timers are never cancelled or blocked.
+- **Checked again when it fires:** the chosen model must still be on the role or chat list, the role must exist, `usageAutoResume` must still allow it (not for a manual continue) and the conversation must not be archived. Otherwise nothing is sent and a notice is left. If a turn, prompt, stop or newer resume arrived in the meantime, the row is dropped without a notice.
+- **Read-only voice questions:** the resume text repeats the read-only instruction.
+
+### Manual continue
+
+The newest usage-limit notice carries **Continue with …**, limited to the same approved list:
+
+- `GET /conversations/:id/continue-options` → `{ options }` (label, agent, model, `limited`, `unavailable`, `dropsOptions`).
+- `POST /conversations/:id/continue` with `{ "profileId" }` → `202 { ok, timerId }`; `400` not on the list or cannot start, `409` busy or the notice is no longer current.
+
+Both are operator-only (cookie; a Bearer is refused). A manual continue ignores the attempt cap and may pick a model whose card reads `limited`. Per-message options do not carry over to a different agent.
+
+### Known limits
+
+- A finished turn that mentions limits, while the account really is at its limit, is resumed once; the resumed turn restates the result and stops.
+- A stopped turn may already have changed files or sent something. Effects outside the workspace cannot be detected.
+- Stale usage data can read as headroom: then there is no notice and no resume.
+- For a remote-host project the hub's usage card may belong to a different account.
+- A card with several model groups counts as limited if any group is.
+- A server restart in the few seconds between the failed turn and the check loses that notice. Scheduled timers survive.
 
 ---
 

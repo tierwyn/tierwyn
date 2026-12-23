@@ -411,6 +411,8 @@ export interface CompactionSettings {
   usageAutoResumeMaxDeferMs: number;
   /** Auto-resume attempts before giving up (1–10). */
   usageAutoResumeMaxAttempts: number;
+  /** Ordered profile ids a main chat may continue on after a confirmed usage limit. Empty = notify only. */
+  chatFallbackProfileIds: string[];
   /** Spawn token idle TTL in minutes (slides on session events). Default 30. */
   spawnTokenIdleTtlMinutes: number;
   /** Schedule/run token idle TTL in minutes. Default 30. */
@@ -535,7 +537,7 @@ export interface GeneralSettings {
 /** OD-1: the closed set of usage-limit auto-recovery policies shown in settings. */
 export const USAGE_AUTO_RESUME_OPTIONS: Array<{ value: CompactionSettings['usageAutoResume']; label: string }> = [
   { value: 'off', label: 'Off' },
-  { value: 'delegates', label: 'Delegates (spawned and schedule children)' },
+  { value: 'delegates', label: 'Delegates (spawned children)' },
   { value: 'all', label: 'All conversations' },
 ];
 

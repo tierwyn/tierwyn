@@ -11,6 +11,8 @@ import { getCompactionSettings } from '../repositories/settings.js';
 import { claimDueTimers, setTimerError } from '../repositories/conversationTimers.js';
 import { getEdgeByChild } from '../repositories/spawnEdges.js';
 import { profileEnabledForProject } from '../profileEnabled.js';
+import { redactAll } from '../secrets/redactAll.js';
+import type { DeliveryVerdict } from './autoResume.js';
 
 /** The subset of SessionManager.PromptInput a timer needs. Every snapshot field
  *  is optional and SPREAD conditionally — an explicit `undefined` would make the
@@ -31,6 +33,8 @@ export interface TimerPromptInput {
   source?: 'parent_message';
   subagent?: SubagentNotifyMeta;
   interactionMode?: 'bypass' | 'questions' | 'prompt';
+  /** auto-resume only: asked again inside the conversation gate; true = start nothing. */
+  abandonIf?: () => boolean;
 }
 
 export interface ConversationTimerSweepDeps {
@@ -43,6 +47,14 @@ export interface ConversationTimerSweepDeps {
    *  conversation's host explicitly selected (per-host selection, Phase B). */
   remoteHostView?: (hostId: string) => RemoteHostView | undefined;
   onPendingHandoffConsumed?: (conversationId: string) => void;
+  /** auto-resume rows only: end parked sessions before delivery. */
+  reapParked?: (conversationId: string) => Promise<unknown>;
+  /** auto-resume rows only: may this claimed row still be delivered? */
+  checkAutoResume?: (
+    timer: { conversationId: string; profileId: string; attempt: number }, claimedAt: number,
+  ) => DeliveryVerdict;
+  /** An auto-resume row could not be delivered; the conversation still exists. */
+  onAutoResumeFailed?: (conversationId: string, profileId: string) => void;
 }
 
 /**
@@ -87,15 +99,28 @@ export function createConversationTimerSweep(
     const db = deps.getDb();
     const due = claimDueTimers(db, now);
     for (const timer of due) {
+      const fail = (error: string, conversationExists = true): void => {
+        try {
+          setTimerError(db, timer.id, error);
+          if (conversationExists && timer.origin === 'auto-resume') {
+            deps.onAutoResumeFailed?.(timer.conversationId, timer.profileId);
+          }
+        } catch { /* DB gone — nothing to do */ }
+      };
+      const failDelivery = (e: unknown): void => {
+        const message = redactAll(e instanceof Error ? e.message : String(e));
+        console.warn(`[timers] delivery failed for ${timer.id}:`, message);
+        fail(message);
+      };
       try {
         const conversation = getConversation(db, timer.conversationId);
         if (!conversation) {
-          setTimerError(db, timer.id, 'conversation no longer exists');
+          fail('conversation no longer exists', false);
           continue;
         }
         const profile = getProfile(timer.profileId);
         if (!profile || !profileEnabledForProject(profile, getProject(db, conversation.projectId), deps.remoteHostView)) {
-          setTimerError(db, timer.id, `profile unavailable: ${timer.profileId}`);
+          fail(`profile unavailable: ${timer.profileId}`);
           continue;
         }
         const effort = clampEffort(profile.agentType, timer.effort ?? undefined);
@@ -106,6 +131,8 @@ export function createConversationTimerSweep(
         try {
           options = sanitisePromptOptions(profile.agentType, timer.options);
         } catch (e) {
+          // Auto-resume must not silently lose the turn's restrictions.
+          if (timer.origin === 'auto-resume') throw e;
           console.warn(
             `[timers] dropping unusable options snapshot for ${timer.id}:`,
             e instanceof Error ? e.message : String(e),
@@ -114,7 +141,7 @@ export function createConversationTimerSweep(
         let handoffOverride = resolveTimerHandoffOverride(db, { ...timer, agentType: profile.agentType });
         const staged = timer.origin !== 'operator' ? getConversation(db, timer.conversationId)?.pendingHandoffMode : undefined;
         if (!handoffOverride && staged) handoffOverride = staged;
-        if (staged) deps.onPendingHandoffConsumed?.(timer.conversationId);
+        const consumeStaged = () => { if (staged) deps.onPendingHandoffConsumed?.(timer.conversationId); };
         // [S1-2] agent-resume / auto-resume on a spawned child: parent-sourced turn
         // so the result bridges up. agent-self is the child waking ITSELF — the
         // parent never asked for it, so no upward relay; it still runs bypass
@@ -122,7 +149,7 @@ export function createConversationTimerSweep(
         // rejected under a non-bypass global mode). Operator timers: plain send.
         const edge = timer.origin !== 'operator' ? getEdgeByChild(db, timer.conversationId) : undefined;
         const relayUp = !!edge && timer.origin !== 'agent-self';
-        void deps.handlePrompt({
+        const input: TimerPromptInput = {
           projectId: conversation.projectId,
           conversationId: timer.conversationId,
           agent: profile.agentType,
@@ -143,15 +170,27 @@ export function createConversationTimerSweep(
             },
             interactionMode: 'bypass' as const,
           } : edge ? { interactionMode: 'bypass' as const } : {}),
-        }).catch((e) => {
-          const message = e instanceof Error ? e.message : String(e);
-          console.warn(`[timers] delivery failed for ${timer.id}:`, message);
-          try { setTimerError(db, timer.id, message); } catch { /* DB gone — nothing to do */ }
-        });
+        };
+        const abandonIf = (): boolean => {
+          const verdict = deps.checkAutoResume?.(timer, now) ?? 'deliver';
+          if (verdict === 'deliver') return false;
+          // Newer activity is not a failure: no notice, no push.
+          if (verdict === 'superseded') setTimerError(db, timer.id, 'superseded by newer activity');
+          else fail('auto-resume is no longer allowed');
+          return true;
+        };
+        const deliverAuto = async (): Promise<void> => {
+          await deps.reapParked?.(timer.conversationId);
+          if (abandonIf()) return;
+          consumeStaged();
+          await deps.handlePrompt({ ...input, abandonIf });
+        };
+        if (timer.origin !== 'auto-resume') consumeStaged();
+        // Detached: neither a slow reap nor a hold-open turn may stall the next timer.
+        const delivery = timer.origin === 'auto-resume' ? deliverAuto() : deps.handlePrompt(input);
+        void delivery.catch(failDelivery);
       } catch (e) {
-        const message = e instanceof Error ? e.message : String(e);
-        console.warn(`[timers] delivery failed for ${timer.id}:`, message);
-        try { setTimerError(db, timer.id, message); } catch { /* DB gone — nothing to do */ }
+        failDelivery(e);
       }
     }
   };

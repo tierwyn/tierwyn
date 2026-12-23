@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { Database } from 'better-sqlite3';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { openDb } from '../db/index.js';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
@@ -8,7 +11,7 @@ import { createConversation } from './conversations.js';
 import {
   createTimer, getTimer, listPendingTimers, cancelTimer, claimDueTimers, setTimerError,
   updateTimer, getPendingNonOperatorTimer, cancelPendingNonOperatorTimers,
-  listAllPendingTimerSummaries, setTimersChangedListener,
+  listAllPendingTimerSummaries, setTimersChangedListener, autoResumeAttempt, closeAutoResumeEpisode,
 } from './conversationTimers.js';
 import { PENDING_TIMER_PREVIEW_CHARS, type PromptAttachment } from '@tierwyn/shared';
 
@@ -448,5 +451,39 @@ describe('timers_changed notifier', () => {
     } finally {
       setTimersChangedListener(null);
     }
+  });
+});
+
+describe('auto-resume episode', () => {
+  const add = (origin: 'auto-resume' | 'agent-resume' | 'operator', attempt: number, at: number) =>
+    createTimer(db, { conversationId: convA, prompt: 'p', profileId: PROFILE, fireAtMs: at, origin, attempt });
+
+  it('counts delivered auto-resume rows only', () => {
+    const cancelled = add('auto-resume', 5, 10);
+    cancelTimer(db, cancelled.id, 1);
+    add('operator', 7, 10);
+    claimDueTimers(db, 20);
+    add('agent-resume', 6, 10);
+    claimDueTimers(db, 20);
+    add('auto-resume', 9, 999);
+    expect(autoResumeAttempt(db, convA)).toBe(0);
+    claimDueTimers(db, 2_000);
+    expect(autoResumeAttempt(db, convA)).toBe(9);
+    closeAutoResumeEpisode(db, convA);
+    expect(autoResumeAttempt(db, convA)).toBe(0);
+  });
+
+  it('survives reopening a file-backed DB', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'ar-')), 't.db');
+    let d = openDb(file);
+    runMigrations(d, migrations);
+    const project = createProject(d, { name: 'p', rootPath: '/tmp/p' });
+    const conv = createConversation(d, { projectId: project.id, title: 'A' }).id;
+    createTimer(d, { conversationId: conv, prompt: 'p', profileId: PROFILE, fireAtMs: 1, origin: 'auto-resume', attempt: 2 });
+    claimDueTimers(d, 5);
+    d.close();
+    d = openDb(file);
+    expect(autoResumeAttempt(d, conv)).toBe(2);
+    d.close();
   });
 });

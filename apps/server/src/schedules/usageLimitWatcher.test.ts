@@ -7,12 +7,13 @@ import { createProject } from '../repositories/projects.js';
 import { createConversation } from '../repositories/conversations.js';
 import {
   isLimitedGroup,
-  earliestResetsAt,
+  limitedResetsAt,
   classifyUsageCard,
   createUsageLimitWatcher,
   findUsageProvider,
   findBuiltinUsageCard,
 } from './usageLimitWatcher.js';
+import { setExtraRedactor } from '../secrets/redactAll.js';
 
 let db: Database;
 let projectId: string;
@@ -68,11 +69,23 @@ describe('isLimitedGroup', () => {
   });
 });
 
-describe('earliestResetsAt', () => {
-  it('returns the earliest defined reset across windows', () => {
-    expect(earliestResetsAt({ id: 'd', label: 'd', sevenDayResetsAt: 300, fiveHourResetsAt: 100 })).toBe(100);
-    expect(earliestResetsAt({ id: 'd', label: 'd', monthlyResetsAt: 200 })).toBe(200);
-    expect(earliestResetsAt({ id: 'd', label: 'd' })).toBeUndefined();
+describe('limitedResetsAt', () => {
+  const g = { id: 'd', label: 'd' };
+  it('ignores windows that are not exhausted', () => {
+    expect(limitedResetsAt({ ...g, sevenDayPct: 100, sevenDayResetsAt: 300, fiveHourPct: 10, fiveHourResetsAt: 100 })).toBe(300);
+  });
+  it('takes the latest of the exhausted windows', () => {
+    expect(limitedResetsAt({ ...g, sevenDayPct: 100, sevenDayResetsAt: 300, fiveHourPct: 100, fiveHourResetsAt: 100 })).toBe(300);
+    expect(limitedResetsAt({ ...g, creditsUsed: 5, creditsLimit: 5, monthlyResetsAt: 200 })).toBe(200);
+  });
+  it('is undefined when any exhausted window has no reset', () => {
+    expect(limitedResetsAt({ ...g, sevenDayPct: 100, sevenDayResetsAt: 300, fiveHourPct: 100 })).toBeUndefined();
+  });
+  it('classify takes the latest across limited groups, null if any is unknown', () => {
+    const a = { ...g, fiveHourPct: 100, fiveHourResetsAt: 100 };
+    const b = { ...g, sevenDayPct: 100, sevenDayResetsAt: 500 };
+    expect(classifyUsageCard({ groups: [a, b] })).toMatchObject({ resetsAt: 500 });
+    expect(classifyUsageCard({ groups: [a, { ...g, fiveHourPct: 100 }] })).toMatchObject({ resetsAt: null });
   });
 });
 
@@ -334,5 +347,78 @@ describe('createUsageLimitWatcher layer1/2', () => {
     expect(probeCard).toHaveBeenCalledTimes(1);
     expect(probeCard).toHaveBeenCalledWith('pi', 'pi-old-model');
     expect(probeCard).not.toHaveBeenCalledWith('claude-code', 'test-model');
+  });
+});
+
+describe('watcher action hook', () => {
+  const limitedCard = {
+    id: 'c', label: 'C', installed: true, ok: true,
+    groups: [{ id: 'd', label: 'd', fiveHourPct: 100, fiveHourResetsAt: 9_000 }],
+  };
+  const armAll = (w: ReturnType<typeof createUsageLimitWatcher>, ids: string[]) => {
+    for (const id of ids) w.arm({ conversationId: id, sessionId: `s-${id}`, at: 1, reason: 'error_text' });
+  };
+
+  it('calls onLimited for limited only, and onRecovered on headroom', async () => {
+    const convId = seedConversationOn('claude-code', 'test-model', 1);
+    const onLimited = vi.fn(async () => 'continuing on B');
+    const onRecovered = vi.fn();
+    const headroom = { ...limitedCard, groups: [{ id: 'd', label: 'd', fiveHourPct: 1 }] };
+    for (const probeCard of [
+      async () => headroom,
+      async () => ({ ...limitedCard, groups: [] }),
+      async () => ({ ...limitedCard, error: 'x' }),
+      async () => { throw new Error('boom'); },
+    ]) {
+      const w = createUsageLimitWatcher({ getDb: () => db, probeCard, onLimited, onRecovered, log: () => {} });
+      armAll(w, [convId]);
+      await w.drainLayer2(2);
+    }
+    expect(onLimited).not.toHaveBeenCalled();
+    expect(onRecovered).toHaveBeenCalledTimes(1);
+
+    const notify = vi.fn();
+    const w = createUsageLimitWatcher({ getDb: () => db, probeCard: async () => limitedCard, onLimited, notify, log: () => {} });
+    armAll(w, [convId]);
+    await w.drainLayer2(2);
+    expect(onLimited).toHaveBeenCalledTimes(1);
+    expect(notify.mock.calls[0][0].body).toContain('continuing on B');
+    expect(notify.mock.calls[0][0].body).not.toContain('did NOT resume');
+  });
+
+  it('a throwing hook does not lose the next candidate or leak secrets', async () => {
+    setExtraRedactor((t) => t.replaceAll('s3cret', '[redacted]'));
+    try {
+      const a = seedConversationOn('claude-code', 'test-model', 1);
+      const b = seedConversationOn('claude-code', 'test-model', 2);
+      const lines: string[] = [];
+      const onLimited = vi.fn(async (c: { conversationId: string }) => {
+        if (c.conversationId === a) throw new Error('bad s3cret');
+        return 'ok';
+      });
+      const notify = vi.fn();
+      const w = createUsageLimitWatcher({
+        getDb: () => db, probeCard: async () => limitedCard, onLimited, notify, log: (l) => lines.push(l),
+      });
+      armAll(w, [a, b]);
+      await w.drainLayer2(2);
+      expect(onLimited).toHaveBeenCalledTimes(2);
+      expect(notify).toHaveBeenCalledTimes(2);
+      expect(lines.join('\n')).not.toContain('s3cret');
+    } finally {
+      setExtraRedactor(undefined);
+    }
+  });
+
+  it('takes at most 10 per drain and a concurrent drain returns nothing', async () => {
+    const ids = Array.from({ length: 12 }, (_, i) => seedConversationOn('claude-code', 'test-model', i));
+    const onLimited = vi.fn(async () => 'ok');
+    const w = createUsageLimitWatcher({ getDb: () => db, probeCard: async () => limitedCard, onLimited, log: () => {} });
+    armAll(w, ids);
+    const first = w.drainLayer2(2);
+    expect(await w.drainLayer2(2)).toEqual([]);
+    expect(await first).toHaveLength(10);
+    expect(await w.drainLayer2(3)).toHaveLength(2);
+    expect(onLimited).toHaveBeenCalledTimes(12);
   });
 });

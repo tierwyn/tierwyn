@@ -23,6 +23,7 @@ import { getEdgeByChild, consumeFollowupSlot, resolveSpawnEdge } from './reposit
 import { cancelPendingNonOperatorTimers } from './repositories/conversationTimers.js';
 import { resolveConversationProfile } from './repositories/capabilityProfiles.js';
 import { createProseAccumulator, frameSubagentProse, failureHint, shortReason } from './spawn/prose.js';
+import { mayAutoResume } from './schedules/autoResume.js';
 import { getCompactionSettings, getGeneralSettings, getGlobalTasksSettings, getSuperGlobalSettings, getTemplate, listDesignationCatalogue, getPrivateAssistantsGlobal } from './repositories/settings.js';
 import {
   assertValidRemoteAgentProfile,
@@ -504,6 +505,8 @@ function getTemplateHash(template: SpawnTemplate | undefined): string {
 }
 
 interface PromptInput {
+  /** Checked inside the conversation gate; true = start nothing (resolves ''). */
+  abandonIf?: () => boolean;
   projectId: string;
   conversationId: string;
   agent: string;
@@ -602,8 +605,8 @@ interface Deps {
    *  enabled agent-callable capability set. */
   pluginHost?: { listForAgent(): AgentPlugins; pluginSetHash(): string };
   /** Usage-limit watcher layer 1: quota-shaped failures at terminal boundaries
-   *  arm a candidate (notification-only in Phase 5). */
-  usageWatcher?: { arm: (c: LimitCandidate) => void };
+   *  arm a candidate; a clean turn ends the auto-resume episode. */
+  usageWatcher?: { arm: (c: LimitCandidate) => void; succeeded?: (conversationId: string) => void };
   /** Live Grok Bot supervisor snapshot — used to drop grok-bot from the
    *  parent delegation roster when the app is unusable. */
   grokBotStatus?: () => GrokBotLifecycleStatus;
@@ -1303,7 +1306,10 @@ export class SessionManager {
     let cwd = input.cwd
       ?? resolveConversationCwd(db, input.conversationId)
       ?? project.rootPath;
+    let abandoned = false;
     await this.withConversationGate(input.conversationId, async () => {
+    // A turn that started while this one waited for the gate wins.
+    if (input.abandonIf?.()) { abandoned = true; return; }
     // Gate serializes *starting* a turn (reap + in-flight check + register).
     // sendPrompt is kicked off after this callback and must not hold the gate —
     // Hold-open adapters leave stdin open until child.close.
@@ -1594,6 +1600,7 @@ export class SessionManager {
     }
     });
 
+    if (abandoned) return '';
     if (adoptedId) return adoptedId;
     if (superLaunchFailed) return sessionId;
 
@@ -1703,10 +1710,10 @@ export class SessionManager {
     const bridgeProse = bridgeTarget ? createProseAccumulator() : undefined;
     let bridged = false;
     // Usage-watcher layer 1: one candidate per turn, armed from terminal quota
-    // signals. Notification-only in Phase 5 — arming never resumes anything.
+    // signals. Arming only records a suspicion; the watcher probes before acting.
     // [S2-8] Accumulate prose for arming on EVERY turn (bridge or not): the
     // terminal scan must see the whole turn, not just the last chunk.
-    const armProse = createProseAccumulator();
+    let armProse = createProseAccumulator();
     let finishedBridgeProse: string | undefined;
     let degenerateBridgeProse = false;
     // Terminal error text of this turn, captured from post-decorate outbound
@@ -1714,12 +1721,17 @@ export class SessionManager {
     // here, so the operator-interrupt exclusion holds by construction.
     let lastErrorText: string | undefined;
     let armedThisTurn = false;
+    // A quota-shaped error may precede the end of the turn; arm once it settles.
+    let quotaError = false;
+    let turnSettled = false;
     const armUsageWatcher = (reason: LimitCandidate['reason']): void => {
       if (armedThisTurn || !this.deps.usageWatcher) return;
       if (record.abortController.signal.aborted) return;
       armedThisTurn = true;
       this.deps.usageWatcher.arm({
         conversationId: input.conversationId, sessionId, at: Date.now(), reason,
+        ...(record.effort ? { effort: record.effort } : {}),
+        ...(record.appliedOptions ? { options: record.appliedOptions } : {}),
       });
     };
 
@@ -1773,7 +1785,11 @@ export class SessionManager {
           failed,
           error,
         });
-        if (failed) text += failureHint(input.conversationId, bridgeTarget, error);
+        if (failed) {
+          text += failureHint(input.conversationId, bridgeTarget, error, {
+            mayAutoResume: mayAutoResume(getDb(), input.conversationId, input.profileId),
+          });
+        }
         this.notifyParentSubagentResult(
           bridgeTarget,
           text,
@@ -1797,6 +1813,17 @@ export class SessionManager {
       persistNativeIfReady();
       // Stream activity resets the idle-interrupt clock (hybrid sourced notify).
       this.touchActivity(record, sessionId);
+      // Next turn of a held-open session. Reset on activity, not at the terminal
+      // event: some adapters send two terminal statuses.
+      if (turnSettled && (event.type === 'message' || event.type === 'tool_call'
+        || (event.type === 'status' && event.payload.status === 'running'))) {
+        turnSettled = false;
+        armedThisTurn = false;
+        quotaError = false;
+        finishedBridgeProse = undefined;
+        degenerateBridgeProse = false;
+        armProse = createProseAccumulator();
+      }
       if (event.type === 'message' && (event.payload as { chunk?: string }).chunk) {
         const chunk = (event.payload as { chunk: string }).chunk;
         armProse.addChunk(chunk);
@@ -1819,7 +1846,8 @@ export class SessionManager {
       }
       if (outbound.type === 'error'
         && matchesQuotaShape((outbound.payload as { message?: string }).message ?? '')) {
-        armUsageWatcher('error_text');
+        quotaError = true;
+        if (turnSettled) armUsageWatcher('error_text'); // trails the terminal status
       }
       if (outbound.type === 'status') {
         record.lastStatus = outbound.payload.status;
@@ -1843,18 +1871,26 @@ export class SessionManager {
         }
         // Layer-1 arming for the usage-limit watcher: quota language in the
         // final prose/error, or a degenerate done (no output at all), arms a
-        // candidate. Never fires on operator interrupts; never resumes.
-        if (terminal && !operatorInterrupt) {
+        // candidate. Never fires on operator interrupts; the watcher decides what follows.
+        // A second terminal status of the same turn must not look like an empty turn.
+        const firstTerminal = terminal && !turnSettled;
+        if (terminal) turnSettled = true;
+        if (firstTerminal && !operatorInterrupt) {
           // [S2-8] Scan the ACCUMULATED turn prose (armProse is fed on every
           // turn), not just the last message chunk — quota language can be
           // split across chunks or followed by an innocuous tail. When a
           // bridge target existed, finishedBridgeProse holds the same
           // accumulation and wins.
           const prose = (finishedBridgeProse ?? armProse.finish().prose).slice(-4096);
-          if (matchesQuotaShape(prose)) {
+          if (quotaError) {
+            armUsageWatcher('error_text');
+          } else if (matchesQuotaShape(prose)) {
             armUsageWatcher('final_prose');
           } else if (outbound.payload.status === 'done' && (degenerateBridgeProse || !prose)) {
             armUsageWatcher('degenerate');
+          }
+          if (outbound.payload.status === 'done' && !armedThisTurn) {
+            this.deps.usageWatcher?.succeeded?.(input.conversationId);
           }
         }
         if (outbound.payload.status === 'done') {
@@ -1894,11 +1930,14 @@ export class SessionManager {
       // G2: a bridge turn that dies on this emitter (crashed process, spawn
       // ENOENT, aborted SDK request) must still settle the bridge — the
       // parent would otherwise wait forever with no notify and no marker.
+      if (quotaError || matchesQuotaShape(err.message)) armUsageWatcher('error_text');
+      turnSettled = true;
       lastErrorText = err.message;
       settleBridge('error');
     });
 
     adapterEvents.once('end', () => {
+      if (quotaError && !turnSettled) armUsageWatcher('error_text');
       // Drain everything still queued. ponytail: plain mid-turn steers used to be
       // discarded here — if the turn ended before the adapter's steer loop pulled
       // one, the operator's message vanished with no trace. Nothing consumed it,
@@ -1927,6 +1966,7 @@ export class SessionManager {
       });
       // G2: failTurn (start() throw, synchronous boot failure) is a terminal
       // path too — settle the bridge before cleanup tears the listeners down.
+      if (quotaError || matchesQuotaShape(msg)) armUsageWatcher('error_text');
       lastErrorText = msg;
       settleBridge('error');
       cleanup();
@@ -2368,6 +2408,8 @@ export class SessionManager {
     assertProfileAvailableOnHost(project, profile, this.deps.remoteHosts?.view);
     assertHostSupportsUntrustedProject(project, this.deps.remoteHosts?.view);
     const promptOptions = sanitisePromptOptions(input.agent, stripCommandIncompatibleOptions(input.options));
+    // A command is newer activity too: drop any pending resume, as handlePrompt does.
+    cancelPendingNonOperatorTimers(db, input.conversationId, Date.now());
     // ponytail: grok-bot owns its own context; a reset/handoff from our side is meaningless.
     const handoffOverride = BARE_PROMPT_ADAPTERS.has(input.agent) || !VALID_HANDOFF_OVERRIDES.has(input.handoffOverride as HandoffOverride) ? undefined : input.handoffOverride;
     const effectiveMode = effectiveInteractionMode(db, input.conversationId, input.interactionMode);

@@ -206,8 +206,8 @@ export class JobScheduler {
           console.warn('[timers] sweep failed:', e);
         }
       }
-      // Usage-limit watcher layer-2 drain rides the same poll. Notification
-      // only in Phase 5; a failure here must never stall the job loop.
+      // Usage-limit watcher layer-2 drain rides the same poll; a failure here
+      // must never stall the job loop.
       if (this.deps.sweepUsageLimits) {
         try {
           await this.deps.sweepUsageLimits(now);
