@@ -6,7 +6,7 @@ import type { AdapterFactoryOpts } from '../registry.js';
 import { clean } from '../adapters/whisper.js';
 import {
   assembleUserMessage, capDirectHistory, FRONT_SYSTEM_PROMPT, rotationSeed, SESSION_ROTATE_AFTER,
-  type HistoryTurn,
+  SESSION_ROTATE_SEED, type HistoryTurn,
 } from './prompt.js';
 import type { HelloBrief } from './digest.js';
 
@@ -36,7 +36,7 @@ export interface FrontBackend {
 
 export type CreateAdapter = (agentType: string, opts?: AdapterFactoryOpts) => AgentAdapter;
 
-/** Prompt mode: a reply must finish within this, or the turn fails. */
+/** Prompt mode: this long without any reply text fails the turn. */
 export const FRONT_TURN_TIMEOUT_MS = 30_000;
 /** Prompt mode: how long an interrupted turn may take to stop before the session is replaced. */
 export const FRONT_ABORT_DRAIN_MS = 5_000;
@@ -57,6 +57,11 @@ export class SessionBackend implements FrontBackend {
   private queue: Array<{ text: string } | null> = [];
   private turnWait: Array<() => void> = [];
   private turnBusy = false;
+  /** Prompt mode: what this call has said so far, replayed when the session is replaced. */
+  private history: HistoryTurn[] = [];
+  /** The priming digest: turns from before this session. */
+  private seed = '';
+  private replayHistory = false;
 
   constructor(
     private readonly opts: {
@@ -76,7 +81,7 @@ export class SessionBackend implements FrontBackend {
   }
 
   async prepare(): Promise<void> {
-    if (this.started) return;
+    if (this.started || this.closed) return;
     mkdirSync(this.opts.cwd, { recursive: true });
     await this.adapter.start({
       sessionId: randomUUID(),
@@ -90,6 +95,8 @@ export class SessionBackend implements FrontBackend {
       ...(this.opts.agentType === 'deepseek' ? { effort: 'low' as const } : {}),
     });
     this.started = true;
+    // close() ran while this was starting, so its stop() found no process to end.
+    if (this.closed) await this.adapter.stop().catch(() => { /* already gone */ });
   }
 
   private pull(): Promise<{ text: string } | null> {
@@ -105,6 +112,8 @@ export class SessionBackend implements FrontBackend {
 
   private async resetAdapter(): Promise<void> {
     try { await this.adapter.stop(); } catch { /* already gone */ }
+    if (this.closed) return;
+    this.replayHistory = true;
     this.adapter = this.opts.createAdapter(this.opts.agentType, { interactionMode: 'bypass' });
     this.started = false;
     this.queryStarted = false;
@@ -128,9 +137,22 @@ export class SessionBackend implements FrontBackend {
     this.turnBusy = true;
     const text = assembleUserMessage(input);
     if (this.promptMode) {
+      const priming = input.kind === 'priming';
+      if (priming) this.seed = input.digest.trim();
+      const turns = [this.seed, this.history.length ? rotationSeed(this.history) : ''].filter(Boolean).join('\n');
+      const past = this.replayHistory && !priming && turns ? `<call_history>\n${turns}\n</call_history>\n` : '';
+      this.replayHistory = false;
+      let spoken = '';
       try {
-        yield* this.promptTurn(text, input.kind === 'priming', signal);
+        for await (const chunk of this.promptTurn(past + text, priming, signal)) {
+          spoken += chunk;
+          yield chunk;
+        }
       } finally {
+        if (spoken && !priming) {
+          this.history = [...this.history, { userSaid: input.utterance || input.question || input.kind, spoken }]
+            .slice(-SESSION_ROTATE_SEED);
+        }
         this.releaseTurn();
       }
       return;
@@ -217,6 +239,7 @@ export class SessionBackend implements FrontBackend {
     };
     const onEvent = (e: NormalisedEvent) => {
       if (e.type === 'message') {
+        timer.refresh();
         const chunk = String(e.payload.chunk ?? '');
         if (chunk) pending.push(chunk);
         wake();
@@ -245,8 +268,8 @@ export class SessionBackend implements FrontBackend {
         if (settled || failure) break;
         await new Promise<void>((resolve) => { notify = resolve; });
       }
-      if (signal.aborted || said) return;
-      if (!failure && !allowEmpty) fail('The voice model returned no reply.');
+      if (signal.aborted) return;
+      if (!failure && !said && !allowEmpty) fail('The voice model returned no reply.');
       if (failure) throw new Error(failure);
     } finally {
       clearTimeout(timer);

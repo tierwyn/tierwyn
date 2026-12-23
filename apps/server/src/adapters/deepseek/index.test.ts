@@ -1119,10 +1119,11 @@ describe('DeepSeekAdapter live steer plugin', () => {
 });
 
 describe('DeepSeekAdapter textOnly', () => {
-  const GOOD_DUMP = '- id: tool-registry-native\n  config:\n    allow: []\n- id: tool-registry-ptc\n  disabled: true\n- id: session-log-deepseek\n  disabled: true\n';
+  /** dsh prints the merged config; echoing the voice patch back is enough for the check. */
+  const good = (patch: string) => patch;
   const VOICE_CFG = { ...CFG, textOnly: true, textOnlySystemPrompt: 'Be brief.', nativeSessionId: 'old-session' };
 
-  function voice(dump: string) {
+  function voice(dump: (patch: string) => string) {
     const rpc = scriptedChild();
     const calls: Array<{ args: string[]; env: NodeJS.ProcessEnv }> = [];
     const adapter = new DeepSeekAdapter({
@@ -1130,7 +1131,8 @@ describe('DeepSeekAdapter textOnly', () => {
         calls.push({ args, env: o.env });
         if (!args.includes('--dump-config')) return rpc.proc;
         const d = scriptedChild().proc;
-        setImmediate(() => { d.stdout.write(dump); setImmediate(() => d.emit('close', 0)); });
+        const patch = readFileSync(args[args.lastIndexOf('--patch') + 1]!, 'utf8');
+        setImmediate(() => { d.stdout.write(dump(patch)); setImmediate(() => d.emit('close', 0)); });
         return d;
       }) as never,
     });
@@ -1139,14 +1141,14 @@ describe('DeepSeekAdapter textOnly', () => {
   }
 
   it('refuses to start when dsh does not show the empty tool list', async () => {
-    const v = voice(GOOD_DUMP.replace('allow: []', 'allow: [bash]'));
+    const v = voice((p) => p.replace('allow: []', 'allow: [bash]'));
     await expect(v.adapter.start(VOICE_CFG)).rejects.toThrow('could not be locked down');
     expect(v.calls).toHaveLength(1);
     expect(existsSync(dirname(v.patch()))).toBe(false);
   });
 
   it('starts read-only with the voice patch last, never resumes, and cleans up on stop', async () => {
-    const v = voice(GOOD_DUMP);
+    const v = voice(good);
     await v.adapter.start(VOICE_CFG);
     v.rpc.proc.emit('spawn');
     expect(v.calls).toHaveLength(2);
@@ -1161,7 +1163,7 @@ describe('DeepSeekAdapter textOnly', () => {
   });
 
   it('interruptTurn sends /cancel for the running turn', async () => {
-    const v = voice(GOOD_DUMP);
+    const v = voice(good);
     await v.adapter.start(VOICE_CFG);
     v.rpc.proc.emit('spawn');
     const done = v.adapter.sendPrompt('hello');
@@ -1175,7 +1177,7 @@ describe('DeepSeekAdapter textOnly', () => {
   });
 
   it('leaves a normal session alone, and MCP secrets reach dsh', async () => {
-    const v = voice(GOOD_DUMP);
+    const v = voice(good);
     const home = join(tmpdir(), `dsh-mcp-env-${process.pid}`);
     (v.adapter as unknown as { _dshHome: string })._dshHome = home;
     try {

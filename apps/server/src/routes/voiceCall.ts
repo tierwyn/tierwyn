@@ -212,6 +212,9 @@ function resolveSessionFront(
   return { error: 'No enabled Claude Code Haiku profile. Enable one in Settings → Agents.' };
 }
 
+/** Turns to wait after a failed session rotation. */
+const ROTATE_RETRY_AFTER = 3;
+
 function writeNdjson(res: Response, line: NdjsonLine): void {
   if (res.writableEnded) return;
   res.write(`${JSON.stringify(line)}\n`);
@@ -353,7 +356,9 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
       call.exchangeCount = 0;
       try { await old.close(); } catch { /* */ }
     } catch {
-      try { await next.close(); } catch { /* keep old backend */ }
+      // Keep the old backend, and give it a few turns before trying again: each try can hold up the caller.
+      call.exchangeCount = Math.max(0, limit - ROTATE_RETRY_AFTER);
+      try { await next.close(); } catch { /* */ }
     } finally {
       call.rotating = false;
     }

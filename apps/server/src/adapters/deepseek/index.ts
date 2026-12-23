@@ -294,8 +294,9 @@ export class DeepSeekAdapter implements AgentAdapter {
     this._voiceDir = dir;
     process.once('exit', this._removeVoiceDir); // a server restart mid-call does not reach stop()
     try {
-      await fsp.writeFile(join(dir, 'voice.yml'), buildVoicePatch(systemPrompt, join(dir, 'sessions')), { mode: 0o600 });
-      if (!voicePatchApplied(await this._dumpConfig())) {
+      const root = join(dir, 'sessions');
+      await fsp.writeFile(join(dir, 'voice.yml'), buildVoicePatch(systemPrompt, root), { mode: 0o600 });
+      if (!voicePatchApplied(await this._dumpConfig(), systemPrompt, root)) {
         throw new Error('DeepSeek Harness could not be locked down for a voice call.');
       }
     } catch (err) {

@@ -388,7 +388,7 @@ See the [MCP Servers operator guide](docs/architecture/mcp-servers.md) for confi
 
 ## Voice call front
 
-The voice of a hands-free call hears untrusted agent output, so it runs with no tools on every supported agent (Claude Code, Pi, DeepSeek). DeepSeek Harness is checked before each call: if its dumped config does not show an empty tool list, the call is refused. See [`docs/architecture/voice-call.md`](docs/architecture/voice-call.md) § Front tier.
+The voice of a hands-free call hears untrusted agent output, so it runs with no tools on every supported agent (Claude Code, Pi, DeepSeek). DeepSeek Harness is checked before each call: if its dumped config does not show an empty tool list and a private session log, the call is refused. Pi has no such check: it relies on `--no-tools` and related flags, and on `pi` exiting when it does not know a flag. See [`docs/architecture/voice-call.md`](docs/architecture/voice-call.md) § Front tier.
 
 ## Per-agent env vault
 

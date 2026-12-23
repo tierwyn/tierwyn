@@ -33,13 +33,16 @@ export function buildVoicePatch(systemPrompt: string, sessionRoot: string): stri
 /**
  * True when `dsh --dump-config` output shows the patch took effect. dsh ignores
  * unknown row ids silently, so a renamed row in a later dsh must fail here
- * rather than give the voice its tools back.
+ * rather than give the voice its tools back or leave call text in DSH_HOME.
  */
-export function voicePatchApplied(dumpedConfig: string): boolean {
+export function voicePatchApplied(dumpedConfig: string, systemPrompt: string, sessionRoot: string): boolean {
   const row = (id: string): string => {
     const hits = dumpedConfig.split(/^(?=- id: )/m).filter((b) => b.split('\n', 1)[0]!.trim() === `- id: ${id}`);
     return hits.length === 1 ? hits[0]! : '';
   };
   return /^ {4}allow: \[\]\s*$/m.test(row('tool-registry-native'))
-    && ['tool-registry-ptc', 'session-log-deepseek'].every((id) => /^ {2}disabled: true\s*$/m.test(row(id)));
+    && VOICE_DISABLED_ROWS.every((id) => /^ {2}disabled: true\s*$/m.test(row(id)))
+    && row('session-persistence-jsonl').split('\n').some((l) => l.replace(/['"]/g, '').trimEnd() === `    root: ${sessionRoot}`)
+    // dsh re-wraps the prompt, so compare it without whitespace.
+    && row('system-prompt').replace(/\s+/g, '').includes(systemPrompt.replace(/\s+/g, ''));
 }

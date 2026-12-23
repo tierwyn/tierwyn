@@ -105,6 +105,8 @@ export class PiAdapter implements AgentAdapter {
   private _model = '';
   /** Tool-free, unsaved session (voice front, summariser). */
   private _textOnly = false;
+  /** interruptTurn() was called during the current sendPrompt. */
+  private _interrupted = false;
   private _textOnlySystemPrompt: string | undefined;
   private _sessionDir: string;
   private _cwd = '';
@@ -158,6 +160,7 @@ export class PiAdapter implements AgentAdapter {
       args.push(
         '--no-tools', '--no-mcp', '--no-session', '--no-extensions', '--no-skills', '--no-themes',
         '--no-prompt-templates', '--no-context-files', '--thinking', 'off',
+        '--append-system-prompt', '', // otherwise pi adds the operator's APPEND_SYSTEM.md
       );
       if (this._textOnlySystemPrompt) args.push('--system-prompt', this._textOnlySystemPrompt);
     }
@@ -376,6 +379,7 @@ export class PiAdapter implements AgentAdapter {
 
   async sendPrompt(text: string, attachments: Attachment[] = [], model?: string, effort?: EffortLevel, options?: PromptOptions): Promise<void> {
     if (!this._rpc) throw new Error('PiAdapter.sendPrompt called before start()');
+    this._interrupted = false;
     this._effort = effort ?? this._effort;
 
     // Wait for ready + get_state (and optional switch_session) to complete before sending.
@@ -426,6 +430,8 @@ export class PiAdapter implements AgentAdapter {
       const res = await rpc.request({ type: 'prompt', message: turnText, images: turnImages, streamingBehavior: 'followUp' });
       // A refused prompt (signed out, no API key) never produces agent_end.
       if (!res.success) throw new Error(res.error ?? 'Pi did not accept the message');
+      // pi drops an abort that reaches it before the prompt does.
+      if (this._interrupted) rpc.notify({ type: 'abort' });
       await endPromise;
     };
 
@@ -479,6 +485,7 @@ export class PiAdapter implements AgentAdapter {
    *  Used by Interrupt & Send / sourced-notify idle interrupt. Must NOT emit
    *  EventEmitter 'end' or kill the process (see AgentAdapter.interruptTurn). */
   interruptTurn(): void {
+    this._interrupted = true;
     this._rpc?.notify({ type: 'abort' });
   }
 

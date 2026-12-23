@@ -944,6 +944,12 @@ export function recordHandoff(
   });
 }
 
+/** A failed turn has left the session map, so nothing else can reach its process. */
+function stopFailedAdapter(adapter: AgentAdapter): void {
+  void Promise.resolve().then(() => adapter.stop())
+    .catch((e) => console.warn('[session] stop after a failed turn:', e));
+}
+
 export class SessionManager {
   private sessions = new Map<string, SessionRecord>();
   private steerResolvers = new Map<string, ((msg: QueuedMessage | null) => void)[]>();
@@ -1603,7 +1609,10 @@ export class SessionManager {
     const usageTracker = createUsageTracker(input.text, adapterEstimate);
     const inflightUsage = createInflightUsageFlusher(db, sessionId, usageTracker);
 
+    let cleaned = false;
     const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
       inflightUsage.cancel();
       this.clearSourcedInterrupt(record);
       adapterEvents.removeAllListeners('event');
@@ -1921,6 +1930,7 @@ export class SessionManager {
       lastErrorText = msg;
       settleBridge('error');
       cleanup();
+      stopFailedAdapter(adapter);
     };
 
     try {
@@ -2659,7 +2669,10 @@ export class SessionManager {
     const usageTracker = createUsageTracker(slashText, adapterEstimate);
     const inflightUsage = createInflightUsageFlusher(db, sessionId, usageTracker);
 
+    let cleaned = false;
     const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
       inflightUsage.cancel();
       this.clearSourcedInterrupt(record);
       adapterEvents.removeAllListeners('event');
@@ -2947,6 +2960,7 @@ export class SessionManager {
         payload: { status: 'error' },
       });
       cleanup();
+      stopFailedAdapter(adapter);
     }
 
     return sessionId;

@@ -49,6 +49,23 @@ function boot() {
   return { db, projectId: p.id, conversationId: c.id };
 }
 
+describe('SessionManager failed turn', () => {
+  it.each(['handlePrompt', 'handleCommand'] as const)('%s: a refused prompt stops the adapter and ends the session once', async (method) => {
+    const { projectId, conversationId } = boot();
+    const adapter = new TestFakeAdapter();
+    adapter.sendPrompt = async () => { throw new Error('No API key found'); };
+    registry.register('grok-build', () => adapter);
+    const frames: string[] = [];
+    const mgr = new SessionManager({ broadcast: (_c, f) => { frames.push(f.type); } });
+    const base = { projectId, conversationId, agent: 'grok-build' as const, model: 'grok-4.6', profileId: 'grok-build:grok-4.6' };
+    if (method === 'handlePrompt') await mgr.handlePrompt({ ...base, text: 'hi' });
+    else await mgr.handleCommand({ ...base, name: 'review', args: '' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(adapter.stopCount).toBe(1);
+    expect(frames.filter((t) => t === 'session_ended')).toHaveLength(1);
+  });
+});
+
 describe('SessionManager stopWhenSettled teardown race guard', () => {
   it('prevents teardown from killing a concurrent follow-up prompt on the same conversation', async () => {
     const { db, projectId, conversationId } = boot();

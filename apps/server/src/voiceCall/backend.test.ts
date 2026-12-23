@@ -410,4 +410,78 @@ describe('SessionBackend prompt mode (pi)', () => {
       expect(h.created).toHaveLength(2);
     } finally { await h.backend.close(); h.cleanup(); }
   });
+
+  it('a session replaced after a provider error still knows the call', async () => {
+    const h = harness([
+      reply('N The port is 4000.'),
+      async (_t, e) => { e.error('500 upstream'); },
+      reply('N back'), reply('N again'),
+    ]);
+    try {
+      await say(h.backend, 'which port?');
+      await expect(say(h.backend, 'b')).rejects.toThrow('500 upstream');
+      await say(h.backend, 'c');
+      await say(h.backend, 'd');
+      expect(h.prompts[2]).toContain('<call_history>\nYou: which port?\nVoice: N The port is 4000.\n</call_history>');
+      expect(h.prompts[3]).not.toContain('<call_history>');
+    } finally { await h.backend.close(); h.cleanup(); }
+  });
+
+  it('a session replaced right after priming still knows what it was primed with', async () => {
+    const h = harness([reply(''), async (_t, e) => { e.error('500 upstream'); }, reply('N back')]);
+    try {
+      const prime = { ...input(''), kind: 'priming' as const, digest: 'You: old\nVoice: older' };
+      for await (const _ of h.backend.streamReply(prime, new AbortController().signal)) { /* */ }
+      await expect(say(h.backend, 'a')).rejects.toThrow('500 upstream');
+      await say(h.backend, 'b');
+      expect(h.prompts[2]).toContain('<call_history>\nYou: old\nVoice: older\n</call_history>');
+    } finally { await h.backend.close(); h.cleanup(); }
+  });
+
+  it('a replacement session is not left running when the call ends while it starts', async () => {
+    let releaseStart = () => {};
+    const live = new Set<number>();
+    let n = 0;
+    const cwd = mkdtempSync(join(tmpdir(), 'voice-close-'));
+    const backend = new SessionBackend({
+      agentType: 'deepseek', model: 'm', cwd,
+      createAdapter: () => {
+        const id = n++;
+        const emitter = new EventEmitter();
+        return {
+          streamEvents: () => emitter,
+          start: async () => { if (id === 1) await new Promise<void>((r) => { releaseStart = r; }); live.add(id); },
+          sendPrompt: async () => { throw new Error('gone'); },
+          stop: async () => { live.delete(id); },
+          listSessions: async () => [], loadSession: async () => {}, listModels: async () => [],
+        };
+      },
+    });
+    try {
+      await expect(say(backend, 'a')).rejects.toThrow('gone');
+      const second = say(backend, 'b');
+      await new Promise((r) => setTimeout(r, 10));
+      expect(n).toBe(2);
+      await backend.close();
+      releaseStart();
+      expect(await second).toBe('');
+      expect([...live]).toEqual([]);
+    } finally { rmSync(cwd, { recursive: true, force: true }); }
+  });
+
+  it('reports a failure after the voice has started speaking', async () => {
+    const h = harness([async (_t, e) => { e.msg('N half a'); e.error('500 upstream'); }]);
+    try {
+      await expect(say(h.backend, 'a')).rejects.toThrow('500 upstream');
+    } finally { await h.backend.close(); h.cleanup(); }
+  });
+
+  it('the time limit counts silence, not the whole reply', async () => {
+    const h = harness([async (_t, e) => {
+      for (const c of ['N a', 'b', 'c', 'd']) { await new Promise((r) => setTimeout(r, 40)); e.msg(c); }
+    }], { turnTimeoutMs: 100 });
+    try {
+      expect(await say(h.backend, 'a')).toBe('N abcd');
+    } finally { await h.backend.close(); h.cleanup(); }
+  });
 });

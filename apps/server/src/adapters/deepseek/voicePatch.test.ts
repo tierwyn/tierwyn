@@ -2,16 +2,26 @@ import { describe, it, expect } from 'vitest';
 import { FRONT_SYSTEM_PROMPT } from '../../voiceCall/prompt.js';
 import { buildVoicePatch, voicePatchApplied, VOICE_DISABLED_ROWS } from './voicePatch.js';
 
+const PROMPT = 'You are the voice.\nBe brief.';
+const ROOT = '/tmp/x/sessions';
 const GOOD = [
   '- id: tool-registry-native',
   "  name: '@deepseek-ai/dsh-tool-registry-native'",
   '  config:',
   '    allow: []',
-  '- id: tool-registry-ptc',
-  '  disabled: true',
+  '- id: system-prompt',
+  '  config:',
+  '    includeHarnessIdentity: false',
+  '    personaPrefix: >-', // dsh re-wraps the prompt
+  '      You are the',
+  '      voice.',
+  '',
+  '      Be brief.',
+  '- id: session-persistence-jsonl',
+  '  config:',
+  `    root: ${ROOT}`,
   '# == @deepseek-ai/dsh-base',
-  '- id: session-log-deepseek',
-  '  disabled: true',
+  ...VOICE_DISABLED_ROWS.flatMap((id) => [`- id: ${id}`, '  disabled: true']),
   '- id: agent-loop',
   '',
 ].join('\n');
@@ -38,7 +48,7 @@ describe('buildVoicePatch', () => {
 
 describe('voicePatchApplied', () => {
   it('accepts a dump with no tools and no log upload', () => {
-    expect(voicePatchApplied(GOOD)).toBe(true);
+    expect(voicePatchApplied(GOOD, PROMPT, ROOT)).toBe(true);
   });
 
   it.each([
@@ -48,8 +58,15 @@ describe('voicePatchApplied', () => {
     ['the native registry appears twice', `${GOOD}- id: tool-registry-native\n`],
     ['the PTC registry is on', GOOD.replace('- id: tool-registry-ptc\n  disabled: true', '- id: tool-registry-ptc')],
     ['log upload is on', GOOD.replace('- id: session-log-deepseek\n  disabled: true', '- id: session-log-deepseek')],
+    ['the session log stays in DSH_HOME', GOOD.replace(ROOT, '/home/u/.dsh/sessions')],
+    ['the session log row was renamed', GOOD.replace('- id: session-persistence-jsonl', '- id: session-persistence-v2')],
+    ['the voice prompt is missing', GOOD.replace('Be brief.', '')],
     ['the dump is empty', ''],
   ])('refuses when %s', (_name, dump) => {
-    expect(voicePatchApplied(dump)).toBe(false);
+    expect(voicePatchApplied(dump, PROMPT, ROOT)).toBe(false);
+  });
+
+  it.each(VOICE_DISABLED_ROWS)('refuses when %s is not off', (id) => {
+    expect(voicePatchApplied(GOOD.replace(`- id: ${id}\n  disabled: true`, `- id: ${id}`), PROMPT, ROOT)).toBe(false);
   });
 });

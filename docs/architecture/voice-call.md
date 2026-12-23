@@ -38,9 +38,9 @@ Settings → Voice → Voice call picks the session profile (first enabled Claud
 | Pi | Any enabled Pi model | `--no-tools --no-mcp --no-extensions`, plus `--no-session` and no skills, templates or context files |
 | DeepSeek | Any enabled DeepSeek Harness model | A `--patch` with an empty tool allow-list, plus `DSH_PERMISSION_MODE=read-only` |
 
-Pi uses its own login or API key, one process per call and one prompt per turn. A provider that exists only through a Pi extension cannot be the voice. A Pi turn that produces nothing within 30 s, a provider error, or a signed-out provider ends the turn with that error, and the next turn starts a fresh process. Interrupting a reply keeps the process and its memory of the call.
+Pi uses its own login or API key, one process per call and one prompt per turn. A provider that exists only through a Pi extension cannot be the voice. A Pi turn that goes 30 s without reply text, a provider error, or a signed-out provider ends the turn with that error, even after the voice has started speaking. The next turn starts a fresh process and replays the recent call turns to it, so the voice keeps its memory. Pi has no equivalent of the DeepSeek pre-start check below: an unknown flag makes `pi` exit, so a removed `--no-tools` fails the call. Interrupting a reply keeps the process and its memory of the call.
 
-DeepSeek works the same way, at its lowest reasoning effort. `dsh` silently ignores patch rows it does not know, so before each call Tierwyn runs `dsh --dump-config` with the same patches and refuses to start the call (502) unless the tool list is empty and the session-log upload is off. After a `dsh` upgrade that renames those rows, the call fails instead of running with tools. The session log lives in a private temp folder that is deleted when the call ends or the server exits. The SDK protocol has no cancel request, so interrupts go through a `/cancel` command in Tierwyn's in-tree `dsh` plugin.
+DeepSeek works the same way, at its lowest reasoning effort. `dsh` silently ignores patch rows it does not know, so before each call Tierwyn runs `dsh --dump-config` with the same patches and refuses to start the call (502) unless the tool list is empty, every row in `VOICE_DISABLED_ROWS` is off (tools, session-log upload, telemetry), the session log points at the private folder and the voice prompt is in place. After a `dsh` upgrade that renames any of those rows, the call fails instead of running with tools or leaving call text behind. `dsh` replies arrive as one chunk, not streamed, so speech starts only when the whole reply is ready. The session log lives in a private temp folder that is deleted when the call ends or the server exits. The SDK protocol has no cancel request, so interrupts go through a `/cancel` command in Tierwyn's in-tree `dsh` plugin.
 
 If the chosen Pi or DeepSeek profile is disabled or gone, the call does not start (400) instead of quietly switching to Claude. A call keeps the front it started with; a settings change applies to the next call.
 
@@ -49,6 +49,8 @@ If the chosen Pi or DeepSeek profile is disabled or gone, the call does not star
 Private Assistant and Super inbox conversations never use Pi, DeepSeek or Direct LLM: they stay on Claude Code.
 
 The caller's transcribed words and the redacted activity digest go to whichever provider runs the front, even when the conversation's agent uses another provider or a local model.
+
+If any front answers the call greeting with no words, Tierwyn says "Go ahead." so the line does not sound dead.
 
 Each turn carries the current project and conversation name, so the voice can answer "which project is this?" itself.
 
@@ -110,7 +112,7 @@ Stored as `voice.call` in the existing `voice` settings row. No migration.
 | Send delay | 1500 ms (0–5000; 0 sends immediately) |
 | Talk mode | `auto` (hands-free VAD) or `push` (hold Space / the chip, or click the chip to lock) |
 | Longest locked recording | 180 s (30–600; read when a call starts) |
-| Session profile | first enabled Claude Haiku (Claude Code Haiku or any Pi model) |
+| Session profile | first enabled Claude Haiku in Claude Code (any enabled Pi or DeepSeek model can be picked instead) |
 | Max utterance | 30 s (clamped 5–60; 2 MB upload ≈ 60 s of 16 kHz PCM16) |
 
 TTS voice and provider inherit Settings → Voice → Read aloud.

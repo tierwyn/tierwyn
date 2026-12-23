@@ -12,6 +12,7 @@ import { createProject } from '../repositories/projects.js';
 import { createConversation } from '../repositories/conversations.js';
 import { createSession } from '../repositories/sessions.js';
 import { appendEvent } from '../repositories/events.js';
+import { createSuper } from '../repositories/super.js';
 import { insertBtw, completeBtw, failBtw } from '../repositories/btw.js';
 import { updateVoiceSettings } from '../repositories/settings.js';
 import type { FrontBackend, FrontTurnInput } from '../voiceCall/backend.js';
@@ -207,6 +208,15 @@ describe('voice-call routes', () => {
     it('a Private Assistant stays on Claude Haiku', async () => {
       addPi();
       db.prepare("UPDATE projects SET kind = 'isolated' WHERE id = (SELECT project_id FROM conversations WHERE id = ?)").run(cid);
+      const r = await startWith(PI);
+      await r.close();
+      expect(r.seen[0]?.agentType).toBe('claude-code');
+    });
+
+    it('a Super Agent stays on Claude Haiku', async () => {
+      addPi();
+      const sup = createSuper(db, dataDir, { name: 'S', profileId: null });
+      cid = (db.prepare('SELECT conversation_id AS c FROM super_agents WHERE id = ?').get(sup.id) as { c: string }).c;
       const r = await startWith(PI);
       await r.close();
       expect(r.seen[0]?.agentType).toBe('claude-code');
@@ -612,6 +622,28 @@ describe('voice-call routes', () => {
     } finally {
       await close();
     }
+  });
+
+  it('a failed rotation is not retried on the very next turn', async () => {
+    const app = express();
+    app.use(express.json());
+    let n = 0;
+    registerVoiceCallRoutes(app, {
+      getDb: () => db,
+      dataDir,
+      createBackend: () => {
+        if (n++ === 0) return scriptedBackend(['N\none']);
+        return { prepare: async () => { throw new Error('stuck'); }, async *streamReply() { /* */ }, close: async () => {} };
+      },
+      rotateAfter: 4,
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await startCall(base, { conversationId: cid });
+      for (let i = 0; i < 5; i++) await (await turn(base, callId)).text();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(n).toBe(2);
+    } finally { await close(); }
   });
 
   it('a turn queued behind rotation runs on the new backend', async () => {

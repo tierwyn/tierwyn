@@ -1178,7 +1178,7 @@ describe('PiAdapter — conversation effort', () => {
 describe('PiAdapter textOnly', () => {
   const TOOL_FREE = [
     '--no-tools', '--no-mcp', '--no-session', '--no-extensions', '--no-skills', '--no-themes',
-    '--no-prompt-templates', '--no-context-files', '--thinking', 'off',
+    '--no-prompt-templates', '--no-context-files', '--thinking', 'off', '--append-system-prompt', '',
   ];
   const cfg = { sessionId: 'sx', conversationId: '', cwd: '/tmp', model: 'openai-codex/gpt-6-luna' };
 
@@ -1221,5 +1221,26 @@ describe('PiAdapter textOnly', () => {
     const adapter = new PiAdapter({ spawnFn: () => child });
     await startPi(adapter, child);
     await expect(adapter.sendPrompt('hi')).rejects.toThrow('No API key found for groq.');
+  }, 2000);
+
+  it('an interrupt sent before pi accepts the prompt is repeated once it has', async () => {
+    let stdin = '';
+    let accept = () => {};
+    const child = scriptedChild((cmd, h) => {
+      if (cmd.type !== 'prompt') return false;
+      accept = () => h.ok({});
+      return true;
+    });
+    (child as unknown as { stdin: PassThrough }).stdin.on('data', (d) => { stdin += d; });
+    const adapter = new PiAdapter({ spawnFn: () => child });
+    await startPi(adapter, child);
+    const turn = adapter.sendPrompt('hi');
+    await new Promise((r) => setTimeout(r, 15));
+    adapter.interruptTurn();
+    accept();
+    await new Promise((r) => setTimeout(r, 15));
+    expect(stdin.match(/"abort"/g)).toHaveLength(2);
+    (child as unknown as { stdout: PassThrough }).stdout.write('{"type":"agent_end"}\n');
+    await turn;
   }, 2000);
 });
