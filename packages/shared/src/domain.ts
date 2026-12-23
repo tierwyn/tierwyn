@@ -1385,6 +1385,23 @@ export interface SpawnTemplateRole {
   mcpServers?: string[];
   /** Reasoning effort for children spawned as this role; omitted = CLI default. Clamped per agent at spawn. */
   effort?: EffortLevel;
+  /** Ordered catalogue profile ids tried after `profileId` if the primary cannot start. */
+  fallbackProfileIds?: string[];
+}
+
+/** Primary first, then fallbacks, trimmed, blanks dropped, first occurrence kept. */
+export function roleProfileIds(role: Pick<SpawnTemplateRole, 'profileId' | 'fallbackProfileIds'>): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (raw: string | undefined) => {
+    const id = raw?.trim();
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    out.push(id);
+  };
+  push(role.profileId);
+  for (const id of role.fallbackProfileIds ?? []) push(id);
+  return out;
 }
 
 export interface SpawnTemplate {
@@ -1505,6 +1522,8 @@ export interface ScheduleJob {
   executionMode: ExecutionMode;
   /** Catalogue profile id, or `'inherit'` (only valid with `resume_conversation`). */
   profileId: string;
+  /** Ordered fallback profile ids. Absent/empty = primary only. Ignored for inherit and resume_conversation. */
+  fallbackProfileIds?: string[];
   role?: string;
   boundConversationId?: string;
   homeConversationId: string;
@@ -1739,6 +1758,7 @@ export interface CreateScheduleJobRequest {
   overlapPolicy?: OverlapPolicy;
   executionMode?: ExecutionMode;
   profileId: string;
+  fallbackProfileIds?: string[];
   role?: string;
   boundConversationId?: string;
   /**
@@ -1780,6 +1800,8 @@ export interface PatchScheduleJobRequest {
   overlapPolicy?: OverlapPolicy;
   executionMode?: ExecutionMode;
   profileId?: string;
+  /** Whole-list replace. null or [] clears. */
+  fallbackProfileIds?: string[] | null;
   role?: string | null;
   boundConversationId?: string | null;
   promptTemplate?: string;

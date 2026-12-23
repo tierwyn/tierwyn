@@ -79,7 +79,8 @@ import { JobScheduler } from './schedules/jobScheduler.js';
 import { createScheduleDispatch } from './schedules/dispatch.js';
 import { bindEnsureGrokBot } from './schedules/grokBotEnsure.js';
 import { createConversationTimerSweep } from './schedules/conversationTimerSweep.js';
-import { createUsageLimitWatcher, findUsageProvider, findBuiltinUsageCard, type UsageWatcherNotification } from './schedules/usageLimitWatcher.js';
+import { createUsageLimitWatcher, type UsageWatcherNotification } from './schedules/usageLimitWatcher.js';
+import { createUsageCardProbe } from './usageProbe.js';
 import { registerTranscribeRoutes } from './routes/transcribe.js';
 import { registerVoiceCallRoutes } from './routes/voiceCall.js';
 import { sweepVoiceCallLogs } from './voiceCall/callLog.js';
@@ -529,22 +530,14 @@ function pushUsageWatcherNotification(push: UsageWatcherNotification): void {
 
 const usageWatcher = createUsageLimitWatcher({
   getDb: () => db,
-  probeCard: async (agentType, model) => {
-    const body = await buildUnifiedUsage(agentUsageDeps, pluginHost, { kind: 'operator' });
-    // [S2-4b] Profile-routed lookup only: a provider whose stamped profiles
-    // carry this exact agentType+model, else a builtin whose stamped profiles
-    // carry the exact model. No id-equality and no any-model fallback — an
-    // unmatched combo is unprobeable and the watcher classifies that as
-    // unclassified (notify, never resume).
-    return (
-      findUsageProvider(body.providers, agentType, model) ??
-      findBuiltinUsageCard(body.builtins, agentType, model) ?? {
-        id: agentType,
-        label: agentType,
-        error: `no usage card for ${agentType}:${model}`,
-      }
-    );
-  },
+  // [S2-4b] Profile-routed lookup only (createUsageCardProbe): a provider whose
+  // stamped profiles carry this exact agentType+model, else a builtin whose
+  // stamped profiles carry the exact model. No id-equality and no any-model
+  // fallback — an unmatched combo is unprobeable and the watcher classifies
+  // that as unclassified (notify, never resume).
+  probeCard: createUsageCardProbe({
+    buildUsage: () => buildUnifiedUsage(agentUsageDeps, pluginHost, { kind: 'operator' }),
+  }),
   // Notify stays ungated by usageAutoResume in Phase 5: the operator always
   // hears about a suspected limit, even with auto-resume off. [S2-5] bespoke
   // tierwyn:usage:<id> tag + [usage-watcher] identity — never the completion
