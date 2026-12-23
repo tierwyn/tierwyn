@@ -932,7 +932,10 @@ describe('DeepSeekAdapter live steer plugin', () => {
     expect(existsSync(STEER_JS)).toBe(true);
     expect(existsSync(STEER_PATCH)).toBe(true);
     const js = readFileSync(STEER_JS, 'utf8');
-    expect(js).not.toMatch(/@deepseek-ai\//);
+    // Import-free means no module imports — the plan-mode definitionId is a
+    // string literal borrowed to pass dsh's SDK command allowlist, not an import.
+    expect(js).not.toMatch(/import\s+[^;]*@deepseek-ai\//);
+    expect(js).not.toMatch(/require\([^)]*@deepseek-ai/);
     expect(js).toMatch(/export\s+(async\s+)?function\s+apply|export\s+const\s+apply|export\s+default/);
     const yml = readFileSync(STEER_PATCH, 'utf8');
     expect(yml).toMatch(/insert:/);
