@@ -4,6 +4,17 @@ const BLOCKLIST = new Set([
   'thanks for watching.',
   'thank you for watching',
   'thank you for watching.',
+  'thank you for watching!',
+  // Copyright boilerplate Whisper invents on silence/music
+  'copyright',
+  'all rights reserved',
+  'subtitles by',
+  'subtitles by the amara.org community',
+  'transcript by',
+  'like and subscribe',
+  'please subscribe',
+  'don\'t forget to subscribe',
+  // Common Whisper silence outro hallucinations
   '[blank_audio]',
   '(music)',
   '*music*',
@@ -42,7 +53,11 @@ function isPromptEcho(text: string, prompt: string): boolean {
 export function isHallucination(text: string, durationSec?: number, prompt?: string): boolean {
   const trimmed = text.trim().toLowerCase().replace(/\s+/g, ' ');
   if (!trimmed || isBlankTranscript(trimmed)) return true;
-  if (BLOCKLIST.has(trimmed)) return true;
+  // Strip trailing punctuation before blocklist lookup so "Thank you for watching!" matches.
+  const normalised = trimmed.replace(/[!?.]+$/, '').trimEnd();
+  if (BLOCKLIST.has(trimmed) || BLOCKLIST.has(normalised)) return true;
+  // Copyright lines vary ("Copyright 2011 NET Foundation…") — catch by prefix pattern.
+  if (/^copyright\s+\d{4}/.test(trimmed)) return true;
   if (
     durationSec != null
     && durationSec < 1.5

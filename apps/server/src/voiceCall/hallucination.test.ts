@@ -11,10 +11,15 @@ describe('isHallucination', () => {
     expect(isHallucination(' ! ? ')).toBe(true);
     expect(isHallucination('a.')).toBe(false);
     expect(isHallucination('thanks for watching')).toBe(true);
+    expect(isHallucination('Thank you for watching!')).toBe(true);
+    expect(isHallucination('Thank you for watching?')).toBe(true);
     expect(isHallucination('[blank_audio]')).toBe(true);
     expect(isHallucination('(music)')).toBe(true);
     expect(isHallucination('*music*')).toBe(true);
     expect(isHallucination('[silence]')).toBe(true);
+    expect(isHallucination('like and subscribe')).toBe(true);
+    expect(isHallucination('Copyright 2011 NET Foundation, all rights reserved.')).toBe(true);
+    expect(isHallucination('copyright 2024 some org')).toBe(true);
   });
 
   it('drops a short blocklisted token from an utterance under 1.5s', () => {

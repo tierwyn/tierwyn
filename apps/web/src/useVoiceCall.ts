@@ -661,6 +661,15 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         const talking = line.speaking > 0;
         ttsRef.current?.stop();
         if (talking) abortTurn(line);
+        // Diagnostic: log mic level vs noise floor at barge-in so over-sensitivity is measurable.
+        const vad = vadRef.current;
+        if (vad) {
+          console.warn(
+            '[voice] barge-in fired during TTS — floor:', vad.getFloor().toFixed(5),
+            '| talking:', talking,
+            '| speakingMs:', line.speaking,
+          );
+        }
       }
       hearingRef.current = true;
       setHearing(true);
