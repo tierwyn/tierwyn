@@ -1488,3 +1488,45 @@ describe('JobScheduler tick failures', () => {
     warn.mockRestore();
   });
 });
+
+describe('JobScheduler start fallbacks', () => {
+  it('passes hostView so a hub-disabled host-selected primary still starts', async () => {
+    const { seedCatalogue, enableAllAgents } = await import('../db/seed.js');
+    const { catalogue } = await import('../catalogue.js');
+    const { setDb } = await import('../db/index.js');
+    const { createPendingHost } = await import('../repositories/remoteHosts.js');
+    seedCatalogue(db);
+    enableAllAgents(db);
+    setDb(db);
+    catalogue.load(db);
+    db.prepare('UPDATE agent_models SET enabled_flag = 0 WHERE id = ?').run('claude-code:opus-4.8');
+    catalogue.load(db);
+    const host = createPendingHost(db, 'box', 'tok', Date.now() + 60_000);
+    const rProj = createProject(db, { name: 'rp', rootPath: '/tmp/rp', remoteHostId: host.id });
+    const rHome = createConversation(db, { projectId: rProj.id, title: '⏱ job home', kind: 'schedule_home' }).id;
+    seedJob({
+      projectId: rProj.id,
+      homeConversationId: rHome,
+      nextFireAt: Date.now() - 1,
+    });
+    const view = () => ({
+      id: host.id,
+      name: 'box',
+      state: 'connected' as const,
+      hello: {
+        agents: { 'claude-code': { installed: true, methods: [], allowed: true } },
+        models: { 'claude-code': ['claude-opus-4-8'] },
+      },
+      selection: { agents: ['claude-code'], profiles: { 'claude-code': ['claude-code:opus-4.8'] } },
+      allowMcpSecrets: true,
+      createdAt: Date.now(),
+    });
+    let seen: TickContext | undefined;
+    const dispatchTick = vi.fn(async (ctx: TickContext) => { seen = ctx; });
+    await new JobScheduler({
+      getDb: () => db, dispatchTick, remoteHostView: view,
+    }).tickOnce();
+    expect(dispatchTick).toHaveBeenCalledOnce();
+    expect(seen?.profile?.id).toBe('claude-code:opus-4.8');
+  });
+});

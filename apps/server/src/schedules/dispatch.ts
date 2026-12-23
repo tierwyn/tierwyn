@@ -24,7 +24,9 @@ import { watchChildResult } from '../spawn/watch.js';
 import { isGitRepo, createWorktree } from '../worktree.js';
 import { RemoteGitOps, type GitNodeHub } from '../git/remoteOps.js';
 import { rebindRunToken, revokeRunTokensForRun } from './runTokens.js';
-import { resolveJobProfile } from './profile.js';
+import { selectJobStartProfile } from './profile.js';
+import { getCompactionSettings } from '../repositories/settings.js';
+import type { UsageCardInput } from './usageLimitWatcher.js';
 import {
   isScheduleRunStalled,
   lastTickActivityMs,
@@ -94,6 +96,8 @@ export interface ScheduleDispatchDeps {
   ensureGrokBot?: () => Promise<GrokBotLifecycleStatus>;
   /** Live remote-host view for fire-time availability (H2/D6). */
   remoteHostView?: (id: string) => RemoteHostView | undefined;
+  probeUsageCard?: (agentType: string, model: string) => Promise<UsageCardInput>;
+  isAgentInstalled?: (agentType: string) => boolean;
 }
 
 /** True if any step of the job has been touched (agent PATCH bumps updated_at)
@@ -116,10 +120,16 @@ export function createScheduleDispatch(
     const db = deps.getDb();
     const { job, run } = ctx;
     const startedAt = Date.now();
+    let fallbackMarker = ctx.fallbackMarker;
 
     const fail = (error: string) => {
       revokeRunTokensForRun(run.id);
-      deps.onComplete(run.id, { status: 'failed', stepUpdated: false, error });
+      deps.onComplete(run.id, {
+        status: 'failed',
+        stepUpdated: false,
+        error,
+        ...(fallbackMarker ? { outcomeSummary: fallbackMarker } : {}),
+      });
     };
 
     // Project first: profile resolution is host-aware (Phase B), so it needs the project's
@@ -134,16 +144,24 @@ export function createScheduleDispatch(
       return;
     }
 
-    const resolved = resolveJobProfile(
-      db,
-      job,
-      project.remoteHostId ? deps.remoteHostView?.(project.remoteHostId) : undefined,
-    );
-    if (!resolved.ok) {
-      fail(resolved.error);
-      return;
+    const hostView = project.remoteHostId
+      ? deps.remoteHostView?.(project.remoteHostId)
+      : undefined;
+    let profile = ctx.profile;
+    if (!profile) {
+      const resolved = await selectJobStartProfile(db, job, hostView, {
+        project,
+        interactionMode: getCompactionSettings(db).interactionMode ?? 'bypass',
+        probeUsageCard: deps.probeUsageCard,
+        isAgentInstalled: deps.isAgentInstalled,
+      });
+      if (!resolved.ok) {
+        fail(resolved.error);
+        return;
+      }
+      profile = resolved.profile;
+      fallbackMarker = resolved.marker;
     }
-    const profile = resolved.profile;
 
     // Defensive: legacy spawn_child grok rows created before Task 8.
     if (profile.agentType === 'grok-bot' && job.executionMode === 'spawn_child') {
@@ -289,7 +307,7 @@ export function createScheduleDispatch(
             if (!openNotifyKids() && !deps.sessionManager.hasPendingSteerWork(convId) && !busySession) {
               finish({
                 status: 'succeeded',
-                outcomeSummary: prose,
+                outcomeSummary: fallbackMarker ? `${fallbackMarker}\n${prose}` : prose,
                 stepUpdated: detectStepUpdate(db, job.id, startedAt),
               });
               return;
@@ -324,7 +342,16 @@ export function createScheduleDispatch(
         source: 'user',
         schedule: { jobId: job.id, jobName: job.name, runId: run.id },
       }).then(
-        (sessionId) => { tickSessionId = sessionId; },
+        (sessionId) => {
+          tickSessionId = sessionId;
+          if (sessionId && fallbackMarker) {
+            deps.sessionManager.recordSpawnMarker(convId, {
+              kind: 'spawned',
+              childConversationId: convId,
+              text: fallbackMarker,
+            });
+          }
+        },
         (err: unknown) => watcher.fail(err instanceof Error ? err.message : String(err)),
       );
     };

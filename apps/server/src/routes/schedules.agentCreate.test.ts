@@ -721,6 +721,29 @@ describe('Bearer schedule-create roster lock', () => {
     expect(body.job.profileId).toBe(profileId);
   });
 
+  it('bearer create with fallbackProfileIds → 400 operator-only', async () => {
+    const res = await postAgent(agentBody({
+      profileId,
+      fallbackProfileIds: [offRoster()],
+    }));
+    expect(res.status).toBe(400);
+    expect((await res.json() as { error: string }).error).toBe('fallbackProfileIds is operator-only');
+  });
+
+  it('bearer create with a role fallback profile id stores the role primary', async () => {
+    const fallback = offRoster();
+    saveTemplate(getDb(), {
+      name: 'team-fb',
+      roles: [{ role: 'impl', profileId, when: 'test', fallbackProfileIds: [fallback] }],
+    });
+    getDb().prepare('UPDATE conversations SET template_name = ? WHERE id = ?').run('team-fb', rootConvId);
+    const res = await postAgent(agentBody({ role: 'impl', profileId: fallback }));
+    expect(res.status).toBe(201);
+    const body = await res.json() as { job: { profileId: string; fallbackProfileIds?: string[] } };
+    expect(body.job.profileId).toBe(profileId);
+    expect(body.job.fallbackProfileIds).toBeUndefined();
+  });
+
   it('cookie + off-roster profileId stays unrestricted', async () => {
     isAuthed = true;
     attachRoster(rootConvId, profileId);

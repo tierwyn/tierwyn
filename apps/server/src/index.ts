@@ -573,7 +573,18 @@ jobScheduler = new JobScheduler({
     // grokSupervisor is declared ~L227, before this JobScheduler block.
     ensureGrokBot: bindEnsureGrokBot(grokSupervisor),
     remoteHostView: viewRemoteHost,
+    probeUsageCard: createUsageCardProbe({
+      buildUsage: () => buildUnifiedUsage(agentUsageDeps, pluginHost, { kind: 'operator' }),
+    }),
+    isAgentInstalled: (agentType) =>
+      discoverInstalledAgents(db).find((d) => d.agentType === agentType)?.installed ?? false,
   }),
+  remoteHostView: viewRemoteHost,
+  probeUsageCard: createUsageCardProbe({
+    buildUsage: () => buildUnifiedUsage(agentUsageDeps, pluginHost, { kind: 'operator' }),
+  }),
+  isAgentInstalled: (agentType) =>
+    discoverInstalledAgents(db).find((d) => d.agentType === agentType)?.installed ?? false,
   broadcastScheduleUpdated: (projectId, jobId, detail) => {
     sessionHub.broadcastAll({ type: 'schedule_updated', projectId, jobId, ...detail });
   },
