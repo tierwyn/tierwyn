@@ -60,6 +60,7 @@ import { lsGet, lsSet } from '../prefixedStorage.js';
 import { ScheduleCalendarGrid } from './ScheduleCalendarGrid.js';
 import { SelectDropdown } from './SelectDropdown.js';
 import { ModelSelector } from './ModelSelector.js';
+import { ScheduleFallbackField } from './ScheduleFallbackField.js';
 import { VariableValueCombobox, detectVarMode } from './VariableValueCombobox.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 import { CronBuilderModal, describeCron } from './CronBuilderModal.js';
@@ -417,6 +418,7 @@ export function ScheduleBrowser({
     overlapPolicy: 'skip' as 'skip' | 'queue_one' | 'catch_up',
     executionMode: 'spawn_child' as 'spawn_child' | 'resume_conversation',
     profileId: '',
+    fallbackProfileIds: [] as string[],
     promptTemplate: '',
     steer: '',
     runTimeoutMs: 0,
@@ -603,6 +605,7 @@ export function ScheduleBrowser({
         overlapPolicy: j.overlapPolicy,
         executionMode: j.executionMode,
         profileId: j.profileId,
+        fallbackProfileIds: j.fallbackProfileIds ?? [],
         promptTemplate: j.promptTemplate,
         steer: j.steer ?? '',
         runTimeoutMs: j.runTimeoutMs,
@@ -926,6 +929,10 @@ export function ScheduleBrowser({
         scheduleExpr,
         overlapPolicy: editForm.overlapPolicy,
         ...(job && nextProfileId !== job.profileId ? { profileId: nextProfileId } : {}),
+        // [] clears. Resume / inherit jobs have no fallbacks, so the field is omitted.
+        ...(job && job.executionMode !== 'resume_conversation' && nextProfileId !== SCHEDULE_INHERIT_PROFILE_ID
+          ? { fallbackProfileIds: editForm.fallbackProfileIds.filter(Boolean) }
+          : {}),
         promptTemplate: editForm.promptTemplate,
         steer: editForm.steer.trim() || null,
         runTimeoutMs: editForm.runTimeoutMs,
@@ -1563,6 +1570,15 @@ export function ScheduleBrowser({
                 </div>
               )}
             </label>
+            {editForm.executionMode !== 'resume_conversation' && editForm.profileId !== SCHEDULE_INHERIT_PROFILE_ID && (
+              <ScheduleFallbackField
+                items={editForm.fallbackProfileIds}
+                onChange={(fallbackProfileIds) => setEditForm({ ...editForm, fallbackProfileIds })}
+                primaryId={editForm.profileId}
+                profiles={editProfiles}
+                profilesLoaded={profilesLoaded}
+              />
+            )}
             <label className="schedule-edit-field">
               Tick workdir
               <SelectDropdown

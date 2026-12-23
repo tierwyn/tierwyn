@@ -51,6 +51,11 @@ export function TemplatePreviewModal({ templates, profileLabels, selectedTemplat
                                   {r.profileId ? (profileLabels[r.profileId] ?? r.profileId) : '(no model)'}
                                 </span>
                               </div>
+                              {(r.fallbackProfileIds ?? []).length > 0 ? (
+                                <div className="template-preview-role-when">
+                                  fallbacks: {(r.fallbackProfileIds ?? []).map((id) => profileLabels[id] ?? id).join(', ')}
+                                </div>
+                              ) : null}
                               {r.when ? (
                                 <div className="template-preview-role-when">use when: {r.when}</div>
                               ) : null}

@@ -1013,7 +1013,7 @@ export function registerScheduleAgentRoutes(app: Express, deps: AgentDeps): void
     const creatorTemplate = creatorTemplateName ? getTemplate(db, creatorTemplateName) : undefined;
     const permissionRole = body.role
       ? creatorTemplate?.roles.find((r) => r.role === body.role)
-      : creatorTemplate?.roles.find((r) => roleProfileIds(r).includes(profileId));
+      : creatorTemplate?.roles.find((r) => roleProfileIds(r).includes(profileId!));
     const permissionIds = permissionRole ? roleProfileIds(permissionRole) : [profileId];
     const anyPermissionCapable = permissionIds.some((id) => {
       const p = catalogue.getProfile(id);

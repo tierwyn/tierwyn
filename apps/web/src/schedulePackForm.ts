@@ -7,7 +7,7 @@ import type {
   SchedulePackCadence,
   Workdir,
 } from '@tierwyn/shared';
-import { jobNameToSlug, PACK_INTERVAL_MIN_MS, PACK_ONCE_MAX_MS, PACK_ONCE_MIN_MS } from '@tierwyn/shared';
+import { jobNameToSlug, PACK_INTERVAL_MIN_MS, PACK_ONCE_MAX_MS, PACK_ONCE_MIN_MS, SCHEDULE_INHERIT_PROFILE_ID } from '@tierwyn/shared';
 import { formatIntervalExpr, formatOnceExpr, parseIntervalEveryMs, parseIntervalTimeOfDay, parseOnceAtMs } from './duration.js';
 
 /** Standing stub the Blank-job modal has always sent when the prompt box is empty. */
@@ -53,6 +53,8 @@ export interface ScheduleCreateFormState {
   executionMode?: ExecutionMode;
   /** Required when `executionMode === 'resume_conversation'`. */
   boundConversationId?: string;
+  /** Operator-authored spawn_child fallbacks. Omitted for resume / inherit. */
+  fallbackProfileIds?: string[];
 }
 
 /** Pack cadence → form fields. Unused kind fields keep modal defaults so toggling is safe. */
@@ -106,6 +108,10 @@ export function formStateToCreateBody(
   const templateName = state.templateName.trim();
   const goal = state.goal.trim();
   const resume = state.executionMode === 'resume_conversation';
+  const fallbacks = (state.fallbackProfileIds ?? []).map((id) => id.trim()).filter(Boolean);
+  const fallbackFields = !resume && state.profileId !== SCHEDULE_INHERIT_PROFILE_ID && fallbacks.length > 0
+    ? { fallbackProfileIds: fallbacks }
+    : {};
   const resumeFields = resume
     ? {
         executionMode: 'resume_conversation' as const,
@@ -137,6 +143,7 @@ export function formStateToCreateBody(
       promptTemplate: prompt || '',
       ...(steer ? { steer } : {}),
       workdir: 'shared',
+      ...fallbackFields,
     };
   }
 
@@ -152,6 +159,7 @@ export function formStateToCreateBody(
       workdir: state.workdir,
       ...(templateName ? { templateName } : {}),
       steps: BLANK_JOB_STEPS,
+      ...fallbackFields,
     };
   }
 
@@ -168,6 +176,7 @@ export function formStateToCreateBody(
     packSlug: state.packSlug,
     ...(goal ? { goal } : {}),
     packVars: state.packVars,
+    ...fallbackFields,
   };
 }
 

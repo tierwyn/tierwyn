@@ -46,6 +46,9 @@ function SpawnRequestRow({ req, onApprove, onDeny }: {
     <li className="spawn-approval-row">
       <div className="spawn-approval-row-head">
         <span className="spawn-approval-role">{label}</span>
+        {req.role && req.profileId ? (
+          <span className="spawn-approval-workdir" title={req.profileId}>{req.profileId}</span>
+        ) : null}
         <span className="spawn-approval-workdir">{workdirBadge}</span>
         <span className="spawn-approval-parent" title={`parent conversation: ${req.parentConversationId}`}>from {parentShort}</span>
         <span className="summary-list-time">{relativeTime(req.createdAt)}</span>

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { AgentProfile, SpawnTemplate, SpawnTemplateRole } from '@tierwyn/shared';
-import { validateTemplateDraft, matchesRoleSearch, sanitizeRoleForProfile, stripUninjectableMcp } from './TemplateSettings.js';
+import { validateTemplateDraft, matchesRoleSearch, sanitizeRoleForProfile, stripUninjectableMcp, normalizeRole } from './TemplateSettings.js';
 
 describe('validateTemplateDraft', () => {
   it('rejects null draft', () => {
@@ -252,5 +252,21 @@ describe('sanitizeRoleForProfile', () => {
       { ...withEffort, effort: 'max' },
       profile({ agentType: 'antigravity' }),
     ).effort).toBe('max');
+  });
+});
+
+describe('normalizeRole fallbackProfileIds', () => {
+  const base: SpawnTemplateRole = { role: 'impl', profileId: 'primary', when: 'test' };
+
+  it('omits an empty fallback list', () => {
+    expect(normalizeRole({ ...base, fallbackProfileIds: [] })).not.toHaveProperty('fallbackProfileIds');
+    expect(normalizeRole({ ...base, fallbackProfileIds: ['', '  '] })).not.toHaveProperty('fallbackProfileIds');
+  });
+
+  it('keeps order, drops blanks, primary duplicates, and later duplicates', () => {
+    expect(normalizeRole({
+      ...base,
+      fallbackProfileIds: ['b', '', 'a', 'primary', 'b', ' a '],
+    }).fallbackProfileIds).toEqual(['b', 'a']);
   });
 });

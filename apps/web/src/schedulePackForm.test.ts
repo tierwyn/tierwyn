@@ -460,3 +460,19 @@ describe('packApplyToastMessage', () => {
     expect(msg).toContain(INTERVAL_PACK_DISABLED_TOAST);
   });
 });
+
+describe('formStateToCreateBody — fallbackProfileIds', () => {
+  it('sends filled entries in order and omits an empty list', () => {
+    expect(formStateToCreateBody(blankState({ fallbackProfileIds: ['b', '', 'a'] }), NOW).fallbackProfileIds).toEqual(['b', 'a']);
+    expect(formStateToCreateBody(blankState({ fallbackProfileIds: [''] }), NOW)).not.toHaveProperty('fallbackProfileIds');
+  });
+
+  it('omits them for resume jobs', () => {
+    const body = formStateToCreateBody(blankState({
+      executionMode: 'resume_conversation',
+      boundConversationId: 'c1',
+      fallbackProfileIds: ['b'],
+    }), NOW);
+    expect(body).not.toHaveProperty('fallbackProfileIds');
+  });
+});
