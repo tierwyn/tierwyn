@@ -547,8 +547,6 @@ const usageWatcher = createUsageLimitWatcher({
   // noise — the watcher drops (and logs) those arms instead of probing.
   hasUsageCard: (agentType, model) =>
     isBuiltinUsageTarget(agentType) || !!pluginHost.findUsageProviderForAgent?.(agentType, model),
-  hasLiveSession: (conversationId) => sessionManager.hasLiveSession(conversationId),
-  getSettings: () => getCompactionSettings(db),
 });
 sessionManager.setUsageWatcher(usageWatcher);
 
