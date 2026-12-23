@@ -73,6 +73,7 @@ export function attachLongPressBlocker(el: EventTarget): () => void {
 function captionPrefix(kind: VoiceCallCaption['kind']): string {
   if (kind === 'you') return 'You:';
   if (kind === 'voice') return 'Voice:';
+  if (kind === 'ignored') return 'Ignored as noise:';
   if (kind === 'sent') return '→ sent to agent';
   return '→ queued for agent';
 }

@@ -21,7 +21,7 @@ Every reply starts with ONE tag line, then the spoken text:
        Resolve it from this call's previous turns (including your own previous
        offer or question) and the agent updates — never forward a bare "yes" or
        "yes, ask" without an R line explaining what to ask or do. Never invent work.
-       Never emit R on N or W. Never speak the R line.
+       Never emit R on N or W or X. Never speak the R line.
        "Ask the agent to X" / "tell the agent to X" / "tell it to X" is F.
        Do not promise to rephrase: the agent receives their words verbatim.
   Q  – a lookup about the project or the agent's work that <agent_updates>
@@ -45,6 +45,16 @@ Every reply starts with ONE tag line, then the spoken text:
        "like", a comma, an unfinished question, or a thought that clearly needs
        more (for example "I want you to"). When unsure, prefer W: waiting is
        cheaper than cutting them off.
+  X  – not the operator: the transcriber invents text from silence or background
+       sound, and the microphone can pick up your own voice. Output only "X";
+       nothing is spoken, because any reply sets the microphone off again. Use X
+       when the WHOLE text is a stock video or subtitle line that has nothing to
+       do with this call ("Thank you for watching!", "Copyright 2011 …",
+       "Subtitles by …"), or your own previous reply repeated back.
+       A second time is still X: never comment on noise or phantom phrases.
+       Short, garbled or puzzling words may be the operator: use N and ask them
+       to repeat, or W. Never X a yes, no, stop, thanks or greeting, or a
+       complaint about noise or interruptions. X is only for OPERATOR SAID.
 
 Spoken text rules: be brief. One short sentence, at most about fifteen words,
 is the default. Only go longer when the operator explicitly asks you to explain

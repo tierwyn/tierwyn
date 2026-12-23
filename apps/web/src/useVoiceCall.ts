@@ -13,7 +13,7 @@ import { captionAfterPrefix, prefixAtDispatch, type DrainNext } from './voiceCal
 import { startTurnWatchdog } from './voiceCall/turnWatchdog.js';
 import { deriveChip } from './voiceCall/chip.js';
 import { wrapForwardedText } from './voiceCall/reading.js';
-import { createCallLine, discardRecording, endLine, forwardRoute, settleLine, startSegment, type CallLine } from './voiceCall/callLine.js';
+import { createCallLine, discardRecording, endLine, forwardRoute, ignoreHeard, settleLine, startSegment, type CallLine } from './voiceCall/callLine.js';
 import {
   answerHeld,
   holdLine,
@@ -58,7 +58,7 @@ export type VoiceCallChip =
   | 'muted'
   | 'agent';
 
-export type VoiceCallCaptionKind = 'you' | 'voice' | 'sent' | 'queued';
+export type VoiceCallCaptionKind = 'you' | 'voice' | 'sent' | 'queued' | 'ignored';
 
 export interface VoiceCallCaption {
   id: number;
@@ -513,6 +513,12 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
           if (fresh) addCaption(line, 'you', fresh, rec);
         }
         if (nd.t === 'decision') {
+          if (nd.ignored) {
+            // Noise: say nothing, and leave held words, a pending confirm and the guard as they were.
+            ignoreHeard(line, sentFlush);
+            if (attached()) setCaptions(line.captions);
+            return;
+          }
           line.turnQueue.markDecided(token);
           waited = !!nd.wait;
           line.guardNext = guard && Boolean(nd.wait || nd.confirm);

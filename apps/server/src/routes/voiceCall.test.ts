@@ -1320,6 +1320,36 @@ describe('voice-call routes', () => {
     }
   });
 
+  it('noise is ignored silently and does not answer a pending "Send it?"', async () => {
+    const heard = ['weather in coffee Italy', 'Vielen Dank.', 'yes'];
+    const backend = scriptedBackend((input) => (
+      input.utterance === 'Vielen Dank.' ? ['X\nPhantom phrase.\n'] : ['F\nOn it.\n']));
+    const app = appWith(backend, {
+      transcribe: async () => {
+        const text = heard.shift()!;
+        return { text, low: text.startsWith('weather'), minP: 0.15, meanP: 0.58, lowTokens: ['coffee'] };
+      },
+    });
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await startCall(base, { conversationId: cid });
+      const say = async () => {
+        const fd = new FormData();
+        fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+        return readNdjson(await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd }));
+      };
+      expect(await say()).toContainEqual({ t: 'say', text: 'I heard: weather in coffee Italy. Send it?' });
+      expect(await say()).toEqual([
+        { t: 'heard', text: 'Vielen Dank.' },
+        { t: 'decision', forward: false, text: '', ignored: true },
+        { t: 'done' },
+      ]);
+      expect(await say()).toContainEqual({ t: 'decision', forward: true, text: 'weather in coffee Italy' });
+    } finally {
+      await close();
+    }
+  });
+
   it('confirm yes via flush forwards the held text without a second front call', async () => {
     const backend = scriptedBackend(['F\nOn it.\n']);
     const app = appWith(backend, {

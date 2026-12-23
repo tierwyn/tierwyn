@@ -32,7 +32,7 @@ export async function* readNdjson<T>(res: Response): AsyncGenerator<T> {
 
 export type VoiceCallNdjson =
   | { t: 'heard'; text: string }
-  | { t: 'decision'; forward: boolean; text: string; wait?: true; reading?: string; readOnly?: true; btwId?: string; confirm?: true; cancelSend?: true }
+  | { t: 'decision'; forward: boolean; text: string; wait?: true; reading?: string; readOnly?: true; btwId?: string; confirm?: true; cancelSend?: true; ignored?: true }
   | { t: 'say'; text: string }
   | { t: 'done' }
   | { t: 'dropped' }

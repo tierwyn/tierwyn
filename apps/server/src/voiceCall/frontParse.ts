@@ -1,6 +1,6 @@
 import { createSentenceSplitter } from '@tierwyn/shared';
 
-export type FrontDecision = 'forward' | 'none' | 'wait';
+export type FrontDecision = 'forward' | 'none' | 'wait' | 'ignore';
 
 const TAG: Record<string, FrontDecision> = {
   F: 'forward',
@@ -8,9 +8,11 @@ const TAG: Record<string, FrontDecision> = {
   B: 'forward',
   N: 'none',
   W: 'wait',
+  X: 'ignore',
 };
 
-export function createFrontParser(): {
+/** `allowIgnore`: only spoken input can be noise; elsewhere a stray X is spoken as N. */
+export function createFrontParser(opts: { allowIgnore?: boolean } = {}): {
   push(chunk: string): { decision?: FrontDecision; say: string[]; reading?: string; readOnly?: true; btw?: true };
   flush(): { decision: FrontDecision; say: string[]; text: string; reading?: string; readOnly?: true; btw?: true };
 } {
@@ -24,15 +26,15 @@ export function createFrontParser(): {
   let readingConsumed = false;
   const splitter = createSentenceSplitter();
 
-  /** F / Q / B / N / W, plus F: / F. / **F** / [F] / "F Okay". Not "For example", "Quick note", or "Before". */
-  const TAG_LINE = /^\s*[*\[]*([FNWQB])(?:[\]*.]*)?(?:\s*[:.\-–]\s*|\s+|$)(.*)$/i;
+  /** F / Q / B / N / W / X, plus F: / F. / **F** / [F] / "F Okay". Not "For example", "Quick note", or "Before". */
+  const TAG_LINE = /^\s*[*\[]*([FNWQBX])(?:[\]*.]*)?(?:\s*[:.\-–]\s*|\s+|$)(.*)$/i;
   const READING_LINE = /^\s*R:\s*(.*)$/;
 
   function parseTagLine(line: string): { tag?: FrontDecision; readOnly?: boolean; btw?: boolean; rest: string } {
     const m = line.match(TAG_LINE);
     if (!m) return { rest: line };
     const letter = m[1]!.toUpperCase();
-    const tag = TAG[letter];
+    const tag = letter === 'X' && !opts.allowIgnore ? 'none' : TAG[letter];
     return { tag, readOnly: letter === 'Q', btw: letter === 'B', rest: (m[2] ?? '').trimStart() };
   }
 
@@ -60,6 +62,11 @@ export function createFrontParser(): {
     return '';
   }
 
+  /** W and X never speak, whatever the model adds after the tag. */
+  function silent(): boolean {
+    return decided === 'wait' || decided === 'ignore';
+  }
+
   function looksLikeReadingPrefix(s: string): boolean {
     return /^\s*$/.test(s) || /^\s*R(?::.*)?$/i.test(s);
   }
@@ -70,7 +77,7 @@ export function createFrontParser(): {
    * or `flush()` is called. For `none`, strips stray `R:` lines without holding.
    */
   function consumeLines(force: boolean, tagRest: string): string {
-    if (decided === 'wait') {
+    if (silent()) {
       readingConsumed = true;
       head = '';
       return '';
@@ -169,13 +176,13 @@ export function createFrontParser(): {
         head += chunk;
         const tagRest = takeTag(false);
         if (!decided) return { say: [] };
-        if (decided === 'wait') {
+        if (silent()) {
           readingConsumed = true;
           return { decision: decided, say: [] };
         }
         speech = consumeLines(false, tagRest);
         if (!released()) return { say: [] };
-      } else if (decided === 'wait') {
+      } else if (silent()) {
         return { decision: decided, say: [] };
       } else {
         head += chunk;
@@ -188,8 +195,8 @@ export function createFrontParser(): {
     flush(): { decision: FrontDecision; say: string[]; text: string; reading?: string; readOnly?: true; btw?: true } {
       const tagRest = takeTag(true);
       const leftover = consumeLines(true, tagRest);
-      if (leftover && decided !== 'wait') body += leftover;
-      const say = decided === 'wait' ? [] : [...splitter.push(leftover), ...splitter.flush()];
+      if (leftover && !silent()) body += leftover;
+      const say = silent() ? [] : [...splitter.push(leftover), ...splitter.flush()];
       return {
         decision: decided ?? 'none',
         say,

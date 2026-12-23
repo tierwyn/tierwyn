@@ -27,7 +27,7 @@ import {
   type FrontBackend,
   type FrontTurnInput,
 } from '../voiceCall/backend.js';
-import { createFrontParser } from '../voiceCall/frontParse.js';
+import { createFrontParser, type FrontDecision } from '../voiceCall/frontParse.js';
 import { readingForDecision } from '../voiceCall/reading.js';
 import { isTrailingHold } from '../voiceCall/trailingHold.js';
 import { isScratchThat } from '../voiceCall/scratchThat.js';
@@ -116,7 +116,7 @@ export interface VoiceCallRouteDeps {
 
 type NdjsonLine =
   | { t: 'heard'; text: string }
-  | { t: 'decision'; forward: boolean; text: string; wait?: true; reading?: string; readOnly?: true; btwId?: string; confirm?: true; cancelSend?: true }
+  | { t: 'decision'; forward: boolean; text: string; wait?: true; reading?: string; readOnly?: true; btwId?: string; confirm?: true; cancelSend?: true; ignored?: true }
   | { t: 'say'; text: string }
   | { t: 'done' }
   | { t: 'dropped' }
@@ -803,6 +803,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
 
         if (kind === 'utterance') writeNdjson(res, { t: 'heard', text: heard });
 
+        const priorConfirm = call.pendingConfirm;
         if (call.pendingConfirm && kind === 'utterance') {
           const reply = matchConfirmReply(heard);
           if (reply === 'yes') {
@@ -991,7 +992,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           ...(context ? { context } : {}),
         };
 
-        const parser = createFrontParser();
+        const parser = createFrontParser({ allowIgnore: kind === 'utterance' });
         let spoken = '';
         let decisionSent = false;
         let rawReading: string | undefined;
@@ -1003,12 +1004,18 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         let suppressSay = false;
         const omitReading = project?.kind === 'isolated'
           || Boolean(getSuperByConversationId(db, call.conversationId));
-        const mapDecision = (decision: 'forward' | 'none' | 'wait'): 'forward' | 'none' | 'wait' =>
+        const mapDecision = (decision: FrontDecision): FrontDecision =>
           isFlush && decision === 'wait' ? 'none' : decision;
-        const emitDecision = (decision: 'forward' | 'none' | 'wait'): void => {
+        const emitDecision = (decision: FrontDecision): void => {
           if (decisionSent) return;
           decisionSent = true;
           const mapped = mapDecision(decision);
+          if (mapped === 'ignore') {
+            // Noise is not an answer to "Send it?": keep the question open.
+            call.pendingConfirm = priorConfirm;
+            writeNdjson(res, { t: 'decision', forward: false, text: '', ignored: true });
+            return;
+          }
           const wait = mapped === 'wait';
           const forward = mapped === 'forward' && Boolean(heard);
           decidedReading = readingForDecision({
@@ -1089,7 +1096,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             if (chunkRo) readOnly = true;
             if (chunkBtw) isBtw = true;
             if (decision) emitDecision(decision);
-            if (decision === 'wait' || suppressSay) continue;
+            if (decision === 'wait' || decision === 'ignore' || suppressSay) continue;
             for (const sentence of say) {
               if (!sentence.trim()) continue;
               spoken += (spoken ? ' ' : '') + sentence;
@@ -1131,16 +1138,18 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         res.end();
 
         const wait = mappedDecision === 'wait' && !confirmHeld;
+        const ignored = mappedDecision === 'ignore';
         const forward = mappedDecision === 'forward' && Boolean(heard) && !confirmHeld && !startedBtwId;
         const tag: JournalTag = confirmHeld
           ? 'confirm'
-          : startedBtwId ? 'B' : forward && readOnly ? 'Q' : mappedDecision === 'forward' ? 'F' : mappedDecision === 'wait' ? 'W' : 'N';
+          : startedBtwId ? 'B' : forward && readOnly ? 'Q' : mappedDecision === 'forward' ? 'F' : mappedDecision === 'wait' ? 'W' : ignored ? 'X' : 'N';
         emitLog(tag, {
           heard: heard || btwQuestion,
           decision: {
             forward,
             text: confirmHeld ? heard : (forward ? heard : ''),
             ...(wait ? { wait: true as const } : {}),
+            ...(ignored ? { ignored: true as const } : {}),
             ...(confirmHeld ? { confirm: true } : {}),
             ...(decidedReading ? { reading: decidedReading } : {}),
             ...(forward && readOnly ? { readOnly: true as const } : {}),
@@ -1149,7 +1158,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           forward,
           reading: decidedReading,
         });
-        if (!wait && !confirmHeld) {
+        if (!wait && !confirmHeld && !ignored) {
           call.history.push({ userSaid: heard || btwQuestion || kind, spoken: flushed.text || spoken });
           call.exchangeCount += 1;
         }

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { createCallLine, discardRecording, endLine, startSegment, forwardRoute, settleLine } from './callLine.js';
+import { createCallLine, discardRecording, endLine, startSegment, forwardRoute, ignoreHeard, settleLine } from './callLine.js';
 
 const mk = (id: string) => createCallLine({ callId: `call-${id}`, conversationId: id, title: id });
 
@@ -44,6 +44,23 @@ describe('CallLine', () => {
     for (const gone of ['callIdRef', 'callConvRef', 'sendWindowRef', 'turnQueueRef', 'pendingPrefixRef']) {
       expect(src).not.toContain(gone);
     }
+  });
+});
+
+describe('ignoreHeard', () => {
+  it('relabels only the last heard caption and keeps held words, except on a flush', () => {
+    const a = mk('a');
+    a.prefix = 'tell Opus to';
+    a.captions = [
+      { id: 1, kind: 'you', text: 'tell Opus to' },
+      { id: 2, kind: 'you', text: 'Thank you for watching!' },
+      { id: 3, kind: 'voice', text: 'On it.' },
+    ];
+    ignoreHeard(a, false);
+    expect(a.captions.map((c) => c.kind)).toEqual(['you', 'ignored', 'voice']);
+    expect(a.prefix).toBe('tell Opus to');
+    ignoreHeard(a, true);
+    expect(a.prefix).toBe('');
   });
 });
 

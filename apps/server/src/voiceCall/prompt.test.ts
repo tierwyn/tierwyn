@@ -24,7 +24,7 @@ describe('FRONT_SYSTEM_PROMPT', () => {
     expect(FRONT_SYSTEM_PROMPT).toMatch(/PRIMING/);
     expect(FRONT_SYSTEM_PROMPT).toMatch(/call_history/);
     expect(FRONT_SYSTEM_PROMPT).toMatch(/\bR:/);
-    expect(FRONT_SYSTEM_PROMPT).toMatch(/Never emit R on N or W/);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/Never emit R on N or W or X/);
     expect(FRONT_SYSTEM_PROMPT).toMatch(/Ask the agent to X/i);
     expect(FRONT_SYSTEM_PROMPT).toMatch(/verbatim/);
     expect(FRONT_SYSTEM_PROMPT).toMatch(/Already sent/);
@@ -39,6 +39,11 @@ describe('FRONT_SYSTEM_PROMPT', () => {
 
   it('documents server facts lines for direct answers', () => {
     expect(FRONT_SYSTEM_PROMPT).toMatch(/`server facts:`/);
+  });
+
+  it('defines X as silent and protects real short replies', () => {
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/^\s+X\s+–/m);
+    expect(FRONT_SYSTEM_PROMPT).toMatch(/Never X a yes, no, stop/);
   });
 
   it('defines B and BTW kind', () => {

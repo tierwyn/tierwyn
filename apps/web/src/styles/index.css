@@ -25722,6 +25722,7 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
   color: var(--text-2);
 }
 .voice-call-caption { margin: 2px 0; }
+.voice-call-caption-ignored { opacity: 0.6; }
 .voice-call-captions { max-height: 30vh; overflow-y: auto; }
 /* Strip inside the open mobile composer sheet: flush, top of the sheet. */
 .mobile-input-sheet > .voice-call-bar.is-strip { margin: 0; padding: 6px 8px; }

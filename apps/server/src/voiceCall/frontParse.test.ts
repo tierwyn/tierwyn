@@ -35,6 +35,21 @@ describe('createFrontParser', () => {
     expect(out.text).toContain('The agent finished the tests just now');
   });
 
+  it('X is silent for spoken input, even if the model explains itself', () => {
+    const p = createFrontParser({ allowIgnore: true });
+    expect(p.push('X\nPhantom phrase again, ignoring it.')).toEqual({ decision: 'ignore', say: [] });
+    expect(p.flush()).toMatchObject({ decision: 'ignore', say: [], text: '' });
+    const bare = createFrontParser({ allowIgnore: true });
+    bare.push('X');
+    expect(bare.flush()).toMatchObject({ decision: 'ignore', say: [] });
+  });
+
+  it('X on a report or greeting is spoken as N', () => {
+    const p = createFrontParser();
+    p.push('X\nThe tests passed.\n');
+    expect(p.flush()).toMatchObject({ decision: 'none', text: 'The tests passed.' });
+  });
+
   it('drops trailing junk after W', () => {
     const p = createFrontParser();
     const r = p.push('W\nplease keep listening to more');

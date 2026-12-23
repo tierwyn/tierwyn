@@ -97,6 +97,16 @@ export function discardRecording(line: CallLine, rec: number): DrainNext<Blob> |
   return line.turnQueue.abort();
 }
 
+/**
+ * The turn just heard was noise. Relabel its caption so a wrong call is visible;
+ * words held before it stay held, unless they were the whole turn (a flush).
+ */
+export function ignoreHeard(line: CallLine, flushed: boolean): void {
+  const i = line.captions.map((c) => c.kind).lastIndexOf('you');
+  line.captions = line.captions.map((c, j) => (j === i ? { ...c, kind: 'ignored' as const } : c));
+  if (flushed) line.prefix = '';
+}
+
 /** Deliver what the operator already said. Safe to call repeatedly. */
 export function settleLine(line: CallLine, postFlush: (prefix: string) => void): void {
   if (line.ended || line.turnQueue.inFlightKind) return;
