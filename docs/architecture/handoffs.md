@@ -215,6 +215,8 @@ mismatch hint *"Short history passed verbatim (no summarizer run)."*
 
 ### Summariser failure
 
+All fallback lists, with their shared 20-entry cap and time limits, are summarised in [model-fallbacks.md](model-fallbacks.md).
+
 `compact()` throws or returns a blank summary (summariser unreachable, auth
 expired, empty answer) → remaining `fallbackProfileIds` in order → still
 fails → transcript fallback → empty transcript → `fresh`. Stop ends the list.

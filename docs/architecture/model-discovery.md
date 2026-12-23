@@ -168,6 +168,11 @@ What is NOT touched by `seedCatalogue`:
 
 - **Add custom models** → stored as `source='user'`, never pruned by either
   the seed-prune or the discovery-prune path.
+- **Delete a model.** An unused row is removed. A model that sessions or
+  events already reference is **retired** instead (`source='retired'`,
+  disabled, hidden) so chat history keeps its FK target; adding the same
+  model name again revives that row. Adding a name that already exists for
+  the agent answers 409.
 - **Toggle `enabled_flag` / `vision_flag` / `steer_flag`** on any row:
   preserved across discovery cycles *for dynamic adapters*. For static
   adapters, the next boot overwrites them from JSON; edit the JSON instead.

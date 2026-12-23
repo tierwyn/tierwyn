@@ -54,6 +54,7 @@ Agents: same rule in [AGENTS.md](../AGENTS.md) and [CLAUDE.md](../CLAUDE.md).
 - **[Agent Mesh Testing](architecture/agent-mesh-testing.md)**: hands-on test plan and paste-ready agent prompt for the mesh
 - **[Handoffs](architecture/handoffs.md)**: conversation handoff between agents
 - **[Compaction & Resume Plans](architecture/compaction-resume.md)**: how each turn picks native / transcript / compacted / fresh context, settings, and fallbacks
+- **[Model Fallbacks](architecture/model-fallbacks.md)**: ordered fallback models for sidecars, compaction, spawn roles, schedules and usage limits, with shared caps
 - **[Checkpoints](architecture/checkpoints.md)**: restore transcript and/or project files to a prior turn
 - **[Git working tree panel](architecture/git-working-tree-panel.md)**: operator stage/unstage/commit UI for project worktrees
 - **[Git Server Operations](architecture/git-server-ops.md)**: `/files/working-tree*` and git history/branch routes: validation, live-agent 409s, remote-host RPC
