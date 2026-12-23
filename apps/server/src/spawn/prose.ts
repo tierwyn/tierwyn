@@ -162,12 +162,19 @@ export function frameSubagentProse(
  *  stays inside the frame's <error> block). The quota variant uses the shared
  *  shape matcher so the parent gets actionable guidance without the server
  *  re-transcribing untrusted text. */
-export function failureHint(childId: string, parentId: string, error?: string): string {
+export function failureHint(
+  childId: string, parentId: string, error?: string, opts?: { mayAutoResume?: boolean },
+): string {
   const quota = error && matchesQuotaShape(error)
     ? `\nThis looks like a usage/quota limit on the child's agent; the operator was notified. `
       + `Do not assume the child is still working. Re-spawn on a different roster profile, or wait for the reset.`
     : `\nThe child's turn ended without a usable result. Do not assume it is still working.`;
-  return `\n\n⚠ Sub-agent turn failed.${quota}\nTranscript: GET /spawn/${childId}/result?parentConversationId=${parentId}`;
+  const resume = opts?.mayAutoResume && error && matchesQuotaShape(error)
+    ? `\nThe server may continue this same child on another approved model shortly, and its result would then `
+      + `reach you as usual. If you re-spawn the task, first stop this child with POST /spawn/${childId}/stop `
+      + `so the work is not done twice.`
+    : '';
+  return `\n\n⚠ Sub-agent turn failed.${quota}\nTranscript: GET /spawn/${childId}/result?parentConversationId=${parentId}${resume}`;
 }
 
 /** Single choke point for compaction/handoff priming bodies (resume, slash-resume,

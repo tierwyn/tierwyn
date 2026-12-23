@@ -734,3 +734,97 @@ describe('conversation timer sweep — staged handoff', () => {
     expect(handlePrompt.mock.calls[0][0].handoffOverride).toBe('fresh');
   });
 });
+
+describe('auto-resume delivery', () => {
+  const auto = (over: Partial<Parameters<typeof createTimer>[1]> = {}) =>
+    createTimer(db, { conversationId, prompt: 'resume', profileId: PROFILE_ID, fireAtMs: NOW, origin: 'auto-resume', ...over });
+  const build = (over: Partial<Parameters<typeof createConversationTimerSweep>[0]> = {}) => {
+    const handlePrompt = vi.fn(async () => 's');
+    const reapParked = vi.fn(async () => {});
+    const onAutoResumeFailed = vi.fn();
+    const sweep = createConversationTimerSweep({
+      getDb: () => db, handlePrompt, reapParked, onAutoResumeFailed,
+      getProfile: (id) => (id === PROFILE_ID ? PROFILE : undefined), ...over,
+    });
+    return { sweep, handlePrompt, reapParked, onAutoResumeFailed };
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  it('reaps first, then sends a child row as parent_message', async () => {
+    const parent = createConversation(db, { projectId, title: 'P' }).id;
+    createSpawnEdge(db, { parentConversationId: parent, childConversationId: conversationId, notifyParent: true });
+    const order: string[] = [];
+    const handlePrompt = vi.fn(async () => { order.push('send'); });
+    const { sweep } = build({ handlePrompt, reapParked: async () => { order.push('reap'); } });
+    auto();
+    await sweep(NOW);
+    await settle();
+    expect(order).toEqual(['reap', 'send']);
+    expect(handlePrompt.mock.calls[0]).toMatchObject([{ source: 'parent_message', subagent: { replyTo: parent } }]);
+  });
+
+  it('does not reap for operator rows', async () => {
+    const { sweep, reapParked } = build();
+    seedTimer();
+    await sweep(NOW);
+    expect(reapParked).not.toHaveBeenCalled();
+  });
+
+  it('cross-agent uses a summary under handoffMode prompt; same pair has no override', async () => {
+    seedDefaultSettings(db);
+    seedCatalogue(db);
+    updateCompactionSettings(db, { handoffMode: 'prompt' });
+    const agent = (db.prepare("SELECT id FROM agents WHERE type = 'codex'").get() as { id: string }).id;
+    createSession(db, { id: 'x1', conversationId, agentId: agent, agentModelId: 'codex:gpt-5.5' });
+    const a = build();
+    auto();
+    await a.sweep(NOW);
+    await settle();
+    expect(a.handlePrompt.mock.calls[0]).toMatchObject([{ handoffOverride: 'summary' }]);
+    db.prepare('DELETE FROM sessions').run();
+    createSession(db, { id: 'x2', conversationId, agentModelId: null as never });
+    db.prepare("UPDATE sessions SET agent_model_id = 'codex:gpt-5.5' WHERE id = 'x2'").run();
+    const b = build({ getProfile: () => ({ ...PROFILE, id: 'codex:gpt-5.5', agentType: 'codex' }) });
+    createTimer(db, { conversationId, prompt: 'r', profileId: 'codex:gpt-5.5', fireAtMs: NOW, origin: 'auto-resume' });
+    await b.sweep(NOW);
+    await settle();
+    expect(b.handlePrompt.mock.calls[0]![0]).not.toHaveProperty('handoffOverride');
+  });
+
+  it('does not send an auto-resume whose options are unusable; operator rows still send plain', async () => {
+    const bad = { jsonSchema: '-x' } as never;
+    const a = build();
+    const timer = auto({ options: bad });
+    await a.sweep(NOW);
+    await settle();
+    expect(a.handlePrompt).not.toHaveBeenCalled();
+    expect(getTimer(db, timer.id)?.error).toBeTruthy();
+    expect(a.onAutoResumeFailed).toHaveBeenCalledWith(conversationId, PROFILE_ID);
+    createTimer(db, { conversationId, prompt: 'mine', profileId: PROFILE_ID, fireAtMs: NOW, options: bad });
+    await a.sweep(NOW);
+    expect(a.handlePrompt).toHaveBeenCalledTimes(1);
+    expect(a.handlePrompt.mock.calls[0]![0]).not.toHaveProperty('options');
+  });
+
+  it('calls the failure hook once for a disabled profile and a rejecting send', async () => {
+    const a = build({ getProfile: () => ({ ...PROFILE, enabled: false }) });
+    auto();
+    await a.sweep(NOW);
+    expect(a.onAutoResumeFailed).toHaveBeenCalledTimes(1);
+    const b = build({ handlePrompt: vi.fn(async () => { throw new Error('nope'); }) });
+    auto();
+    await b.sweep(NOW);
+    await settle();
+    expect(b.onAutoResumeFailed).toHaveBeenCalledTimes(1);
+  });
+
+  it('a slow reap does not delay the next due timer', async () => {
+    const other = createConversation(db, { projectId, title: 'D' }).id;
+    const { sweep, handlePrompt } = build({ reapParked: () => new Promise(() => {}) });
+    auto();
+    createTimer(db, { conversationId: other, prompt: 'next', profileId: PROFILE_ID, fireAtMs: NOW + 0 });
+    await sweep(NOW);
+    expect(handlePrompt).toHaveBeenCalledTimes(1);
+    expect(handlePrompt.mock.calls[0]).toMatchObject([{ text: 'next' }]);
+  });
+});

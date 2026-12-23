@@ -23,6 +23,7 @@ import { getEdgeByChild, consumeFollowupSlot, resolveSpawnEdge } from './reposit
 import { cancelPendingNonOperatorTimers } from './repositories/conversationTimers.js';
 import { resolveConversationProfile } from './repositories/capabilityProfiles.js';
 import { createProseAccumulator, frameSubagentProse, failureHint, shortReason } from './spawn/prose.js';
+import { mayAutoResume } from './schedules/autoResume.js';
 import { getCompactionSettings, getGeneralSettings, getGlobalTasksSettings, getSuperGlobalSettings, getTemplate, listDesignationCatalogue, getPrivateAssistantsGlobal } from './repositories/settings.js';
 import {
   assertValidRemoteAgentProfile,
@@ -1778,7 +1779,11 @@ export class SessionManager {
           failed,
           error,
         });
-        if (failed) text += failureHint(input.conversationId, bridgeTarget, error);
+        if (failed) {
+          text += failureHint(input.conversationId, bridgeTarget, error, {
+            mayAutoResume: mayAutoResume(getDb(), input.conversationId, input.profileId),
+          });
+        }
         this.notifyParentSubagentResult(
           bridgeTarget,
           text,

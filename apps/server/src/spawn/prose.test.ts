@@ -191,6 +191,17 @@ describe('frameSubagentProse error option / shortReason / failureHint', () => {
     expect(shortReason('a'.repeat(200))).toBe('a'.repeat(159) + '…');
   });
 
+  it('failureHint mayAutoResume appends the stop path for quota errors only', () => {
+    const quota = 'error: Individual quota reached. secret-child-prose';
+    const plain = failureHint(child, 'p-1', quota);
+    expect(failureHint(child, 'p-1', quota, { mayAutoResume: false })).toBe(plain);
+    const hinted = failureHint(child, 'p-1', quota, { mayAutoResume: true });
+    expect(hinted.startsWith(plain)).toBe(true);
+    expect(hinted).toContain(`POST /spawn/${child}/stop`);
+    expect(hinted).not.toContain('secret-child-prose');
+    expect(failureHint(child, 'p-1', 'boom', { mayAutoResume: true })).toBe(failureHint(child, 'p-1', 'boom'));
+  });
+
   it('6: failureHint is server-authored — quota variant vs generic variant, transcript URL only', () => {
     const q = failureHint(child, 'p-1', 'error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 50m5s.');
     expect(q).toContain('usage/quota limit');

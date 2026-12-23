@@ -35,7 +35,8 @@ import {
   approveSpawnRequest, denySpawnRequest, attachChild, expireStale, requeueSpawnRequest,
 } from '../repositories/spawnRequests.js';
 import { lastSessionForConversation } from '../repositories/sessions.js';
-import { createTimer, getPendingNonOperatorTimer } from '../repositories/conversationTimers.js';
+import { mayAutoResume } from '../schedules/autoResume.js';
+import { cancelTimer, createTimer, getPendingNonOperatorTimer } from '../repositories/conversationTimers.js';
 import { createSpawnEdge, resolveSpawnEdge, getEdgeByChild } from '../repositories/spawnEdges.js';
 import { assertGrokBotAllowedInProject } from '../repositories/remoteAgents.js';
 import { bareChildResultPath } from '../promptText.js';
@@ -659,7 +660,7 @@ async function dispatchSpawnInner(
     if (!body.wait && (body.notifyParent || errored)) {
       const notifyText = errored
         ? frameSubagentProse(prose, { role: who, childConversationId: child.id, failed: true, error: errorMessage })
-          + failureHint(child.id, parent.id, errorMessage)
+          + failureHint(child.id, parent.id, errorMessage, { mayAutoResume: mayAutoResume(db, child.id, profile.id) })
         : degenerate
           ? `${frameSubagentProse(prose, { role: who, childConversationId: child.id, error: errorMessage })}\n\n⚠ This may be incomplete. Re-fetch the child's full transcript with your spawn token:\n`
             + `GET /spawn/${child.id}/result?parentConversationId=${parent.id}`
@@ -1214,7 +1215,9 @@ export function registerSpawnRoutes(app: Express, deps: Deps): void {
           messageErr(res, 400, { error: `prompt too long (max ${TIMER_MAX_PROMPT_CHARS})` }); return;
         }
         const pending = getPendingNonOperatorTimer(db, childConversationId);
-        if (pending) {
+        // The parent's own deferral wins over a server-scheduled fallback.
+        if (pending?.origin === 'auto-resume') cancelTimer(db, pending.id, Date.now());
+        else if (pending) {
           messageErr(res, 409, {
             error: 'a resume timer is already pending for this conversation',
             timerId: pending.id,
