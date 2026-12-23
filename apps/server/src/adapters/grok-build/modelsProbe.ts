@@ -141,9 +141,13 @@ export const UNIFIED_CATALOGUE_MIN = 10;
  * text-only sessions). `--trust` loads `.cursor/` config from the cwd, so these
  * must run in neither a repo nor the world-writable temp dir. One fixed path:
  * the CLI keeps a trust marker per directory, so fresh temp dirs would pile up.
+ *
+ * Lives under `.config/tierwyn/` (covered by HOME_DENY in bwrap.ts) so that
+ * sandboxed agents cannot write to it and plant config for the out-of-sandbox
+ * `agent acp --trust` model probe.
  */
 export function neutralGrokCwd(): string {
-  const dir = join(homedir(), '.cache', 'tierwyn', 'grok-empty');
+  const dir = join(homedir(), '.config', 'tierwyn', 'grok-empty');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
   return dir;

@@ -457,6 +457,10 @@ export class PiAdapter implements AgentAdapter {
       }
       const held = this._takeHeldSteers();
       if (!held) break;
+      // Clear the interrupt flag before running the held (replacement) message.
+      // An interrupt that arrived during compaction was already forwarded to Pi;
+      // the replacement should not be aborted by the same flag.
+      this._interrupted = false;
       await runTurn(held.text, toImages(held.attachments));
     }
 

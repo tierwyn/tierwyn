@@ -959,8 +959,8 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
                   && !since.includes(e),
               );
               digestWindow = turnChunks.length > 1
-                ? [...since, ...turnChunks]
-                : [...since, lastAgent];
+                ? [...turnChunks, ...since]
+                : [lastAgent, ...since];
             }
           }
           digest = digestEvents(

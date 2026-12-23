@@ -1109,6 +1109,78 @@ describe('voice-call routes', () => {
     }
   });
 
+  it('utterance look-back puts last-turn chunks before since-events so new text wins', async () => {
+    // Regression test for the fix in 2f318f67: the old code produced
+    // [...since, ...turnChunks], which put the previous reply after the new
+    // streaming text. digestEvents keeps only the last 1200 chars, so a long
+    // previous reply would displace the current one entirely.
+    createSession(db, { id: 'sess-vc-lookback', conversationId: cid });
+    // Previous turn: Antigravity ACP pattern — prose in final:false chunks,
+    // empty string finalizer.
+    const longOldText = 'OLD_REPLY: ' + 'x'.repeat(1300);
+    appendEvent(db, {
+      sessionId: 'sess-vc-lookback',
+      type: 'prompt',
+      sender: 'user',
+      payload: { text: 'first question' },
+    });
+    appendEvent(db, {
+      sessionId: 'sess-vc-lookback',
+      type: 'message',
+      sender: 'agent',
+      payload: { chunk: longOldText, final: false },
+    });
+    appendEvent(db, {
+      sessionId: 'sess-vc-lookback',
+      type: 'message',
+      sender: 'agent',
+      payload: { chunk: '', final: true },
+    });
+    const backend = scriptedBackend((input) => {
+      if (input.kind === 'report') return ['N\nreport\n'];
+      return ['N\nGot it.\n'];
+    });
+    const app = appWith(backend);
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await (await fetch(`${base}/voice-call/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })).json() as { callId: string };
+      // Advance lastReportTs past the previous turn.
+      await fetch(`${base}/voice-call/${callId}/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'report' }),
+      });
+      // Now append a new in-progress message chunk (simulates streaming turn).
+      appendEvent(db, {
+        sessionId: 'sess-vc-lookback',
+        type: 'prompt',
+        sender: 'user',
+        payload: { text: 'second question' },
+      });
+      appendEvent(db, {
+        sessionId: 'sess-vc-lookback',
+        type: 'message',
+        sender: 'agent',
+        payload: { chunk: 'NEW_REPLY_START', final: false },
+      });
+      // Utterance while the new turn is streaming.
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      const turn = await fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+      expect(turn.status).toBe(200);
+      const utterance = backend.inputs.find((i) => i.kind === 'utterance');
+      // The new streaming chunk must appear; the old reply must be clipped away.
+      expect(utterance?.digest).toContain('NEW_REPLY_START');
+      expect(utterance?.digest).not.toContain('OLD_REPLY');
+    } finally {
+      await close();
+    }
+  });
+
   it('trailing conjunction holds without calling the front backend', async () => {
     const backend = scriptedBackend(['F\nshould not run']);
     const app = appWith(backend, {
