@@ -243,7 +243,9 @@ export function createAutoResume(deps: AutoResumeDeps) {
         `SELECT 1 FROM events e JOIN sessions s ON s.id = e.session_id
           WHERE s.conversation_id = ? AND e.type IN ('prompt','steer') AND e.ts > ? LIMIT 1`,
       ).get(c.conversationId, c.at)
-      || (schedules && (!allowed(deps.getSettings()) || (target !== currentId && !fresh.ids.includes(target))))
+      // Roster lock. A target that was never listed (waiting on an off-list main-chat model) is fine.
+      || (schedules && (!allowed(deps.getSettings())
+        || (!fresh.ids.includes(target) && (target !== currentId || a.ids.includes(target)))))
     ) {
       return SUPERSEDED;
     }
@@ -364,8 +366,10 @@ export function createAutoResume(deps: AutoResumeDeps) {
     try {
       // Keep the failed turn's snapshot so a manual continue can still carry its restrictions.
       const previous = latestNotice(db, conversationId, false);
+      // The notice names the model that hit the limit; Continue with … rotates around it.
+      const limited = previous?.profileId ?? profileId;
       record(conversationId, {
-        profileId, label, outcome: 'manual',
+        profileId: limited, label: labelOf(limited), outcome: 'manual',
         ...(previous?.effort ? { effort: previous.effort } : {}),
         ...(previous?.options ? { options: previous.options } : {}),
       });

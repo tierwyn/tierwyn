@@ -17,7 +17,7 @@ Every timer row in `conversation_timers` carries an `origin` column defining its
 | `auto-resume` | Usage-limit watcher on quota exhaustion | `auto` | Yes (`cancelPendingNonOperatorTimers`) | Yes |
 | `agent-self` | Autonomous agent via `POST /conversations/:id/timers/agent` | `self` | Yes (`cancelPendingNonOperatorTimers`) | Yes |
 
-When any new prompt is delivered into a conversation (operator message, child `subagent_notify`, parent message, every `handlePrompt`) or a parent stops it, all pending non-operator timers (`agent-resume`, `auto-resume`, `agent-self`) are cancelled via `cancelPendingNonOperatorTimers`. Existing `operator` timers are never cancelled by automated flows.
+When any new prompt is delivered into a conversation (operator message, child `subagent_notify`, parent message, every `handlePrompt`, and slash commands) or a parent stops it, all pending non-operator timers (`agent-resume`, `auto-resume`, `agent-self`) are cancelled via `cancelPendingNonOperatorTimers`. Existing `operator` timers are never cancelled by automated flows.
 
 ---
 

@@ -101,4 +101,21 @@ describe('[S2-2] fresh prompts cancel pending non-operator resume timers', () =>
     expect(getTimer(db, auto.id)?.cancelledAt).not.toBeNull();
     expect(listPendingTimers(db, conversationId).map((t) => t.id)).toEqual([mine.id]);
   });
+
+  it('a slash command cancels a pending auto-resume too', async () => {
+    const { db, projectId, conversationId } = boot();
+    registry.register('deepseek', () => new StandardFakeAdapter());
+    const mgr = new SessionManager({ broadcast: () => {} });
+    const auto = createTimer(db, {
+      conversationId, prompt: 'resume', profileId: 'deepseek:GLM-5.3',
+      fireAtMs: Date.now() + 60_000, origin: 'auto-resume',
+    });
+
+    await mgr.handleCommand({
+      projectId, conversationId, agent: 'deepseek',
+      model: 'GLM-5.3', profileId: 'deepseek:GLM-5.3', name: 'review',
+    });
+
+    expect(getTimer(db, auto.id)?.cancelledAt).not.toBeNull();
+  });
 });

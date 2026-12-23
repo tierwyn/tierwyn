@@ -328,6 +328,26 @@ describe('onLimited: final re-check', () => {
   });
 });
 
+describe('review fixes', () => {
+  it('schedules nothing if the role drops the current profile during the probe', async () => {
+    const t = setup({
+      role: [A, B], limited: ['haiku-4.5', 'claude-haiku-4-5'],
+      onProbe: () => saveTemplate(t.db, template('t', [C, B])),
+    });
+    await t.limit(t.turn(A), NOW + 30 * MIN);
+    expect(t.pending()).toEqual([]);
+  });
+
+  it('a failed delivery still names the limited model, not the fallback', async () => {
+    const t = setup({ role: [A, B] });
+    await t.limit(t.turn(A));
+    t.deliver();
+    t.auto.deliveryFailed(t.conv.id, B);
+    expect(t.notices().at(-1)?.usageLimit?.profileId).toBe(A);
+    expect(t.notify.mock.calls.at(-1)?.[0].body).toContain(catalogue.getProfile(B)!.label);
+  });
+});
+
 describe('options and continueOn', () => {
   it('lists rotated entries with limited and unavailable state', async () => {
     const t = setup({ role: [A, B, C], mode: 'off', limited: ['claude-haiku-4-5'] });

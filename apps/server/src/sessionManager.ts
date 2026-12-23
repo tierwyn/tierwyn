@@ -2402,6 +2402,8 @@ export class SessionManager {
     assertProfileAvailableOnHost(project, profile, this.deps.remoteHosts?.view);
     assertHostSupportsUntrustedProject(project, this.deps.remoteHosts?.view);
     const promptOptions = sanitisePromptOptions(input.agent, stripCommandIncompatibleOptions(input.options));
+    // A command is newer activity too: drop any pending resume, as handlePrompt does.
+    cancelPendingNonOperatorTimers(db, input.conversationId, Date.now());
     // ponytail: grok-bot owns its own context; a reset/handoff from our side is meaningless.
     const handoffOverride = BARE_PROMPT_ADAPTERS.has(input.agent) || !VALID_HANDOFF_OVERRIDES.has(input.handoffOverride as HandoffOverride) ? undefined : input.handoffOverride;
     const effectiveMode = effectiveInteractionMode(db, input.conversationId, input.interactionMode);
