@@ -134,17 +134,6 @@ export function CompactionSettings({ profiles, profilesLoaded = true, onClose, o
               </div>
 
               <div className="modal-field">
-                <span className="modal-label">Fallback Summariser</span>
-                <ModelSelector
-                  profiles={profiles}
-                  profilesLoaded={profilesLoaded}
-                  selectedProfileId={s.fallbackProfileId}
-                  onChange={(val) => save({ fallbackProfileId: val })}
-                  placement="bottom"
-                />
-              </div>
-
-              <div className="modal-field">
                 <span className="modal-label">Max Compactor Context (Tokens)</span>
                 <input
                   type="number"

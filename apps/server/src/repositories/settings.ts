@@ -1056,7 +1056,7 @@ export function updateSidecarLlmSettings(
       const out: SidecarFallbackTarget[] = [];
       for (const rawEntry of incoming.fallbacks) {
         if (!rawEntry || typeof rawEntry !== 'object') continue;
-        const src = rawEntry as Record<string, unknown>;
+        const src = rawEntry as unknown as Record<string, unknown>;
         if (src.backend === undefined
             || !SIDECAR_BACKEND_WIRE_VALUES.includes(src.backend as never)) {
           throw new Error(`invalid sidecar backend: ${String(src.backend)}`);

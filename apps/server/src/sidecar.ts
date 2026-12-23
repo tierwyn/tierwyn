@@ -267,7 +267,7 @@ function computeAttemptSecs(
   }
   if (route.timeoutSecs != null) return route.timeoutSecs;
   if (opts.timeoutSecs != null) return opts.timeoutSecs;
-  if (isSidecarAgentBackend(route.backend) || override === 'read_only') {
+  if (isSidecarAgentBackend(route.backend)) {
     const mode: OneShotMode = opts.isolated ? 'none' : (override ?? sidecarOneShotMode(route.backend));
     return mode === 'read_only' ? READ_ONLY_TIMEOUT_FLOOR_SECS : 60;
   }
