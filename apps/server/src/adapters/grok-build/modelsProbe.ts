@@ -9,7 +9,9 @@
 
 import { spawn } from 'child_process';
 import type { ChildProcess } from 'child_process';
-import { tmpdir } from 'os';
+import { chmodSync, mkdirSync } from 'fs';
+import { homedir } from 'os';
+import { join } from 'path';
 import type { ModelDescriptor } from '@tierwyn/shared';
 import { buildChildEnv } from '../../childEnv.js';
 import { termChildProcess } from '../../sandbox/bwrap.js';
@@ -134,6 +136,19 @@ export const GROK_UNIFIED_LAUNCH: GrokLaunch = { bin: 'agent', args: ['acp', '--
  */
 export const UNIFIED_CATALOGUE_MIN = 10;
 
+/**
+ * Private empty directory for launches that need no project files (model probe,
+ * text-only sessions). `--trust` loads `.cursor/` config from the cwd, so these
+ * must run in neither a repo nor the world-writable temp dir. One fixed path:
+ * the CLI keeps a trust marker per directory, so fresh temp dirs would pile up.
+ */
+export function neutralGrokCwd(): string {
+  const dir = join(homedir(), '.cache', 'tierwyn', 'grok-empty');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+  return dir;
+}
+
 export interface GrokLaunch {
   bin: string;
   args: string[];
@@ -181,14 +196,15 @@ export async function probeGrokModels(
     env: buildChildEnv(undefined, undefined, 'grok-build'),
     detached: true,
   }));
-  const proc = spawnFn(bin, args, { cwd: tmpdir() });
+  const cwd = neutralGrokCwd();
+  const proc = spawnFn(bin, args, { cwd });
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     if (!proc.stdin || !proc.stdout) throw new Error('grok probe: no stdio');
     const rpc = new GrokRpc(proc.stdin, proc.stdout);
     const run = (async () => {
       await rpc.initialize();
-      const res = await rpc.send('session/new', { cwd: tmpdir(), mcpServers: [] });
+      const res = await rpc.send('session/new', { cwd, mcpServers: [] });
       const models = parseAvailableModels(res);
       recordModelIds(res);
       recordEffortCaps(res);

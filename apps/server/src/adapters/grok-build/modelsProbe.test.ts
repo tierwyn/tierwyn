@@ -1,11 +1,12 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
+import { readdirSync, statSync } from 'fs';
 import type { ChildProcess } from 'child_process';
 import {
   parseAvailableModels, providerForModel, probeGrokModels, discoverGrokModels, discoverGrokCatalogue,
   pickGrokCatalogue, grokSpawnArgv, peekGrokLaunch, resetGrokModelsProbeCache,
-  GROK_UNIFIED_LAUNCH, GROK_XAI_LAUNCH,
+  GROK_UNIFIED_LAUNCH, GROK_XAI_LAUNCH, neutralGrokCwd,
 } from './modelsProbe.js';
 import { GrokBuildAdapter } from './index.js';
 
@@ -79,6 +80,24 @@ describe('grok model probe', () => {
       spawnFn: (cmd, args) => { got = { cmd, args }; return proc as unknown as ChildProcess; },
     });
     expect(got).toEqual({ cmd: 'agent', args: ['acp'] });
+  });
+
+  it('probes in a private empty directory, never the shared temp dir (--trust loads config from the cwd)', async () => {
+    const cwds: unknown[] = [];
+    const proc = fakeGrok();
+    proc.stdin.on('data', (d) => {
+      for (const line of String(d).split('\n').filter(Boolean)) {
+        const m = JSON.parse(line) as { method: string; params?: { cwd?: string } };
+        if (m.method === 'session/new') cwds.push(m.params?.cwd);
+      }
+    });
+    await probeGrokModels('agent', {
+      args: GROK_UNIFIED_LAUNCH.args,
+      spawnFn: (_c, _a, o) => { cwds.push(o.cwd); return proc as unknown as ChildProcess; },
+    });
+    expect(cwds).toEqual([neutralGrokCwd(), neutralGrokCwd()]);
+    expect(statSync(neutralGrokCwd()).mode & 0o077).toBe(0);
+    expect(readdirSync(neutralGrokCwd())).toEqual([]);
   });
 
   it('keeps a merged catalogue ahead of the 4-model xAI list', () => {

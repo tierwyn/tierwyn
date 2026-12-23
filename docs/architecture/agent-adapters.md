@@ -233,6 +233,7 @@ Attachments are enabled only when **both** `profile.vision` is true **and** the 
 |---|---|---|
 | `spawn <agent> ENOENT` in prod, although `which <agent>` works | systemd user units do not inherit the shell `PATH` | Add every agent-CLI dir (`~/.npm-global/bin`, `~/.opencode/bin`, …) to `PATH=` in `/etc/tierwyn/prod.env`, then restart `tierwyn-prod.service` |
 | Agent greyed out / "not permission-capable" 400 | Conversation is in `prompt` mode and the agent is bypass-only | Switch to `questions` or `bypass`, or pick a permission-capable agent |
+| "Grok Build requires repository trust" | `agent acp` runs with `--trust`, which loads the repo's `.cursor/` config, so it is refused while the project's **Trust repository configuration** is off. | Turn it on in the project's settings if you trust the repo's contents. |
 | Turn hangs with no output (copilot) | An approval prompt nobody can answer. Usually `assistedApproval` (copilot) or a workspace-trust prompt. | Drop the option. Tierwyn's default argv (`--trust --approve-mcps`, `--no-ask-user`) exists to avoid exactly this. |
 | Turn stalls on a card in `prompt` mode | A permission request is waiting in the UI | Answer the `interaction_request` card. Grok Bot cards are never auto-approved. |
 | Antigravity `Error: timeout waiting for response` | agy print-mode timeout | Tierwyn passes `--print-timeout 30m`. Longer turns still die, so split the work. |

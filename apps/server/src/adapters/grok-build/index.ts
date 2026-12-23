@@ -58,7 +58,7 @@ import { scanSkillDirs, walkPluginSkillCache } from '../skillScan.js';
 import { GrokRpc, humanizeGrokError } from './protocol.js';
 import {
   discoverGrokCatalogue, peekGrokModels, peekGrokLaunch, hasGrokLaunch, grokSpawnArgv, effortCapsFor,
-  resolveGrokModelId,
+  resolveGrokModelId, neutralGrokCwd,
   type ProbeSpawn,
 } from './modelsProbe.js';
 import type { RequestId, GrokPromptResult, GrokSessionNewResult } from './protocol.js';
@@ -248,23 +248,21 @@ export class GrokBuildAdapter implements AgentAdapter {
     }
     const launch = peekGrokLaunch();
 
-    // Trust gate: `agent acp --trust` bypasses the workspace-trust prompt, but
-    // that widens the attack surface when trustRepoConfig is off — a repo
-    // .cursor/cli.json `allow` rule can pre-grant shell access with no Tierwyn
-    // permission card in `prompt` mode. Guard all non-textOnly `agent` launches.
-    // `grok agent stdio` doesn't accept `--trust` and is exempt by definition.
-    // textOnly sessions are tool-free and produce no shell calls, so exempt them.
-    if (launch.bin === 'agent' && !config.textOnly && !config.trustRepoConfig) {
-      this._emitE({
-        type: 'error',
-        payload: {
-          message:
-            'Grok Build requires repository trust. '
-            + 'Enable "Trust repository configuration" in Project Settings to use Grok Build.',
-        },
-      });
-      this._emitE({ type: 'status', payload: { status: 'error' } });
-      return;
+    // Trust gate: `agent acp --trust` loads repo config, and a `.cursor/cli.json`
+    // `allow` rule can pre-grant shell access with no Tierwyn permission card.
+    // `grok agent stdio` takes no `--trust`, so it is not gated. Text-only sessions
+    // (summaries) need no project files; the CLI still has tools there, so they
+    // run in an empty directory instead of the repo.
+    if (launch.bin === 'agent') {
+      if (config.textOnly) {
+        this._cwd = neutralGrokCwd();
+      } else if (!config.trustRepoConfig) {
+        // Thrown, not emitted: the caller must not go on to sendPrompt().
+        throw new Error(
+          'Grok Build requires repository trust. '
+          + 'Enable "Trust repository configuration" in Project Settings to use Grok Build.',
+        );
+      }
     }
 
     // Resolve context-window size so status:done can compute contextWindowPct.
