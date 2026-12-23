@@ -188,6 +188,12 @@ export class DeepSeekAdapter implements AgentAdapter {
   private _turnEnded = false;
   /** True while `_runTurn` is waiting on the turn/end latch. */
   private _turnInFlight = false;
+  /**
+   * Settles once dsh accepts this turn's `session/prompt` (or the turn is over).
+   * `/steer` waits on it: on a still-idle dsh it would open a separate turn
+   * ahead of the prompt, and that turn's turn/end would settle ours early.
+   */
+  private _promptAccepted: Promise<void> = Promise.resolve();
   private _turnErrored = false;
   private _turnUsage: UsagePartial = {};
   private _sawTextDelta = false;
@@ -501,6 +507,8 @@ export class DeepSeekAdapter implements AgentAdapter {
     const rpc = this._rpc;
     if (!rpc) throw new Error('DeepSeekAdapter.sendPrompt called before start()');
     this._turnInFlight = true;
+    let accepted!: () => void;
+    this._promptAccepted = new Promise<void>((resolve) => { accepted = resolve; });
     this._turnErrored = false;
     this._turnUsage = {};
     this._sawTextDelta = false;
@@ -533,6 +541,7 @@ export class DeepSeekAdapter implements AgentAdapter {
         });
         this._hasPrompted = true;
         await rpc.request('session/prompt', { sessionId: this._dshSessionId, contentBlocks });
+        accepted();
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         this._emit({ type: 'error', payload: { message: msg } });
@@ -552,6 +561,7 @@ export class DeepSeekAdapter implements AgentAdapter {
       }
     } finally {
       this._turnInFlight = false;
+      accepted(); // after clearing the flag, so a waiting steer falls back to a prompt
     }
   }
 
@@ -584,6 +594,7 @@ export class DeepSeekAdapter implements AgentAdapter {
         if (!next) break;
         if (!this._rpc) break;
         try {
+          if (isDeepSeekSteerEnabled() && this._turnInFlight) await this._promptAccepted;
           if (isDeepSeekSteerEnabled() && this._turnInFlight) {
             await this._sendSteer(next.text, next.attachments ?? []);
           } else if (isDeepSeekSteerEnabled()) {
@@ -628,6 +639,7 @@ export class DeepSeekAdapter implements AgentAdapter {
    */
   async steer(text: string, attachments: Attachment[] = []): Promise<void> {
     if (!this._rpc || !isDeepSeekSteerEnabled()) return;
+    if (this._turnInFlight) await this._promptAccepted;
     if (this._turnInFlight) await this._sendSteer(text, attachments);
   }
 

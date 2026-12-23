@@ -1022,6 +1022,34 @@ describe('DeepSeekAdapter live steer plugin', () => {
     expect(sendDone).toBe(true);
   });
 
+  it.each([
+    ['getNextSteer', false],
+    ['steer()', true],
+  ])('holds an early /steer (%s) until dsh has accepted the prompt', async (_name, direct) => {
+    // An idle dsh opens a separate turn for a steer, whose turn/end would settle ours early.
+    const { proc: child, promptPromise, ackPrompt, waitForQuery } = scriptedChild({ holdPrompt: true });
+    let steerResolver: ((val: { text: string } | null) => void) | null = null;
+    const getNextSteer = () => new Promise<{ text: string } | null>((res) => { steerResolver = res; });
+    const adapter = new DeepSeekAdapter({ spawnFn: () => child as never });
+    await adapter.start({ ...CFG, getNextSteer });
+    child.emit('spawn');
+
+    const first = adapter.sendPrompt('hello');
+    await promptPromise;
+    let queried = false;
+    const queryP = waitForQuery().then((q) => { queried = true; return q; });
+    if (direct) void adapter.steer('early');
+    else steerResolver!({ text: 'early' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(queried).toBe(false);
+
+    ackPrompt();
+    const query = await queryP;
+    expect((query.params as { contentBlocks: unknown[] }).contentBlocks[0]).toEqual({ type: 'text', text: '/steer early' });
+    emitEvent(child.stdout, 'sx', { type: 'turn/end', turn: 1 });
+    await first;
+  });
+
   it('keeps idle follow-ups on session/prompt after the turn drains', async () => {
     const { proc: child, promptPromise, waitForPrompt } = scriptedChild();
     let steerResolver: ((val: { text: string } | null) => void) | null = null;
