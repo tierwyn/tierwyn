@@ -93,7 +93,7 @@ Settings → Compaction (`GET|POST /settings/compaction`). Defaults are
 | `compactionEnabled` | `true` | Off → every non-native plan is `fresh`. Does not disable native resume. |
 | `handoffMode` | `'summary'` | `'summary'` \| `'transcript'` \| `'prompt'` (rule 5) |
 | `preferredProfileId` | `claude-code:sonnet-4.6` | Summariser profile. Its adapter's `estimateTokenCount`, if it has one, also replaces the tokenizer for budget checks in `SessionManager`. |
-| `fallbackProfileId` | `claude-code:opus-4.8` | Summariser retry when the first call throws |
+| `fallbackProfileIds` | `['claude-code:opus-4.8']` | Ordered summariser retries after the preferred profile. An empty list means the preferred profile only, then transcript handover. A stored `fallbackProfileId` is lifted into a one-entry list. |
 | `maxCompactorContextTokens` | `100000` | Cap on the transcript fed to the summariser |
 | `outputTokenCap` | `4000` | Summary length limit (stated in the prompt and enforced after it) and the threshold for the silent shortcut |
 | `summaryVerbosity` | `'medium'` | `low` / `medium` / `high` hint in the summariser prompt |
@@ -150,8 +150,10 @@ on a permission prompt would stall the user's turn.
   the first `status: done`, not on `end`, because adapters that keep their
   subprocess alive between turns never emit `end` here. The adapter is stopped
   on every exit path.
-- **Timeout:** 120 s per call, then reject. With the fallback profile, the worst
-  case before a turn starts is about 2 × 120 s, then the transcript fallback.
+- **Timeout:** 120 s per call, then reject. The whole fallback list gets twice
+  that (240 s). A blank summary counts as a failure and is not reused. Stop
+  ends the list; no further profile is tried. A content refusal does not fall
+  back. Then the transcript fallback.
 - **`toolFreeOnly`** (`/btw` priming): the session path is refused for adapters
   other than `claude-code`, which honours `textOnly`. The throw
   sends the plan to the transcript fallback.
@@ -192,8 +194,8 @@ wire it up as a cheap preview without adding a no-persist flag first.
 | Native session file gone / adapter exposes no ids | Not native → summary or transcript |
 | Target context window unknown | `Infinity` → transcript mode never falls back on size |
 | Transcript over budget (transcript mode) | Summary path |
-| Preferred summariser throws or times out | `fallbackProfileId` (also used when `profileOverride` was given) |
-| Fallback throws too, or summary is empty | Transcript with compacted tool I/O. Includes a fresh install with no Claude Code CLI: both defaults are `claude-code` profiles, so both calls fail and this transcript path is the recovery. The summariser never auto-picks an arbitrary enabled catalogue profile (most adapters are not tool-free summariser-capable). |
+| Preferred summariser throws, times out, or returns a blank summary | Next id in `fallbackProfileIds` (also used when `profileOverride` was given). Stop ends the list. |
+| Every listed summariser fails, or the list is empty after the primary | Transcript with compacted tool I/O. Includes a fresh install with no Claude Code CLI: both defaults are `claude-code` profiles, so both calls fail and this transcript path is the recovery. The summariser never auto-picks an arbitrary enabled catalogue profile (most adapters are not tool-free summariser-capable). |
 | Transcript empty | `fresh` |
 | Priming body too large for argv | Oldest part dropped, `[earlier handoff context truncated …]` marker |
 | Stop pressed while the plan is being built | Adapter never spawns |

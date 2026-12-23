@@ -215,9 +215,11 @@ mismatch hint *"Short history passed verbatim (no summarizer run)."*
 
 ### Summariser failure
 
-`compact()` throws (summariser profile unreachable, auth expired) → fallback
-summariser profile → still throws → transcript fallback → empty transcript →
-`fresh`. A failed handoff never blocks the prompt; it only degrades context.
+`compact()` throws or returns a blank summary (summariser unreachable, auth
+expired, empty answer) → remaining `fallbackProfileIds` in order → still
+fails → transcript fallback → empty transcript → `fresh`. Stop ends the list.
+A content refusal does not fall back. A failed handoff never blocks the
+prompt; it only degrades context.
 
 ### Fork at event (transcript branch)
 
@@ -321,8 +323,7 @@ Handoff specifics that differ from a normal switch:
 - **Timeout** is the sidecar `btw` site's `timeoutSecs` (documented fallback
   240 s, clamped 5–600). There is no hard-timeout / grace / stall watcher
   and no `BTW_FORCE_TIMEOUT_MS`. Worst-case wall time in `asking` is priming
-  (up to 2 × 120 s for preferred + fallback summariser) plus the answer
-  timeout (~480 s).
+  (up to 240 s for the summariser list) plus up to 480 s of answering.
 - **Fork:** `POST /conversations/:id/btw/:btwId/fork` copies the parent
   transcript (including tool calls/results) up to the BTW's `createdAt`, then
   appends the question and answer as ordinary prompt/message events. The new
@@ -397,8 +398,8 @@ Fixed skeleton + `summaryVerbosity` hint (low = 5–8 bullets / medium =
 
 | Situation | Primary | On throw |
 |---|---|---|
-| Normal compaction | `compaction.preferredProfileId` (default `claude-code:sonnet-4.6`) | `fallbackProfileId` (default `claude-code:opus-4.8`) → then transcript fallback |
-| `/btw` with priming override | BTW priming profile | `fallbackProfileId`: **not** the preferred profile: an explicit override honours the failure rather than silently switching summarisers |
+| Normal compaction | `compaction.preferredProfileId` (default `claude-code:sonnet-4.6`) | `fallbackProfileIds` (default `['claude-code:opus-4.8']`) → then transcript fallback. `[]` means no summariser fallback. |
+| `/btw` with priming override | BTW priming profile | remaining `fallbackProfileIds`: **not** the preferred profile: an explicit override honours the failure rather than silently switching summarisers |
 
 ### Priming delivery
 
@@ -460,7 +461,7 @@ timeline), `summary_id` (link into `summaries` when compacted), and
 | `compactionEnabled` | `true` | `false` blocks summary/transcript handoffs (native still allowed) |
 | `handoffMode` | `'summary'` | `'summary'` \| `'transcript'` \| `'prompt'` (ask per switch via modal) |
 | `preferredProfileId` | `claude-code:sonnet-4.6` | summariser profile |
-| `fallbackProfileId` | `claude-code:opus-4.8` | summariser fallback |
+| `fallbackProfileIds` | `['claude-code:opus-4.8']` | ordered summariser fallbacks; `[]` means the preferred profile only |
 | `summaryVerbosity` | `'medium'` | `low` \| `medium` \| `high` hint |
 | `outputTokenCap` | `4000` | summary size cap; also the passthrough threshold |
 | `maxCompactorContextTokens` | `100000` | transcript fed to the summariser |
