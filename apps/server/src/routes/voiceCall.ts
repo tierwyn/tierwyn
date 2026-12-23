@@ -934,7 +934,33 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
               }
             }
             if (lastAgent && lastAgent.ts <= call.lastReportTs && !since.includes(lastAgent)) {
-              digestWindow = [...since, lastAgent];
+              // Include all message chunks from the same turn, not just the
+              // finalizer. Adapters that emit { chunk: '', final: true } as a
+              // bare turn-terminator (Antigravity ACP, print-mode) store the
+              // actual prose in earlier final:false chunk events. Walk back from
+              // lastAgent through its session to the preceding prompt boundary
+              // and collect every message event in that turn.
+              const turnSessionId = lastAgent.sessionId;
+              let turnStart = 0;
+              for (let i = events.length - 1; i >= 0; i--) {
+                const e = events[i]!;
+                if (e.ts > lastAgent.ts) continue;
+                if (e.sessionId === turnSessionId && e.type === 'prompt') {
+                  turnStart = e.ts;
+                  break;
+                }
+              }
+              const turnChunks = events.filter(
+                (e) =>
+                  e.sessionId === turnSessionId
+                  && e.type === 'message'
+                  && e.ts >= turnStart
+                  && e.ts <= lastAgent!.ts
+                  && !since.includes(e),
+              );
+              digestWindow = turnChunks.length > 1
+                ? [...since, ...turnChunks]
+                : [...since, lastAgent];
             }
           }
           digest = digestEvents(
