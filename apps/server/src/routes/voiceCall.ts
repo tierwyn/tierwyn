@@ -1089,6 +1089,11 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             writeNdjson(res, { t: 'say', text: sentence });
           }
         }
+        // A model sometimes answers HELLO with a bare tag; silence sounds like a dead line.
+        if (kind === 'hello' && !spoken) {
+          spoken = 'Go ahead.';
+          writeNdjson(res, { t: 'say', text: spoken });
+        }
         writeNdjson(res, { t: 'done' });
         res.end();
 

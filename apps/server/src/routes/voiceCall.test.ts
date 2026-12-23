@@ -140,6 +140,15 @@ describe('voice-call routes', () => {
     }
   });
 
+  it('a greeting with no words still says something', async () => {
+    const app = appWith(scriptedBackend(['N\n']));
+    const { base, close } = await listen(app);
+    try {
+      const { callId } = await startCall(base, { conversationId: cid });
+      expect(await readNdjson(await turn(base, callId))).toContainEqual({ t: 'say', text: 'Go ahead.' });
+    } finally { await close(); }
+  });
+
   describe('front profile', () => {
     type Opts = { agentType: string; model: string };
     const PI = 'pi:openai-codex/gpt-6-luna';
