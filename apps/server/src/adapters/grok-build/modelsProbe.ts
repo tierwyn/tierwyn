@@ -305,3 +305,10 @@ export function resetGrokModelsProbeCache(): void {
   effortCaps.clear();
   modelIdByName.clear();
 }
+
+/** Test-only: directly set the resolved launch (e.g. to GROK_UNIFIED_LAUNCH)
+ *  without spawning a real probe. Must be paired with resetGrokModelsProbeCache()
+ *  in afterEach to avoid bleed between test files. */
+export function setGrokLaunchForTesting(launch: GrokLaunch): void {
+  resolvedLaunch = launch;
+}

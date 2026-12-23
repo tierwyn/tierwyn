@@ -7,6 +7,7 @@ import { tmpdir } from 'os';
 import type { EffortLevel, NormalisedEvent, Attachment } from '@tierwyn/shared';
 import { clampEffort, effortLevelsFor } from '@tierwyn/shared';
 import { GrokBuildAdapter, GROK_BUILTIN_COMMANDS, autoAllowPermission, encodeSessionBucket } from './index.js';
+import { GROK_UNIFIED_LAUNCH, resetGrokModelsProbeCache, setGrokLaunchForTesting } from './modelsProbe.js';
 
 /** A fake `grok agent stdio` that auto-answers initialize/session/new/load/set_model.
  *  Tests push notifications to stdout via `push()` and resolve the current
@@ -786,6 +787,85 @@ describe('GrokBuildAdapter — lifecycle guard', () => {
     await new Promise((r) => setImmediate(r));
     expect(events.some((e) => e.type === 'error')).toBe(true);
     expect(types(events)).toContain('status:error');
+  });
+});
+
+describe('GrokBuildAdapter — trustRepoConfig gate', () => {
+  beforeEach(() => { setGrokLaunchForTesting(GROK_UNIFIED_LAUNCH); });
+  afterEach(() => { resetGrokModelsProbeCache(); });
+
+  function makeAdapter(spawnCalled: { v: boolean }) {
+    return new GrokBuildAdapter({
+      interactionMode: 'bypass',
+      grokHome: join(tmpdir(), 'grok-home-does-not-exist'),
+      spawnFn: (_cmd, _args) => {
+        spawnCalled.v = true;
+        // Return a minimal proc that never fires — the gate should stop before spawn.
+        const p = new EventEmitter() as EventEmitter & { stdin: PassThrough; stdout: PassThrough; stderr: PassThrough; kill: () => void };
+        p.stdin = new PassThrough(); p.stdout = new PassThrough(); p.stderr = new PassThrough();
+        p.kill = () => {};
+        return p as unknown as import('child_process').ChildProcess;
+      },
+    });
+  }
+
+  it('blocks start() when launch is agent and trustRepoConfig is false', async () => {
+    const spawnCalled = { v: false };
+    const adapter = makeAdapter(spawnCalled);
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e: NormalisedEvent) => events.push(e));
+    await adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: 'grok-4.5', trustRepoConfig: false });
+    expect(spawnCalled.v).toBe(false);
+    expect(events.some((e) => e.type === 'error')).toBe(true);
+    const errMsg = (events.find((e) => e.type === 'error')?.payload as { message: string }).message;
+    expect(errMsg).toMatch(/Trust repository configuration/);
+    expect(types(events)).toContain('status:error');
+  });
+
+  it('blocks start() when launch is agent and trustRepoConfig is omitted (undefined)', async () => {
+    const spawnCalled = { v: false };
+    const adapter = makeAdapter(spawnCalled);
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e: NormalisedEvent) => events.push(e));
+    await adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: 'grok-4.5' });
+    expect(spawnCalled.v).toBe(false);
+    expect(types(events)).toContain('status:error');
+  });
+
+  it('allows start() when trustRepoConfig is true', async () => {
+    // With trustRepoConfig: true the spawn happens; child will never complete
+    // initialize (no fake answers), but the gate did not block it.
+    const spawnCalled = { v: false };
+    const adapter = makeAdapter(spawnCalled);
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e: NormalisedEvent) => events.push(e));
+    // start() will hang waiting for initialize response — race it with a small delay.
+    await Promise.race([
+      adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: 'grok-4.5', trustRepoConfig: true }),
+      new Promise((r) => setTimeout(r, 50)),
+    ]);
+    expect(spawnCalled.v).toBe(true);
+    // No trust-related error; any subsequent error (initialize timeout) is fine.
+    const trustErr = events.find(
+      (e) => e.type === 'error' && (e.payload as { message: string }).message.includes('Trust repository'),
+    );
+    expect(trustErr).toBeUndefined();
+  });
+
+  it('allows textOnly sessions even when trustRepoConfig is false', async () => {
+    const spawnCalled = { v: false };
+    const adapter = makeAdapter(spawnCalled);
+    const events: NormalisedEvent[] = [];
+    adapter.streamEvents().on('event', (e: NormalisedEvent) => events.push(e));
+    await Promise.race([
+      adapter.start({ sessionId: 's', conversationId: 'c', cwd: '/tmp', model: 'grok-4.5', textOnly: true, trustRepoConfig: false }),
+      new Promise((r) => setTimeout(r, 50)),
+    ]);
+    expect(spawnCalled.v).toBe(true);
+    const trustErr = events.find(
+      (e) => e.type === 'error' && (e.payload as { message: string }).message.includes('Trust repository'),
+    );
+    expect(trustErr).toBeUndefined();
   });
 });
 

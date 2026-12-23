@@ -248,6 +248,25 @@ export class GrokBuildAdapter implements AgentAdapter {
     }
     const launch = peekGrokLaunch();
 
+    // Trust gate: `agent acp --trust` bypasses the workspace-trust prompt, but
+    // that widens the attack surface when trustRepoConfig is off — a repo
+    // .cursor/cli.json `allow` rule can pre-grant shell access with no Tierwyn
+    // permission card in `prompt` mode. Guard all non-textOnly `agent` launches.
+    // `grok agent stdio` doesn't accept `--trust` and is exempt by definition.
+    // textOnly sessions are tool-free and produce no shell calls, so exempt them.
+    if (launch.bin === 'agent' && !config.textOnly && !config.trustRepoConfig) {
+      this._emitE({
+        type: 'error',
+        payload: {
+          message:
+            'Grok Build requires repository trust. '
+            + 'Enable "Trust repository configuration" in Project Settings to use Grok Build.',
+        },
+      });
+      this._emitE({ type: 'status', payload: { status: 'error' } });
+      return;
+    }
+
     // Resolve context-window size so status:done can compute contextWindowPct.
     // Best-effort; undefined → pct omitted (mirrors claude-code).
     try {
