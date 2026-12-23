@@ -572,3 +572,46 @@ describe('session floor', () => {
     expect(getSessionFloorMs(db)).toBe(1_700_000_000_001);
   });
 });
+
+describe('compaction chatFallbackProfileIds', () => {
+  const seeded = () => {
+    const db = freshDb();
+    seedCatalogue(db);
+    catalogue.load(db);
+    return db;
+  };
+
+  it('a legacy row without the key reads []', () => {
+    const db = seeded();
+    db.prepare("UPDATE settings SET value = '{}' WHERE key = 'compaction'").run();
+    expect(getCompactionSettings(db).chatFallbackProfileIds).toEqual([]);
+  });
+
+  it('keeps order, collapses duplicates and leaves fallbackProfileIds alone', () => {
+    const db = seeded();
+    const before = getCompactionSettings(db).fallbackProfileIds;
+    updateCompactionSettings(db, {
+      chatFallbackProfileIds: ['claude-code:opus-4.8', 'claude-code:sonnet-4.6', 'claude-code:opus-4.8'],
+    });
+    const s = getCompactionSettings(db);
+    expect(s.chatFallbackProfileIds).toEqual(['claude-code:opus-4.8', 'claude-code:sonnet-4.6']);
+    expect(s.fallbackProfileIds).toEqual(before);
+  });
+
+  it('rejects 21 entries and unknown ids, naming the key', () => {
+    const db = seeded();
+    expect(() => updateCompactionSettings(db, { chatFallbackProfileIds: Array(21).fill('claude-code:opus-4.8') }))
+      .toThrow(/chatFallbackProfileIds/);
+    expect(() => updateCompactionSettings(db, { chatFallbackProfileIds: ['no-such:model'] }))
+      .toThrow(/chatFallbackProfileIds.*unknown profile|unknown profile.*chatFallbackProfileIds/);
+  });
+
+  it('allows re-saving a stored id that left the catalogue', () => {
+    const db = seeded();
+    const base = getCompactionSettings(db);
+    db.prepare("UPDATE settings SET value = ? WHERE key = 'compaction'")
+      .run(JSON.stringify({ ...base, chatFallbackProfileIds: ['ghost:retired'] }));
+    updateCompactionSettings(db, { chatFallbackProfileIds: ['ghost:retired'] });
+    expect(getCompactionSettings(db).chatFallbackProfileIds).toEqual(['ghost:retired']);
+  });
+});

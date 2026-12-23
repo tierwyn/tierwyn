@@ -196,21 +196,23 @@ function sanitiseReadFallbackProfileIds(raw: unknown): string[] | undefined {
   return out;
 }
 
-function assertWritableFallbackProfileIds(raw: unknown, stored: readonly string[]): string[] {
-  if (!Array.isArray(raw)) throw new Error('fallbackProfileIds must be an array');
+function assertWritableFallbackProfileIds(
+  raw: unknown, stored: readonly string[], field: string,
+): string[] {
+  if (!Array.isArray(raw)) throw new Error(`${field} must be an array`);
   if (raw.length > MODEL_FALLBACKS_MAX) {
-    throw new Error(`fallbackProfileIds: at most ${MODEL_FALLBACKS_MAX} entries`);
+    throw new Error(`${field}: at most ${MODEL_FALLBACKS_MAX} entries`);
   }
   const storedSet = new Set(stored);
   const out: string[] = [];
   const seen = new Set<string>();
   for (const item of raw) {
-    if (typeof item !== 'string') throw new Error('fallbackProfileIds items must be strings');
+    if (typeof item !== 'string') throw new Error(`${field} items must be strings`);
     const id = item.trim();
-    if (!id) throw new Error('fallbackProfileIds items must be non-empty strings');
+    if (!id) throw new Error(`${field} items must be non-empty strings`);
     if (seen.has(id)) continue;
     if (!storedSet.has(id) && !catalogue.getProfile(id)) {
-      throw new Error(`unknown profile: ${id}`);
+      throw new Error(`${field}: unknown profile: ${id}`);
     }
     seen.add(id);
     out.push(id);
@@ -230,6 +232,7 @@ export function getCompactionSettings(db: Database): CompactionSettings {
   const merged = { ...COMPACTION_DEFAULTS, ...parsed } as CompactionSettings;
   // Non-array stored values must not survive the spread; use the default list.
   merged.fallbackProfileIds = ids ?? [...COMPACTION_DEFAULTS.fallbackProfileIds];
+  merged.chatFallbackProfileIds = sanitiseReadFallbackProfileIds(parsed.chatFallbackProfileIds) ?? [];
   return normaliseMesh(merged);
 }
 
@@ -240,7 +243,12 @@ export function updateCompactionSettings(
   liftLegacyFallback(raw);
   const current = getCompactionSettings(db);
   if ('fallbackProfileIds' in raw) {
-    raw.fallbackProfileIds = assertWritableFallbackProfileIds(raw.fallbackProfileIds, current.fallbackProfileIds);
+    raw.fallbackProfileIds = assertWritableFallbackProfileIds(
+      raw.fallbackProfileIds, current.fallbackProfileIds, 'fallbackProfileIds');
+  }
+  if ('chatFallbackProfileIds' in raw) {
+    raw.chatFallbackProfileIds = assertWritableFallbackProfileIds(
+      raw.chatFallbackProfileIds, current.chatFallbackProfileIds, 'chatFallbackProfileIds');
   }
   const next = normaliseMesh({ ...current, ...raw } as CompactionSettings);
   delete (next as unknown as { sandbox?: unknown; fallbackProfileId?: unknown }).sandbox;
