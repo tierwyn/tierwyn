@@ -943,9 +943,6 @@ export function SettingsModal({
       const updated = await api.updateCompaction(patch);
       setCompaction(updated);
       onCompactionChanged?.(updated);
-      if ('fallbackProfileIds' in patch) {
-        setCompactionFallbackDrafts(updated.fallbackProfileIds ?? []);
-      }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setCompactionSaveError(msg);
