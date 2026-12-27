@@ -156,7 +156,8 @@ export interface SuperSettingsResponse {
   sandboxReady: { ok: boolean; reason?: string };
 }
 
-export type WorkRequestStatus = 'proposed' | 'rejected' | 'expired' | 'open' | 'stuck' | 'settled';
+export type WorkRequestStatus =
+  | 'proposed' | 'rejected' | 'expired' | 'waiting' | 'open' | 'stuck' | 'settled' | 'cancelled';
 export type WorkRequestOrigin = 'operator_asked' | 'super_proposed';
 
 export type SuperPointer =
@@ -176,7 +177,34 @@ export interface WorkRequestDraft {
   designation?: string;
   delegation: boolean;
   rationale: string;
+  doneWhen?: string;
+  notes?: string;
+  /** Plan steps: check with the operator before the next step. */
+  pauseAfter?: boolean;
 }
+
+export const MAX_PLAN_STEPS = 8;
+export const NOTES_MAX_CHARS = 4000;
+export const DONE_WHEN_MAX_CHARS = 300;
+export const REPORT_SUMMARY_MAX_CHARS = 2000;
+
+export type StepOutcome = 'done' | 'blocked' | 'failed' | 'unconfirmed';
+export type PlanState = 'running' | 'paused' | 'done' | 'stopped';
+export type PauseReason =
+  | 'failed' | 'blocked' | 'unconfirmed' | 'check_requested' | 'kill_switch' | 'disabled'
+  | 'access_removed' | 'quota' | 'cannot_start';
+
+export const PAUSE_REASON_TEXT: Record<PauseReason, string> = {
+  failed: 'The step failed.',
+  blocked: 'The agent could not finish the step.',
+  unconfirmed: 'The step stopped without confirming it was done.',
+  check_requested: 'You asked to check this step before the next one.',
+  kill_switch: 'The emergency stop was turned on.',
+  disabled: 'The Coordinator was disabled.',
+  access_removed: 'Access to the project was removed.',
+  quota: 'The model is at its usage limit.',
+  cannot_start: 'The next step cannot be started (check its model, template or target chat).',
+};
 
 export interface WorkRequestDto extends WorkRequestDraft {
   id: string;
@@ -192,6 +220,18 @@ export interface WorkRequestDto extends WorkRequestDraft {
   dispatchedAt: number | null;
   settledAt: number | null;
   notifiedAt: number | null;
+  stepIndex: number;
+  doneWhen: string;
+  notes: string;
+  pauseAfter: boolean;
+  /** Set only on plan steps, when the step is released to run. */
+  releasedAt: number | null;
+  attempt: number;
+  outcome: StepOutcome | null;
+  outcomeBy: 'agent' | 'server' | 'operator' | null;
+  reportedOutcome: 'done' | 'blocked' | null;
+  reportedSummary: string | null;
+  outcomeReportedAt: number | null;
 }
 
 export interface SuperCardDto {
@@ -202,6 +242,11 @@ export interface SuperCardDto {
   status: 'proposed' | 'approved' | 'rejected' | 'expired';
   expiresAt: number;
   createdAt: number;
+  ordered: boolean;
+  sharedNotes: string;
+  revision: number;
+  planState: PlanState | null;
+  pauseReason: PauseReason | null;
   requests: WorkRequestDto[];
 }
 
@@ -342,6 +387,7 @@ export interface SuperAtlas {
 
 export type NeedsYouKind =
   | 'pending_card'
+  | 'paused_plan'
   | 'stuck_request'
   | 'waiting_interaction'
   | 'errored_child'
@@ -350,6 +396,7 @@ export type NeedsYouKind =
 
 export const NEEDS_YOU_ORDER: readonly NeedsYouKind[] = [
   'pending_card',
+  'paused_plan',
   'stuck_request',
   'waiting_interaction',
   'errored_child',

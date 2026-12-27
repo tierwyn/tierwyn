@@ -1,5 +1,10 @@
 import type { Database } from 'better-sqlite3';
-import type { SuperUpdatedFrame, WorkRequestDto } from '@tierwyn/shared';
+import {
+  PAUSE_REASON_TEXT,
+  type NotificationInput,
+  type SuperUpdatedFrame,
+  type WorkRequestDto,
+} from '@tierwyn/shared';
 import type { SessionManager } from '../sessionManager.js';
 import { catalogue } from '../catalogue.js';
 import { listDescendants, getConversation } from '../repositories/conversations.js';
@@ -11,7 +16,9 @@ import { listPendingForConversation } from '../repositories/spawnRequests.js';
 import { getSuper, listSupers } from '../repositories/super.js';
 import { getProject } from '../repositories/projects.js';
 import {
+  getCard,
   getRequest,
+  listCards,
   listRequests,
   markSteppedIn,
   recordDecision,
@@ -19,13 +26,25 @@ import {
 } from '../repositories/superRequests.js';
 import { sweepExpiredCards } from './cards.js';
 import { superWakeAllowed } from './lifecycle.js';
-import { dispatchWorkRequest, type SuperDispatchDeps } from './dispatch.js';
+import { dispatchWorkRequest, isDispatching, outcomeUrl, type SuperDispatchDeps } from './dispatch.js';
+import {
+  pauseAllPlans,
+  releaseCheck,
+  settleStep,
+  stepFacts,
+  stepVerdict,
+  type PlanEffect,
+} from './plan.js';
+import { loadQuotaPct, type ValidateDeps } from './validate.js';
+import type { AgentUsageDeps } from '../routes/agentUsage.js';
 import { proseFromEvents, frameSubagentProse } from '../spawn/prose.js';
 import { redactAll } from '../secrets/redactAll.js';
 
 export interface SettleProbe {
   isLive(conversationId: string): boolean;
   hasPendingSteerWork(conversationId: string): boolean;
+  /** Usage-limit recovery armed or being probed. */
+  usagePending?(conversationId: string): boolean;
 }
 
 export const SETTLE_DEBOUNCE_MS = 5_000;
@@ -35,10 +54,12 @@ export const SPAWN_GRACE_MS = 120_000;
 export interface SuperDeliverDeps {
   sessionManager: Pick<SessionManager, 'messageDescendant' | 'handlePrompt' | 'inFlightSessionForConversation' | 'steerSession' | 'recordSpawnMarker'>;
   poke(changed?: SuperUpdatedFrame['changed']): void;
+  notify?: (input: NotificationInput) => void;
 }
 
 function busy(probe: SettleProbe, conversationId: string): boolean {
-  return probe.isLive(conversationId) || probe.hasPendingSteerWork(conversationId);
+  return probe.isLive(conversationId) || probe.hasPendingSteerWork(conversationId)
+    || probe.usagePending?.(conversationId) === true;
 }
 
 function descendantsAfter(db: Database, rootId: string, decidedAt: number) {
@@ -51,11 +72,12 @@ export function isSettled(
   probe: SettleProbe,
   now: number,
 ): boolean {
-  if (req.dispatchedAt == null || !req.targetConversationId) return false;
+  if (req.dispatchedAt == null || !req.targetConversationId || isDispatching(req.id)) return false;
   const root = req.targetConversationId;
   if (busy(probe, root)) return false;
-  const decidedAt = req.decidedAt ?? 0;
-  const descendants = descendantsAfter(db, root, decidedAt);
+  // Plan steps count descendants from their own dispatch, not from plan approval.
+  const since = req.releasedAt != null ? req.dispatchedAt : req.decidedAt ?? 0;
+  const descendants = descendantsAfter(db, root, since);
   for (const d of descendants) {
     if (busy(probe, d.id)) return false;
     const edge = getEdgeByChild(db, d.id);
@@ -110,6 +132,41 @@ function notifyBody(db: Database, req: WorkRequestDto, kind: 'settled' | 'stuck'
   return `${header}\n${framed}`;
 }
 
+function canWake(db: Database, deps: SuperDeliverDeps, targetId: string): boolean {
+  if (deps.sessionManager.inFlightSessionForConversation(targetId)) return true;
+  const last = lastSessionForConversation(db, targetId);
+  return !!getConversation(db, targetId) && !!last?.agentId && !!last.agentModelId;
+}
+
+/** Steer the Coordinator if it is live, else prompt it. Call canWake() first. */
+async function wake(
+  db: Database,
+  deps: SuperDeliverDeps,
+  targetId: string,
+  childId: string,
+  text: string,
+): Promise<void> {
+  const subagent = { role: 'work request', childConversationId: childId, replyTo: targetId };
+  const live = deps.sessionManager.inFlightSessionForConversation(targetId);
+  if (live) {
+    await deps.sessionManager.steerSession(live.id, text, undefined, { source: 'subagent_notify', subagent });
+    return;
+  }
+  const conv = getConversation(db, targetId)!;
+  const last = lastSessionForConversation(db, targetId)!;
+  const profile = catalogue.getProfile(last.agentModelId!);
+  await deps.sessionManager.handlePrompt({
+    projectId: conv.projectId,
+    conversationId: targetId,
+    agent: last.agentId!, // guarded by canWake
+    model: profile?.model ?? last.agentModelId!,
+    profileId: last.agentModelId!,
+    text,
+    source: 'subagent_notify',
+    subagent,
+  });
+}
+
 export async function deliverSuperNotify(
   db: Database,
   deps: SuperDeliverDeps,
@@ -122,40 +179,11 @@ export async function deliverSuperNotify(
   const now = Date.now();
   const fresh = getRequest(db, req.id) ?? req;
   const targetId = fresh.requestingConversationId;
-  const live = deps.sessionManager.inFlightSessionForConversation(targetId);
-  if (!live) {
-    const conv = getConversation(db, targetId);
-    const last = lastSessionForConversation(db, targetId);
-    if (!conv || !last?.agentId || !last.agentModelId) return 'stored';
-  }
+  if (!canWake(db, deps, targetId)) return 'stored';
   if (!claimColumn(db, req.id, col, now)) return 'stored';
-  const text = notifyBody(db, getRequest(db, req.id) ?? fresh, kind);
-  const subagent = {
-    role: 'work request',
-    childConversationId: fresh.targetConversationId ?? targetId,
-    replyTo: targetId,
-  };
   try {
-    if (live) {
-      await deps.sessionManager.steerSession(live.id, text, undefined, {
-        source: 'subagent_notify',
-        subagent,
-      });
-    } else {
-      const conv = getConversation(db, targetId)!;
-      const last = lastSessionForConversation(db, targetId)!;
-      const profile = catalogue.getProfile(last.agentModelId!);
-      await deps.sessionManager.handlePrompt({
-        projectId: conv.projectId,
-        conversationId: targetId,
-        agent: last.agentId!, // guarded above
-        model: profile?.model ?? last.agentModelId!,
-        profileId: last.agentModelId!,
-        text,
-        source: 'subagent_notify',
-        subagent,
-      });
-    }
+    await wake(db, deps, targetId, fresh.targetConversationId ?? targetId,
+      notifyBody(db, getRequest(db, req.id) ?? fresh, kind));
     deps.poke({ requestIds: [fresh.id] });
     return 'delivered';
   } catch {
@@ -164,6 +192,63 @@ export async function deliverSuperNotify(
   }
 }
 
+/** After a plan pauses or ends: chat marker, one push on pause, and one Coordinator wake. */
+export async function announcePlan(
+  db: Database,
+  deps: SuperDeliverDeps,
+  cardId: string,
+  effect: PlanEffect,
+): Promise<void> {
+  if (effect.kind === 'none' || effect.kind === 'released') return;
+  const card = getCard(db, cardId);
+  if (!card) return;
+  const superAgent = getSuper(db, card.superId);
+  const what = effect.kind === 'paused'
+    ? `paused: ${PAUSE_REASON_TEXT[effect.reason]}`
+    : effect.kind;
+  deps.sessionManager.recordSpawnMarker(card.conversationId, {
+    kind: effect.kind === 'paused' ? 'stalled' : 'result',
+    childConversationId: '',
+    role: 'work request',
+    text: `${effect.kind === 'paused' ? '⚠' : '◀'} plan ${what}`,
+  });
+  deps.poke({ cardIds: [cardId], requestIds: card.requests.map((r) => r.id) });
+  if (!superAgent) return;
+  if (effect.kind === 'paused') {
+    deps.notify?.({
+      category: 'superApproval',
+      conversationId: card.conversationId,
+      superName: superAgent.name,
+      planPaused: PAUSE_REASON_TEXT[effect.reason],
+    });
+  }
+  // ponytail: a wake missed while the Coordinator is disabled is not replayed; the card still shows it.
+  if (!superWakeAllowed(db, superAgent) || !canWake(db, deps, card.conversationId)) return;
+  const lines = card.requests.map((r, i) =>
+    `step ${i + 1}: ${r.status === 'settled' ? r.outcome : r.status} — ${r.goal}`
+    + (r.reportedSummary || r.resultSummary ? `\n${(r.reportedSummary ?? r.resultSummary)!.slice(-1000)}` : ''));
+  const childId = card.requests.find((r) => r.targetConversationId)?.targetConversationId ?? card.conversationId;
+  try {
+    await wake(db, deps, card.conversationId, childId,
+      `Plan ${card.id} ${what}. Only the operator can resume, retry or edit it.\n`
+      + frameSubagentProse(redactAll(lines.join('\n')), { role: 'plan', childConversationId: childId }));
+  } catch { /* the card and Needs you still show it */ }
+}
+
+/** Newest event across a step's chats: any activity changes it. */
+function activitySignature(db: Database, req: WorkRequestDto): string {
+  const root = req.targetConversationId!;
+  const ids = [root, ...descendantsAfter(db, root, req.dispatchedAt ?? 0).map((d) => d.id)];
+  const { n } = db.prepare(
+    `SELECT MAX(e.rowid) AS n FROM events e JOIN sessions s ON s.id = e.session_id
+      WHERE s.conversation_id IN (${ids.map(() => '?').join(',')})`,
+  ).get(...ids) as { n: number | null };
+  return `${req.attempt}:${req.dispatchedAt}:${n}`;
+}
+
+const NUDGE_TEXT = 'Tierwyn needs a result for this step. Do not start new work. Report `done` only if the '
+  + '"Done when" condition is met, otherwise `blocked`.';
+
 export class SuperSettlementTracker {
   private reconciling = false;
   private debounceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -171,6 +256,9 @@ export class SuperSettlementTracker {
   private readonly debounceMs: number;
   private readonly intervalMs: number;
   private readonly now: () => number;
+  private recheckTimer: ReturnType<typeof setTimeout> | undefined;
+  /** First settled sighting of a step. In memory: a restart just looks again. */
+  private readonly seen = new Map<string, { sig: string; at: number }>();
 
   constructor(
     private readonly deps: {
@@ -181,6 +269,10 @@ export class SuperSettlementTracker {
       now?: () => number;
       debounceMs?: number;
       intervalMs?: number;
+      release?: {
+        usage?: AgentUsageDeps;
+        remoteHostView?: ValidateDeps['remoteHostView'];
+      };
     },
   ) {
     this.debounceMs = deps.debounceMs ?? SETTLE_DEBOUNCE_MS;
@@ -210,6 +302,10 @@ export class SuperSettlementTracker {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = undefined;
     }
+    if (this.recheckTimer) {
+      clearTimeout(this.recheckTimer);
+      this.recheckTimer = undefined;
+    }
     if (this.intervalTimer) {
       clearInterval(this.intervalTimer);
       this.intervalTimer = undefined;
@@ -226,13 +322,115 @@ export class SuperSettlementTracker {
     }
   }
 
+  private scheduleRecheck(): void {
+    if (!this.intervalTimer || this.recheckTimer) return;
+    this.recheckTimer = setTimeout(() => {
+      this.recheckTimer = undefined;
+      void this.reconcile();
+    }, SETTLE_DEBOUNCE_MS + 100);
+  }
+
+  private async releaseDeps(): Promise<ValidateDeps> {
+    const profiles = this.deps.dispatch.catalogue;
+    return {
+      catalogue: profiles,
+      remoteHostView: this.deps.release?.remoteHostView,
+      now: this.now,
+      quotaPct: await loadQuotaPct(this.deps.release?.usage, (id) => profiles.getProfile(id)),
+    };
+  }
+
+  /** A plan step needs two settled sightings, then a verdict. */
+  private async judgeStep(db: Database, req: WorkRequestDto, now: number): Promise<void> {
+    const sig = activitySignature(db, req);
+    const first = this.seen.get(req.id);
+    if (first?.sig !== sig) {
+      this.seen.set(req.id, { sig, at: now });
+      this.scheduleRecheck();
+      return;
+    }
+    if (now - first.at < SETTLE_DEBOUNCE_MS) {
+      this.scheduleRecheck();
+      return;
+    }
+    this.seen.delete(req.id);
+    let verdict = stepVerdict(stepFacts(db, req));
+    if (verdict === 'nudge') {
+      if (await this.nudge(db, req, now)) return;
+      verdict = 'unconfirmed';
+    }
+    const check = releaseCheck(db, await this.releaseDeps());
+    const summary = req.reportedSummary ?? resultSummaryFor(db, req.targetConversationId!);
+    const effect = settleStep(db, req.id, {
+      outcome: verdict,
+      by: req.reportedOutcome === verdict ? 'agent' : 'server',
+      summary,
+      now,
+      check,
+    });
+    const card = getCard(db, req.cardId)!;
+    if (verdict === 'done') {
+      this.deps.deliver.sessionManager.recordSpawnMarker(card.conversationId, {
+        kind: 'result',
+        childConversationId: req.targetConversationId!,
+        childTitle: getConversation(db, req.targetConversationId!)?.title,
+        role: 'work request',
+        text: `◀ step ${card.requests.findIndex((r) => r.id === req.id) + 1} of ${card.requests.length} done: ${req.goal.slice(0, 80)}`,
+      });
+    }
+    this.deps.deliver.poke({ cardIds: [card.id], requestIds: [req.id] });
+    if (effect.kind === 'released') {
+      await dispatchWorkRequest(db, this.deps.dispatch, effect.requestId, now);
+    }
+    await announcePlan(db, this.deps.deliver, card.id, effect);
+  }
+
+  /** One reminder, claimed before sending so a restart cannot repeat it. */
+  private async nudge(db: Database, req: WorkRequestDto, now: number): Promise<boolean> {
+    const superAgent = getSuper(db, req.superId);
+    if (getCard(db, req.cardId)?.planState !== 'running' || !superAgent || !superWakeAllowed(db, superAgent)) {
+      return false;
+    }
+    const root = req.targetConversationId!;
+    const conv = getConversation(db, root);
+    const profileId = lastSessionForConversation(db, root)?.agentModelId ?? req.profileId;
+    const profile = this.deps.dispatch.catalogue.getProfile(profileId);
+    if (!conv || !profile) return false;
+    const claimed = db.prepare(
+      'UPDATE super_work_requests SET outcome_nudged_at = ? WHERE id = ? AND outcome_nudged_at IS NULL',
+    ).run(now, req.id).changes === 1;
+    if (!claimed) return false;
+    try {
+      await this.deps.dispatch.sessionManager.handlePrompt({
+        projectId: conv.projectId,
+        conversationId: root,
+        agent: profile.agentType,
+        model: profile.model,
+        profileId,
+        text: `${NUDGE_TEXT}\nPOST ${outcomeUrl(this.deps.dispatch, req)}`,
+        superRequest: { workRequestId: req.id, superId: req.superId, superName: superAgent.name },
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private async run(): Promise<void> {
     const db = this.deps.getDb();
     const now = this.now();
     sweepExpiredCards(db, now);
 
     for (const superAgent of listSupers(db)) {
-      for (const req of listRequests(db, superAgent.id, { status: ['open'] })) {
+      // Backstop: disabling or the emergency stop pause plans at once in lifecycle.ts.
+      if (!superWakeAllowed(db, superAgent)) {
+        const reason = superAgent.enabled ? 'kill_switch' : 'disabled';
+        for (const cardId of pauseAllPlans(db, superAgent.id, reason)) {
+          await announcePlan(db, this.deps.deliver, cardId, { kind: 'paused', reason });
+        }
+      }
+
+      for (const req of listRequests(db, superAgent.id, { status: ['open', 'stuck'] })) {
         if (req.dispatchedAt == null) {
           await dispatchWorkRequest(db, this.deps.dispatch, req.id, now);
         }
@@ -241,7 +439,18 @@ export class SuperSettlementTracker {
       for (const req of listRequests(db, superAgent.id, { status: ['open', 'stuck'] })) {
         const fresh = getRequest(db, req.id);
         if (!fresh || (fresh.status !== 'open' && fresh.status !== 'stuck')) continue;
-        if (!isSettled(db, fresh, this.deps.probe, now)) continue;
+        if (!isSettled(db, fresh, this.deps.probe, now)) {
+          this.seen.delete(fresh.id);
+          continue;
+        }
+        if (fresh.releasedAt != null) {
+          try {
+            await this.judgeStep(db, fresh, now);
+          } catch (e) {
+            console.warn('[super] plan step check failed:', e instanceof Error ? e.message : e);
+          }
+          continue;
+        }
         const summary = fresh.targetConversationId
           ? resultSummaryFor(db, fresh.targetConversationId)
           : '';
@@ -272,7 +481,8 @@ export class SuperSettlementTracker {
       if (hours > 0) {
         const cutoff = hours * 3_600_000;
         for (const req of listRequests(db, superAgent.id, { status: ['open'] })) {
-          if (req.decidedAt == null || now - req.decidedAt <= cutoff) continue;
+          const startedAt = req.releasedAt != null ? req.dispatchedAt ?? req.releasedAt : req.decidedAt;
+          if (startedAt == null || now - startedAt <= cutoff) continue;
           if (!transitionRequest(db, req.id, ['open'], 'stuck', {})) continue;
           recordDecision(db, superAgent.id, 'stuck', req.id, {});
           this.deps.deliver.sessionManager.recordSpawnMarker(req.requestingConversationId, {
@@ -287,6 +497,7 @@ export class SuperSettlementTracker {
           this.deps.deliver.poke({ requestIds: [req.id] });
         }
         for (const req of listRequests(db, superAgent.id, { status: ['stuck'] })) {
+          if (req.releasedAt != null) continue; // plans wake the Coordinator only on pause or end
           const row = db.prepare(
             'SELECT stuck_notified_at AS t FROM super_work_requests WHERE id = ?',
           ).get(req.id) as { t: number | null } | undefined;

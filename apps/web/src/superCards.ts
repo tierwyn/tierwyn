@@ -1,7 +1,19 @@
-import type { SuperCardDto, WorkRequestDraft } from '@tierwyn/shared';
+import {
+  DONE_WHEN_MAX_CHARS,
+  NOTES_MAX_CHARS,
+  type SuperCardDto,
+  type WorkRequestDraft,
+  type WorkRequestDto,
+} from '@tierwyn/shared';
 
 export interface CardDraftState {
   requests: (WorkRequestDraft & { id: string; dirty: boolean })[];
+  sharedNotes?: string;
+  sharedDirty?: boolean;
+  /** Revision the operator's unsaved edits started from. */
+  baseRevision?: number;
+  /** The operator reordered or removed steps. */
+  orderDirty?: boolean;
 }
 
 export function initDraft(card: SuperCardDto): CardDraftState {
@@ -19,8 +31,13 @@ export function initDraft(card: SuperCardDto): CardDraftState {
       designation: r.designation,
       delegation: r.delegation,
       rationale: r.rationale,
+      doneWhen: r.doneWhen,
+      notes: r.notes,
+      pauseAfter: r.pauseAfter,
       dirty: false,
     })),
+    sharedNotes: card.sharedNotes,
+    baseRevision: card.revision,
   };
 }
 
@@ -38,11 +55,53 @@ export function requestUsesTemplate(req: { mode: 'new' | 'existing' }): boolean 
 
 export function refreshDraft(prev: CardDraftState, card: SuperCardDto): CardDraftState {
   const next = initDraft(card);
+  // A dirty row is kept whole, and requestPatch sends all of it: what is shown is what is approved.
   const dirty = new Map(prev.requests.filter((r) => r.dirty).map((r) => [r.id, r]));
-  if (dirty.size === 0) return next;
+  let requests = next.requests.map((r) => dirty.get(r.id) ?? r);
+  if (prev.orderDirty) {
+    const byId = new Map(requests.map((r) => [r.id, r]));
+    requests = prev.requests.flatMap((r) => byId.get(r.id) ?? []);
+  }
   return {
-    requests: next.requests.map((r) => dirty.get(r.id) ?? r),
+    requests,
+    sharedNotes: prev.sharedDirty ? prev.sharedNotes : next.sharedNotes,
+    sharedDirty: prev.sharedDirty,
+    orderDirty: prev.orderDirty,
+    baseRevision: (prev.sharedDirty || prev.orderDirty || dirty.size > 0) && prev.baseRevision !== undefined
+      ? prev.baseRevision
+      : card.revision,
   };
+}
+
+export function moveStep(s: CardDraftState, id: string, by: -1 | 1): CardDraftState {
+  const i = s.requests.findIndex((r) => r.id === id);
+  const j = i + by;
+  if (i < 0 || j < 0 || j >= s.requests.length) return s;
+  const requests = [...s.requests];
+  [requests[i], requests[j]] = [requests[j]!, requests[i]!];
+  return { ...s, requests, orderDirty: true };
+}
+
+export function removeStep(s: CardDraftState, id: string): CardDraftState {
+  if (s.requests.length < 2) return s;
+  return { ...s, requests: s.requests.filter((r) => r.id !== id), orderDirty: true };
+}
+
+/** The latest step that has started (mirrors the server's `currentStep`). */
+export function currentStep(card: SuperCardDto): WorkRequestDto | undefined {
+  return [...card.requests].reverse()
+    .find((r) => r.status === 'open' || r.status === 'stuck' || r.status === 'settled');
+}
+
+const PLAN_VISIBLE_MS = 24 * 3600_000;
+
+/** Cards shown in the Coordinator chat: pending ones, and approved plans until a day after they end. */
+export function cardVisible(card: SuperCardDto, now: number): boolean {
+  if (card.status === 'proposed') return true;
+  if (card.status !== 'approved' || !card.planState) return false;
+  if (card.planState === 'running' || card.planState === 'paused') return true;
+  const ended = Math.max(card.createdAt, ...card.requests.map((r) => r.settledAt ?? 0));
+  return now - ended < PLAN_VISIBLE_MS;
 }
 
 export function requestPatch(req: DraftRequest): WorkRequestEditPatch {
@@ -55,6 +114,9 @@ export function requestPatch(req: DraftRequest): WorkRequestEditPatch {
     profileId: req.profileId,
     designation: req.designation || null,
     delegation: usesTemplate ? req.delegation : false,
+    doneWhen: req.doneWhen ?? '',
+    notes: req.notes ?? '',
+    pauseAfter: req.pauseAfter === true,
   };
 }
 
@@ -64,6 +126,7 @@ export function editRequest(
   patch: Partial<WorkRequestDraft>,
 ): CardDraftState {
   return {
+    ...s,
     requests: s.requests.map((req) => {
       if (req.id !== id) return req;
       const next = { ...req, ...patch, dirty: true };
@@ -89,7 +152,7 @@ export function countWords(text: string): number {
   return trimmed.split(/\s+/).length;
 }
 
-export function draftErrors(s: CardDraftState): Record<string, string[]> {
+export function draftErrors(s: CardDraftState, ordered = false): Record<string, string[]> {
   const errors: Record<string, string[]> = {};
   for (const req of s.requests) {
     const reqErrs: string[] = [];
@@ -105,9 +168,18 @@ export function draftErrors(s: CardDraftState): Record<string, string[]> {
     if (!req.profileId) {
       reqErrs.push('Model profile is required');
     }
+    const doneWhen = req.doneWhen ?? '';
+    if (ordered && s.requests.length > 1 && !doneWhen.trim()) {
+      reqErrs.push('“Done when” is required for a plan step');
+    }
+    if (doneWhen.length > DONE_WHEN_MAX_CHARS) reqErrs.push(`“Done when” must be ≤ ${DONE_WHEN_MAX_CHARS} characters`);
+    if ((req.notes?.length ?? 0) > NOTES_MAX_CHARS) reqErrs.push(`Notes must be ≤ ${NOTES_MAX_CHARS} characters`);
     if (reqErrs.length > 0) {
       errors[req.id] = reqErrs;
     }
+  }
+  if ((s.sharedNotes?.length ?? 0) > NOTES_MAX_CHARS) {
+    errors.shared = [`Shared notes must be ≤ ${NOTES_MAX_CHARS} characters`];
   }
   return errors;
 }

@@ -36,7 +36,7 @@ export function buildSuperPreamble(i: {
     '',
     'You delegate work across the granted projects: read them, then turn operator requests into work-request cards.',
     i.settings.autoApproveWorkRequests
-      ? 'Filing a card IS your action: auto-approve is ON for this Coordinator, so valid cards for work the operator asked for are dispatched immediately. Cards you propose yourself, or with a guessed agent, still wait for approval.'
+      ? 'Filing a card IS your action: auto-approve is ON for this Coordinator, so valid cards for work the operator asked for are dispatched immediately. Cards you propose yourself, with a guessed agent, plans, and cards with notes still wait for approval.'
       : 'Filing a card IS your action: the operator approves it and Tierwyn runs the work.',
     'You never edit files, spawn agents, save memories, or set policy yourself.',
     '',
@@ -52,6 +52,15 @@ export function buildSuperPreamble(i: {
     '  or close matches exist; the operator can switch model on the card). Never ask the operator for a profile id.',
     '- 400 unknown_profile → show the operator 2–3 labels from atlas.profiles and ask once.',
     '- No agent named → pick one from atlas.profiles and say why in rationale.',
+    '',
+    'Plans and notes:',
+    '- Use ordered: true only when a later step needs an earlier one (2–8 steps, run one at a time,',
+    '  each with doneWhen). Otherwise file an ordinary card; its requests all start at once.',
+    '- Decide which project does what and in what order. Leave the "how" to each project.',
+    '- Put names and formats that must match in sharedNotes (it reaches every project on the card).',
+    '- Write doneWhen as something the project agent can check.',
+    '- Set pauseAfter: true on a step before one that is hard to undo.',
+    '- A plan that pauses waits for the operator: you cannot resume, retry or edit it.',
     '',
     'intentQuote (origin operator_asked) must be copied from the operator\'s LATEST message,',
     'verbatim — even if that message is a short reply like "1", "yes", or an agent name. Keep the original ask in goal.',
@@ -70,7 +79,7 @@ export function buildSuperPreamble(i: {
     '',
     `Bearer ${i.token}`,
     '',
-    `Cards (POST /agent/super/cards): top-level { origin (operator_asked | super_proposed), requests: [{ projectId, mode (new | existing + targetConversationId), goal (≤ 40 words, outcome only), intentQuote (verbatim LATEST operator message; empty when super_proposed), pointers, templateName?, profile | profileId, designation?, delegation (bool), rationale }] }. Details: GET ${base}/agent/help/super`,
+    `Cards (POST /agent/super/cards): top-level { origin (operator_asked | super_proposed), requests: [{ projectId, mode (new | existing + targetConversationId), goal (≤ 40 words, outcome only), intentQuote (verbatim LATEST operator message; empty when super_proposed), pointers, templateName?, profile | profileId, designation?, delegation (bool), rationale, doneWhen?, notes?, pauseAfter? }], ordered?, sharedNotes? }. Details: GET ${base}/agent/help/super`,
     '',
     `Limits: ${lim.maxOpenRequests} open requests, ${lim.maxOpenPerProject} per project, ${lim.maxProjectsPerCard} projects per card, ${lim.maxSelfProposedPerDay} self-proposed cards/day, quota floor ${lim.quotaFloorPct}%. Auto-approve: ${i.settings.autoApproveWorkRequests ? 'ON (operator-asked cards with a clear agent dispatch immediately; others still need approval)' : 'off (approval card required)'}. Kill switch: ${i.globalKillSwitch ? 'ON (global)' : i.settings.killSwitch ? 'ON' : 'off'}.`,
     '',

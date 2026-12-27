@@ -24818,6 +24818,19 @@ html[data-theme="light"] .tl-tooltip {
   line-height: 1.4;
 }
 
+.super-card-step-moves {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.super-card-notes {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+}
+
 .super-card-banner--decision {
   border: 1px solid color-mix(in srgb, var(--amber) 40%, transparent);
   background: color-mix(in srgb, var(--amber) 10%, transparent);

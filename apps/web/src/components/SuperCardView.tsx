@@ -15,10 +15,13 @@ import {
   draftErrors,
   cardBadge,
   expiresInLabel,
+  moveStep,
+  removeStep,
   type CardDraftState,
 } from '../superCards.js';
 import {
   api,
+  patchSuperCard,
   patchWorkRequest,
   approveSuperCard,
   rejectSuperCard,
@@ -26,6 +29,7 @@ import {
 } from '../api.js';
 import { SelectDropdown, type SelectDropdownOption } from './SelectDropdown.js';
 import { ModelSelector } from './ModelSelector.js';
+import { SuperNotesField } from './SuperNotesField.js';
 
 const DESIGNATIONS = [
   '',
@@ -106,7 +110,8 @@ export function SuperCardView({
 
   const badge = cardBadge(card);
   const expiry = expiresInLabel(card.expiresAt, Date.now());
-  const errors = draftErrors(draft);
+  const errors = draftErrors(draft, card.ordered);
+  const isPlan = card.ordered && draft.requests.length > 1;
   const hasErrors = Object.keys(errors).length > 0;
   const enabledProfiles = profiles.filter((p) => p.enabled !== false);
 
@@ -115,21 +120,38 @@ export function SuperCardView({
     setBusy(true);
     setErrorMsg(null);
     setDecisionMsg(null);
+    // Each edit bumps the revision; approve exactly what results from them. Unsaved edits are sent
+    // against the revision they started from, so a change made elsewhere is not overwritten silently.
+    let revision = draft.baseRevision ?? card.revision;
     try {
+      if (draft.orderDirty || draft.sharedDirty) {
+        const res = await patchSuperCard(card.id, {
+          revision,
+          ...(draft.sharedDirty ? { sharedNotes: draft.sharedNotes ?? '' } : {}),
+          ...(draft.orderDirty ? { requestIds: draft.requests.map((r) => r.id) } : {}),
+        }, card.superId);
+        revision = res.card.revision;
+      }
       for (const req of draft.requests) {
         if (req.dirty) {
-          await patchWorkRequest(req.id, requestPatch(req), card.superId);
+          const res = await patchWorkRequest(req.id, { ...requestPatch(req), revision }, card.superId);
+          revision = res.revision;
         }
       }
-      await approveSuperCard(card.id, card.superId);
+      await approveSuperCard(card.id, revision, card.superId);
       onSettled?.();
     } catch (err: unknown) {
       const e = err as { status?: number; decision?: string; message?: string };
-      if (e.status === 409 && e.decision) {
+      // Keep our own saves' revision; after a conflict, rebase once the operator has been warned.
+      setDraft((d) => ({ ...d, baseRevision: e.decision === 'card_changed' ? undefined : revision }));
+      if (e.decision === 'card_changed') {
+        setDecisionMsg('This card changed elsewhere. Check it; approving again keeps your edits.');
+      } else if (e.status === 409 && e.decision) {
         setDecisionMsg(e.decision);
       } else {
         setErrorMsg(e.message ?? 'Failed to approve card');
       }
+      onSettled?.(); // reload; the operator's edits stay in the draft
     } finally {
       setBusy(false);
     }
@@ -154,7 +176,9 @@ export function SuperCardView({
     <div className="super-card">
       <div className="super-card-header">
         <div className="super-card-header-left">
-          <span className="super-card-title">Approval Card</span>
+          <span className="super-card-title">
+            {isPlan ? `Plan · ${draft.requests.length} steps, in order` : 'Approval Card'}
+          </span>
           {badge && (
             <span className="super-card-badge">
               {badge}
@@ -176,8 +200,15 @@ export function SuperCardView({
         )}
       </div>
 
+      <SuperNotesField
+        label={`Shared notes — sent to every project in this ${isPlan ? 'plan' : 'card'}`}
+        value={draft.sharedNotes ?? ''}
+        onChange={(v) => setDraft((s) => ({ ...s, sharedNotes: v, sharedDirty: true }))}
+      />
+      {errors.shared?.map((err) => <span key={err} className="modal-field-error">{err}</span>)}
+
       <div className="super-card-requests">
-        {draft.requests.map((req) => {
+        {draft.requests.map((req, index) => {
           const project = projects.find((p) => p.id === req.projectId);
           const projectConvs = convsByProject[req.projectId] ?? [];
           const usesTemplate = requestUsesTemplate(req);
@@ -241,8 +272,21 @@ export function SuperCardView({
             <div key={req.id} className="super-card-request">
               <div className="super-card-request-head">
                 <span className="super-card-project">
-                  {project ? project.name : req.projectId}
+                  {isPlan ? `${index + 1}. ` : ''}{project ? project.name : req.projectId}
                 </span>
+                {card.ordered && (
+                  <div className="super-card-step-moves">
+                    <button type="button" className="super-card-seg-btn" aria-label="Move step up"
+                      disabled={busy || index === 0}
+                      onClick={() => setDraft((s) => moveStep(s, req.id, -1))}>↑</button>
+                    <button type="button" className="super-card-seg-btn" aria-label="Move step down"
+                      disabled={busy || index === draft.requests.length - 1}
+                      onClick={() => setDraft((s) => moveStep(s, req.id, 1))}>↓</button>
+                    <button type="button" className="super-card-seg-btn" aria-label="Remove step"
+                      disabled={busy || draft.requests.length < 2}
+                      onClick={() => setDraft((s) => removeStep(s, req.id))}>✕</button>
+                  </div>
+                )}
                 <div className="super-card-seg" role="group" aria-label="Target mode">
                   <button
                     type="button"
@@ -292,6 +336,43 @@ export function SuperCardView({
                   onChange={(e) => setDraft((s) => editRequest(s, req.id, { goal: e.target.value }))}
                 />
               </div>
+
+              {card.ordered && (
+                <div className="modal-field">
+                  <label className="modal-label" htmlFor={`super-card-done-${req.id}`}>
+                    Done when
+                  </label>
+                  <textarea
+                    id={`super-card-done-${req.id}`}
+                    rows={2}
+                    className="modal-input super-card-textarea"
+                    value={req.doneWhen ?? ''}
+                    onChange={(e) => setDraft((s) => editRequest(s, req.id, { doneWhen: e.target.value }))}
+                  />
+                </div>
+              )}
+
+              <SuperNotesField
+                label="Notes"
+                value={req.notes ?? ''}
+                onChange={(v) => setDraft((s) => editRequest(s, req.id, { notes: v }))}
+              />
+
+              {card.ordered && index < draft.requests.length - 1 && (
+                <div className="super-card-toggle-row">
+                  <span className="modal-label">Check with me before the next step</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={req.pauseAfter === true}
+                    aria-label="Check with me before the next step"
+                    className={`toggle-switch${req.pauseAfter ? ' on' : ''}`}
+                    onClick={() => setDraft((s) => editRequest(s, req.id, { pauseAfter: !req.pauseAfter }))}
+                  >
+                    <span className="toggle-knob" />
+                  </button>
+                </div>
+              )}
 
               {req.intentQuote && (
                 <blockquote className="super-card-quote">
@@ -431,7 +512,7 @@ export function SuperCardView({
           onClick={handleApprove}
           className="modal-btn primary"
         >
-          {busy ? 'Working…' : 'Approve'}
+          {busy ? 'Working…' : isPlan ? 'Approve plan' : 'Approve'}
         </button>
       </div>
     </div>

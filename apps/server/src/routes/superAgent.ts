@@ -112,6 +112,8 @@ function isOrigin(v: unknown): v is WorkRequestOrigin {
   return v === 'operator_asked' || v === 'super_proposed';
 }
 
+const lf = (s: string): string => s.replace(/\r\n/g, '\n');
+
 function parseDrafts(raw: unknown): WorkRequestDraft[] | null {
   if (!Array.isArray(raw)) return null;
   const out: WorkRequestDraft[] = [];
@@ -122,11 +124,18 @@ function parseDrafts(raw: unknown): WorkRequestDraft[] | null {
     if (typeof o.profileId !== 'string' && typeof o.profile !== 'string') return null;
     if (o.mode !== 'new' && o.mode !== 'existing') return null;
     if (typeof o.delegation !== 'boolean') return null;
+    for (const key of ['doneWhen', 'notes'] as const) {
+      if (o[key] !== undefined && typeof o[key] !== 'string') return null;
+    }
+    if (o.pauseAfter !== undefined && typeof o.pauseAfter !== 'boolean') return null;
     out.push({
       projectId: o.projectId,
       mode: o.mode,
       targetConversationId: typeof o.targetConversationId === 'string' ? o.targetConversationId : undefined,
-      goal: o.goal,
+      goal: lf(o.goal),
+      doneWhen: lf(o.doneWhen as string | undefined ?? ''),
+      notes: lf(o.notes as string | undefined ?? ''),
+      pauseAfter: o.pauseAfter === true,
       intentQuote: typeof o.intentQuote === 'string' ? o.intentQuote : '',
       pointers: Array.isArray(o.pointers) ? o.pointers as WorkRequestDraft['pointers'] : [],
       templateName: typeof o.templateName === 'string' ? o.templateName : undefined,
@@ -460,11 +469,12 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
       res.status(400).json({ error: 'invalid body' });
       return;
     }
-    const unknown = Object.keys(body).filter((k) => k !== 'origin' && k !== 'requests');
+    const allowed = new Set(['origin', 'requests', 'ordered', 'sharedNotes']);
+    const unknown = Object.keys(body).filter((k) => !allowed.has(k));
     if (unknown.length > 0) {
       const listed = unknown.map((k) => `"${k}"`).join(', ');
       res.status(400).json({
-        error: `unknown top-level field ${listed}; allowed top-level fields are "origin" and "requests" (put intentQuote and other request fields inside requests[])`,
+        error: `unknown top-level field ${listed}; allowed top-level fields are "origin", "requests", "ordered" and "sharedNotes" (put intentQuote and other request fields inside requests[])`,
         decision: 'bad_request',
       });
       return;
@@ -473,6 +483,13 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
       res.status(400).json({ error: 'invalid origin', decision: 'bad_request' });
       return;
     }
+    if ((body.ordered !== undefined && typeof body.ordered !== 'boolean')
+      || (body.sharedNotes !== undefined && typeof body.sharedNotes !== 'string')) {
+      res.status(400).json({ error: 'ordered must be a boolean and sharedNotes a string', decision: 'bad_request' });
+      return;
+    }
+    const ordered = body.ordered === true;
+    const sharedNotes = lf((body.sharedNotes as string | undefined) ?? '');
     const drafts = parseDrafts(body.requests);
     if (!drafts) {
       res.status(400).json({ error: 'invalid requests', decision: 'bad_request' });
@@ -524,7 +541,7 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
     const fail = validateProposal(
       c.db,
       superAgent,
-      { conversationId: c.conversationId, origin: body.origin, drafts },
+      { conversationId: c.conversationId, origin: body.origin, drafts, ordered, sharedNotes },
       {
         quotaPct: await loadQuotaPct(deps.usage, (id) => catalogue.getProfile(id)),
         now: () => Date.now(),
@@ -550,6 +567,8 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
       origin: body.origin,
       ttlMs,
       drafts,
+      ordered,
+      sharedNotes,
     });
     const hasProfileGuess = profileResolutions.length > 0;
     recordDecision(
@@ -561,7 +580,9 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
     );
     const canAutoApprove = superAgent.settings.autoApproveWorkRequests
       && body.origin === 'operator_asked'
-      && !hasProfileGuess;
+      && !hasProfileGuess
+      // Plans and notes always need one click: long agent-written text must be read first.
+      && !ordered && !sharedNotes && !drafts.some((d) => d.notes);
     if (canAutoApprove) {
       try {
         const approved = await approveCard(c.db, {

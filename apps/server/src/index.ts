@@ -39,7 +39,9 @@ import { registerSuperRoutes } from './routes/super.js';
 import { registerAssistantsRoutes } from './routes/assistants.js';
 import { onSuperExposureChanged } from './super/lifecycle.js';
 import { dispatchWorkRequest } from './super/dispatch.js';
-import { SuperSettlementTracker, superStepIn, deliverSuperNotify } from './super/settlement.js';
+import { SuperSettlementTracker, superStepIn, deliverSuperNotify, announcePlan } from './super/settlement.js';
+import { registerWorkOutcomeRoute } from './routes/workOutcome.js';
+import type { PlanEffect } from './super/plan.js';
 import { sweepStaleBridgeDirs, superBridgeRunRoot } from './super/bridge.js';
 import { isolatedBridgeRunRoot } from './sandbox/netBridge.js';
 import { createSuperUpdateScheduler, shouldPokeSuper } from './super/needsYou.js';
@@ -141,6 +143,7 @@ import { computeSubtreeTimeline } from './subtreeTimeline.js';
 import { makeLoopbackStreamReplay } from './node/tunnelStream.js';
 import { RemoteAdapterProxy, createAdapterFor } from './node/proxyAdapter.js';
 import { sweepRemoteInStaging } from './node/artifacts.js';
+import { hostFacts } from './node/hostFacts.js';
 import { getRemoteHost, remoteHostIdFor } from './repositories/remoteHosts.js';
 import { usageCapabilitiesFor } from './usageCapabilities.js';
 import { resolveContextWindowWithFallback, setCatalogueContextWindowLookup, setContextWindowLearner } from './contextWindow.js';
@@ -150,6 +153,7 @@ import type {
   CompactionSettingsResponse, CreateConversationRequest, AgentStatus, CursorInsights, NotificationInput,
   RemoteHostView,
   AgentsLoginEvent,
+  SuperUpdatedFrame,
 } from '@tierwyn/shared';
 import { agentSupportsPermissionMode, BUILTIN_DESIGNATIONS, canonicalCapabilityProfileId, FALLBACK_CAPABILITY_PROFILE_ID, isKnownDesignation, normaliseTags, parseOptionalDesignation, steerClass } from '@tierwyn/shared';
 
@@ -884,6 +888,30 @@ const memoryRouteDeps = {
 };
 registerAgentMemoryRoutes(app, memoryRouteDeps);
 registerAgentSearchRoutes(app, { getDb: () => db });
+const superDispatchDeps = () => ({
+  sessionManager,
+  catalogue,
+  poke: (changed?: SuperUpdatedFrame['changed']) => superUpdates?.poke(changed),
+  noteActivity: (id: string) => superTracker?.noteActivity(id),
+  hubPortFor: (projectId: string) => hostFacts(getProject(db, projectId) ?? {}, PORT, viewRemoteHost).port,
+  announcePlan: (cardId: string, effect: PlanEffect) => {
+    void superAnnounce(cardId, effect);
+  },
+});
+const superDeliverDeps = () => ({
+  sessionManager,
+  poke: (changed?: SuperUpdatedFrame['changed']) => superUpdates?.poke(changed),
+  notify: (input: NotificationInput) => notifyOperator(db, input),
+});
+const superAnnounce = (cardId: string, effect: PlanEffect) =>
+  announcePlan(db, superDeliverDeps(), cardId, effect).catch((e) =>
+    console.warn('[super] plan announce failed:', e instanceof Error ? e.message : e));
+
+registerWorkOutcomeRoute(app, {
+  getDb: () => db,
+  poke: (changed) => superUpdates?.poke(changed),
+  noteActivity: (id) => superTracker?.noteActivity(id),
+});
 registerSuperAgentRoutes(app, {
   getDb: () => db,
   nodeHub: { link: (id) => nodeHub.link(id) },
@@ -893,12 +921,7 @@ registerSuperAgentRoutes(app, {
   catalogue,
   notify: (input) => notifyOperator(db, input),
   poke: (changed) => superUpdates?.poke(changed),
-  dispatchWorkRequest: (d, requestId, now) => dispatchWorkRequest(d, {
-    sessionManager,
-    catalogue,
-    poke: (changed) => superUpdates?.poke(changed),
-    noteActivity: (id) => superTracker?.noteActivity(id),
-  }, requestId, now),
+  dispatchWorkRequest: (d, requestId, now) => dispatchWorkRequest(d, superDispatchDeps(), requestId, now),
   dataDir,
   dbPath: DB_PATH,
 });
@@ -948,17 +971,11 @@ superTracker = new SuperSettlementTracker({
   probe: {
     isLive: (id) => sessionManager.inFlightSessionForConversation(id) !== undefined,
     hasPendingSteerWork: (id) => sessionManager.hasPendingSteerWork(id),
+    usagePending: (id) => usageWatcher.isPending(id),
   },
-  dispatch: {
-    sessionManager,
-    catalogue,
-    poke: (changed) => superUpdates?.poke(changed),
-    noteActivity: (id) => superTracker?.noteActivity(id),
-  },
-  deliver: {
-    sessionManager,
-    poke: (changed) => superUpdates?.poke(changed),
-  },
+  dispatch: superDispatchDeps(),
+  deliver: superDeliverDeps(),
+  release: { usage: agentUsageDeps, remoteHostView: viewRemoteHost },
 });
 
 // Cookie-only remote host catalogue. NodeHub owns /ws/node (wired at attachAuthenticatedWss).
@@ -978,12 +995,8 @@ registerSuperRoutes(app, {
   remoteHostView: viewRemoteHost,
   usage: agentUsageDeps,
   poke: (changed) => superUpdates?.poke(changed),
-  dispatchWorkRequest: (d, requestId, now) => dispatchWorkRequest(d, {
-    sessionManager,
-    catalogue,
-    poke: (changed) => superUpdates?.poke(changed),
-    noteActivity: (id) => superTracker?.noteActivity(id),
-  }, requestId, now),
+  dispatchWorkRequest: (d, requestId, now) => dispatchWorkRequest(d, superDispatchDeps(), requestId, now),
+  announcePlan: superAnnounce,
   deliverNotify: (req, kind) => deliverSuperNotify(db, {
     sessionManager,
     poke: (changed) => superUpdates?.poke(changed),
@@ -2091,6 +2104,8 @@ socketServer.on('connection', (ws: WebSocket) => {
       return;
     }
     if (frame.type === 'stop') {
+      const stopping = sessionManager.getSession(frame.sessionId)?.conversationId;
+      if (stopping) superStepIn(db, stopping);
       // Reply only to the requester. The side-effect (session_ended) is
       // broadcast separately via the SessionManager.deps.broadcast fan-out.
       const result = await sessionManager.stopSession(frame.sessionId, { initiatedBy: 'operator' });

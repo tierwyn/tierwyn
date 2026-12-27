@@ -2353,7 +2353,7 @@ export class SessionManager {
       remote: g.hostId != null,
     }));
     const grantFp = grantFingerprint(opts.db, superRow.id, superRow.settings.masks);
-    const wantFp = makeFingerprint('super', { v: 2, grantFp, limits: superRow.settings.limits });
+    const wantFp = makeFingerprint('super', { v: 3, grantFp, limits: superRow.settings.limits });
     const build = async (m: 'full' | 'stub') => m === 'full'
       ? buildSuperPreamble({
         superName: superRow.name,

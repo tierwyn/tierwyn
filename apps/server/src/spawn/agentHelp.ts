@@ -275,6 +275,24 @@ Same body, \`mode":"existing"\` plus \`"targetConversationId":"<CONVERSATION_ID>
 
 \`templateName\` is needed only for \`delegation:true\`; the resolved profile must be in that template's roster.
 
+## Plans (ordered steps)
+
+Add \`"ordered":true\` at top level only when a later step needs an earlier one. 2–8 steps, run one at a time in array order; the operator approves once. A project may appear more than once. Every step needs \`doneWhen\`.
+
+\`\`\`json
+{"origin":"operator_asked","ordered":true,"sharedNotes":"The new field is phoneNumber, a string, optional.","requests":[
+  {"projectId":"<SERVER_ID>","mode":"new","goal":"Add a phone number field to the API","doneWhen":"The API accepts and returns the field","pauseAfter":true,"intentQuote":"…","profile":"…","delegation":false,"rationale":"…"},
+  {"projectId":"<APP_ID>","mode":"new","goal":"Show the phone number on the profile","doneWhen":"The profile screen shows it","intentQuote":"…","profile":"…","delegation":false,"rationale":"…"}]}
+\`\`\`
+
+A step is done only when its agent reports so and its work has stopped without an error. Anything else pauses the plan; only the operator resumes it.
+
+## Notes
+
+- \`notes\` (per request, ≤4000 characters) and \`sharedNotes\` (top level, ≤4000, sent to **every** project on the card) work on any card. \`doneWhen\` is ≤300 characters.
+- Plain text only: hidden, zero-width, bidirectional and control characters are rejected.
+- Plans and cards with notes always need the operator's click, even with auto-approve on.
+
 ## 400 shapes
 
 - \`unknown_profile\` — returned only when no enabled profile has any token/fuzzy overlap with \`profile\`. Show 2–3 labels from \`atlas.profiles\` and ask once. Ambiguous or close profile names are auto-resolved to the top-ranked best guess (the operator can switch model on the card).
@@ -282,6 +300,9 @@ Same body, \`mode":"existing"\` plus \`"targetConversationId":"<CONVERSATION_ID>
 - \`limit_open_total\` / \`limit_open_project\` / \`limit_projects_per_card\` / \`limit_self_per_day\` / \`quota_floor\` — 409; wait or pick another project/agent.
 - \`profile_not_in_template\` — profile is not in \`templateName\`'s roster.
 - \`delegation_not_allowed\` — \`delegation:true\` without a spawn-capable template.
+- \`too_few_steps\` / \`too_many_steps\` / \`done_when_required\` — a plan needs 2–8 steps, each with \`doneWhen\`.
+- \`notes_too_long\` / \`hidden_text\` — shorten, or remove invisible characters.
+- \`step_agent_cannot_report\` — that agent gets no Tierwyn token, so it cannot run a plan step.
 `;
 
 const TOPIC_MD: Record<AgentHelpTopic, string> = {

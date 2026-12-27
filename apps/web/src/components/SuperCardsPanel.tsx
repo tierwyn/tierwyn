@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback } from 'react';
 import type { SuperCardDto, Project, AgentProfile } from '@tierwyn/shared';
 import { listSuperCards } from '../api.js';
 import { SuperCardView } from './SuperCardView.js';
+import { SuperPlanView } from './SuperPlanView.js';
+import { cardVisible } from '../superCards.js';
 
 export interface SuperCardsPanelProps {
   superId?: string;
@@ -24,8 +26,8 @@ export function SuperCardsPanel({
 
   const load = useCallback(() => {
     const ac = new AbortController();
-    listSuperCards({ superId, conversationId, status: 'proposed' }, ac.signal)
-      .then((res) => setCards(res.cards))
+    listSuperCards({ superId, conversationId }, ac.signal)
+      .then((res) => setCards(res.cards.filter((c) => cardVisible(c, Date.now()))))
       .catch(() => {});
     return () => ac.abort();
   }, [superId, conversationId]);
@@ -38,7 +40,15 @@ export function SuperCardsPanel({
 
   return (
     <div className="super-card-panel">
-      {cards.map((card) => (
+      {cards.map((card) => card.status === 'approved' ? (
+        <SuperPlanView
+          key={card.id}
+          card={card}
+          projects={projects}
+          onSelectConversation={onSelectConversation}
+          onChanged={load}
+        />
+      ) : (
         <SuperCardView
           key={card.id}
           card={card}

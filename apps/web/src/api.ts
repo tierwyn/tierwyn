@@ -2329,26 +2329,13 @@ export function listSuperCards(
   return getJson<{ cards: SuperCardDto[] }>(`/super/cards${qs ? `?${qs}` : ''}`, signal);
 }
 
-export function patchWorkRequest(
-  id: string,
-  patch: WorkRequestEditPatch,
-  superId?: string,
-): Promise<{ request: WorkRequestDto }> {
-  return patchJson<{ request: WorkRequestDto }>(
-    `/super/work-requests/${encodeURIComponent(id)}${superIdQuery(superId)}`,
-    patch,
-  );
-}
-
-export async function approveSuperCard(
-  id: string,
-  superId?: string,
-): Promise<{ card: SuperCardDto; results: unknown[] }> {
-  const r = await fetch(`${base}/super/cards/${encodeURIComponent(id)}/approve${superIdQuery(superId)}`, {
-    method: 'POST',
+/** Like postJson, but keeps the server's `decision` code (card_changed, not_granted, …). */
+async function superSend<T>(method: 'POST' | 'PATCH', path: string, body: unknown): Promise<T> {
+  const r = await fetch(`${base}${path}`, {
+    method,
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({}),
+    body: JSON.stringify(body),
   });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) {
@@ -2357,7 +2344,48 @@ export async function approveSuperCard(
       { status: r.status, decision: data.decision as string | undefined },
     );
   }
-  return data;
+  return data as T;
+}
+
+export function patchWorkRequest(
+  id: string,
+  patch: WorkRequestEditPatch & { revision: number },
+  superId?: string,
+): Promise<WorkRequestDto & { revision: number }> {
+  return superSend('PATCH', `/super/work-requests/${encodeURIComponent(id)}${superIdQuery(superId)}`, patch);
+}
+
+function superCardPath(id: string, action: string, superId?: string): string {
+  return `/super/cards/${encodeURIComponent(id)}${action}${superIdQuery(superId)}`;
+}
+
+export function patchSuperCard(
+  id: string,
+  body: { revision: number; sharedNotes?: string; requestIds?: string[] },
+  superId?: string,
+): Promise<{ card: SuperCardDto }> {
+  return superSend('PATCH', superCardPath(id, '', superId), body);
+}
+
+export function approveSuperCard(
+  id: string,
+  revision: number,
+  superId?: string,
+): Promise<{ card: SuperCardDto; results: unknown[] }> {
+  return superSend('POST', superCardPath(id, '/approve', superId), { revision });
+}
+
+export function resumeSuperCard(
+  id: string,
+  action: 'continue' | 'retry',
+  revision: number,
+  superId?: string,
+): Promise<{ card: SuperCardDto }> {
+  return superSend('POST', superCardPath(id, '/resume', superId), { action, revision });
+}
+
+export function stopSuperCard(id: string, revision: number, superId?: string): Promise<{ card: SuperCardDto }> {
+  return superSend('POST', superCardPath(id, '/stop', superId), { revision });
 }
 
 export function rejectSuperCard(id: string, superId?: string): Promise<{ card: SuperCardDto }> {

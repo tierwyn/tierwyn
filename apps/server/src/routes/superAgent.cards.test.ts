@@ -462,6 +462,19 @@ describe('POST /agent/super/cards', () => {
     expect(decisions.map((d) => d.kind)).toEqual(expect.arrayContaining(['proposed', 'approved']));
   });
 
+  it.each([
+    ['a plan', () => ({ ordered: true, requests: [{ ...draft(), doneWhen: 'ok' }, { ...draft(), doneWhen: 'ok' }] })],
+    ['shared notes', () => ({ sharedNotes: 'n', requests: [draft()] })],
+    ['request notes', () => ({ requests: [{ ...draft(), notes: 'n' }] })],
+  ])('auto-approve never covers %s', async (_name, body) => {
+    const row = ensureDefaultSuper(db, dataDir);
+    updateSuper(db, row.id, { settings: { ...row.settings, autoApproveWorkRequests: true } });
+    const res = await post('/agent/super/cards', { origin: 'operator_asked', ...body() });
+    expect(res.status).toBe(201);
+    expect(listCards(db, row.id)[0]?.status).toBe('proposed');
+    expect(dispatchWorkRequest).not.toHaveBeenCalled();
+  });
+
   it('autoApproveWorkRequests: true still enforces grants, kill switch, and limits', async () => {
     const row = ensureDefaultSuper(db, dataDir);
     updateSuper(db, row.id, { settings: { ...row.settings, autoApproveWorkRequests: true } });

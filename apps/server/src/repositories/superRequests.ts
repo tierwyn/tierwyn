@@ -1,6 +1,9 @@
 import { randomUUID } from 'crypto';
 import type { Database } from 'better-sqlite3';
 import type {
+  PauseReason,
+  PlanState,
+  StepOutcome,
   SuperCardDto,
   SuperPointer,
   WorkRequestDraft,
@@ -8,6 +11,7 @@ import type {
   WorkRequestOrigin,
   WorkRequestStatus,
 } from '@tierwyn/shared';
+import { redactAll } from '../secrets/redactAll.js';
 import { SuperError } from '../super/errors.js';
 
 export type {
@@ -28,6 +32,11 @@ interface CardRow {
   expires_at: number;
   created_at: number;
   decided_at: number | null;
+  ordered: number;
+  shared_notes: string;
+  revision: number;
+  plan_state: PlanState | null;
+  pause_reason: PauseReason | null;
 }
 
 interface RequestRow {
@@ -57,6 +66,17 @@ interface RequestRow {
   stuck_notified_at: number | null;
   notified_at: number | null;
   acked_at: number | null;
+  step_index: number;
+  done_when: string;
+  notes: string;
+  pause_after: number;
+  released_at: number | null;
+  attempt: number;
+  outcome: StepOutcome | null;
+  outcome_by: WorkRequestDto['outcomeBy'];
+  reported_outcome: WorkRequestDto['reportedOutcome'];
+  reported_summary: string | null;
+  outcome_reported_at: number | null;
 }
 
 function parsePointers(raw: string): SuperPointer[] {
@@ -91,6 +111,17 @@ function toRequest(r: RequestRow): WorkRequestDto {
     profileId: r.profile_id,
     delegation: r.delegation === 1,
     rationale: r.rationale,
+    stepIndex: r.step_index,
+    doneWhen: r.done_when,
+    notes: r.notes,
+    pauseAfter: r.pause_after === 1,
+    releasedAt: r.released_at,
+    attempt: r.attempt,
+    outcome: r.outcome,
+    outcomeBy: r.outcome_by,
+    reportedOutcome: r.reported_outcome,
+    reportedSummary: r.reported_summary,
+    outcomeReportedAt: r.outcome_reported_at,
   };
   if (r.target_conversation_id) dto.targetConversationId = r.target_conversation_id;
   if (r.template_name) dto.templateName = r.template_name;
@@ -107,13 +138,18 @@ function toCard(row: CardRow, requests: WorkRequestDto[]): SuperCardDto {
     status: row.status,
     expiresAt: row.expires_at,
     createdAt: row.created_at,
+    ordered: row.ordered === 1,
+    sharedNotes: row.shared_notes,
+    revision: row.revision,
+    planState: row.plan_state,
+    pauseReason: row.pause_reason,
     requests,
   };
 }
 
 function requestsForCard(db: Database, cardId: string): WorkRequestDto[] {
   const rows = db.prepare(
-    'SELECT * FROM super_work_requests WHERE card_id = ? ORDER BY created_at ASC',
+    'SELECT * FROM super_work_requests WHERE card_id = ? ORDER BY step_index ASC, rowid ASC',
   ).all(cardId) as RequestRow[];
   return rows.map(toRequest);
 }
@@ -126,23 +162,27 @@ export function createCard(
     origin: WorkRequestOrigin;
     ttlMs: number;
     drafts: WorkRequestDraft[];
+    ordered?: boolean;
+    sharedNotes?: string;
   },
 ): SuperCardDto {
   const now = Date.now();
   const cardId = randomUUID();
   const tx = db.transaction(() => {
     db.prepare(
-      `INSERT INTO super_cards (id, super_id, conversation_id, origin, status, expires_at, created_at)
-       VALUES (?, ?, ?, ?, 'proposed', ?, ?)`,
-    ).run(cardId, i.superId, i.conversationId, i.origin, now + i.ttlMs, now);
+      `INSERT INTO super_cards (id, super_id, conversation_id, origin, status, expires_at, created_at, ordered, shared_notes)
+       VALUES (?, ?, ?, ?, 'proposed', ?, ?, ?, ?)`,
+    ).run(cardId, i.superId, i.conversationId, i.origin, now + i.ttlMs, now,
+      i.ordered ? 1 : 0, redactAll(i.sharedNotes ?? ''));
     const insertReq = db.prepare(
       `INSERT INTO super_work_requests (
          id, super_id, requesting_conversation_id, card_id, project_id, mode,
          target_conversation_id, goal, intent_quote, origin, pointers, template_name,
-         profile_id, designation, delegation, rationale, status, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed', ?)`,
+         profile_id, designation, delegation, rationale, status, created_at,
+         step_index, done_when, notes, pause_after
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed', ?, ?, ?, ?, ?)`,
     );
-    for (const d of i.drafts) {
+    for (const [step, d] of i.drafts.entries()) {
       insertReq.run(
         randomUUID(),
         i.superId,
@@ -150,17 +190,21 @@ export function createCard(
         cardId,
         d.projectId,
         d.mode,
-        d.targetConversationId ?? null,
-        d.goal,
-        d.intentQuote,
+        d.mode === 'existing' ? d.targetConversationId ?? null : null,
+        redactAll(d.goal),
+        redactAll(d.intentQuote),
         i.origin,
         JSON.stringify(d.pointers ?? []),
         d.templateName ?? null,
         d.profileId,
         d.designation ?? null,
         d.delegation ? 1 : 0,
-        d.rationale,
+        redactAll(d.rationale),
         now,
+        step,
+        redactAll(d.doneWhen ?? ''),
+        redactAll(d.notes ?? ''),
+        d.pauseAfter ? 1 : 0,
       );
     }
   });
@@ -237,13 +281,13 @@ export function updateRequestDraft(
 ): WorkRequestDto {
   const existing = getRequest(db, id);
   if (!existing) throw new SuperError('not_found');
-  if (existing.status !== 'proposed') throw new SuperError('not_pending');
+  if (existing.status !== 'proposed' && existing.status !== 'waiting') throw new SuperError('not_pending');
   const next: WorkRequestDraft = {
     projectId: patch.projectId ?? existing.projectId,
     mode: patch.mode ?? existing.mode,
-    targetConversationId: patch.targetConversationId !== undefined
-      ? patch.targetConversationId
-      : existing.targetConversationId,
+    targetConversationId: (patch.mode ?? existing.mode) === 'new'
+      ? undefined
+      : patch.targetConversationId ?? existing.targetConversationId,
     goal: patch.goal ?? existing.goal,
     intentQuote: patch.intentQuote ?? existing.intentQuote,
     pointers: patch.pointers ?? existing.pointers,
@@ -252,27 +296,64 @@ export function updateRequestDraft(
     designation: patch.designation !== undefined ? patch.designation : existing.designation,
     delegation: patch.delegation ?? existing.delegation,
     rationale: patch.rationale ?? existing.rationale,
+    doneWhen: patch.doneWhen ?? existing.doneWhen,
+    notes: patch.notes ?? existing.notes,
+    pauseAfter: patch.pauseAfter ?? existing.pauseAfter,
   };
   db.prepare(
     `UPDATE super_work_requests SET
        project_id = ?, mode = ?, target_conversation_id = ?, goal = ?, intent_quote = ?,
-       pointers = ?, template_name = ?, profile_id = ?, designation = ?, delegation = ?, rationale = ?
-     WHERE id = ? AND status = 'proposed'`,
+       pointers = ?, template_name = ?, profile_id = ?, designation = ?, delegation = ?, rationale = ?,
+       done_when = ?, notes = ?, pause_after = ?
+     WHERE id = ? AND status IN ('proposed','waiting')`,
   ).run(
     next.projectId,
     next.mode,
     next.targetConversationId ?? null,
-    next.goal,
+    redactAll(next.goal),
     next.intentQuote,
     JSON.stringify(next.pointers ?? []),
     next.templateName ?? null,
     next.profileId,
     next.designation ?? null,
     next.delegation ? 1 : 0,
-    next.rationale,
+    redactAll(next.rationale),
+    redactAll(next.doneWhen ?? ''),
+    redactAll(next.notes ?? ''),
+    next.pauseAfter ? 1 : 0,
     id,
   );
+  bumpRevision(db, existing.cardId);
   return getRequest(db, id)!;
+}
+
+export function bumpRevision(db: Database, cardId: string): void {
+  db.prepare('UPDATE super_cards SET revision = revision + 1 WHERE id = ?').run(cardId);
+}
+
+/** Operator edit of a proposed card: shared notes, and plan step order or removal. */
+export function editProposedCard(
+  db: Database,
+  card: SuperCardDto,
+  i: { sharedNotes?: string; requestIds?: string[] },
+): SuperCardDto {
+  db.transaction(() => {
+    if (i.sharedNotes !== undefined) {
+      db.prepare('UPDATE super_cards SET shared_notes = ? WHERE id = ?').run(redactAll(i.sharedNotes), card.id);
+    }
+    if (i.requestIds) {
+      for (const r of card.requests) {
+        if (!i.requestIds.includes(r.id)) db.prepare('DELETE FROM super_work_requests WHERE id = ?').run(r.id);
+      }
+      i.requestIds.forEach((id, step) => {
+        db.prepare('UPDATE super_work_requests SET step_index = ? WHERE id = ?').run(step, id);
+      });
+      // Removing down to one step turns the plan into an ordinary card.
+      if (i.requestIds.length < 2) db.prepare('UPDATE super_cards SET ordered = 0 WHERE id = ?').run(card.id);
+    }
+    bumpRevision(db, card.id);
+  })();
+  return getCard(db, card.id)!;
 }
 
 export type RequestTransitionPatch = Partial<{
@@ -284,6 +365,9 @@ export type RequestTransitionPatch = Partial<{
   stuckNotifiedAt: number;
   ackedAt: number;
   targetConversationId: string;
+  releasedAt: number;
+  outcome: StepOutcome;
+  outcomeBy: 'agent' | 'server' | 'operator';
 }>;
 
 export function transitionRequest(
@@ -325,6 +409,18 @@ export function transitionRequest(
       sets.push('acked_at = ?');
       vals.push(patch.ackedAt);
     }
+    if (patch.releasedAt !== undefined) {
+      sets.push('released_at = ?');
+      vals.push(patch.releasedAt);
+    }
+    if (patch.outcome !== undefined) {
+      sets.push('outcome = ?');
+      vals.push(patch.outcome);
+    }
+    if (patch.outcomeBy !== undefined) {
+      sets.push('outcome_by = ?');
+      vals.push(patch.outcomeBy);
+    }
     if (patch.targetConversationId !== undefined) {
       sets.push('target_conversation_id = ?');
       vals.push(patch.targetConversationId);
@@ -347,7 +443,8 @@ export function stampDispatched(
   const r = db.prepare(
     `UPDATE super_work_requests
      SET dispatched_at = ?, target_conversation_id = ?
-     WHERE id = ? AND status = 'open' AND dispatched_at IS NULL`,
+     WHERE id = ? AND dispatched_at IS NULL
+       AND (status = 'open' OR (status = 'stuck' AND released_at IS NOT NULL))`,
   ).run(now, targetConversationId, id);
   return r.changes > 0;
 }
@@ -367,10 +464,14 @@ export function markSteppedIn(db: Database, conversationIds: string[]): string[]
   return ids;
 }
 
+export type SuperDecisionKind =
+  | 'proposed' | 'approved' | 'rejected' | 'edited' | 'expired' | 'limit_hit' | 'settled' | 'stuck' | 'dispatched'
+  | 'paused' | 'continued' | 'retried' | 'stopped' | 'accepted';
+
 export interface SuperDecisionRow {
   id: string;
   superId: string;
-  kind: 'proposed' | 'approved' | 'rejected' | 'edited' | 'expired' | 'limit_hit' | 'settled' | 'stuck' | 'dispatched';
+  kind: SuperDecisionKind;
   refId: string | null;
   detail: string;
   ts: number;
@@ -379,7 +480,7 @@ export interface SuperDecisionRow {
 export function recordDecision(
   db: Database,
   superId: string,
-  kind: 'proposed' | 'approved' | 'rejected' | 'edited' | 'expired' | 'limit_hit' | 'settled' | 'stuck' | 'dispatched',
+  kind: SuperDecisionKind,
   refId: string | null,
   detail: object,
 ): void {

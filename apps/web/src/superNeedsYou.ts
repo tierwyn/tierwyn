@@ -2,6 +2,7 @@ import { DISMISSABLE_NEEDS_YOU_KINDS, NEEDS_YOU_ORDER, type NeedsYouItem, type N
 
 const NEEDS_YOU_HEADINGS: Record<NeedsYouKind, string> = {
   pending_card: 'Approval cards',
+  paused_plan: 'Paused plans',
   stuck_request: 'Stuck requests',
   waiting_interaction: 'Agents waiting on you',
   errored_child: 'Errored children',

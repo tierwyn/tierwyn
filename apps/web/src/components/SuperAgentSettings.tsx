@@ -802,7 +802,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
             <div className="settings-row-label">
               <strong>Auto-approve work requests</strong>
               <div className="settings-row-desc">
-                Work you asked for starts without waiting for an approval card. Ideas the Coordinator proposes itself, and requests where it had to guess which model you meant, still wait for you. Read + delegate access, limits, and the kill switch still apply.
+                Work you asked for starts without waiting for an approval card. Plans, cards with notes, ideas the Coordinator proposes itself, and requests where it had to guess which model you meant always need your click. Read + delegate access, limits, and the kill switch still apply.
               </div>
             </div>
             <button

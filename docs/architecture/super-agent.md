@@ -345,7 +345,7 @@ Per-Coordinator boolean (default **off**), stored in `super_agents.settings_json
 origin === 'operator_asked' && !hasProfileGuess
 ```
 
-`hasProfileGuess` is true if any draft's profile resolved via best guess. `super_proposed` cards and guessed cards still wait for cookie approval. The 201 response then also carries `dispatched`, `queued`, and per-request `status` / `targetConversationId`. All limits, the kill switch, grant checks, and the `intent_not_operator` substring check still apply before approval. The preamble tells the Coordinator whether auto-approve is on.
+`hasProfileGuess` is true if any draft's profile resolved via best guess. `super_proposed` cards, guessed cards, [plans and cards with notes](#plans-and-notes) still wait for cookie approval. The 201 response then also carries `dispatched`, `queued`, and per-request `status` / `targetConversationId`. All limits, the kill switch, grant checks, and the `intent_not_operator` substring check still apply before approval. The preamble tells the Coordinator whether auto-approve is on.
 
 > [!WARNING]
 > Auto-approve removes the operator's cookie click from the loop for operator-asked cards: a prompt-injected Coordinator that can quote a substring of the operator's latest prompt can dispatch work into any `request`-granted project without review. Keep it off unless every `request` grant is a project you would let the Coordinator start work in unattended.
@@ -397,6 +397,16 @@ Re-enable requires a valid Claude Code `profileId` and drops grants for projects
 The header **Needs you** chip and Settings panel subscribe to WebSocket **`super_updated`** (operator-global; carries `superId`, optional `needsYou` counts, and `changed` hints).
 
 ---
+
+## Plans and notes
+
+A card with `ordered: true` is a **plan**: 2–8 steps run one at a time, approved once. A project may appear more than once, and every step needs a `doneWhen` (≤300 characters). Any card may carry `notes` per request and `sharedNotes` for every project on it (≤4000 characters each, plain text; hidden, bidirectional, zero-width and control characters are refused; known secrets are redacted on save). **Plans and cards with notes always need one click**, even with auto-approve on.
+
+While the card is pending the operator can edit every field, reorder or remove steps. Each edit raises the card `revision`; approval sends the revision on screen and gets 409 `card_changed` if it moved.
+
+A step's agent reports with `POST /agent/work-requests/:id/outcome` (`{ "outcome": "done" | "blocked", "summary" }`, its own session token). Once the step's chat and its children have been quiet for two checks at least 5 s apart (and no usage-limit recovery is pending), Tierwyn decides, first match wins: never prompted → unconfirmed; last turn errored → failed; a report newer than the last prompt or steer → that report; no report → one reminder; otherwise unconfirmed. Only **done** starts the next step. Silence is never success.
+
+Anything else pauses the plan, as do "Check with me before the next step", lost access, the usage limit, disabling the Coordinator and the emergency stop. Only the operator resumes: **Try again**, **Accept and continue** / **Continue**, or **Stop plan** (cancels steps not yet started; a running step is left alone). The Coordinator is woken only when a plan pauses or ends.
 
 ## Settlement and notify
 
@@ -459,6 +469,9 @@ Cookies are stripped on forwarded hub requests.
 | `PATCH /super/work-requests/:id` | Edit open draft |
 | `POST /super/cards/:id/approve` | Approve and dispatch (the only approval path unless `autoApproveWorkRequests` is on) |
 | `POST /super/cards/:id/reject` | Reject |
+| `PATCH /super/cards/:id` | `{ revision, sharedNotes?, requestIds? }` on a pending card (reorder / remove steps) |
+| `POST /super/cards/:id/resume` | `{ action: "continue" \| "retry", revision }` on a paused plan |
+| `POST /super/cards/:id/stop` | `{ revision }`; cancel steps not yet started |
 | `POST /super/work-requests/:id/ack` | Acknowledge Needs you item |
 | `GET /super/needs-you` | Needs you payload |
 | `POST /super/needs-you/dismiss` | Dismiss `errored_child` / `stale_task` / `stuck_request` |
@@ -467,7 +480,7 @@ Cookies are stripped on forwarded hub requests.
 
 ## Database
 
-Migrations **003** (`super_agents`, `super_grants`, `remote_hosts.super_access`), **004** (`super_cards`, `super_work_requests`, `super_decisions`), **005** (`needs_you_dismissals`), and **006** (`super_agents.conversation_id`). Next new migration is **7**.
+Migrations **003** (`super_agents`, `super_grants`, `remote_hosts.super_access`), **004** (`super_cards`, `super_work_requests`, `super_decisions`), **005** (`needs_you_dismissals`), and **006** (`super_agents.conversation_id`). **012** (`super_plans`) adds plan and note columns.
 
 ---
 

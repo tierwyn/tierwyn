@@ -4,6 +4,9 @@ import { Modal } from './Modal.js';
 import { groupNeedsYou, isNeedsYouDismissable } from '../superNeedsYou.js';
 import { listSuperCards, ackWorkRequest, dismissNeedsYou } from '../api.js';
 import { SuperCardView } from './SuperCardView.js';
+import { SuperPlanView } from './SuperPlanView.js';
+
+const hasCard = (i: NeedsYouItem) => i.kind === 'pending_card' || i.kind === 'paused_plan';
 
 export interface SuperNeedsYouSection {
   superId: string;
@@ -47,15 +50,15 @@ export function SuperNeedsYouModal({
   const pendingSuperIdsKey = useMemo(
     () =>
       sections
-        .filter((s) => s.items.some((i) => i.kind === 'pending_card'))
-        .map((s) => `${s.superId}:${s.items.filter((i) => i.kind === 'pending_card').length}`)
+        .filter((s) => s.items.some(hasCard))
+        .map((s) => `${s.superId}:${s.items.filter(hasCard).length}`)
         .join(','),
     [sections],
   );
 
   useEffect(() => {
     const superIdsWithCards = sections
-      .filter((s) => s.items.some((i) => i.kind === 'pending_card'))
+      .filter((s) => s.items.some(hasCard))
       .map((s) => s.superId);
     if (superIdsWithCards.length === 0) {
       setCardsById({});
@@ -64,7 +67,7 @@ export function SuperNeedsYouModal({
     const ac = new AbortController();
     Promise.all(
       superIdsWithCards.map((sid) =>
-        listSuperCards({ superId: sid, status: 'proposed' }, ac.signal)
+        listSuperCards({ superId: sid }, ac.signal)
           .then((res) => res.cards)
           .catch(() => [] as SuperCardDto[]),
       ),
@@ -145,7 +148,7 @@ export function SuperNeedsYouModal({
                     <h3 className="super-needs-you-heading">{group.heading}</h3>
                     <ul className="super-needs-you-list">
                       {group.items.map((item) => {
-                        const card = item.kind === 'pending_card' ? cardsById[item.refId] : undefined;
+                        const card = hasCard(item) ? cardsById[item.refId] : undefined;
                         const dismissKey = `${sec.superId}:${item.kind}:${item.refId}`;
                         return (
                           <li key={`${item.kind}:${item.refId}`} className="super-needs-you-item">
@@ -201,13 +204,22 @@ export function SuperNeedsYouModal({
                             </div>
                             {card && (
                               <div className="super-needs-you-card-wrap">
-                                <SuperCardView
-                                  card={card}
-                                  projects={projects}
-                                  profiles={profiles}
-                                  onSelectConversation={onJump}
-                                  onSettled={onRefresh}
-                                />
+                                {card.status === 'approved' ? (
+                                  <SuperPlanView
+                                    card={card}
+                                    projects={projects}
+                                    onSelectConversation={onJump}
+                                    onChanged={onRefresh}
+                                  />
+                                ) : (
+                                  <SuperCardView
+                                    card={card}
+                                    projects={projects}
+                                    profiles={profiles}
+                                    onSelectConversation={onJump}
+                                    onSettled={onRefresh}
+                                  />
+                                )}
                               </div>
                             )}
                           </li>

@@ -60,17 +60,26 @@ export async function approveCard(
   deps: SuperCardDeps,
   cardId: string,
   now: number,
+  /** The revision the operator is looking at; omitted for automatic approval. */
+  revision?: number,
 ): Promise<{ card: SuperCardDto; dispatched: string[]; queued: string[] }> {
   sweepExpiredCards(db, now);
   const card = getCard(db, cardId);
   if (!card || card.status !== 'proposed') throw new SuperError('card_not_pending');
+  if (revision !== undefined && card.revision !== revision) throw new SuperError('card_changed');
   const superAgent = getSuper(db, card.superId);
   if (!superAgent) throw new SuperError('not_found');
   const catalogue = deps.catalogue ?? { getProfile: () => undefined };
   const fail = validateProposal(
     db,
     superAgent,
-    { conversationId: card.conversationId, origin: card.origin, drafts: card.requests },
+    {
+      conversationId: card.conversationId,
+      origin: card.origin,
+      drafts: card.requests,
+      ordered: card.ordered,
+      sharedNotes: card.sharedNotes,
+    },
     {
       quotaPct: await loadQuotaPct(deps.usage, (id) => catalogue.getProfile(id)),
       now: () => now,
@@ -80,12 +89,22 @@ export async function approveCard(
     { atApproval: true, excludeCardId: card.id },
   );
   if (fail) throw new SuperError(fail.code, fail.message);
-  if (!setCardStatus(db, card.id, 'approved', now)) throw new SuperError('card_not_pending');
+  db.transaction(() => {
+    // An edit may have landed during the usage probe above.
+    if (getCard(db, card.id)!.revision !== card.revision) throw new SuperError('card_changed');
+    if (!setCardStatus(db, card.id, 'approved', now)) throw new SuperError('card_not_pending');
+    if (card.ordered) db.prepare(`UPDATE super_cards SET plan_state = 'running' WHERE id = ?`).run(card.id);
+    card.requests.forEach((req, i) => {
+      if (req.status !== 'proposed') return;
+      if (!card.ordered) transitionRequest(db, req.id, ['proposed'], 'open', { decidedAt: now });
+      else if (i === 0) transitionRequest(db, req.id, ['proposed'], 'open', { decidedAt: now, releasedAt: now });
+      else transitionRequest(db, req.id, ['proposed'], 'waiting', { decidedAt: now });
+    });
+  })();
   const dispatched: string[] = [];
   const queued: string[] = [];
-  for (const req of card.requests) {
+  for (const req of card.ordered ? card.requests.slice(0, 1) : card.requests) {
     if (req.status !== 'proposed') continue;
-    transitionRequest(db, req.id, ['proposed'], 'open', { decidedAt: now });
     const result = await deps.dispatchWorkRequest(db, req.id, now);
     if (result === 'queued') queued.push(req.id);
     else if (result === 'dispatched') dispatched.push(req.id);

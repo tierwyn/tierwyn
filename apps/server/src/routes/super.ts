@@ -47,7 +47,10 @@ import {
   type DispatchResult,
   type SuperCardDeps,
 } from '../super/cards.js';
+import { releaseCheck, resumePlan, stopPlan, type PlanEffect, pauseAllPlans } from '../super/plan.js';
+import { checkSharedNotes, checkText, loadQuotaPct, type ValidationFailure } from '../super/validate.js';
 import {
+  editProposedCard,
   getCard,
   getRequest,
   listCards,
@@ -65,6 +68,7 @@ export interface SuperRouteDeps extends SuperLifecycleDeps, Partial<SuperCardDep
   dispatchWorkRequest?: (db: Database, requestId: string, now: number) => Promise<DispatchResult>;
   poke?: (changed?: SuperUpdatedFrame['changed']) => void;
   deliverNotify?: (req: WorkRequestDto, kind: 'settled' | 'stuck') => Promise<'delivered' | 'stored'>;
+  announcePlan?: (cardId: string, effect: PlanEffect) => Promise<void>;
 }
 
 function statusFor(code: string): number {
@@ -81,6 +85,9 @@ function statusFor(code: string): number {
     case 'super_has_open_work':
     case 'card_not_pending':
     case 'not_pending':
+    case 'card_changed':
+    case 'plan_not_paused':
+    case 'plan_not_active':
       return 409;
     case 'insufficient_level':
       return 403;
@@ -91,16 +98,32 @@ function statusFor(code: string): number {
   }
 }
 
+const BAD_INPUT = new Set([
+  'bad_request', 'goal_too_long', 'notes_too_long', 'hidden_text', 'done_when_required',
+]);
+
+function reject(f: ValidationFailure | null): void {
+  if (f) throw new SuperError(f.code, f.message);
+}
+
+function requireRevision(body: unknown): number {
+  const revision = (body as { revision?: unknown } | undefined)?.revision;
+  if (!Number.isInteger(revision)) throw new SuperError('bad_request', 'revision is required');
+  return revision as number;
+}
+
+const lf = (v: unknown): unknown => (typeof v === 'string' ? v.replace(/\r\n/g, '\n') : v);
+
 function sendDecision(res: Response, e: unknown): boolean {
   if (!(e instanceof SuperError)) return false;
-  const status = e.code === 'not_found' ? 404 : 409;
+  const status = e.code === 'not_found' ? 404 : BAD_INPUT.has(e.code) ? 400 : 409;
   res.status(status).json({ error: e.message, code: e.code, decision: e.code, ...(e.extra ?? {}) });
   return true;
 }
 
 const EDIT_FIELDS = [
   'mode', 'targetConversationId', 'goal', 'templateName', 'profileId',
-  'designation', 'delegation', 'pointers',
+  'designation', 'delegation', 'pointers', 'doneWhen', 'notes', 'pauseAfter',
 ] as const satisfies readonly (keyof WorkRequestDraft)[];
 
 function sendErr(res: Response, e: unknown): boolean {
@@ -174,6 +197,7 @@ async function patchSuper(
     droppedGrants = result.droppedGrants;
   }
   if (!row.settings.killSwitch && current.settings.killSwitch) {
+    pauseAllPlans(db, row.id, 'kill_switch');
     await reapSuperSessions(db, deps, row.id);
   }
   if (JSON.stringify(current.settings.masks) !== prevMasks) {
@@ -456,6 +480,85 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
     }
   });
 
+  const owned = (req: Request) => {
+    const db = deps.getDb();
+    const row = requireSuper(db, req);
+    const card = getCard(db, String(req.params.id));
+    if (!card || card.superId !== row.id) throw new SuperError('not_found');
+    return { db, row, card };
+  };
+
+  app.patch('/super/cards/:id', (req, res) => {
+    try {
+      const { db, card } = owned(req);
+      if (card.status !== 'proposed') throw new SuperError('card_not_pending');
+      if (card.revision !== requireRevision(req.body)) throw new SuperError('card_changed');
+      const body = req.body as { sharedNotes?: unknown; requestIds?: unknown };
+      let sharedNotes: string | undefined;
+      if (body.sharedNotes !== undefined) {
+        sharedNotes = lf(body.sharedNotes) as string;
+        if (typeof sharedNotes !== 'string') throw new SuperError('bad_request');
+        reject(checkSharedNotes(sharedNotes));
+      }
+      let requestIds: string[] | undefined;
+      if (body.requestIds !== undefined) {
+        const ids = body.requestIds;
+        const known = new Set(card.requests.map((r) => r.id));
+        if (!card.ordered || !Array.isArray(ids) || ids.length === 0 || new Set(ids).size !== ids.length
+          || !ids.every((id) => typeof id === 'string' && known.has(id))) {
+          throw new SuperError('bad_request', 'requestIds must list this plan\'s steps, each once');
+        }
+        requestIds = ids as string[];
+      }
+      const updated = editProposedCard(db, card, { sharedNotes, requestIds });
+      recordDecision(db, card.superId, 'edited', card.id, {
+        fields: [...(sharedNotes !== undefined ? ['sharedNotes'] : []), ...(requestIds ? ['steps'] : [])],
+      });
+      deps.poke?.({ cardIds: [card.id] });
+      res.json({ card: updated });
+    } catch (e) {
+      if (!sendDecision(res, e)) throw e;
+    }
+  });
+
+  app.post('/super/cards/:id/resume', async (req, res) => {
+    try {
+      const { db, row, card } = owned(req);
+      const revision = requireRevision(req.body);
+      const action = (req.body as { action?: unknown }).action;
+      if (action !== 'continue' && action !== 'retry') throw new SuperError('bad_request', 'action must be continue or retry');
+      if (getSuperGlobalSettings(db).killSwitch || row.settings.killSwitch) throw new SuperError('kill_switch');
+      if (!row.enabled) throw new SuperError('super_disabled');
+      const catalogue = deps.catalogue ?? { getProfile: () => undefined };
+      const check = releaseCheck(db, {
+        catalogue,
+        remoteHostView: deps.remoteHostView,
+        now: () => Date.now(),
+        quotaPct: await loadQuotaPct(deps.usage, (id) => catalogue.getProfile(id)),
+      });
+      const now = Date.now();
+      const effect = resumePlan(db, card.id, { action, revision, now, check });
+      if (effect.kind === 'released') await deps.dispatchWorkRequest?.(db, effect.requestId, now);
+      else await deps.announcePlan?.(card.id, effect);
+      deps.poke?.({ cardIds: [card.id] });
+      res.json({ card: getCard(db, card.id) });
+    } catch (e) {
+      if (!sendDecision(res, e)) throw e;
+    }
+  });
+
+  app.post('/super/cards/:id/stop', async (req, res) => {
+    try {
+      const { db, card } = owned(req);
+      const effect = stopPlan(db, card.id, requireRevision(req.body), Date.now());
+      await deps.announcePlan?.(card.id, effect);
+      deps.poke?.({ cardIds: [card.id] });
+      res.json({ card: getCard(db, card.id) });
+    } catch (e) {
+      if (!sendDecision(res, e)) throw e;
+    }
+  });
+
   app.patch('/super/work-requests/:id', (req, res) => {
     try {
       const db = deps.getDb();
@@ -467,14 +570,21 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
       const fields: string[] = [];
       for (const key of EDIT_FIELDS) {
         if (body[key] !== undefined) {
-          (patch as Record<string, unknown>)[key] = body[key];
+          (patch as Record<string, unknown>)[key] = lf(body[key]);
           fields.push(key);
         }
       }
+      const card = getCard(db, existing.cardId)!;
+      if (card.revision !== requireRevision(body)) throw new SuperError('card_changed');
+      for (const key of ['goal', 'doneWhen', 'notes'] as const) {
+        if (patch[key] !== undefined && typeof patch[key] !== 'string') throw new SuperError('bad_request');
+      }
+      if (patch.pauseAfter !== undefined && typeof patch.pauseAfter !== 'boolean') throw new SuperError('bad_request');
+      reject(checkText({ ...existing, ...patch }, card.ordered));
       const updated = updateRequestDraft(db, existing.id, patch);
       recordDecision(db, existing.superId, 'edited', existing.id, { fields });
-      deps.poke?.({ requestIds: [existing.id] });
-      res.json(updated);
+      deps.poke?.({ cardIds: [existing.cardId], requestIds: [existing.id] });
+      res.json({ ...updated, revision: getCard(db, existing.cardId)!.revision });
     } catch (e) {
       if (!sendDecision(res, e)) throw e;
     }
@@ -486,6 +596,7 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
       const row = requireSuper(db, req);
       const card = getCard(db, req.params.id);
       if (!card || card.superId !== row.id) throw new SuperError('not_found');
+      const revision = requireRevision(req.body);
       const now = Date.now();
       const result = await approveCard(db, {
         catalogue: deps.catalogue,
@@ -493,7 +604,7 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
         dispatchWorkRequest: deps.dispatchWorkRequest ?? (async () => 'skipped'),
         poke: deps.poke,
         usage: deps.usage,
-      }, req.params.id, now);
+      }, req.params.id, now, revision);
       res.json(result);
     } catch (e) {
       if (!sendDecision(res, e)) throw e;

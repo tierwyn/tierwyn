@@ -23,6 +23,7 @@ import { unlinkTtsWavPaths } from '../repositories/ttsRecordings.js';
 import { grantedProjects } from './access.js';
 import { expirePendingCards } from './cards.js';
 import { SuperError } from './errors.js';
+import { activePlanCount, pauseAllPlans } from './plan.js';
 import { revokeSpawnTokensForConversation } from '../spawn/tokens.js';
 
 export interface SuperLifecycleDeps {
@@ -80,6 +81,7 @@ export async function setSuperEnabled(
   if (!enabled) {
     await reapSuperSessions(db, deps, superId);
     expirePendingCards(db, superId);
+    pauseAllPlans(db, superId, 'disabled');
     return { super: updateSuper(db, superId, { enabled: false }), droppedGrants: [] };
   }
   requireSuperProfile(db, row.profileId);
@@ -118,6 +120,7 @@ export async function setSuperGlobalKillSwitch(
     for (const row of listSupers(db)) {
       await reapSuperSessions(db, deps, row.id);
       expirePendingCards(db, row.id);
+      pauseAllPlans(db, row.id, 'kill_switch');
     }
   }
   return next;
@@ -156,9 +159,10 @@ export async function deleteSuper(
   if (!row) throw new SuperError('not_found');
 
   const openWork = listRequests(db, superId, { status: ['open', 'stuck'] });
-  if (openWork.length > 0 && !opts?.force) {
+  const plans = activePlanCount(db, superId);
+  if ((openWork.length > 0 || plans > 0) && !opts?.force) {
     throw new SuperError('super_has_open_work', 'Coordinator has open or stuck work requests', {
-      count: openWork.length,
+      count: openWork.length || plans,
     });
   }
 

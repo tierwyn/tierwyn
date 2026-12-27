@@ -3,6 +3,8 @@ import {
   DISMISSABLE_NEEDS_YOU_KINDS,
   isTaskStale,
   NEEDS_YOU_ORDER,
+  PAUSE_REASON_TEXT,
+  type PauseReason,
   type NeedsYouDto,
   type NeedsYouItem,
   type NeedsYouKind,
@@ -70,6 +72,7 @@ export function shouldPokeSuper(payload: object): boolean {
 function emptyCounts(): Record<NeedsYouKind, number> {
   return {
     pending_card: 0,
+    paused_plan: 0,
     stuck_request: 0,
     waiting_interaction: 0,
     errored_child: 0,
@@ -218,10 +221,10 @@ function p4Items(db: Database, superId: string, _now: number): NeedsYouItem[] {
   const items: NeedsYouItem[] = [];
   const cards = db.prepare(
     `SELECT c.id, c.conversation_id, c.created_at,
-            (SELECT r.project_id FROM super_work_requests r WHERE r.card_id = c.id ORDER BY r.created_at LIMIT 1) AS project_id,
-            (SELECT r.goal FROM super_work_requests r WHERE r.card_id = c.id ORDER BY r.created_at LIMIT 1) AS goal,
-            (SELECT r.profile_id FROM super_work_requests r WHERE r.card_id = c.id ORDER BY r.created_at LIMIT 1) AS profile_id,
-            (SELECT r.rationale FROM super_work_requests r WHERE r.card_id = c.id ORDER BY r.created_at LIMIT 1) AS rationale
+            (SELECT r.project_id FROM super_work_requests r WHERE r.card_id = c.id ORDER BY r.step_index LIMIT 1) AS project_id,
+            (SELECT r.goal FROM super_work_requests r WHERE r.card_id = c.id ORDER BY r.step_index LIMIT 1) AS goal,
+            (SELECT r.profile_id FROM super_work_requests r WHERE r.card_id = c.id ORDER BY r.step_index LIMIT 1) AS profile_id,
+            (SELECT r.rationale FROM super_work_requests r WHERE r.card_id = c.id ORDER BY r.step_index LIMIT 1) AS rationale
        FROM super_cards c WHERE c.super_id = ? AND c.status = 'proposed'`,
   ).all(superId) as {
     id: string; conversation_id: string; created_at: number; project_id: string | null; goal: string | null;
@@ -240,8 +243,32 @@ function p4Items(db: Database, superId: string, _now: number): NeedsYouItem[] {
       detail: cardDetail ? truncate(cardDetail, DETAIL_MAX) : null,
     });
   }
+  const paused = db.prepare(
+    `SELECT c.id, c.conversation_id, c.created_at, c.pause_reason, r.project_id, r.goal, r.settled_at
+       FROM super_cards c
+       JOIN super_work_requests r ON r.card_id = c.id AND r.step_index = (
+         SELECT MAX(x.step_index) FROM super_work_requests x
+          WHERE x.card_id = c.id AND x.status IN ('open','stuck','settled'))
+      WHERE c.super_id = ? AND c.plan_state = 'paused'`,
+  ).all(superId) as {
+    id: string; conversation_id: string; created_at: number; pause_reason: PauseReason;
+    project_id: string; goal: string; settled_at: number | null;
+  }[];
+  for (const c of paused) {
+    items.push({
+      kind: 'paused_plan',
+      refId: c.id,
+      projectId: c.project_id,
+      conversationId: c.conversation_id,
+      title: c.goal,
+      since: c.settled_at ?? c.created_at,
+      action: 'Resume or stop plan',
+      detail: PAUSE_REASON_TEXT[c.pause_reason],
+    });
+  }
   const stuck = db.prepare(
-    `SELECT id, project_id, requesting_conversation_id, goal, decided_at, created_at
+    `SELECT id, project_id, requesting_conversation_id, goal,
+            COALESCE(dispatched_at, released_at, decided_at) AS decided_at, created_at
        FROM super_work_requests WHERE super_id = ? AND status = 'stuck'`,
   ).all(superId) as { id: string; project_id: string; requesting_conversation_id: string; goal: string; decided_at: number | null; created_at: number }[];
   for (const r of stuck) {
@@ -259,7 +286,8 @@ function p4Items(db: Database, superId: string, _now: number): NeedsYouItem[] {
   const stored = db.prepare(
     `SELECT id, project_id, requesting_conversation_id, goal, settled_at, created_at, result_summary
        FROM super_work_requests
-      WHERE super_id = ? AND status = 'settled' AND notified_at IS NULL AND acked_at IS NULL`,
+      WHERE super_id = ? AND status = 'settled' AND notified_at IS NULL AND acked_at IS NULL
+        AND released_at IS NULL`,
   ).all(superId) as {
     id: string; project_id: string; requesting_conversation_id: string; goal: string;
     settled_at: number | null; created_at: number; result_summary: string | null;
@@ -348,7 +376,8 @@ export function createSuperUpdateScheduler(i: {
     for (const row of supers) {
       const dto = computeNeedsYou(db, row.id, now, isLiveSession);
       const key = `${dto.items.length}:${JSON.stringify(changed ?? null)}`;
-      if (key === lastKeys.get(row.id)) continue;
+      // A repeated poke about the same card is a real change (a plan moving on).
+      if (!changed && key === lastKeys.get(row.id)) continue;
       lastKeys.set(row.id, key);
       const frame: SuperUpdatedFrame = {
         type: 'super_updated',

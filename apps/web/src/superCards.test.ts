@@ -9,6 +9,9 @@ import {
   draftErrors,
   cardBadge,
   expiresInLabel,
+  moveStep,
+  removeStep,
+  cardVisible,
 } from './superCards.js';
 
 function makeRequest(overrides: Partial<WorkRequestDto> = {}): WorkRequestDto {
@@ -37,6 +40,17 @@ function makeRequest(overrides: Partial<WorkRequestDto> = {}): WorkRequestDto {
     designation: 'implementer',
     delegation: true,
     rationale: 'Auth test is broken',
+    stepIndex: 0,
+    doneWhen: '',
+    notes: '',
+    pauseAfter: false,
+    releasedAt: null,
+    attempt: 1,
+    outcome: null,
+    outcomeBy: null,
+    reportedOutcome: null,
+    reportedSummary: null,
+    outcomeReportedAt: null,
     ...overrides,
   };
 }
@@ -51,6 +65,11 @@ function makeCard(overrides: Partial<SuperCardDto> = {}): SuperCardDto {
     expiresAt: 1_000_000 + 24 * 3600_000,
     createdAt: 1_000_000,
     requests: [makeRequest()],
+    ordered: false,
+    sharedNotes: '',
+    revision: 1,
+    planState: null,
+    pauseReason: null,
     ...overrides,
   };
 }
@@ -253,5 +272,45 @@ describe('superCards', () => {
     expect(expiresInLabel(now + 45 * 60_000, now)).toBe('45m left');
     expect(expiresInLabel(now - 1000, now)).toBe('expired');
     expect(expiresInLabel(now, now)).toBe('expired');
+  });
+});
+
+describe('plan drafts', () => {
+  const two = (over: Partial<WorkRequestDto> = {}) =>
+    makeCard({ ordered: true, requests: [makeRequest({ id: 'a', ...over }), makeRequest({ id: 'b' })] });
+
+  it('a refresh keeps edited rows, order and shared notes', () => {
+    let draft = editRequest(initDraft(two()), 'a', { pauseAfter: true });
+    draft = moveStep({ ...draft, sharedNotes: 'mine', sharedDirty: true }, 'b', -1);
+    const next = refreshDraft(draft, two({ goal: 'changed elsewhere' }));
+    expect(next.requests.map((r) => r.id)).toEqual(['b', 'a']);
+    expect(next.requests[1]).toMatchObject({ pauseAfter: true, goal: 'Fix the failing test in auth' });
+    expect(requestPatch(next.requests[1]!)).toMatchObject({ goal: 'Fix the failing test in auth', doneWhen: '' });
+    expect(next.sharedNotes).toBe('mine');
+  });
+
+  it('a removed step stays removed, and doneWhen is required only in a plan', () => {
+    const draft = removeStep(initDraft(two()), 'a');
+    expect(refreshDraft(draft, two()).requests.map((r) => r.id)).toEqual(['b']);
+    expect(draftErrors(initDraft(two()), true).a).toBeDefined();
+    expect(draftErrors(draft, true)).toEqual({});
+  });
+
+  it('shows running plans, and finished ones for a day', () => {
+    const done = makeCard({ status: 'approved', ordered: true, planState: 'done' });
+    expect(cardVisible({ ...done, planState: 'running' }, 1e12)).toBe(true);
+    expect(cardVisible(done, 1_000_000 + 3600_000)).toBe(true);
+    expect(cardVisible(done, 1_000_000 + 25 * 3600_000)).toBe(false);
+    expect(cardVisible(makeCard({ status: 'approved' }), 1_000_000)).toBe(false);
+  });
+});
+
+describe('draft base revision', () => {
+  it('follows the card while clean, and stays where the edit started once dirty', () => {
+    const clean = refreshDraft(initDraft(makeCard()), makeCard({ revision: 2 }));
+    expect(clean.baseRevision).toBe(2);
+    const edited = editRequest(clean, 'wr-1', { goal: 'mine' });
+    expect(refreshDraft(edited, makeCard({ revision: 3 })).baseRevision).toBe(2);
+    expect(refreshDraft({ ...edited, baseRevision: undefined }, makeCard({ revision: 3 })).baseRevision).toBe(3);
   });
 });

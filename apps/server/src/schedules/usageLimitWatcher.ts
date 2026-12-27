@@ -146,6 +146,8 @@ export interface UsageLimitWatcherDeps {
 export interface UsageLimitWatcher {
   arm(c: LimitCandidate): void;
   drainLayer2(now: number): Promise<Layer2Action[]>;
+  /** A candidate is armed or being probed: the turn may still be resumed. */
+  isPending(conversationId: string): boolean;
   // sweepLayer3 is added in Phase 6; omitted in Phase 5.
 }
 
@@ -184,6 +186,7 @@ export function createUsageLimitWatcher(deps: UsageLimitWatcherDeps): UsageLimit
   }
 
   let draining = false;
+  const probing = new Set<string>();
 
   return {
     arm(c: LimitCandidate): void {
@@ -201,12 +204,17 @@ export function createUsageLimitWatcher(deps: UsageLimitWatcherDeps): UsageLimit
       armed.set(c.conversationId, c);
     },
 
+    isPending(conversationId: string): boolean {
+      return armed.has(conversationId) || probing.has(conversationId);
+    },
+
     async drainLayer2(now: number): Promise<Layer2Action[]> {
       if (draining) return [];
       draining = true;
       try {
         return await drain(now);
       } finally {
+        probing.clear();
         draining = false;
       }
     },
@@ -215,7 +223,10 @@ export function createUsageLimitWatcher(deps: UsageLimitWatcherDeps): UsageLimit
   async function drain(now: number): Promise<Layer2Action[]> {
     // The rest stays armed for the next tick.
     const candidates = [...armed.values()].slice(0, AUTO_RESUME_SWEEP_CAP);
-    for (const c of candidates) armed.delete(c.conversationId);
+    for (const c of candidates) {
+      armed.delete(c.conversationId);
+      probing.add(c.conversationId);
+    }
     if (candidates.length === 0) return [];
 
     // Group candidates by the signalling session's agentType:model BEFORE

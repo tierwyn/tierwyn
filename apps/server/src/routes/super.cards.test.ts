@@ -59,6 +59,7 @@ function draft(over: Partial<WorkRequestDraft> = {}): WorkRequestDraft {
     targetConversationId: over.targetConversationId,
     templateName: over.templateName,
     designation: over.designation,
+    doneWhen: over.doneWhen,
   };
 }
 
@@ -184,7 +185,7 @@ describe('cookie card review', () => {
     registerSuperRoutes(appHigh, deps(usageStub(90)));
     await new Promise<void>((r) => { server = appHigh.listen(0, '127.0.0.1', () => r()); });
     base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-    const blocked = await json('POST', `/super/cards/${cardHigh.id}/approve`);
+    const blocked = await json('POST', `/super/cards/${cardHigh.id}/approve`, { revision: cardHigh.revision });
     expect(blocked.status).toBe(409);
     expect(blocked.body.decision ?? blocked.body.code).toBe('quota_floor');
     expect(getCard(getDb(), cardHigh.id)?.status).toBe('proposed');
@@ -195,7 +196,7 @@ describe('cookie card review', () => {
     registerSuperRoutes(appLow, deps(usageStub(84)));
     await new Promise<void>((r) => { server = appLow.listen(0, '127.0.0.1', () => r()); });
     base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-    const ok = await json('POST', `/super/cards/${cardHigh.id}/approve`);
+    const ok = await json('POST', `/super/cards/${cardHigh.id}/approve`, { revision: cardHigh.revision });
     expect(ok.status).toBe(200);
     expect(getCard(getDb(), cardHigh.id)?.status).toBe('approved');
   });
@@ -269,7 +270,9 @@ describe('cookie card review', () => {
     expect(created.status).toBe(201);
     expect(createdBody.cardId).toEqual(expect.any(String));
 
-    const approved = await json('POST', `/super/cards/${createdBody.cardId}/approve`);
+    const approved = await json('POST', `/super/cards/${createdBody.cardId}/approve`, {
+      revision: getCard(getDb(), createdBody.cardId!)!.revision,
+    });
     expect(approved.status).toBe(200);
     expect(approved.body.decision ?? approved.body.code).not.toBe('profile_not_enabled');
     expect(getCard(getDb(), createdBody.cardId!)?.status).toBe('approved');
@@ -285,7 +288,7 @@ describe('cookie card review', () => {
       sender: 'user',
       payload: { text: 'thanks' },
     });
-    const res = await json('POST', `/super/cards/${card.id}/approve`);
+    const res = await json('POST', `/super/cards/${card.id}/approve`, { revision: card.revision });
     expect(res.status).toBe(200);
     expect(getCard(getDb(), card.id)?.status).toBe('approved');
     expect(dispatch).toHaveBeenCalled();
@@ -297,7 +300,7 @@ describe('cookie card review', () => {
       superId, conversationId: convSuper, origin: 'super_proposed', ttlMs: 86_400_000,
       drafts: [draft({ intentQuote: '' })],
     });
-    const res = await json('POST', `/super/cards/${card.id}/approve`);
+    const res = await json('POST', `/super/cards/${card.id}/approve`, { revision: card.revision });
     expect(res.status).toBe(200);
     expect(getCard(getDb(), card.id)?.status).toBe('approved');
     expect(dispatch).toHaveBeenCalled();
@@ -309,7 +312,7 @@ describe('cookie card review', () => {
     });
     const grant = listGrants(getDb(), superId)[0]!;
     deleteGrant(getDb(), superId, grant.id);
-    const res = await json('POST', `/super/cards/${card.id}/approve`);
+    const res = await json('POST', `/super/cards/${card.id}/approve`, { revision: card.revision });
     expect(res.status).toBe(409);
     expect(res.body.decision ?? res.body.code).toBe('not_granted');
     expect(getCard(getDb(), card.id)?.status).toBe('proposed');
@@ -321,7 +324,7 @@ describe('cookie card review', () => {
       superId, conversationId: convSuper, origin: 'operator_asked', ttlMs: 1, drafts: [draft()],
     });
     getDb().prepare('UPDATE super_cards SET expires_at = ? WHERE id = ?').run(Date.now() - 1000, card.id);
-    const res = await json('POST', `/super/cards/${card.id}/approve`);
+    const res = await json('POST', `/super/cards/${card.id}/approve`, { revision: card.revision });
     expect(res.status).toBe(409);
     expect(res.body.decision ?? res.body.code).toBe('card_not_pending');
     expect(getCard(getDb(), card.id)?.status).toBe('expired');
@@ -333,6 +336,7 @@ describe('cookie card review', () => {
     });
     const id = card.requests[0]!.id;
     const patched = await json('PATCH', `/super/work-requests/${id}`, {
+      revision: card.revision,
       mode: 'existing',
       targetConversationId: convA,
     });
@@ -342,9 +346,37 @@ describe('cookie card review', () => {
     const decisions = getDb().prepare("SELECT kind FROM super_decisions WHERE kind = 'edited'").all();
     expect(decisions).toHaveLength(1);
 
-    await json('POST', `/super/cards/${card.id}/approve`);
-    const again = await json('PATCH', `/super/work-requests/${id}`, { goal: 'nope' });
+    await json('POST', `/super/cards/${card.id}/approve`, { revision: patched.body.revision });
+    const again = await json('PATCH', `/super/work-requests/${id}`, { revision: patched.body.revision, goal: 'nope' });
     expect(again.status).toBe(409);
+  });
+
+  it('plan routes: reorder, approve, resume and stop, each guarded by revision', async () => {
+    const card = createCard(getDb(), {
+      superId, conversationId: convSuper, origin: 'operator_asked', ttlMs: 86_400_000, ordered: true,
+      drafts: [draft({ doneWhen: 'a' }), draft({ goal: 'second', doneWhen: 'b' })],
+    });
+    const [first, second] = card.requests.map((r) => r.id);
+    const path = `/super/cards/${card.id}`;
+    expect((await json('PATCH', path, { revision: -1, sharedNotes: 'x' })).status).toBe(409);
+    expect((await json('PATCH', path, { revision: card.revision, sharedNotes: 'a\u200Bb' })).status).toBe(400);
+    const patched = await json('PATCH', path, { revision: card.revision, requestIds: [second, first] });
+    expect(patched.status).toBe(200);
+    expect(patched.body.card.requests.map((r: { id: string }) => r.id)).toEqual([second, first]);
+
+    expect((await json('POST', `${path}/approve`, { revision: card.revision })).status).toBe(409);
+    expect((await json('POST', `${path}/approve`, { revision: patched.body.card.revision })).status).toBe(200);
+    const revision = () => getCard(getDb(), card.id)!.revision;
+    const notPaused = await json('POST', `${path}/resume`, { action: 'continue', revision: revision() });
+    expect(notPaused.body.decision).toBe('plan_not_paused');
+
+    getDb().prepare("UPDATE super_cards SET plan_state = 'paused', pause_reason = 'blocked' WHERE id = ?").run(card.id);
+    expect((await json('POST', `${path}/resume`, { action: 'continue', revision: -1 })).body.decision).toBe('card_changed');
+    expect((await json('POST', `${path}/resume`, { action: 'continue', revision: revision() })).status).toBe(200);
+    expect((await json('POST', `${path}/stop`, { revision: -1 })).status).toBe(409);
+    expect((await json('POST', `${path}/stop`, { revision: revision() })).status).toBe(200);
+    expect(getCard(getDb(), card.id)!.planState).toBe('stopped');
+    expect(getRequest(getDb(), first!)!.status).toBe('cancelled');
   });
 
   it('reject marks all requests rejected', async () => {

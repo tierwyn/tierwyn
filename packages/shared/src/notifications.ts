@@ -30,6 +30,8 @@ export interface NotificationInput {
   goal?: string;
   /** Additional requests on the same card, for superApproval body suffix. */
   extraRequestCount?: number;
+  /** Set when a superApproval push reports a paused plan instead of a new card. */
+  planPaused?: string;
 }
 
 export interface BuiltNotification {
@@ -115,6 +117,9 @@ export function buildNotification(input: NotificationInput): BuiltNotification |
     case 'superApproval': {
       if (!input.conversationId) return null;
       const name = input.superName?.trim() || 'Coordinator';
+      if (input.planPaused) {
+        return built(`${name} paused a plan`, input.planPaused, `tierwyn:super:${input.conversationId}:plan`, input.conversationId);
+      }
       const goal = (input.goal ?? '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
       const extra = input.extraRequestCount ?? 0;
       const suffix = extra > 0 ? ` (+${extra} more)` : '';
