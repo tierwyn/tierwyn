@@ -3,6 +3,7 @@ import type { Express, Response } from 'express';
 import type { Database } from 'better-sqlite3';
 import {
   ASSISTANT_TRIFECTA_CONFIRM,
+  hasWebReach,
   FALLBACK_CAPABILITY_PROFILE_ID,
   ISOLATED_ADAPTERS,
   ISOLATED_UNSUPPORTED,
@@ -395,6 +396,10 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
           grants,
           body,
         );
+        const prevHosts = existing.isolation?.network.allowHosts ?? [];
+        if (grants > 0 && nextIso.network.allowHosts?.some((h) => !prevHosts.includes(h)) && !hasConfirm(body)) {
+          throw new AssistantError('confirm_required');
+        }
       }
 
       const prevProfile = existing.isolation?.defaultProfileId ?? null;
@@ -443,15 +448,8 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
       }
       const ids = body.targetProjectIds as string[];
       const prevIds = listGrants(db, existing.id).map((g) => g.targetProjectId);
-      requireTrifectaTransition(
-        existing.isolation?.network.public === true,
-        prevIds.length,
-        existing.isolation?.network.public === true,
-        ids.length,
-        body,
-      );
       if (
-        existing.isolation?.network.public === true
+        hasWebReach(existing.isolation?.network)
         && ids.some((id) => !prevIds.includes(id))
         && !hasConfirm(body)
       ) {

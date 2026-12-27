@@ -475,6 +475,11 @@ export const PRIVATE_ASSISTANTS_GLOBAL_DEFAULTS: PrivateAssistantsGlobal = {
 
 export const ASSISTANT_TRIFECTA_CONFIRM = 'allow web with projects';
 
+/** True when the operator has opened any way out beyond the model API. */
+export function hasWebReach(network: { public?: boolean; allowHosts?: string[] } | undefined): boolean {
+  return network?.public === true || (network?.allowHosts?.length ?? 0) > 0;
+}
+
 export function sanitisePrivateAssistantsGlobal(raw: unknown): PrivateAssistantsGlobal {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   return {

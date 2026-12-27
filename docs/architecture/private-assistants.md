@@ -71,7 +71,7 @@ Compared with the others:
 
 ## Network
 
-Always `--unshare-net`. Egress goes only through the forwarder, which classifies the **resolved IP** and connects to that same IP (no DNS-rebinding window). `TIERWYN_OUTBOUND_ALLOW` does **not** widen assistants.
+Always `--unshare-net`. A name that nothing could allow is refused **without being looked up**, so DNS is not a way out. With Local network on and an IP, CIDR or `private` rule, other names are still looked up (the address is what the rule matches). Egress goes only through the forwarder, which classifies the **resolved IP** and connects to that same IP (no DNS-rebinding window). `TIERWYN_OUTBOUND_ALLOW` does **not** widen assistants.
 
 Two independent switches on top of the always-on model API:
 
@@ -84,7 +84,7 @@ There is no “internet off” mode: a model CLI needs its provider API. Both sw
 
 ### Allowed sites
 
-A per-assistant list of public site names (≤32), for example a model provider the adapter row does not list (`openrouter.ai`). They are treated like model API hosts: **port 443 only**, **public addresses only**, reachable even with Public off. Plain names only: no scheme, port, path, wildcard or IP address (**400** `site_bad_host`). The operator edits the list in **Settings → Assistants → Reach**; the agent cannot. It applies to every adapter. It does not turn on DeepSeek's web tools. Anything the assistant can read, granted projects included, could be sent to a listed site, and a shared CDN or multi-tenant host is only as narrow as its name.
+A per-assistant list of public site names (≤32), for example a model provider the adapter row does not list (`openrouter.ai`). They are treated like model API hosts: **port 443 only**, **public addresses only**, reachable even with Public off. Plain names only: no scheme, port, path, wildcard or IP address (**400** `site_bad_host`). The operator edits the list in **Settings → Assistants → Reach**; the agent cannot. It applies to every adapter. It does not turn on DeepSeek's web tools. Anything the assistant can read, granted projects included, could be sent to a listed site (so adding a site to an assistant with readable projects, or granting a project to one with sites, needs the typed confirmation `allow web with projects`), and a listed service that fetches web pages for you can bring public content back, and a shared CDN or multi-tenant host is only as narrow as its name.
 
 ### Address classes
 

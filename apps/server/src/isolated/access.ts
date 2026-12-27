@@ -143,6 +143,7 @@ export interface SandboxAccess {
     public: boolean;
     private: boolean;
     localRules: LocalRule[];
+    allowHosts: string[];
     alwaysBlocked: string[];
   };
   tierwyn: {
@@ -210,6 +211,7 @@ export function describeSandboxAccess(
       public: project.isolation?.network.public === true,
       private: project.isolation?.network.private === true,
       localRules: project.isolation?.network.localRules ?? [],
+      allowHosts: project.isolation?.network.allowHosts ?? [],
       alwaysBlocked: ['loopback', 'link-local', 'cloud metadata', 'this computer'],
     },
     tierwyn: {

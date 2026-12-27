@@ -555,7 +555,7 @@ Card **approve**, **reject**, grant edits, enable/disable, kill switch, masks, a
 
 ## Assistants
 
-Isolated projects (`projects.kind = 'isolated'`; UI name **Assistant**) run general-purpose agents in a sealed folder with the same always-on bwrap + netns engine as Coordinator, but with operator-chosen Public/Local network, an operator-only per-assistant **Allowed sites** list (exact public host names, port 443, open even with Public off; readable data, granted projects included, can be sent there), opt-in read-only grants, and a capability profile (default `minimal`). Operator guide: [docs/architecture/private-assistants.md](docs/architecture/private-assistants.md).
+Isolated projects (`projects.kind = 'isolated'`; UI name **Assistant**) run general-purpose agents in a sealed folder with the same always-on bwrap + netns engine as Coordinator, but with operator-chosen Public/Local network, an operator-only per-assistant **Allowed sites** list (exact public host names, port 443, open even with Public off; readable data, granted projects included, can be sent there, so combining sites with project grants needs the typed confirmation; a name nothing could allow is refused without a DNS lookup, except when Local network has an IP, CIDR or `private` rule), opt-in read-only grants, and a capability profile (default `minimal`). Operator guide: [docs/architecture/private-assistants.md](docs/architecture/private-assistants.md).
 
 All create / isolation / grant / archive / delete / global settings writes are **cookie-only**. Agents have no route to them. `GET /projects` omits isolated projects; `POST /projects` rejects `kind: 'isolated'`.
 

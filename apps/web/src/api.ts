@@ -2447,6 +2447,7 @@ export interface IsolatedSandboxAccess {
     public: boolean;
     private: boolean;
     localRules: LocalRule[];
+    allowHosts?: string[];
     alwaysBlocked: string[];
   };
   tierwyn: {
@@ -2531,7 +2532,8 @@ export function patchAssistant(
   id: string,
   patch: {
     name?: string;
-    isolation?: Partial<IsolationSettings>;
+    /** Send only the changed fields: the server merges, so a stale page cannot restore others. */
+    isolation?: Omit<Partial<IsolationSettings>, 'network'> & { network?: Partial<IsolationSettings['network']> };
     confirm?: string;
   },
 ): Promise<AssistantDto> {

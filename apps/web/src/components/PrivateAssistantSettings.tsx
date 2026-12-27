@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   ASSISTANT_TRIFECTA_CONFIRM,
+  hasWebReach,
   DEFAULT_SUPER_MASKS,
   FALLBACK_CAPABILITY_PROFILE_ID,
   ISOLATED_IDLE_RESET_DEFAULT_MINUTES,
@@ -51,6 +52,7 @@ const DEFAULT_GLOBAL: PrivateAssistantsGlobal = {
 
 type PendingTrifecta =
   | { kind: 'public' }
+  | { kind: 'site'; host: string }
   | { kind: 'grant'; projectId: string; projectName: string };
 
 function assistantStatusPill(
@@ -297,6 +299,13 @@ export function PrivateAssistantSettings({
     }
   };
 
+  // Re-read before editing the list so an out-of-date page cannot restore a removed site.
+  const freshHosts = async (added: string[], removed: string[] = []): Promise<string[]> => {
+    const { assistants: list } = await getAssistants();
+    const current = list.find((a) => a.id === selected!.id)?.isolation.network.allowHosts ?? [];
+    return [...current.filter((h) => !removed.includes(h) && !added.includes(h)), ...added];
+  };
+
   const handleTogglePublic = (nextPublic: boolean) => {
     if (!selected) return;
     if (nextPublic && !selected.isolation.network.public && selected.grants.length > 0) {
@@ -305,15 +314,7 @@ export function PrivateAssistantSettings({
       setPendingTrifecta({ kind: 'public' });
       return;
     }
-    void handlePatch({
-      isolation: {
-        ...selected.isolation,
-        network: {
-          ...selected.isolation.network,
-          public: nextPublic,
-        },
-      },
-    });
+    void handlePatch({ isolation: { network: { public: nextPublic } } });
   };
 
   const handleTogglePrivateNet = async (checked: boolean) => {
@@ -332,11 +333,9 @@ export function PrivateAssistantSettings({
     }
     await handlePatch({
       isolation: {
-        ...selected.isolation,
         network: {
-          ...selected.isolation.network,
           private: checked,
-          localRules: nextRules,
+          ...(nextRules === selected.isolation.network.localRules ? {} : { localRules: nextRules }),
         },
       },
     });
@@ -371,7 +370,7 @@ export function PrivateAssistantSettings({
     if (!selected) return;
     const current = selected.grants.map((g) => g.targetProjectId);
     const alreadyGranted = current.includes(project.id);
-    if (!alreadyGranted && selected.isolation.network.public) {
+    if (!alreadyGranted && hasWebReach(selected.isolation.network)) {
       setTrifectaInput('');
       setTrifectaError(null);
       setPendingTrifecta({ kind: 'grant', projectId: project.id, projectName: project.name });
@@ -392,25 +391,19 @@ export function PrivateAssistantSettings({
       return;
     }
     setTrifectaError(null);
-    if (pendingTrifecta.kind === 'public') {
+    if (pendingTrifecta.kind !== 'grant') {
       setBusy(true);
       try {
-        await patchAssistant(selected.id, {
-          isolation: {
-            ...selected.isolation,
-            network: {
-              ...selected.isolation.network,
-              public: true,
-            },
-          },
-          confirm,
-        });
+        const network = pendingTrifecta.kind === 'public'
+          ? { public: true }
+          : { allowHosts: await freshHosts([pendingTrifecta.host]) };
+        await patchAssistant(selected.id, { isolation: { network }, confirm });
         setPendingTrifecta(null);
         setTrifectaInput('');
         await load();
         onChanged?.();
       } catch (err) {
-        setTrifectaError(err instanceof Error ? err.message : 'Failed to enable public internet');
+        setTrifectaError(err instanceof Error ? err.message : 'Failed to allow web access');
       } finally {
         setBusy(false);
       }
@@ -441,22 +434,12 @@ export function PrivateAssistantSettings({
       return;
     }
     setNewMask('');
-    void handlePatch({
-      isolation: {
-        ...selected.isolation,
-        masks: [...selected.isolation.masks, trimmed],
-      },
-    });
+    void handlePatch({ isolation: { masks: [...selected.isolation.masks, trimmed] } });
   };
 
   const handleRemoveMask = (mask: string) => {
     if (!selected) return;
-    void handlePatch({
-      isolation: {
-        ...selected.isolation,
-        masks: selected.isolation.masks.filter((x) => x !== mask),
-      },
-    });
+    void handlePatch({ isolation: { masks: selected.isolation.masks.filter((x) => x !== mask) } });
   };
 
   const commitIdleReset = () => {
@@ -469,12 +452,7 @@ export function PrivateAssistantSettings({
     const clamped = Math.max(0, Math.min(ISOLATED_IDLE_RESET_MAX_MINUTES, v));
     setIdleResetDraft(String(clamped));
     if (clamped !== selected.isolation.idleResetMinutes) {
-      void handlePatch({
-        isolation: {
-          ...selected.isolation,
-          idleResetMinutes: clamped,
-        },
-      });
+      void handlePatch({ isolation: { idleResetMinutes: clamped } });
     }
   };
 
@@ -485,7 +463,6 @@ export function PrivateAssistantSettings({
       if (selected.isolation.compactAtTokens !== undefined) {
         void handlePatch({
           isolation: {
-            ...selected.isolation,
             // Send null so server strips compactAtTokens back to default.
             compactAtTokens: null as unknown as number | undefined,
           },
@@ -507,7 +484,6 @@ export function PrivateAssistantSettings({
     if (clamped !== selected.isolation.compactAtTokens) {
       void handlePatch({
         isolation: {
-          ...selected.isolation,
           compactAtTokens: clamped,
         },
       });
@@ -758,7 +734,6 @@ export function PrivateAssistantSettings({
               onClick={() => {
                 void handlePatch({
                   isolation: {
-                    ...selected.isolation,
                     enabled: !selected.enabled,
                   },
                 });
@@ -809,7 +784,6 @@ export function PrivateAssistantSettings({
                 onChange={(val) => {
                   void handlePatch({
                     isolation: {
-                      ...selected.isolation,
                       defaultProfileId: val || FALLBACK_CAPABILITY_PROFILE_ID,
                     },
                   });
@@ -882,14 +856,18 @@ export function PrivateAssistantSettings({
             key={selected.id}
             sites={selected.isolation.network.allowHosts ?? []}
             disabled={busy}
-            onChange={(allowHosts) =>
-              handlePatch({
-                isolation: {
-                  ...selected.isolation,
-                  network: { ...selected.isolation.network, allowHosts },
-                },
-              })
-            }
+            onChange={async (next) => {
+              const shown = selected.isolation.network.allowHosts ?? [];
+              const added = next.filter((h) => !shown.includes(h));
+              if (added.length > 0 && selected.grants.length > 0) {
+                setTrifectaInput('');
+                setTrifectaError(null);
+                setPendingTrifecta({ kind: 'site', host: added[0]! });
+                return true;
+              }
+              const removed = shown.filter((h) => !next.includes(h));
+              return handlePatch({ isolation: { network: { allowHosts: await freshHosts(added, removed) } } });
+            }}
           />
 
           <div className="settings-row">
@@ -920,9 +898,7 @@ export function PrivateAssistantSettings({
               onChange={(localRules) =>
                 void handlePatch({
                   isolation: {
-                    ...selected.isolation,
                     network: {
-                      ...selected.isolation.network,
                       localRules,
                     },
                   },
@@ -1133,7 +1109,7 @@ export function PrivateAssistantSettings({
       {/* Super-style typed confirm dialog for Public internet + project grants */}
       {pendingTrifecta && (
         <Modal
-          title="Allow public internet with readable projects?"
+          title="Allow web access with readable projects?"
           onClose={() => {
             if (!busy) {
               setPendingTrifecta(null);
@@ -1148,9 +1124,11 @@ export function PrivateAssistantSettings({
             style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
           >
             <p style={{ margin: 0, fontSize: 14, color: 'var(--text-2)' }}>
-              {pendingTrifecta.kind === 'public'
+              {pendingTrifecta.kind === 'site'
+                ? `Allowing ${pendingTrifecta.host} while ${selected.name} has readable projects lets a prompt-injected session send project files there.`
+                : pendingTrifecta.kind === 'public'
                 ? `Enabling Public internet while ${selected.name} has ${selected.grants.length} readable project${selected.grants.length === 1 ? '' : 's'} lets a prompt-injected session exfiltrate project files over HTTP/HTTPS.`
-                : `Granting read access to ${pendingTrifecta.projectName} while Public internet is enabled lets a prompt-injected session exfiltrate project files over HTTP/HTTPS.`}
+                : `Granting read access to ${pendingTrifecta.projectName} while this Assistant can reach the web lets a prompt-injected session exfiltrate project files over HTTP/HTTPS.`}
             </p>
             <p style={{ margin: 0, fontSize: 14, color: 'var(--text-2)' }}>
               Type <code>{ASSISTANT_TRIFECTA_CONFIRM}</code> to confirm.

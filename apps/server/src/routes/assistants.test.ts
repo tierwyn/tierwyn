@@ -379,6 +379,34 @@ describe('grants and trifecta confirm', () => {
   });
 });
 
+describe('allowed sites with readable projects', () => {
+  it('needs the typed confirm in both orders, saves, and never asks on removal', async () => {
+    const { body: asst } = await createAssistant('Sites');
+    const project = createProject(getDb(), { name: 'Hub', rootPath: '/hub' });
+    const send = async (method: string, path: string, body: unknown) => {
+      const res = await fetch(`${base}/assistants/${asst.id}${path}`, {
+        method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+      return { status: res.status, body: await res.json() as any };
+    };
+    const sites = (allowHosts: string[], extra = {}) => send('PATCH', '', { isolation: { network: { allowHosts } }, ...extra });
+    const grant = (targetProjectIds: string[], extra = {}) => send('PUT', '/grants', { targetProjectIds, ...extra });
+    const confirm = { confirm: ASSISTANT_TRIFECTA_CONFIRM };
+
+    // site first, then project
+    expect((await sites(['a.example.com'])).body.isolation.network.allowHosts).toEqual(['a.example.com']);
+    expect((await grant([project.id])).body.error).toBe('confirm_required');
+    expect((await grant([project.id], confirm)).status).toBe(200);
+    // project first, then site
+    expect((await sites(['a.example.com', 'b.example.com'])).body.error).toBe('confirm_required');
+    expect((await sites(['a.example.com', 'b.example.com'], confirm)).status).toBe(200);
+    // removal is free, and an unrelated save does not bring a site back
+    expect((await sites([])).status).toBe(200);
+    const after = await send('PATCH', '', { isolation: { idleResetMinutes: 5 } });
+    expect(after.body.isolation.network.allowHosts).toBeUndefined();
+  });
+});
+
 describe('archive wipe', () => {
   it('wipe:true empties the space (keeps .git) and memories, leaves conversations; wipe:false keeps both', async () => {
     const { body: asst } = await createAssistant('Research');

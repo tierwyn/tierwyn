@@ -1,3 +1,4 @@
+import { hasWebReach } from '@tierwyn/shared';
 import { useCallback, useEffect, useState } from 'react';
 import type { AssistantDto, Project, SuperExposureRow, SuperLevel } from '@tierwyn/shared';
 import {
@@ -90,7 +91,7 @@ export function ProjectAgentAccess({ project }: { project: Project }) {
     }
     const a = assistants.find((x) => x.id === id);
     if (!a) return;
-    if (level && a.isolation.network.public) setTrifecta(a);
+    if (level && hasWebReach(a.isolation.network)) setTrifecta(a);
     else void setAssistant(a, level !== null);
   };
 

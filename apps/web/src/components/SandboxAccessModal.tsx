@@ -5,6 +5,7 @@ import {
   type Project,
   type SuperExposureRow,
   type SuperLevel,
+  hasWebReach,
 } from '@tierwyn/shared';
 import {
   api,
@@ -528,7 +529,7 @@ export function SandboxAccessModal({
     if (!assistantId || grantsBusy) return;
     const current = grants.map((g) => g.targetProjectId);
     const alreadyGranted = current.includes(project.id);
-    if (!alreadyGranted && data?.isolated?.network.public) {
+    if (!alreadyGranted && hasWebReach(data?.isolated?.network)) {
       setTrifectaError(null);
       setPendingTrifecta({ projectId: project.id, projectName: project.name });
       return;
