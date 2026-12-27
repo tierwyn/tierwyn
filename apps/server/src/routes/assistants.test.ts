@@ -520,6 +520,7 @@ describe('cookie-only', () => {
         ['DELETE', `/assistants/${id}/grants/${id}`],
         ['POST', `/assistants/${id}/archive`],
         ['POST', `/assistants/${id}/unarchive`],
+        ['POST', `/assistants/${id}/restart`],
         ['DELETE', `/assistants/${id}`],
         ['GET', `/assistants/${id}/usage`],
         ['POST', `/assistants/${id}/network/test`],
@@ -730,6 +731,33 @@ describe('single inbox, enabled toggle, and timing settings', () => {
     expect(restarted.id).toBe(asst.id);
     expect(restarted.isolation.network.private).toBe(true);
     expect(restarted.isolation.network.localRules).toHaveLength(1);
+    expect(mockReap).toHaveBeenCalledWith(asst.conversationId, { all: true });
+  });
+
+  it('POST /assistants/:id/restart requires confirmation before stopping a live session', async () => {
+    const { body: asst } = await createAssistant('LiveRestartBot');
+    mockInFlight.mockReturnValue({ id: 'live-session' });
+    mockActive.mockReturnValue([{ conversationId: asst.conversationId! }]);
+    mockStop.mockClear();
+    mockReap.mockClear();
+
+    const blocked = await fetch(`${base}/assistants/${asst.id}/restart`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    expect(blocked.status).toBe(400);
+    expect(await blocked.json()).toEqual(expect.objectContaining({ code: 'confirm_required' }));
+    expect(mockStop).not.toHaveBeenCalled();
+    expect(mockReap).not.toHaveBeenCalled();
+
+    const confirmed = await fetch(`${base}/assistants/${asst.id}/restart`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirm: true }),
+    });
+    expect(confirmed.status).toBe(200);
+    expect(mockStop).toHaveBeenCalledWith('live-session', { initiatedBy: 'system' });
     expect(mockReap).toHaveBeenCalledWith(asst.conversationId, { all: true });
   });
 });

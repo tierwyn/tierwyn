@@ -68,6 +68,12 @@ describe('Phase 6 + Redesign contract call sites', () => {
     expect(editor).not.toContain('{ url }');
   });
 
+  it('LocalRulesEditor preserves dirty drafts across refreshed assistant props', () => {
+    expect(editor).toContain('lastSyncedRules');
+    expect(editor).toContain('rulesEqual(current, previous)');
+    expect(settings).toContain('does not save or apply unsaved network-rule edits');
+  });
+
   it('SandboxPill does not skip SandboxModal when onOpenAccess is set (I-1)', () => {
     expect(pill).not.toMatch(/if \(onOpenAccess\) \{ onOpenAccess\(\); return; \}/);
     expect(pill).toContain('<SandboxModal');

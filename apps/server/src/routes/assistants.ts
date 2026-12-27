@@ -432,6 +432,10 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
     try {
       const db = deps.getDb();
       const existing = requireIsolated(db, req.params.id);
+      const body = (req.body ?? {}) as { confirm?: unknown };
+      if (liveOnProject(db, deps, existing.id) && body.confirm !== true) {
+        throw new AssistantError('confirm_required');
+      }
       await reapIsolatedProject(db, deps, existing.id);
       const updated = requireIsolated(db, existing.id);
       const global = getPrivateAssistantsGlobal(db);

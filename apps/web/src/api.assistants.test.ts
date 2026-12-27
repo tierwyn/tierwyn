@@ -9,6 +9,7 @@ import {
   getConversationSandbox,
   patchAssistant,
   putAssistantGrants,
+  restartAssistantSandbox,
   saveAssistantGlobalSettings,
   testAssistantNetwork,
 } from './api.js';
@@ -186,5 +187,13 @@ describe('assistants API client vs server DTOs', () => {
     await archiveAssistant('asst-1', { wipe: true });
     const body = JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body));
     expect(body).toEqual({ wipe: true });
+  });
+
+  it('POST /assistants/:id/restart sends explicit live-turn confirmation', async () => {
+    fetchMock.mockResolvedValue(jsonOk({ id: 'asst-1', status: 'ready' }));
+    await restartAssistantSandbox('asst/1', true);
+    expect(fetchMock.mock.calls[0][0]).toBe('/assistants/asst%2F1/restart');
+    const body = JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body));
+    expect(body).toEqual({ confirm: true });
   });
 });

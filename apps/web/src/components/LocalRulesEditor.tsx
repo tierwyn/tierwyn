@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import type { LocalRule } from '@tierwyn/shared';
 import {
   getAssistantNetworkSuggestions,
@@ -30,9 +30,16 @@ export function LocalRulesEditor({
   const [testBusy, setTestBusy] = useState(false);
   const [testResult, setTestResult] = useState<string | null>(null);
   const [testOk, setTestOk] = useState<boolean | null>(null);
+  const lastSyncedRules = useRef(rules);
 
   useEffect(() => {
-    setDraft(rules);
+    // Refreshes after a restart or another settings change must not erase edits
+    // that are still only in this editor. Adopt new server state when the draft
+    // was unchanged since the previous sync, or when it already matches it
+    // (the latter is the normal post-save acknowledgement).
+    const previous = lastSyncedRules.current;
+    setDraft((current) => rulesEqual(current, previous) || rulesEqual(current, rules) ? rules : current);
+    lastSyncedRules.current = rules;
   }, [rules]);
 
   useEffect(() => {

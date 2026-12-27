@@ -2540,8 +2540,8 @@ export function patchAssistant(
   return patchJson<AssistantDto>(`/assistants/${encodeURIComponent(id)}`, patch);
 }
 
-export function restartAssistantSandbox(id: string): Promise<AssistantDto> {
-  return postJson<AssistantDto>(`/assistants/${encodeURIComponent(id)}/restart`, {});
+export function restartAssistantSandbox(id: string, confirm = false): Promise<AssistantDto> {
+  return postJson<AssistantDto>(`/assistants/${encodeURIComponent(id)}/restart`, { confirm });
 }
 
 export function getAssistantGrants(

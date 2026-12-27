@@ -142,10 +142,12 @@ export function PrivateAssistantSettings({
   const [showGlobalKillConfirm, setShowGlobalKillConfirm] = useState(false);
   const [showRevokeConfirm, setShowRevokeConfirm] = useState(false);
   const [showArchiveModal, setShowArchiveModal] = useState(false);
+  const [showRestartConfirm, setShowRestartConfirm] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmForceDelete, setConfirmForceDelete] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
+  const [restartMessage, setRestartMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async (opts?: { preserveError?: boolean }) => {
@@ -306,9 +308,11 @@ export function PrivateAssistantSettings({
     if (!selected) return;
     setBusy(true);
     setError(null);
+    setRestartMessage(null);
     try {
-      await restartAssistantSandbox(selected.id);
+      await restartAssistantSandbox(selected.id, selected.status === 'running');
       await load();
+      setRestartMessage('Sandbox stopped. The next message will start a fresh sandbox.');
       onChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to restart assistant sandbox');
@@ -694,6 +698,20 @@ export function PrivateAssistantSettings({
           onCancel={() => setShowGlobalKillConfirm(false)}
         />
       )}
+      {showRestartConfirm && selected && (
+        <ConfirmDialog
+          title={`Stop ${selected.name}'s current sandbox?`}
+          body="This stops the Assistant's live turn. Any in-progress work in the sandbox will end, and the next message will start a fresh sandbox. This does not save or apply unsaved network-rule edits."
+          confirmLabel="Stop current sandbox"
+          danger
+          busy={busy}
+          onConfirm={() => {
+            setShowRestartConfirm(false);
+            void handleRestartSandbox();
+          }}
+          onCancel={() => setShowRestartConfirm(false)}
+        />
+      )}
     </>
   );
 
@@ -930,20 +948,35 @@ export function PrivateAssistantSettings({
 
           <div className="settings-row">
             <div className="settings-row-label">
-              <strong>Apply network changes</strong>
+              <strong>Stop current sandbox</strong>
               <div className="settings-row-desc">
-                Network rules are fixed when the sandbox starts. Restart it to stop the current process; the next message starts with the latest rules.
+                Stop the current sandbox. The next message starts a fresh one. Saving network settings already stops the current sandbox automatically; this is for an explicit manual stop.
               </div>
             </div>
             <button
               type="button"
               className="modal-btn"
-              disabled={busy}
-              onClick={() => void handleRestartSandbox()}
+              disabled={
+                busy
+                || selected.archived
+                || !selected.enabled
+                || global.killSwitch
+                || selected.status === 'killed'
+                || selected.status === 'killed_global'
+                || selected.status === 'sandbox_unavailable'
+                || !sandboxReady.ok
+              }
+              onClick={() => {
+                if (selected.status === 'running') setShowRestartConfirm(true);
+                else void handleRestartSandbox();
+              }}
             >
-              Restart sandbox
+              {busy ? 'Stopping sandbox…' : 'Stop sandbox'}
             </button>
           </div>
+          {restartMessage && (
+            <p role="status" className="modal-hint" style={{ margin: 0 }}>{restartMessage}</p>
+          )}
         </div>
       </div>
 
