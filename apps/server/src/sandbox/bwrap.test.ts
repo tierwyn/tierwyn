@@ -649,6 +649,12 @@ describe('buildBwrapArgv', () => {
   });
 });
 
+describe('kilocode profile', () => {
+  it('mounts the sign-in keyring dir read-write', () => {
+    expect(SANDBOX_PROFILES.kilocode.rw).toContain('.local/share/kilo-uts');
+  });
+});
+
 describe('sandboxSpawnFor', () => {
   beforeEach(() => {
     _resetBwrapProbeForTests();

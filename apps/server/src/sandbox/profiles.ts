@@ -13,7 +13,8 @@ export const SANDBOX_PROFILES: Record<string, SandboxProfile> = {
     ro: ['.opencode/bin'],
   },
   kilocode: {
-    rw: ['.config/kilo', '.local/share/kilo', '.local/state/kilo', '.kilo'],
+    // kilo-uts holds Kilo's sign-in keyring; without it gateway models answer "You need to sign in".
+    rw: ['.config/kilo', '.local/share/kilo', '.local/share/kilo-uts', '.local/state/kilo', '.kilo'],
     ro: ['.agents/skills'],
   },
   qwen: { rw: ['.qwen'] },
