@@ -21,6 +21,7 @@ import {
 import { ACCESS_LABELS, assistantRows, coordinatorRow, needsDelegateConfirm } from '../projectAccess.js';
 import { DelegateConfirm, ProjectAccessTable } from './ProjectAccessTable.js';
 import { TrifectaConfirm } from './TrifectaConfirm.js';
+import { freshAssistant, withId } from '../assistantFresh.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 import { Modal } from './Modal.js';
 
@@ -469,11 +470,13 @@ export function SandboxAccessModal({
     [grants],
   );
 
-  const applyGrants = async (nextIds: string[], confirm?: string): Promise<boolean> => {
+  const applyGrants = async (change: (ids: string[]) => string[], confirm?: string): Promise<boolean> => {
     if (!assistantId) return false;
     setGrantsBusy(true);
     setGrantError(null);
     try {
+      const fresh = await freshAssistant(assistantId);
+      const nextIds = change(fresh.grants.map((g) => g.targetProjectId));
       const updated = await putAssistantGrants(
         assistantId,
         confirm ? { targetProjectIds: nextIds, confirm } : { targetProjectIds: nextIds },
@@ -534,25 +537,19 @@ export function SandboxAccessModal({
       setPendingTrifecta({ projectId: project.id, projectName: project.name });
       return;
     }
-    const nextIds = alreadyGranted
-      ? current.filter((id) => id !== project.id)
-      : [...current, project.id];
-    void applyGrants(nextIds);
+    void applyGrants((ids) => withId(ids, project.id, !alreadyGranted));
   };
 
   const handleConfirmTrifecta = async (confirm: string) => {
     if (!pendingTrifecta) return;
     setTrifectaError(null);
-    const current = grants.map((g) => g.targetProjectId);
-    const nextIds = current.includes(pendingTrifecta.projectId)
-      ? current
-      : [...current, pendingTrifecta.projectId];
-    const ok = await applyGrants(nextIds, confirm);
+    const { projectId } = pendingTrifecta;
+    const ok = await applyGrants((ids) => withId(ids, projectId, true), confirm);
     if (ok && mountedRef.current) setPendingTrifecta(null);
   };
 
   const handleRevokeAllGrants = async () => {
-    const ok = await applyGrants([]);
+    const ok = await applyGrants(() => []);
     if (ok && mountedRef.current) setShowRevokeConfirm(false);
   };
 

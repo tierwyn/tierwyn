@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   ASSISTANT_TRIFECTA_CONFIRM,
   hasWebReach,
+  type IsolationSettings,
   DEFAULT_SUPER_MASKS,
   FALLBACK_CAPABILITY_PROFILE_ID,
   ISOLATED_IDLE_RESET_DEFAULT_MINUTES,
@@ -36,6 +37,7 @@ import { ProjectAccessTable } from './ProjectAccessTable.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 import { LocalRulesEditor } from './LocalRulesEditor.js';
 import { AllowedSitesEditor } from './AllowedSitesEditor.js';
+import { freshAssistant, rebase, withId } from '../assistantFresh.js';
 import { Modal } from './Modal.js';
 import { SelectDropdown } from './SelectDropdown.js';
 
@@ -299,11 +301,26 @@ export function PrivateAssistantSettings({
     }
   };
 
-  // Re-read before editing the list so an out-of-date page cannot restore a removed site.
-  const freshHosts = async (added: string[], removed: string[] = []): Promise<string[]> => {
-    const { assistants: list } = await getAssistants();
-    const current = list.find((a) => a.id === selected!.id)?.isolation.network.allowHosts ?? [];
-    return [...current.filter((h) => !removed.includes(h) && !added.includes(h)), ...added];
+  // List edits are replayed on the server's current copy (see assistantFresh). Busy covers the read
+  // too, so a second click cannot start from the same stale list.
+  const saveList = async (
+    edit: (fresh: IsolationSettings) => NonNullable<Parameters<typeof patchAssistant>[1]['isolation']>,
+  ): Promise<boolean> => {
+    if (!selected) return false;
+    setBusy(true);
+    setError(null);
+    try {
+      const fresh = await freshAssistant(selected.id);
+      await patchAssistant(selected.id, { isolation: edit(fresh.isolation) });
+      await load();
+      onChanged?.();
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update assistant');
+      return false;
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleTogglePublic = (nextPublic: boolean) => {
@@ -331,23 +348,23 @@ export function PrivateAssistantSettings({
         // ignore
       }
     }
-    await handlePatch({
-      isolation: {
-        network: {
-          private: checked,
-          ...(nextRules === selected.isolation.network.localRules ? {} : { localRules: nextRules }),
-        },
+    const shown = selected.isolation.network.localRules;
+    await saveList((fresh) => ({
+      network: {
+        private: checked,
+        ...(nextRules === shown ? {} : { localRules: rebase(fresh.network.localRules, shown, nextRules) }),
       },
-    });
+    }));
   };
 
-  const applyGrants = async (targetProjectIds: string[], confirm?: string): Promise<boolean> => {
+  const applyGrants = async (change: (ids: string[]) => string[], confirm?: string): Promise<boolean> => {
     if (!selected) return false;
     setBusy(true);
     setError(null);
     try {
+      const fresh = await freshAssistant(selected.id);
       await putAssistantGrants(selected.id, {
-        targetProjectIds,
+        targetProjectIds: change(fresh.grants.map((g) => g.targetProjectId)),
         ...(confirm ? { confirm } : {}),
       });
       await load();
@@ -376,10 +393,7 @@ export function PrivateAssistantSettings({
       setPendingTrifecta({ kind: 'grant', projectId: project.id, projectName: project.name });
       return;
     }
-    const nextIds = alreadyGranted
-      ? current.filter((id) => id !== project.id)
-      : [...current, project.id];
-    void applyGrants(nextIds);
+    void applyGrants((ids) => withId(ids, project.id, !alreadyGranted));
   };
 
   const handleConfirmTrifecta = async (e: React.FormEvent) => {
@@ -396,7 +410,7 @@ export function PrivateAssistantSettings({
       try {
         const network = pendingTrifecta.kind === 'public'
           ? { public: true }
-          : { allowHosts: await freshHosts([pendingTrifecta.host]) };
+          : { allowHosts: withId((await freshAssistant(selected.id)).isolation.network.allowHosts ?? [], pendingTrifecta.host, true) };
         await patchAssistant(selected.id, { isolation: { network }, confirm });
         setPendingTrifecta(null);
         setTrifectaInput('');
@@ -408,11 +422,8 @@ export function PrivateAssistantSettings({
         setBusy(false);
       }
     } else {
-      const current = selected.grants.map((g) => g.targetProjectId);
-      const nextIds = current.includes(pendingTrifecta.projectId)
-        ? current
-        : [...current, pendingTrifecta.projectId];
-      const ok = await applyGrants(nextIds, confirm);
+      const { projectId } = pendingTrifecta;
+      const ok = await applyGrants((ids) => withId(ids, projectId, true), confirm);
       if (ok) {
         setPendingTrifecta(null);
         setTrifectaInput('');
@@ -421,7 +432,7 @@ export function PrivateAssistantSettings({
   };
 
   const handleRevokeAllGrants = async () => {
-    const ok = await applyGrants([]);
+    const ok = await applyGrants(() => []);
     if (ok) setShowRevokeConfirm(false);
   };
 
@@ -434,12 +445,12 @@ export function PrivateAssistantSettings({
       return;
     }
     setNewMask('');
-    void handlePatch({ isolation: { masks: [...selected.isolation.masks, trimmed] } });
+    void saveList((fresh) => ({ masks: withId(fresh.masks, trimmed, true) }));
   };
 
   const handleRemoveMask = (mask: string) => {
     if (!selected) return;
-    void handlePatch({ isolation: { masks: selected.isolation.masks.filter((x) => x !== mask) } });
+    void saveList((fresh) => ({ masks: withId(fresh.masks, mask, false) }));
   };
 
   const commitIdleReset = () => {
@@ -865,8 +876,7 @@ export function PrivateAssistantSettings({
                 setPendingTrifecta({ kind: 'site', host: added[0]! });
                 return true;
               }
-              const removed = shown.filter((h) => !next.includes(h));
-              return handlePatch({ isolation: { network: { allowHosts: await freshHosts(added, removed) } } });
+              return saveList((fresh) => ({ network: { allowHosts: rebase(fresh.network.allowHosts ?? [], shown, next) } }));
             }}
           />
 
@@ -895,15 +905,10 @@ export function PrivateAssistantSettings({
               assistantId={selected.id}
               rules={selected.isolation.network.localRules}
               disabled={busy}
-              onChange={(localRules) =>
-                void handlePatch({
-                  isolation: {
-                    network: {
-                      localRules,
-                    },
-                  },
-                })
-              }
+              onChange={(localRules) => {
+                const shown = selected.isolation.network.localRules;
+                void saveList((fresh) => ({ network: { localRules: rebase(fresh.network.localRules, shown, localRules) } }));
+              }}
             />
           )}
         </div>

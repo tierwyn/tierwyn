@@ -11,6 +11,7 @@ import {
 } from '../api.js';
 import { assistantRows, coordinatorRow, needsDelegateConfirm, type AccessRow } from '../projectAccess.js';
 import { DelegateConfirm, ProjectAccessTable } from './ProjectAccessTable.js';
+import { freshAssistant, withId } from '../assistantFresh.js';
 import { TrifectaConfirm } from './TrifectaConfirm.js';
 
 interface CoordinatorEntry {
@@ -66,11 +67,13 @@ export function ProjectAgentAccess({ project }: { project: Project }) {
     run(() => (level ? putSuperGrant(project.id, level, c.id) : deleteSuperGrant(project.id, c.id)));
 
   const setAssistant = (a: AssistantDto, grant: boolean, confirm?: string) => {
-    const others = a.grants.map((g) => g.targetProjectId).filter((id) => id !== project.id);
-    return run(() => putAssistantGrants(a.id, {
-      targetProjectIds: grant ? [...others, project.id] : others,
-      ...(confirm ? { confirm } : {}),
-    }));
+    return run(async () => {
+      const fresh = await freshAssistant(a.id);
+      await putAssistantGrants(a.id, {
+        targetProjectIds: withId(fresh.grants.map((g) => g.targetProjectId), project.id, grant),
+        ...(confirm ? { confirm } : {}),
+      });
+    });
   };
 
   const rows: AccessRow[] = [
