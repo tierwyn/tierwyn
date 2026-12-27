@@ -71,7 +71,7 @@ Compared with the others:
 
 ## Network
 
-Always `--unshare-net`. A name that nothing could allow is refused **without being looked up**, so DNS is not a way out. With Local network on and an IP, CIDR or `private` rule, other names are still looked up (the address is what the rule matches). Egress goes only through the forwarder, which classifies the **resolved IP** and connects to that same IP (no DNS-rebinding window). `TIERWYN_OUTBOUND_ALLOW` does **not** widen assistants.
+Always `--unshare-net`. A name that nothing could allow is refused **without being looked up**, so DNS is not a way out. IP, CIDR and `private` rules cover IP addresses and **local names** only (a single label, or ending `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`, `.localdomain`). A LAN device on a normal domain name needs a hostname or wildcard rule, for example `*.home.example.com`. Egress goes only through the forwarder, which classifies the **resolved IP** and connects to that same IP (no DNS-rebinding window). `TIERWYN_OUTBOUND_ALLOW` does **not** widen assistants.
 
 Two independent switches on top of the always-on model API:
 
@@ -106,7 +106,7 @@ Each rule pairs a destination with its own ports (≤32 rules; duplicates merged
 | Form | Example | Matches when |
 |---|---|---|
 | Single IP | `192.168.1.20` | resolved IP equals it |
-| CIDR | `192.168.1.0/24` | resolved IP inside it (CIDR must sit in private ranges) |
+| CIDR | `192.168.1.0/24` | resolved IP inside it (CIDR must sit in private ranges); names must be local ones (see above) |
 | Hostname | `nas.lan`, `homeassistant.local` | requested name equals it (case-insensitive) **and** resolved IP is private |
 | Wildcard suffix | `*.lan` | requested name ends with the suffix **and** resolved IP is private |
 | `private` | keyword | any private-class IP (UI: “Any device on my local networks”) |

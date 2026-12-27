@@ -90,7 +90,8 @@ export function LocalRulesEditor({
   return (
     <div className="pa-local-rules">
       <div className="modal-hint">
-        Reaches HTTP services on your LAN but never this computer.
+        Reaches HTTP services on your LAN but never this computer. IP and range rules cover addresses and local
+        names such as nas.lan. For a device on a normal domain name, add a name rule like *.home.example.com.
       </div>
 
       {draft.length > 0 && (

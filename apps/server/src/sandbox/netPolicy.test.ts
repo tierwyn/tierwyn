@@ -222,11 +222,23 @@ describe('refuseBeforeLookup', () => {
     expect(refuseBeforeLookup('secret.attacker.test', egress({ private: true, localRules: [{ dest: '*.lan', ports: '80' }] }))).toBe('no_local_rule');
   });
 
+  it('with address rules, looks up only local names and names listed as a name rule', () => {
+    const range = { dest: 'private', ports: '80' };
+    for (const name of ['secret.attacker.test', 'x.lan.attacker.test', 'evil.', 'home.example.com']) {
+      expect(refuseBeforeLookup(name, egress({ private: true, localRules: [range] })), name).toBe('no_local_rule');
+    }
+    const named = egress({ private: true, localRules: [range, { dest: '*.home.example.com', ports: '80' }] });
+    expect(refuseBeforeLookup('nas.home.example.com', named)).toBeNull();
+  });
+
   it('resolves names that could be allowed, and passes IP literals to decide()', () => {
     expect(refuseBeforeLookup('API.a.com', egress({}, ['api.a.com']))).toBeNull();
     expect(refuseBeforeLookup('x.test', egress({ public: true }))).toBeNull();
     expect(refuseBeforeLookup('nas.lan', egress({ private: true, localRules: [{ dest: '*.lan', ports: '80' }] }))).toBeNull();
-    expect(refuseBeforeLookup('nas.home', egress({ private: true, localRules: [{ dest: '192.168.1.0/24', ports: '80' }] }))).toBeNull();
+    const range = egress({ private: true, localRules: [{ dest: '192.168.1.0/24', ports: '80' }] });
+    for (const name of ['nas', 'nas.home', 'nas.lan', 'ha.home.arpa', 'git.internal']) {
+      expect(refuseBeforeLookup(name, range), name).toBeNull();
+    }
     expect(refuseBeforeLookup('10.0.0.1', egress({}))).toBeNull();
   });
 });

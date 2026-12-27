@@ -15,7 +15,7 @@ import {
 } from '@tierwyn/shared';
 import { AGENT_BINARIES, binaryOnPath, discoverInstalledAgents } from '../discovery.js';
 import * as isolatedLaunch from '../sandbox/isolatedLaunch.js';
-import { decide, hubOwnAddresses, localSuggestions } from '../sandbox/netPolicy.js';
+import { decide, refuseBeforeLookup, hubOwnAddresses, localSuggestions } from '../sandbox/netPolicy.js';
 import { getCapabilityProfile } from '../repositories/capabilityProfiles.js';
 import {
   countConversations,
@@ -572,6 +572,14 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
         return;
       }
       const host = body.host.trim();
+      const network = existing.isolation?.network ?? { public: false, private: false, localRules: [] };
+      const egress = { network, modelHosts: network.allowHosts ?? [] };
+      // Same answer the sandbox would give, including names it refuses without looking up.
+      const early = refuseBeforeLookup(host, egress);
+      if (early) {
+        res.json({ allow: false, reason: early });
+        return;
+      }
       const lookup = deps.lookup ?? defaultLookup;
       let ip: string;
       try {
@@ -580,9 +588,8 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
         res.json({ allow: false, reason: 'dns' });
         return;
       }
-      const network = existing.isolation?.network ?? { public: false, private: false, localRules: [] };
       // N-C: always lookup → decide; never decide on the raw operator string.
-      const decision = decide(host, port, ip, { network, modelHosts: network.allowHosts ?? [] }, hubOwnAddresses());
+      const decision = decide(host, port, ip, egress, hubOwnAddresses());
       if (decision.allow) {
         res.json({ allow: true, ip: decision.ip, ...(decision.rule !== undefined ? { rule: decision.rule } : {}) });
         return;

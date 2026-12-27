@@ -201,6 +201,9 @@ function matchLocalRule(
   return undefined;
 }
 
+/** A single label, or a suffix nobody can register publicly. */
+const LOCAL_NAME = /^[^.]+$|\.(local|lan|home|home\.arpa|internal|localdomain)$/;
+
 /**
  * Refusal that is certain whatever the name resolves to, so the hub never looks it up:
  * a lookup of an agent-chosen name is itself a way to send data out. null = resolve, then decide().
@@ -212,12 +215,14 @@ export function refuseBeforeLookup(host: string, egress: BridgeEgress): 'not_mod
   const { network, modelHosts } = egress;
   if (network.public || modelHosts.some((h) => h.toLowerCase() === hostLc)) return null;
   if (!network.private) return 'public_off';
-  // Address rules (IP, CIDR, private) can only be checked after resolving.
+  // Address rules (IP, CIDR, private) can only be checked after resolving, so they get local names
+  // only: an outsider can own any public-style domain and read what is asked of it.
+  const local = LOCAL_NAME.test(hostLc);
   const reachable = network.localRules.some((r) => {
     const kind = parseDest(r.dest);
     if (kind?.kind === 'host') return kind.host === hostLc;
     if (kind?.kind === 'wildcard') return hostLc.endsWith(kind.suffix) && hostLc.length > kind.suffix.length;
-    return kind !== null;
+    return kind !== null && local;
   });
   return reachable ? null : 'no_local_rule';
 }
