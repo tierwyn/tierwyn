@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   DEFAULT_SUPER_MASKS,
+  RULES_MAX_BYTES,
   SUPER_ADAPTERS,
   SUPER_ALWAYS_MASKS,
   SUPER_GLOBAL_DEFAULTS,
@@ -73,6 +74,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
   const [idleResetDraft, setIdleResetDraft] = useState('');
   const [tailMessagesDraft, setTailMessagesDraft] = useState('');
   const [newMask, setNewMask] = useState('');
+  const [rulesDraft, setRulesDraft] = useState('');
   const [showRevokeConfirm, setShowRevokeConfirm] = useState(false);
   const [busyRevoke, setBusyRevoke] = useState(false);
   const [pendingRemovePattern, setPendingRemovePattern] = useState<string | null>(null);
@@ -134,6 +136,10 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
     setIdleResetDraft(superDto ? String(superDto.settings.idleResetMinutes) : '');
     setTailMessagesDraft(superDto ? String(superDto.settings.tailMessages) : '');
   }, [superDto?.id, superDto?.settings.idleResetMinutes, superDto?.settings.tailMessages]);
+
+  useEffect(() => {
+    setRulesDraft(superDto?.settings.rules ?? '');
+  }, [superDto?.id, superDto?.settings.rules]);
 
   const loadExposure = useCallback(async (sid: string) => {
     try {
@@ -574,6 +580,8 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
 
   const s = superDto.settings;
   const masks = Array.isArray(s?.masks) ? s.masks : [];
+  const rulesBytes = new TextEncoder().encode(rulesDraft.trim()).length;
+  const rulesOver = rulesBytes > RULES_MAX_BYTES;
   const alwaysMasks = Array.isArray(SUPER_ALWAYS_MASKS) ? SUPER_ALWAYS_MASKS : [];
   const missingDefaults = DEFAULT_SUPER_MASKS.filter((d) => !masks.includes(d));
   const customMasks = masks.filter((m) => !DEFAULT_SUPER_MASKS.includes(m));
@@ -787,6 +795,39 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
                 Restore defaults…
               </button>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="settings-card">
+        <div className="settings-card-header">
+          <div className="settings-card-title-group">
+            <span className="settings-card-title">Rules</span>
+          </div>
+          <button
+            type="button"
+            className="modal-btn"
+            disabled={rulesOver || rulesDraft.trim() === s.rules}
+            onClick={() => void patchSuper({ settings: { rules: rulesDraft.trim() } })}
+          >
+            Save rules
+          </button>
+        </div>
+        <div className="settings-card-body">
+          <label className="modal-label" htmlFor="super-rules-text">
+            Standing rules for this Coordinator (not shared with project rules or presets)
+          </label>
+          <textarea
+            id="super-rules-text"
+            className="modal-input rules-textarea"
+            value={rulesDraft}
+            onChange={(e) => setRulesDraft(e.target.value)}
+            rows={8}
+            spellCheck={false}
+          />
+          <div className={`modal-hint${rulesOver ? ' rules-over' : ''}`}>
+            {rulesBytes} / {RULES_MAX_BYTES} bytes
+            {rulesOver ? ' — too long to save' : ''}
           </div>
         </div>
       </div>

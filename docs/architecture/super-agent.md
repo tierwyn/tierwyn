@@ -277,8 +277,16 @@ A conversation in the Coordinator system project has a **fixed shape**: Settings
 | Sandbox | Read-only **Sandbox** chip (always Coordinator sandbox) |
 | MCP | Chip and picker **hidden** |
 | Spawn roles / delegation | Empty roster; no delegation toggles |
-| Template / capability profile / rules | Hidden for Coordinator (system project) |
+| Template / capability profile / project rules and presets | Hidden for Coordinator (system project); it has its own [Coordinator rules](#coordinator-rules) |
 | Effort, permission mode, attachments, slash commands, staged fresh/summary, `/btw` | **Allowed** (turn content, not policy) |
+
+### Coordinator rules
+
+Settings → Coordinator → **Rules** holds standing instructions for one Coordinator (`settings.rules`, up to 4 KiB, cookie-only). They are separate from project rules and rule presets.
+
+- Full preambles carry them as an `## Operator rules` block; native-resume stubs carry a one-line reminder.
+- They are part of the preamble fingerprint, so an edit sends a full preamble on the next turn. Saving also reaps idle sessions; a running turn is left alone and a held-open session gets the new rules on its next prompt.
+- Rules grant nothing: card approval, grants and limits are still enforced by the server.
 
 ### Server enforcement
 

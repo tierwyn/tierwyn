@@ -18,6 +18,16 @@ describe('buildSuperPreamble', () => {
     context: '--- STATE.md ---\nStanding note\n--- END STATE.md ---',
   });
 
+  it('adds an Operator rules block only when rules are set', () => {
+    const base = { superName: 'Atlas', conversationId: 'c1', token: 't', port: 1, granted, context: '' };
+    const withRules = buildSuperPreamble({ ...base, settings: { ...SUPER_SETTINGS_DEFAULTS, rules: 'Always ask first.' } });
+    expect(withRules).toContain('## Operator rules');
+    expect(withRules).toContain('### Coordinator\nAlways ask first.');
+    expect(text).not.toContain('## Operator rules');
+    expect(text).toContain('No operator rules are set');
+    expect(buildSuperStub({ token: 't', port: 1, grantFp: 'f', rules: 'x' })).toContain('Operator rules given earlier still apply.');
+  });
+
   it('identifies the Coordinator and lists granted projects', () => {
     expect(text).toContain('Coordinator');
     expect(text).toContain('Atlas');

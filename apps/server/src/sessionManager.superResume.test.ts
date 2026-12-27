@@ -489,4 +489,56 @@ describe('SessionManager Super hybrid resume', () => {
     expect(ml.prepare).toHaveBeenCalledWith(db, expect.objectContaining({ preserveSession: true }));
     expect(started[0]?.nativeSessionId).toBe('native-super-1');
   });
+
+  it('9. rules edited since the last full preamble: native resume gets a full preamble with the rules', async () => {
+    const superAgent = ensureDefaultSuper(db, dataDir)!;
+    updateSuper(db, superAgent.id, { profileId: 'claude-code:sonnet-4.6', enabled: true });
+    const inboxId = superAgent.conversationId!;
+    const fiveMinAgo = Date.now() - 5 * 60_000;
+
+    const grantFp = grantFingerprint(db, superAgent.id, superAgent.settings.masks);
+    const matchingFp = makeFingerprint('super', { v: 3, grantFp, limits: superAgent.settings.limits });
+    db.prepare(
+      `INSERT INTO sessions (id, conversation_id, agent_id, agent_model_id, native_session_id, context_window_pct, created_at, updated_at, preamble_fp)
+       VALUES (?, ?, 'claude-code', 'claude-code:sonnet-4.6', 'native-super-1', 10, ?, ?, ?)`,
+    ).run('prior-flow', inboxId, fiveMinAgo, fiveMinAgo, encodeFp(matchingFp, fiveMinAgo, 0));
+    updateSuper(db, superAgent.id, { settings: { ...superAgent.settings, rules: 'Always ask first.' } });
+    appendEvent(db, {
+      sessionId: 'prior-flow',
+      type: 'prompt',
+      sender: 'user',
+      ts: fiveMinAgo,
+      payload: { text: 'earlier question' },
+    });
+
+    const started: SessionConfig[] = [];
+    const prompts: string[] = [];
+    registerFakeClaude({ nativeAvailable: true, started, prompts });
+
+    const ml = mockLaunch();
+    const sm = new SessionManager({
+      broadcast: () => {},
+      getDb: () => db,
+      dataDir,
+      prepareSuperLaunch: ml.prepare,
+    } as never);
+
+    await sm.handlePrompt({
+      projectId: superAgent.projectId,
+      conversationId: inboxId,
+      agent: 'claude-code',
+      model: 'claude-sonnet',
+      profileId: 'claude-code:sonnet-4.6',
+      text: 'follow-up',
+    });
+
+    await vi.waitFor(() => expect(prompts.length).toBe(1));
+    expect(ml.prepare).toHaveBeenCalledWith(db, expect.objectContaining({ preserveSession: true }));
+    expect(started[0]?.nativeSessionId).toBe('native-super-1');
+    expect(prompts[0]).toContain('You are the Coordinator');
+    expect(prompts[0]).toContain('## Operator rules');
+    expect(prompts[0]).toContain('Always ask first.');
+    expect(prompts[0]).not.toContain('Inbox tail');
+    expect(listHandoffs(db, inboxId)).toHaveLength(0);
+  });
 });

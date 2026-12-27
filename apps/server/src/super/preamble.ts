@@ -1,4 +1,5 @@
 import type { SuperLevel, SuperSettings } from '@tierwyn/shared';
+import { loadCoordinatorRules, rulesLines } from '../spawn/rules.js';
 
 export function buildSuperPreamble(i: {
   superName: string;
@@ -10,6 +11,7 @@ export function buildSuperPreamble(i: {
   globalKillSwitch?: boolean;
   context: string;
 }): string {
+  const rules = rulesLines(loadCoordinatorRules(i.settings.rules), 'full');
   const base = `http://127.0.0.1:${i.port}`;
   const rows = i.granted.length === 0
     ? '(none — ask the operator to grant projects in Settings → Coordinator → Access)'
@@ -23,6 +25,7 @@ export function buildSuperPreamble(i: {
     '',
     'Granted projects:',
     rows,
+    ...(rules.length ? rules : ['', 'No operator rules are set. Any given earlier no longer apply.']),
     ...(ctx ? ['', ctx] : []),
     '',
     'Durable state: your workspace is your memory; this session\'s context is discarded when it ends.',
@@ -87,12 +90,13 @@ export function buildSuperPreamble(i: {
   ].join('\n');
 }
 
-export function buildSuperStub(i: { token: string; port: number; grantFp: string }): string {
+export function buildSuperStub(i: { token: string; port: number; grantFp: string; rules?: string }): string {
   return [
     'Coordinator session continues. Grants unchanged unless this fingerprint differs from the last full preamble.',
     `grantFp ${i.grantFp}`,
     `Bearer ${i.token}`,
     `Hub http://127.0.0.1:${i.port}`,
     `Roster: atlas.profiles · cards: GET http://127.0.0.1:${i.port}/agent/help/super`,
+    ...rulesLines(loadCoordinatorRules(i.rules ?? ''), 'stub'),
   ].join('\n');
 }

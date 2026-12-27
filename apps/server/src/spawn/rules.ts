@@ -195,6 +195,12 @@ export function describeRulesLayers(
   };
 }
 
+/** Coordinator rules live in its own settings; its system project never takes project rules or presets. */
+export function loadCoordinatorRules(rules: string): RulesView | undefined {
+  const { blocks, omitted } = composeRuleBlocks([{ customLabel: 'Coordinator', custom: rules, presets: [] }]);
+  return blocks.length ? { blocks, hash: hashBlocks(blocks), omitted } : undefined;
+}
+
 export function rulesFpExtra(view: RulesView | undefined): { rules?: string } {
   return view ? { rules: view.hash } : {};
 }

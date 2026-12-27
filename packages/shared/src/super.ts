@@ -1,5 +1,6 @@
 import type { AgentUsageAgentView, SpawnEdgeOutcome } from './domain.js';
 import { ISOLATED_ADAPTERS, ISOLATED_WORKSPACE_WIPE, type IsolatedAdapterSpec } from './isolation.js';
+import { RULES_MAX_BYTES } from './operatorRules.js';
 
 export type SuperLevel = 'observe' | 'request';
 
@@ -42,6 +43,8 @@ export interface SuperSettings {
   killSwitch: boolean;
   /** Automatically approve and dispatch work-request cards without waiting for an approval card. */
   autoApproveWorkRequests: boolean;
+  /** Operator-written standing rules for this Coordinator ('' = none, ≤ RULES_MAX_BYTES). */
+  rules: string;
 }
 
 export const SUPER_SETTINGS_DEFAULTS: SuperSettings = {
@@ -60,6 +63,7 @@ export const SUPER_SETTINGS_DEFAULTS: SuperSettings = {
   masks: [...DEFAULT_SUPER_MASKS],
   killSwitch: false,
   autoApproveWorkRequests: false,
+  rules: '',
 };
 
 export interface SuperAgentDto {
@@ -283,6 +287,11 @@ function sanitiseMasks(raw: unknown): string[] {
   return out;
 }
 
+function sanitiseRulesText(raw: unknown): string {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  return new TextEncoder().encode(s).length <= RULES_MAX_BYTES ? s : '';
+}
+
 export function sanitiseSuperSettings(raw: unknown): SuperSettings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const d = SUPER_SETTINGS_DEFAULTS;
@@ -305,6 +314,7 @@ export function sanitiseSuperSettings(raw: unknown): SuperSettings {
     autoApproveWorkRequests: typeof r.autoApproveWorkRequests === 'boolean'
       ? r.autoApproveWorkRequests
       : d.autoApproveWorkRequests,
+    rules: sanitiseRulesText(r.rules),
   };
 }
 

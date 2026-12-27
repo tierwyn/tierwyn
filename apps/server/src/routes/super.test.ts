@@ -222,6 +222,20 @@ describe('super cookie routes', () => {
     expect(saved.stuckTimeoutHours).toBe(6);
   });
 
+  it('POST /settings/super saves rules, keeps them across other patches, and rejects oversize', async () => {
+    const post = (settings: unknown) => fetch(`${base}/settings/super`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settings }),
+    });
+    const rulesOf = async (r: Response) => (await r.json() as { super: SuperAgentDto }).super.settings.rules;
+    expect(await rulesOf(await post({ rules: '  Be brief.  ' }))).toBe('Be brief.');
+    expect(await rulesOf(await post({ masks: ['a/'] }))).toBe('Be brief.');
+    expect((await post({ rules: 'x'.repeat(4097) })).status).toBe(400);
+    expect((await post({ rules: 5 })).status).toBe(400);
+    expect(await rulesOf(await post({ rules: '' }))).toBe('');
+  });
+
   it('POST /settings/super rejects a null or non-claude-code profileId while enabled', async () => {
     const en = await fetch(`${base}/settings/super`, {
       method: 'POST',

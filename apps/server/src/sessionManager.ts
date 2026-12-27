@@ -46,7 +46,7 @@ import { safePersistedNativeSessionId } from './adapters/sessionId.js';
 import { choosePreambleMode, makeFingerprint } from './spawn/preamble-mode.js';
 import { hostFacts, remoteHostNote } from './node/hostFacts.js';
 import { isProjectMoving, PROJECT_MOVING_ERROR } from './projectMove.js';
-import { loadRules, rulesFpExtra, rulesLines } from './spawn/rules.js';
+import { loadCoordinatorRules, loadRules, rulesFpExtra, rulesLines } from './spawn/rules.js';
 import { MAX_SPAWN_DEPTH, AGENT_SELF_TIMERS } from './spawn/config.js';
 import { envPref } from './config/env.js';
 import { ensureProjectStateGitExclude } from './git/exclude.js';
@@ -431,6 +431,16 @@ function parkedEffortStale(parked: SessionRecord, agentType: string, effort: Eff
   return (parked.effort ?? undefined) !== clampEffort(agentType, effort);
 }
 
+/** Rules in force for a session: the Coordinator's own field, else project/conversation rules. */
+function sessionRules(
+  db: ReturnType<typeof getDb>,
+  conv: Parameters<typeof loadRules>[1],
+  project: NonNullable<ReturnType<typeof getProject>>,
+): ReturnType<typeof loadRules> {
+  const coordinator = project.system ? getSuperByProjectId(db, project.id) : undefined;
+  return coordinator ? loadCoordinatorRules(coordinator.settings.rules) : loadRules(db, conv, project);
+}
+
 /** Prefix for hold-open adoption when operator rules changed since spawn. Adapter-only. */
 function holdOpenRulesPrefix(
   db: ReturnType<typeof getDb>,
@@ -441,7 +451,7 @@ function holdOpenRulesPrefix(
 ): string | undefined {
   if (agentTakesBarePrompt(agentType)) return undefined;
   const conv = getConversation(db, conversationId);
-  const view = conv ? loadRules(db, conv, project) : undefined;
+  const view = conv ? sessionRules(db, conv, project) : undefined;
   const nextHash = view?.hash ?? '';
   if (nextHash === (adopt.rulesHash ?? '')) return undefined;
   adopt.rulesHash = nextHash;
@@ -1561,7 +1571,7 @@ export class SessionManager {
         isolationFp: isolatedState.isolationFp,
       } : {}),
       rulesHash: !agentTakesBarePrompt(input.agent) && conv
-        ? (loadRules(db, conv, currentProject)?.hash ?? '')
+        ? (sessionRules(db, conv, currentProject)?.hash ?? '')
         : '',
     };
     this.sessions.set(sessionId, record);
@@ -2361,7 +2371,12 @@ export class SessionManager {
       remote: g.hostId != null,
     }));
     const grantFp = grantFingerprint(opts.db, superRow.id, superRow.settings.masks);
-    const wantFp = makeFingerprint('super', { v: 3, grantFp, limits: superRow.settings.limits });
+    const wantFp = makeFingerprint('super', {
+      v: 3,
+      grantFp,
+      limits: superRow.settings.limits,
+      ...rulesFpExtra(loadCoordinatorRules(superRow.settings.rules)),
+    });
     const build = async (m: 'full' | 'stub') => m === 'full'
       ? buildSuperPreamble({
         superName: superRow.name,
@@ -2383,7 +2398,7 @@ export class SessionManager {
           })
           : '',
       })
-      : buildSuperStub({ token: spawnToken, port: opts.port, grantFp });
+      : buildSuperStub({ token: spawnToken, port: opts.port, grantFp, rules: superRow.settings.rules });
     return { wantFp, build };
   }
 
@@ -2668,7 +2683,7 @@ export class SessionManager {
         isolationFp: isolatedState.isolationFp,
       } : {}),
       rulesHash: !agentTakesBarePrompt(input.agent) && conv
-        ? (loadRules(db, conv, currentProject)?.hash ?? '')
+        ? (sessionRules(db, conv, currentProject)?.hash ?? '')
         : '',
     };
     this.sessions.set(sessionId, record);

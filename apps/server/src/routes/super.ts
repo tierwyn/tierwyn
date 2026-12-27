@@ -23,6 +23,7 @@ import {
 } from '../repositories/super.js';
 import { grantedProjects, exposureRows } from '../super/access.js';
 import { SuperError } from '../super/errors.js';
+import { normaliseRules } from '../spawn/rules.js';
 import {
   computeNeedsYou,
   dismissNeedsYouItem,
@@ -174,6 +175,11 @@ async function patchSuper(
     const incomingLimits = incoming.limits && typeof incoming.limits === 'object' && !Array.isArray(incoming.limits)
       ? incoming.limits as Record<string, unknown>
       : {};
+    if ('rules' in incoming) {
+      const parsed = normaliseRules(incoming.rules);
+      if (!parsed.ok) throw new SuperError('invalid_rules', parsed.error);
+      incoming.rules = parsed.value ?? '';
+    }
     patch.settings = {
       ...row.settings,
       ...incoming,
@@ -202,6 +208,9 @@ async function patchSuper(
   }
   if (JSON.stringify(current.settings.masks) !== prevMasks) {
     await onSuperExposureChanged(db, deps, row.id);
+  } else if (current.settings.rules !== row.settings.rules && current.conversationId) {
+    // Parked sessions only: a rules edit must not kill a running turn.
+    await deps.sessionManager.reapParkedSessions(current.conversationId, { all: true });
   }
   return { super: current, droppedGrants, sandboxReady: superSandboxReady() };
 }
