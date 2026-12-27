@@ -1,3 +1,4 @@
+import net from 'net';
 import os from 'os';
 import {
   ipInCidr,
@@ -198,6 +199,27 @@ function matchLocalRule(
     return i;
   }
   return undefined;
+}
+
+/**
+ * Refusal that is certain whatever the name resolves to, so the hub never looks it up:
+ * a lookup of an agent-chosen name is itself a way to send data out. null = resolve, then decide().
+ */
+export function refuseBeforeLookup(host: string, egress: BridgeEgress): 'not_model_host' | 'public_off' | 'no_local_rule' | null {
+  if (net.isIP(host)) return null;
+  const hostLc = host.toLowerCase();
+  if ('hosts' in egress) return egress.hosts.some((h) => h.toLowerCase() === hostLc) ? null : 'not_model_host';
+  const { network, modelHosts } = egress;
+  if (network.public || modelHosts.some((h) => h.toLowerCase() === hostLc)) return null;
+  if (!network.private) return 'public_off';
+  // Address rules (IP, CIDR, private) can only be checked after resolving.
+  const reachable = network.localRules.some((r) => {
+    const kind = parseDest(r.dest);
+    if (kind?.kind === 'host') return kind.host === hostLc;
+    if (kind?.kind === 'wildcard') return hostLc.endsWith(kind.suffix) && hostLc.length > kind.suffix.length;
+    return kind !== null;
+  });
+  return reachable ? null : 'no_local_rule';
 }
 
 export function decide(

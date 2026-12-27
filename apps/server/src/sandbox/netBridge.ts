@@ -4,7 +4,7 @@ import { promises as dns } from 'dns';
 import { chmodSync, mkdirSync, readdirSync, rmSync } from 'fs';
 import { join } from 'path';
 import os from 'os';
-import { decide, hubOwnAddresses, type BridgeEgress } from './netPolicy.js';
+import { decide, refuseBeforeLookup, hubOwnAddresses, type BridgeEgress } from './netPolicy.js';
 
 export type { BridgeEgress };
 
@@ -258,6 +258,13 @@ export async function startNetBridge(
     }
     const hostLc = host.toLowerCase();
     void (async () => {
+      const early = refuseBeforeLookup(hostLc, i.egress);
+      if (early) {
+        noteDenied(hostLc);
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(denyBody(early, hostLc, port));
+        return;
+      }
       let ip: string;
       try {
         ip = await lookup(hostLc);
@@ -318,6 +325,11 @@ export async function startNetBridge(
     }
 
     void (async () => {
+      const early = refuseBeforeLookup(hostLc, i.egress);
+      if (early) {
+        reject(early, port);
+        return;
+      }
       let ip: string;
       try {
         ip = await lookup(hostLc);

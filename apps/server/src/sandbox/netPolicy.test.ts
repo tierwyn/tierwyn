@@ -3,6 +3,7 @@ import {
   classifyIp,
   decide,
   hubOwnAddresses,
+  refuseBeforeLookup,
   validateRulesAgainstHost,
   type BridgeEgress,
 } from './netPolicy.js';
@@ -210,3 +211,23 @@ describe('hubOwnAddresses', () => {
     expect(addrs.has('FD12:0:0:0:0:0:0:10')).toBe(false);
   });
 });
+
+describe('refuseBeforeLookup', () => {
+  const egress = (network: object, modelHosts: string[] = []) =>
+    ({ network: { public: false, private: false, localRules: [], ...network }, modelHosts });
+
+  it('never resolves a name that nothing could allow', () => {
+    expect(refuseBeforeLookup('secret.attacker.test', { hosts: ['api.a.com'] })).toBe('not_model_host');
+    expect(refuseBeforeLookup('secret.attacker.test', egress({}, ['api.a.com']))).toBe('public_off');
+    expect(refuseBeforeLookup('secret.attacker.test', egress({ private: true, localRules: [{ dest: '*.lan', ports: '80' }] }))).toBe('no_local_rule');
+  });
+
+  it('resolves names that could be allowed, and passes IP literals to decide()', () => {
+    expect(refuseBeforeLookup('API.a.com', egress({}, ['api.a.com']))).toBeNull();
+    expect(refuseBeforeLookup('x.test', egress({ public: true }))).toBeNull();
+    expect(refuseBeforeLookup('nas.lan', egress({ private: true, localRules: [{ dest: '*.lan', ports: '80' }] }))).toBeNull();
+    expect(refuseBeforeLookup('nas.home', egress({ private: true, localRules: [{ dest: '192.168.1.0/24', ports: '80' }] }))).toBeNull();
+    expect(refuseBeforeLookup('10.0.0.1', egress({}))).toBeNull();
+  });
+});
+
