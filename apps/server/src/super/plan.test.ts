@@ -22,12 +22,13 @@ import {
   type ReleaseCheck,
 } from './plan.js';
 import { SuperSettlementTracker, SETTLE_DEBOUNCE_MS } from './settlement.js';
-import { hasHiddenText } from './validate.js';
+import { hasHiddenText, stripHiddenText } from './validate.js';
+import { setSuperEnabled, setSuperGlobalKillSwitch } from './lifecycle.js';
 import { createSession } from '../repositories/sessions.js';
 import { appendEvent } from '../repositories/events.js';
 import { registerWorkOutcomeRoute } from '../routes/workOutcome.js';
 import { issueSpawnToken } from '../spawn/tokens.js';
-import type { WorkRequestDraft } from '@tierwyn/shared';
+import { stepReport, type WorkRequestDraft } from '@tierwyn/shared';
 
 const PROFILE_ID = 'claude-code:sonnet-4.6';
 const ok: ReleaseCheck = () => null;
@@ -98,9 +99,15 @@ describe('hasHiddenText', () => {
   it.each([
     'a\uFE01b', 'a\uFE0F', 'x\u034Fy', '\u3164', '\uFFA0', '\u115F', '\u2800', '\u17B4', '\u180B',
     'a\uFFF9b', '\u{1D173}', '\u{13430}', 'a\u200Bb', '\u202Eabc', '\u{E0041}', 'a\rb', '😀\uFE0F\uFE0F',
-  ])('rejects %j', (s) => expect(hasHiddenText(s)).toBe(true));
+  ])('rejects %j, and stripping clears it', (s) => {
+    expect(hasHiddenText(s)).toBe(true);
+    expect(hasHiddenText(stripHiddenText(s))).toBe(false);
+  });
   it.each(['plain\n\ttext', 'café', '👨‍👩‍👧', '❤️', '🏳️‍🌈', '1️⃣', '한국어 ខ្មែរ'])(
-    'allows %j', (s) => expect(hasHiddenText(s)).toBe(false));
+    'allows %j', (s) => {
+      expect(hasHiddenText(s)).toBe(false);
+      expect(stripHiddenText(s)).toBe(s);
+    });
 });
 
 describe('plan engine', () => {
@@ -164,6 +171,20 @@ describe('plan engine', () => {
     expect(pauseAllPlans(db, superId, 'kill_switch')).toEqual([]);
   });
 
+  it('disabling and the global kill switch announce the plans they pause', async () => {
+    const announced: unknown[] = [];
+    const deps = {
+      sessionManager: { inFlightSessionForConversation: () => undefined, reapParkedSessions: async () => 0 } as never,
+      broadcastAll: () => {},
+      announcePlan: async (id: string, effect: unknown) => { announced.push([id, effect]); },
+    };
+    await setSuperEnabled(db, deps, superId, false);
+    expect(announced).toEqual([[cardId, { kind: 'paused', reason: 'disabled' }]]);
+    db.prepare(`UPDATE super_cards SET plan_state = 'running' WHERE id = ?`).run(cardId);
+    await setSuperGlobalKillSwitch(db, deps, true);
+    expect(announced.slice(1)).toEqual([[cardId, { kind: 'paused', reason: 'kill_switch' }]]);
+  });
+
   it('only the step\'s own chat may report', () => {
     db.prepare('UPDATE super_work_requests SET target_conversation_id = ? WHERE id = ?').run(chat, ids[0]);
     const report = (conv: string) => recordReport(db, ids[0]!, conv, { outcome: 'done', summary: 'x', now: 2 });
@@ -191,8 +212,9 @@ describe('plan engine', () => {
       expect(await post(issueSpawnToken('other-chat', 's1'), done)).toBe(404);
       const own = issueSpawnToken(chat, 's2');
       expect(await post(own, { outcome: 'maybe', summary: 'x' })).toBe(400);
-      expect(await post(own, done)).toBe(200);
-      expect(getRequest(db, ids[0]!)!.reportedOutcome).toBe('done');
+      expect(await post(own, { outcome: 'done', summary: '\u200B' })).toBe(400);
+      expect(await post(own, { outcome: 'done', summary: 'shipped\u{E0041}\u202E 👨‍👩‍👧' })).toBe(200);
+      expect(getRequest(db, ids[0]!)!).toMatchObject({ reportedOutcome: 'done', reportedSummary: 'shipped 👨‍👩‍👧' });
     } finally {
       await new Promise((r) => server.close(r));
     }
@@ -266,6 +288,32 @@ describe('settlement tracker on a plan step', () => {
     await look(tracker());
     expect(nudges()).toBe(0);
     expect(step().outcome).toBe('unconfirmed');
+  });
+
+  it('does not remind after Stop', async () => {
+    stopPlan(db, cardId, card().revision, now);
+    await look(tracker());
+    expect(nudges()).toBe(0);
+    expect(step().outcome).toBe('unconfirmed');
+    expect(card().planState).toBe('stopped');
+  });
+
+  it('a crash between claiming a step and prompting it pauses the plan, never runs it twice', async () => {
+    db.prepare('UPDATE super_work_requests SET dispatched_at = ? WHERE id = ?').run(now + 1000, ids[0]);
+    await look(tracker());
+    expect(prompts).toHaveLength(0);
+    expect(step().outcome).toBe('unconfirmed');
+    expect(card()).toMatchObject({ planState: 'paused', pauseReason: 'unconfirmed' });
+  });
+
+  it('a report older than the last prompt is not passed on; one made after settling is', async () => {
+    recordReport(db, ids[0]!, chat, { outcome: 'done', summary: 'old done', now: now - 5000 });
+    db.prepare('UPDATE super_work_requests SET operator_stepped_in = 1 WHERE id = ?').run(ids[0]);
+    await look(tracker());
+    expect(step()).toMatchObject({ outcome: 'unconfirmed', resultSummary: '', reportedSummary: 'old done' });
+    expect(stepReport(step())).toBe('');
+    recordReport(db, ids[0]!, chat, { outcome: 'done', summary: 'really done', now: now + 1 });
+    expect(stepReport(step())).toBe('really done');
   });
 
   it('two concurrent checks release the next step once', async () => {

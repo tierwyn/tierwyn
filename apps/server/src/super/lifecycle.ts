@@ -1,7 +1,7 @@
 import { rmSync } from 'fs';
 import { join } from 'path';
 import type { Database } from 'better-sqlite3';
-import { superAgentAllowed, type ServerFrame, type SuperAgentDto, type SuperGlobalSettings, type SuperGrantDto } from '@tierwyn/shared';
+import { superAgentAllowed, type PauseReason, type ServerFrame, type SuperAgentDto, type SuperGlobalSettings, type SuperGrantDto } from '@tierwyn/shared';
 import type { SessionManager } from '../sessionManager.js';
 import { catalogue } from '../catalogue.js';
 import { createAdapterFor } from '../node/proxyAdapter.js';
@@ -23,12 +23,13 @@ import { unlinkTtsWavPaths } from '../repositories/ttsRecordings.js';
 import { grantedProjects } from './access.js';
 import { expirePendingCards } from './cards.js';
 import { SuperError } from './errors.js';
-import { activePlanCount, pauseAllPlans } from './plan.js';
+import { activePlanCount, pauseAllPlans, type PlanEffect } from './plan.js';
 import { revokeSpawnTokensForConversation } from '../spawn/tokens.js';
 
 export interface SuperLifecycleDeps {
   sessionManager: Pick<SessionManager, 'inFlightSessionForConversation' | 'stopSession' | 'reapParkedSessions'>;
   broadcastAll: (f: ServerFrame) => void;
+  announcePlan?: (cardId: string, effect: PlanEffect) => Promise<void>;
   /** Test seam for archive-on-delete (defaults to archiveConversation). */
   archiveConversation?: typeof archiveConversation;
   /** Post-commit hook for native-session unlink (defaults to adapter.deleteNativeSession). */
@@ -39,6 +40,16 @@ export { superSandboxReady } from './launch.js';
 
 export function superWakeAllowed(db: Database, superAgent: SuperAgentDto): boolean {
   return superAgent.enabled && !superAgent.settings.killSwitch && !getSuperGlobalSettings(db).killSwitch;
+}
+
+/** Call once the switch is already saved, so the announcement does not wake a halted Coordinator. */
+export async function pausePlans(
+  db: Database,
+  deps: SuperLifecycleDeps,
+  superId: string,
+  reason: PauseReason,
+): Promise<void> {
+  for (const id of pauseAllPlans(db, superId, reason)) await deps.announcePlan?.(id, { kind: 'paused', reason });
 }
 
 export async function reapSuperSessions(
@@ -81,8 +92,9 @@ export async function setSuperEnabled(
   if (!enabled) {
     await reapSuperSessions(db, deps, superId);
     expirePendingCards(db, superId);
-    pauseAllPlans(db, superId, 'disabled');
-    return { super: updateSuper(db, superId, { enabled: false }), droppedGrants: [] };
+    const updated = updateSuper(db, superId, { enabled: false });
+    await pausePlans(db, deps, superId, 'disabled');
+    return { super: updated, droppedGrants: [] };
   }
   requireSuperProfile(db, row.profileId);
   const keep = new Set(grantedProjects(db, superId).map((g) => g.project.id));
@@ -120,7 +132,7 @@ export async function setSuperGlobalKillSwitch(
     for (const row of listSupers(db)) {
       await reapSuperSessions(db, deps, row.id);
       expirePendingCards(db, row.id);
-      pauseAllPlans(db, row.id, 'kill_switch');
+      await pausePlans(db, deps, row.id, 'kill_switch');
     }
   }
   return next;

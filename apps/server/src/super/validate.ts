@@ -128,6 +128,13 @@ export function hasHiddenText(s: string): boolean {
   return HIDDEN_RE.test(s.replace(EMOJI_ZWJ_RE, '').replace(EMOJI_VS_RE, ''));
 }
 
+const STRIP_RE = new RegExp(`${EMOJI_ZWJ_RE.source}|${EMOJI_VS_RE.source}|(${HIDDEN_RE.source})`, 'gu');
+
+/** For text that is passed on rather than refused: agent reports and operator quotes. */
+export function stripHiddenText(s: string): string {
+  return s.replace(STRIP_RE, (kept: string, hidden?: string) => (hidden === undefined ? kept : ''));
+}
+
 /** Content rules for one request: used at proposal, approval and operator edits. */
 export function checkText(d: WorkRequestDraft, ordered: boolean, idx?: number): ValidationFailure | null {
   const notes = d.notes ?? '';

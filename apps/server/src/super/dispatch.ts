@@ -1,7 +1,7 @@
 import type { Database } from 'better-sqlite3';
 import type { AgentProfile, SuperUpdatedFrame, WorkRequestDto } from '@tierwyn/shared';
 import type { SessionManager } from '../sessionManager.js';
-import { DEFAULT_SUPER_NAME } from '@tierwyn/shared';
+import { DEFAULT_SUPER_NAME, stepReport } from '@tierwyn/shared';
 import { createConversation, getConversation } from '../repositories/conversations.js';
 import { lastSessionForConversation } from '../repositories/sessions.js';
 import { getSuper } from '../repositories/super.js';
@@ -9,6 +9,7 @@ import { superWakeAllowed } from './lifecycle.js';
 import { requireGrant } from './access.js';
 import { getCard, getRequest, recordDecision, stampDispatched, transitionRequest } from '../repositories/superRequests.js';
 import { settleStep, type PlanEffect } from './plan.js';
+import { stripHiddenText } from './validate.js';
 import { frameSubagentProse } from '../spawn/prose.js';
 
 export interface SuperDispatchDeps {
@@ -45,7 +46,7 @@ export function buildWorkPrompt(
   if (req.attempt > 1) {
     lines.push('This step is being tried again. Check the current state before repeating anything.');
   }
-  const quote = req.intentQuote.trim();
+  const quote = stripHiddenText(req.intentQuote).trim();
   if (quote) lines.push(`Operator's words: "${quote}"`);
   lines.push(`Goal: ${req.goal}`);
   if (req.doneWhen) lines.push(`Done when: ${req.doneWhen}`);
@@ -97,7 +98,7 @@ function stepContext(db: Database, deps: SuperDispatchDeps, req: WorkRequestDto)
     reportUrl: outcomeUrl(deps, req),
     earlier: steps.slice(0, at).map((r, i) => ({
       n: i + 1,
-      summary: (r.reportedSummary ?? r.resultSummary ?? '').slice(-2000),
+      summary: (stepReport(r) ?? '').slice(-2000),
       conversationId: r.targetConversationId ?? '',
       acceptedByOperator: r.outcomeBy === 'operator',
     })),
@@ -162,6 +163,8 @@ async function dispatchClaimed(
       }
       const target = getConversation(db, targetId);
       if (!target) throw new Error('target conversation missing');
+      // The grant above is for req.projectId; the chat may have been moved since.
+      if (target.projectId !== req.projectId) throw new Error('target conversation is in another project');
       const last = lastSessionForConversation(db, targetId);
       const profileId = req.profileId || last?.agentModelId;
       const profile = profileId ? deps.catalogue.getProfile(profileId) : undefined;

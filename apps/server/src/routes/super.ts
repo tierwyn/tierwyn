@@ -32,6 +32,7 @@ import {
 import {
   deleteSuper,
   onSuperExposureChanged,
+  pausePlans,
   reapSuperSessions,
   requireSuperProfile,
   setSuperAllowOtherAgents,
@@ -47,7 +48,7 @@ import {
   type DispatchResult,
   type SuperCardDeps,
 } from '../super/cards.js';
-import { releaseCheck, resumePlan, stopPlan, type PlanEffect, pauseAllPlans } from '../super/plan.js';
+import { releaseCheck, resumePlan, stopPlan, type PlanEffect } from '../super/plan.js';
 import { checkSharedNotes, checkText, loadQuotaPct, type ValidationFailure } from '../super/validate.js';
 import {
   editProposedCard,
@@ -68,7 +69,6 @@ export interface SuperRouteDeps extends SuperLifecycleDeps, Partial<SuperCardDep
   dispatchWorkRequest?: (db: Database, requestId: string, now: number) => Promise<DispatchResult>;
   poke?: (changed?: SuperUpdatedFrame['changed']) => void;
   deliverNotify?: (req: WorkRequestDto, kind: 'settled' | 'stuck') => Promise<'delivered' | 'stored'>;
-  announcePlan?: (cardId: string, effect: PlanEffect) => Promise<void>;
 }
 
 function statusFor(code: string): number {
@@ -197,7 +197,7 @@ async function patchSuper(
     droppedGrants = result.droppedGrants;
   }
   if (!row.settings.killSwitch && current.settings.killSwitch) {
-    pauseAllPlans(db, row.id, 'kill_switch');
+    await pausePlans(db, deps, row.id, 'kill_switch');
     await reapSuperSessions(db, deps, row.id);
   }
   if (JSON.stringify(current.settings.masks) !== prevMasks) {

@@ -9,6 +9,7 @@ import { peekSpawnToken, touchSpawnToken } from '../spawn/tokens.js';
 import { redactAll } from '../secrets/redactAll.js';
 import { getRequest } from '../repositories/superRequests.js';
 import { recordReport } from '../super/plan.js';
+import { stripHiddenText } from '../super/validate.js';
 
 const WINDOW_MS = 60_000;
 const MAX_PER_WINDOW = 10;
@@ -30,6 +31,7 @@ export function registerWorkOutcomeRoute(app: Express, deps: WorkOutcomeDeps): v
       return;
     }
     const now = Date.now();
+    for (const [id, ts] of windows) if (now - ts.at(-1)! >= WINDOW_MS) windows.delete(id);
     const stamps = (windows.get(entry.conversationId) ?? []).filter((t) => now - t < WINDOW_MS);
     if (stamps.length >= MAX_PER_WINDOW) {
       res.status(429).json({ error: 'rate_limited' });
@@ -39,7 +41,7 @@ export function registerWorkOutcomeRoute(app: Express, deps: WorkOutcomeDeps): v
 
     const body = (req.body ?? {}) as { outcome?: unknown; summary?: unknown };
     const { outcome } = body;
-    const summary = typeof body.summary === 'string' ? body.summary.trim() : '';
+    const summary = typeof body.summary === 'string' ? stripHiddenText(body.summary).trim() : '';
     if ((outcome !== 'done' && outcome !== 'blocked') || !summary || summary.length > REPORT_SUMMARY_MAX_CHARS) {
       res.status(400).json({
         error: `outcome must be "done" or "blocked" and summary 1–${REPORT_SUMMARY_MAX_CHARS} characters`,

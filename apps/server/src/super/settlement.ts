@@ -1,6 +1,7 @@
 import type { Database } from 'better-sqlite3';
 import {
   PAUSE_REASON_TEXT,
+  stepReport,
   type NotificationInput,
   type SuperUpdatedFrame,
   type WorkRequestDto,
@@ -35,7 +36,7 @@ import {
   stepVerdict,
   type PlanEffect,
 } from './plan.js';
-import { loadQuotaPct, type ValidateDeps } from './validate.js';
+import { loadQuotaPct, stripHiddenText, type ValidateDeps } from './validate.js';
 import type { AgentUsageDeps } from '../routes/agentUsage.js';
 import { proseFromEvents, frameSubagentProse } from '../spawn/prose.js';
 import { redactAll } from '../secrets/redactAll.js';
@@ -118,7 +119,7 @@ function unclaimColumn(db: Database, id: string, column: 'notified_at' | 'stuck_
 function resultSummaryFor(db: Database, rootId: string): string {
   const last = lastSessionForConversation(db, rootId);
   const events = last ? listEventsForSession(db, last.id) : [];
-  return redactAll(proseFromEvents(events, { lastTurnOnly: true })).slice(-4000);
+  return redactAll(stripHiddenText(proseFromEvents(events, { lastTurnOnly: true }))).slice(-4000);
 }
 
 function notifyBody(db: Database, req: WorkRequestDto, kind: 'settled' | 'stuck'): string {
@@ -226,7 +227,7 @@ export async function announcePlan(
   if (!superWakeAllowed(db, superAgent) || !canWake(db, deps, card.conversationId)) return;
   const lines = card.requests.map((r, i) =>
     `step ${i + 1}: ${r.status === 'settled' ? r.outcome : r.status} — ${r.goal}`
-    + (r.reportedSummary || r.resultSummary ? `\n${(r.reportedSummary ?? r.resultSummary)!.slice(-1000)}` : ''));
+    + (stepReport(r) ? `\n${stepReport(r)!.slice(-1000)}` : ''));
   const childId = card.requests.find((r) => r.targetConversationId)?.targetConversationId ?? card.conversationId;
   try {
     await wake(db, deps, card.conversationId, childId,
@@ -360,7 +361,9 @@ export class SuperSettlementTracker {
       verdict = 'unconfirmed';
     }
     const check = releaseCheck(db, await this.releaseDeps());
-    const summary = req.reportedSummary ?? resultSummaryFor(db, req.targetConversationId!);
+    // Only a current report gives 'done' or 'blocked'; for any other verdict the stored one is stale.
+    const reported = verdict === 'done' || verdict === 'blocked' ? req.reportedSummary : null;
+    const summary = reported ?? resultSummaryFor(db, req.targetConversationId!);
     const effect = settleStep(db, req.id, {
       outcome: verdict,
       by: req.reportedOutcome === verdict ? 'agent' : 'server',

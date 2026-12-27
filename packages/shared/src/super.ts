@@ -234,6 +234,14 @@ export interface WorkRequestDto extends WorkRequestDraft {
   outcomeReportedAt: number | null;
 }
 
+/** What a step last said. A report made before its settled result is stale; one made after it counts. */
+export function stepReport(
+  r: Pick<WorkRequestDto, 'settledAt' | 'outcomeReportedAt' | 'reportedSummary' | 'resultSummary'>,
+): string | null {
+  const current = r.settledAt == null || (r.outcomeReportedAt ?? 0) > r.settledAt;
+  return (current ? r.reportedSummary : null) ?? r.resultSummary;
+}
+
 export interface SuperCardDto {
   id: string;
   superId: string;

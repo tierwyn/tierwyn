@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { PAUSE_REASON_TEXT, type Project, type SuperCardDto, type WorkRequestDto } from '@tierwyn/shared';
+import { PAUSE_REASON_TEXT, stepReport, type Project, type SuperCardDto, type WorkRequestDto } from '@tierwyn/shared';
 import { patchWorkRequest, resumeSuperCard, stopSuperCard } from '../api.js';
 import { currentStep } from '../superCards.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
@@ -133,10 +133,10 @@ export function SuperPlanView({ card, projects, onSelectConversation, onChanged 
                   {r.reportedOutcome && r.id === cur?.id && paused && (
                     <p className="super-card-notes">Agent reported {r.reportedOutcome}.</p>
                   )}
-                  {(r.reportedSummary ?? r.resultSummary) && (
+                  {stepReport(r) && (
                     <details>
                       <summary>Report</summary>
-                      <p className="super-card-notes">{r.reportedSummary ?? r.resultSummary}</p>
+                      <p className="super-card-notes">{stepReport(r)}</p>
                     </details>
                   )}
                   {r.targetConversationId && r.status !== 'waiting' && chatLink(r.targetConversationId)}

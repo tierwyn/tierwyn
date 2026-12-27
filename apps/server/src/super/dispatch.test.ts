@@ -33,6 +33,13 @@ function draft(over: Partial<WorkRequestDraft> & { projectId: string }): WorkReq
 }
 
 describe('buildWorkPrompt', () => {
+  it('drops hidden characters from the quote', () => {
+    const text = buildWorkPrompt({
+      intentQuote: 'fix\u200B it\u{E0041}', goal: 'g', notes: '', doneWhen: '', pointers: [], attempt: 1,
+    } as never, 'Ops');
+    expect(text).toContain('Operator\'s words: "fix it"');
+  });
+
   it('omits the quote line when the quote is empty', () => {
     const text = buildWorkPrompt({
       id: 'r', superId: 's', cardId: 'c', requestingConversationId: 'q',
@@ -146,6 +153,15 @@ describe('dispatchWorkRequest', () => {
     expect(prompts[0]!.conversationId).toBe(target.id);
     expect(prompts[0]!.profileId).toBe(PROFILE_ID);
     expect(getRequest(db, id)?.dispatchedAt).toBe(NOW);
+  });
+
+  it('does not prompt a chat that was moved to another project', async () => {
+    const other = createProject(db, { name: 'Other', rootPath: '/tmp/o' }).id;
+    const target = createConversation(db, { projectId: other, title: 'moved' });
+    const id = openRequest({ mode: 'existing', targetConversationId: target.id });
+    await dispatchWorkRequest(db, deps, id, NOW);
+    expect(prompts).toHaveLength(0);
+    expect(getRequest(db, id)?.resultSummary).toContain('another project');
   });
 
   it('kill switch on is skipped', async () => {
