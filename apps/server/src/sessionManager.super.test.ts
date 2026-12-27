@@ -113,7 +113,7 @@ describe('sessionManager super entitlement', () => {
     expect(peeked.capProfile.usage).toBe(true);
     expect(peeked.capProfile.memory).toBe(false);
     expect(validateSpawnToken(superTok.token, superConv.id)).toBe(false);
-    expect(captured.some((t) => t.includes('Overseer'))).toBe(true);
+    expect(captured.some((t) => t.includes('You are the Coordinator'))).toBe(true);
     expect(captured.some((t) => t.includes('/spawn'))).toBe(false);
 
     await sm.handlePrompt({
