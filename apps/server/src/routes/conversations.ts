@@ -423,7 +423,7 @@ export function performConversationMove(
       return { ok: false, status: 409, error: 'super_single_thread' };
     }
     if (getSuperByProjectId(db, existing.projectId)) {
-      return { ok: false, status: 409, error: 'Super conversations cannot be moved' };
+      return { ok: false, status: 409, error: 'Coordinator conversations cannot be moved' };
     }
     const sourceProject = getProject(db, existing.projectId);
     const targetProject = getProject(db, targetProjectId);

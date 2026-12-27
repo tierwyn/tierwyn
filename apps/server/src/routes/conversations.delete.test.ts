@@ -167,7 +167,7 @@ describe('DELETE /conversations/:id', () => {
     }
   });
 
-  it('rejects deleting a Private Assistant inbox conversation with 409 assistant_inbox', async () => {
+  it('rejects deleting an Assistant inbox conversation with 409 assistant_inbox', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'tw-iso-del-home-'));
     try {
       const db = new Database(':memory:');

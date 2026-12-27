@@ -274,8 +274,8 @@ function p4Items(db: Database, superId: string, _now: number): NeedsYouItem[] {
       since: r.settled_at ?? r.created_at,
       action: 'Deliver or dismiss result',
       detail: r.result_summary?.trim()
-        ? truncate(`Finished while Super was disabled: ${r.result_summary.trim()}`, DETAIL_MAX)
-        : 'Finished while Super was disabled',
+        ? truncate(`Finished while Coordinator was disabled: ${r.result_summary.trim()}`, DETAIL_MAX)
+        : 'Finished while Coordinator was disabled',
     });
   }
   return items;

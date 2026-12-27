@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import type { AgentSearchScopeSetting, Project, SandboxPath, SandboxSetting, SandboxSettings, SuperExposureRow, SuperLevel, UpdateProjectRequest } from '@tierwyn/shared';
-import { api, deleteSuperGrant, getSuperExposure, putSuperGrant } from '../api.js';
+import type { AgentSearchScopeSetting, Project, SandboxPath, SandboxSetting, SandboxSettings, UpdateProjectRequest } from '@tierwyn/shared';
+import { api } from '../api.js';
 import { MAX_PROJECT_NAME_LENGTH, splitProjectEdit, moveErrorMessage } from '../projectEdit.js';
 import { projectSandboxInheritLabel } from '../sandboxControl.js';
+import { ProjectAgentAccess } from './ProjectAgentAccess.js';
 import { SandboxPathList } from './SandboxPathList.js';
 import { SelectDropdown, type SelectDropdownOption } from './SelectDropdown.js';
 
@@ -39,16 +40,6 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
   const [confirmMove, setConfirmMove] = useState<ConfirmMoveState | null>(null);
   const [repointOffer, setRepointOffer] = useState<RepointOfferState | null>(null);
   const [repairWarning, setRepairWarning] = useState<string | null>(null);
-  const [superRow, setSuperRow] = useState<SuperExposureRow | null>(null);
-
-  useEffect(() => {
-    getSuperExposure()
-      .then((res) => {
-        const row = res.rows.find((r) => r.projectId === project.id) ?? null;
-        setSuperRow(row);
-      })
-      .catch(() => {});
-  }, [project.id]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -188,12 +179,6 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
     { value: 'project', label: 'This project' },
     { value: 'all', label: 'All projects' },
   ];
-  const SUPER_ACCESS_OPTIONS: SelectDropdownOption<string>[] = [
-    { value: '', label: 'None' },
-    { value: 'observe', label: 'Observe' },
-    { value: 'request', label: 'Request' },
-  ];
-
   return (
     <div className="modal-overlay" onClick={onClose}>
       <form
@@ -331,29 +316,7 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
               )}
             </>
           )}
-              {superRow && (
-                <div className="modal-field" style={{ marginTop: 12 }}>
-                  <span className="modal-label">Super Agent access</span>
-                  <SelectDropdown<string>
-                    options={SUPER_ACCESS_OPTIONS}
-                    value={superRow.level ?? ''}
-                    disabled={superRow.blocked === 'host_opt_in'}
-                    onChange={(v) => {
-                      const val = v as SuperLevel | '';
-                      const prev = superRow;
-                      setSuperRow({ ...superRow, level: val === '' ? null : val });
-                      const op = val === '' ? deleteSuperGrant(project.id) : putSuperGrant(project.id, val);
-                      op.catch(() => setSuperRow(prev));
-                    }}
-                    placement="bottom"
-                  />
-                  {superRow.blocked === 'host_opt_in' && (
-                    <span className="modal-hint">
-                      Blocked by host: enable Super access in Settings → Remote Hosts
-                    </span>
-                  )}
-                </div>
-              )}
+              {!confirmMove && <ProjectAgentAccess project={project} />}
               {error && <div className="error">{error}</div>}
         </div>
         <div className="modal-footer">

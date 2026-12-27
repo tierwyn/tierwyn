@@ -18,7 +18,8 @@ import {
   type AssistantAdapterUnsupported,
 } from '../api.js';
 import { summariseReach } from '../assistantSummary.js';
-import { grantableProjects } from '../isolatedChat.js';
+import { assistantRows } from '../projectAccess.js';
+import { ProjectAccessTable } from './ProjectAccessTable.js';
 import { Modal } from './Modal.js';
 
 export interface NewPrivateAssistantModalProps {
@@ -76,7 +77,7 @@ export function NewPrivateAssistantModal({
     return () => ac.abort();
   }, []);
 
-  const readableProjects = useMemo(() => grantableProjects(projects), [projects]);
+  const projectRows = assistantRows(projects, new Set(selectedProjectIds));
 
   const handleTogglePrivate = async (checked: boolean) => {
     setPrivateNet(checked);
@@ -117,7 +118,7 @@ export function NewPrivateAssistantModal({
         defaultProfileId: selectedCapabilityId || FALLBACK_CAPABILITY_PROFILE_ID,
       },
       grants: selectedProjectIds.map((pid) => {
-        const proj = readableProjects.find((p) => p.id === pid);
+        const proj = projects.find((p) => p.id === pid);
         return {
           id: pid,
           targetProjectId: pid,
@@ -128,7 +129,7 @@ export function NewPrivateAssistantModal({
       conversationCount: 0,
       status: 'ready',
     }),
-    [name, publicNet, privateNet, localRules, selectedCapabilityId, selectedProjectIds, readableProjects],
+    [name, publicNet, privateNet, localRules, selectedCapabilityId, selectedProjectIds, projects],
   );
 
   const selectedCap = capabilityProfiles.find((p) => p.id === selectedCapabilityId);
@@ -182,15 +183,18 @@ export function NewPrivateAssistantModal({
       }
       onCreated(created, grantError ? { grantError } : undefined);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create Private Assistant');
+      setError(err instanceof Error ? err.message : 'Failed to create Assistant');
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <Modal title="New Private Assistant" onClose={onClose}>
+    <Modal title="New Assistant" onClose={onClose}>
       <form onSubmit={handleSubmit} className="pa-modal-form">
+        <p className="modal-hint" style={{ margin: 0 }}>
+          Your general-purpose helper. It works in its own private folder and can read projects you share, but never starts work in them.
+        </p>
         <div className="modal-field">
           <label className="modal-label" htmlFor="new-pa-name">
             Name
@@ -273,22 +277,11 @@ export function NewPrivateAssistantModal({
             </span>
           </label>
 
-          {readableProjects.length > 0 && (
+          {projectRows.length > 0 && (
             <div className="modal-field" style={{ marginTop: 4 }}>
-              <div className="modal-label">
-                Readable projects (read-only)
-              </div>
-              <div className="pa-grant-list">
-                {readableProjects.map((p) => (
-                  <label key={p.id} className="pa-grant-item">
-                    <input
-                      type="checkbox"
-                      checked={selectedProjectIds.includes(p.id)}
-                      onChange={() => toggleProject(p.id)}
-                    />
-                    <span className="pa-grant-name">{p.name}</span>
-                  </label>
-                ))}
+              <div className="modal-label">Project access</div>
+              <div className="exposure-table-scroll">
+                <ProjectAccessTable rows={projectRows} onChange={toggleProject} />
               </div>
             </div>
           )}

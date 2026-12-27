@@ -473,8 +473,8 @@ const TABS: { id: Tab; label: string; group: string }[] = [
   { id: 'agents', label: 'Agents', group: 'Agents' },
   { id: 'remoteHosts', label: 'Remote Hosts', group: 'Agents' },
   { id: 'grokBot', label: 'Grok Bot', group: 'Agents' },
-  { id: 'super', label: 'Super Agent', group: 'Agents' },
-  { id: 'assistants', label: 'Private Assistants', group: 'Agents' },
+  { id: 'super', label: 'Coordinator', group: 'Agents' },
+  { id: 'assistants', label: 'Assistants', group: 'Agents' },
   { id: 'agentUsage', label: 'Usage', group: 'Agents' },
   { id: 'templates', label: 'Templates', group: 'Orchestration' },
   { id: 'schedules', label: 'Schedules', group: 'Orchestration' },
@@ -2691,7 +2691,7 @@ export function SettingsModal({
                             onChange={(val) => saveVoice({ call: { backend: val } })}
                             placement="bottom"
                           />
-                          <span className="modal-hint">Direct calls an OpenAI-compatible or Gemini profile from Settings → Direct LLM. Falls back to Session when the profile is unconfigured, and always on Private Assistant / Super chats.</span>
+                          <span className="modal-hint">Direct calls an OpenAI-compatible or Gemini profile from Settings → Direct LLM. Falls back to Session when the profile is unconfigured, and always on Assistant / Super chats.</span>
                         </div>
                         {call.backend === 'direct' && (
                           <div className="modal-field">
@@ -2725,7 +2725,7 @@ export function SettingsModal({
                             onChange={(val) => saveVoice({ call: { sessionProfileId: val } })}
                             placement="bottom"
                           />
-                          <span className="modal-hint">The model that talks during the call. It has no tools. Uses that agent's own login or API key. Small, fast models work best; bigger ones reply more slowly and use more of your plan. Private Assistant and Super chats always use Claude: the Claude model picked here, otherwise Haiku.</span>
+                          <span className="modal-hint">The model that talks during the call. It has no tools. Uses that agent's own login or API key. Small, fast models work best; bigger ones reply more slowly and use more of your plan. Assistant and Super chats always use Claude: the Claude model picked here, otherwise Haiku.</span>
                         </div>
                         <div className="modal-field" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
                           <div>

@@ -1869,7 +1869,7 @@ describe('temp attachments ro-bind', () => {
     expect(rwBindTripleIndex(argv, TEMP_ATTACHMENTS_DIR)).toBe(-1);
   });
 
-  it('ro-binds TEMP_ATTACHMENTS_DIR after --tmpfs /tmp in isolated (Private Assistant) sandbox', () => {
+  it('ro-binds TEMP_ATTACHMENTS_DIR after --tmpfs /tmp in isolated (Assistant) sandbox', () => {
     const space = '/tmp/iso-space';
     const dummy = '/tmp/iso-home';
     const proxy = '/tmp/iso-proxy.sock';
@@ -1893,7 +1893,7 @@ describe('temp attachments ro-bind', () => {
     expect(rwBindTripleIndex(argv, TEMP_ATTACHMENTS_DIR)).toBe(-1);
   });
 
-  it('ro-binds TEMP_ATTACHMENTS_DIR after --tmpfs /tmp in Super Agent sandbox', () => {
+  it('ro-binds TEMP_ATTACHMENTS_DIR after --tmpfs /tmp in Coordinator sandbox', () => {
     const ws = `${DATA}/super/s1`;
     const dummy = `${DATA}/super-home/s1`;
     const proxy = '/run/tierwyn-super/s1/proxy.sock';

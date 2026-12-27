@@ -114,7 +114,7 @@ describe('sessionManager isolated entitlement', () => {
     expect(peeked.scope.has('schedule')).toBe(false);
     expect(peeked.scope.has('mesh')).toBe(false);
     expect(peeked.scope.has('tasks')).toBe(false);
-    expect(captured.some((t) => t.includes('Your sandbox') || t.includes('Private Assistant'))).toBe(true);
+    expect(captured.some((t) => t.includes('Your sandbox') || t.includes('Assistant'))).toBe(true);
     expect(captured.some((t) => t.includes('schedules/agent'))).toBe(false);
   });
 
@@ -284,7 +284,7 @@ describe('sessionManager isolated entitlement', () => {
     await vi.waitFor(() => {
       const events = listEventsForConversation(db, conv.id);
       return events.some((e) => e.type === 'error'
-        && String((e.payload as { message?: string }).message).includes('Private Assistant sandbox unavailable'));
+        && String((e.payload as { message?: string }).message).includes('Assistant sandbox unavailable'));
     });
   });
 
@@ -386,7 +386,7 @@ describe('sessionManager isolated entitlement', () => {
     await vi.waitFor(() => {
       const events = listEventsForConversation(db, conv.id);
       return events.some((e) => e.type === 'error'
-        && String((e.payload as { message?: string }).message).includes('Private Assistant sandbox unavailable'));
+        && String((e.payload as { message?: string }).message).includes('Assistant sandbox unavailable'));
     });
 
     await sm.handlePrompt({ ...prompt, text: 'third' });
@@ -623,7 +623,7 @@ describe('sessionManager isolated entitlement', () => {
     const peeked = peekSpawnToken(result!.token)!;
     expect([...peeked.scope].sort()).toEqual(['memory', 'plugin']);
     expect(peeked.scope.has('schedule')).toBe(false);
-    await vi.waitFor(() => expect(captured.some((t) => t.includes('Private Assistant'))).toBe(true));
+    await vi.waitFor(() => expect(captured.some((t) => t.includes('Assistant'))).toBe(true));
   });
 
   it('parked adoption with a running helper refuses when isolation fingerprint changes', async () => {

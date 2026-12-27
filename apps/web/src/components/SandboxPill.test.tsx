@@ -68,11 +68,11 @@ describe('SandboxPill', () => {
     expect(html).toMatch(/<button[^>]*disabled/);
   });
 
-  it('renders locked Super Agent / Assistant pill matching project SandboxPill with custom tooltip and green lock', () => {
+  it('renders locked Coordinator / Assistant pill matching project SandboxPill with custom tooltip and green lock', () => {
     const html = renderToStaticMarkup(
       <SandboxPill
         state={{
-          label: 'Sandbox: on (Super Agent — locked)',
+          label: 'Sandbox: on (Coordinator — locked)',
           on: true,
           locked: true,
           lockedTitle: 'Super sandbox — locked',

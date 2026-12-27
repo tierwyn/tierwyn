@@ -157,7 +157,7 @@ export async function deleteSuper(
 
   const openWork = listRequests(db, superId, { status: ['open', 'stuck'] });
   if (openWork.length > 0 && !opts?.force) {
-    throw new SuperError('super_has_open_work', 'Super Agent has open or stuck work requests', {
+    throw new SuperError('super_has_open_work', 'Coordinator has open or stuck work requests', {
       count: openWork.length,
     });
   }

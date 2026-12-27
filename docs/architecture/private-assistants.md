@@ -1,10 +1,19 @@
-# Private Assistants
+# Assistants
 
-A **Private Assistant** is a general-purpose agent that runs in **its own sealed folder**. It sees nothing else unless you allow it. Code/DB kind is `isolated`; the UI name is **Private Assistant**.
+A **Assistant** is a general-purpose agent that runs in **its own sealed folder**. It sees nothing else unless you allow it. Code/DB kind is `isolated`; the UI name is **Assistant**.
 
-Threat model: [SECURITY.md § Private Assistants](../../SECURITY.md#private-assistants). Sandbox engine: [sandbox.md § Isolated / Private Assistant shape](sandbox.md#isolated--private-assistant-shape). Overseer comparison: [super-agent.md](super-agent.md).
+Threat model: [SECURITY.md § Assistants](../../SECURITY.md#assistants). Sandbox engine: [sandbox.md § Isolated / Assistant shape](sandbox.md#isolated--assistant-shape). Coordinator comparison: [super-agent.md](super-agent.md).
 
 ---
+
+## Names
+
+| What people see | Name in the code, database and web addresses |
+|---|---|
+| **Coordinator** | `super` |
+| **Assistant** | `isolated` (its web addresses already use `assistants`) |
+
+Anything people read uses the new names; code keeps the old ones, including for new features.
 
 ## Which one do I want?
 
@@ -13,10 +22,10 @@ Every surface uses the same three sentences:
 | Concept | One-liner | Its question |
 |---|---|---|
 | **Project** | Agents work **in your code folder**. | *What should change in this repo?* |
-| **Super Agent** | An overseer that **watches your projects** read-only and **asks you** before any work starts. | *What's going on across my projects, and what should be done?* |
-| **Private Assistant** | A general-purpose assistant in **its own sealed folder**. It sees nothing else unless you allow it. | *Help me with something that isn't (or shouldn't touch) a repo.* |
+| **Coordinator** | **Delegates work across your projects.** It reads the projects you choose and starts work in them with your approval. | *Should this become work in my projects?* Yes. |
+| **Assistant** | A general-purpose assistant in **its own sealed folder**. It sees nothing else unless you allow it. | *Help me with something that isn't (or shouldn't touch) a repo.* |
 
-| | Project conversation | Super Agent | Private Assistant |
+| | Project conversation | Coordinator | Assistant |
 |---|---|---|---|
 | Purpose | Do work in a repo | Oversee projects, propose work | General tasks: research, writing, media, scratch code |
 | Where it runs | Your project folder (rw) | Private workspace | Private workspace (its own folder) |
@@ -25,12 +34,12 @@ Every surface uses the same three sentences:
 | Internet | Unrestricted (host network) | Model API only | Model API only by default; **Public** and/or **Local network** switches |
 | Plugins | Capability profile (default `all`) | None (usage telemetry only) | Capability profile (default **none** / `minimal`) |
 | Starts other agents | Yes (spawn, schedules) | Only via **cards you approve** | Yes, if you give it a delegation roster. Helpers stay **inside the same box**. |
-| Conversations | Many per project | **One** inbox per Super | **One** inbox per assistant (forks & `/btw` are hidden side threads) |
-| Sandbox | Optional (Settings → Sandbox) | Always on, own shape | Always on, own shape (same engine as Super) |
+| Conversations | Many per project | **One** inbox per Coordinator | **One** inbox per assistant (forks & `/btw` are hidden side threads) |
+| Sandbox | Optional (Settings → Sandbox) | Always on, own shape | Always on, own shape (same engine as Coordinator) |
 | Agent CLIs | All | claude-code (codex opt-in) | any sandboxable CLI with an isolation row (`claude-code`, `codex`, `pi` first); free composer picker |
-| Created from | Sidebar **+ Project** | Super Agents group **+** | Assistants group **+** |
+| Created from | Sidebar **+ Project** | Coordinators group **+** | Assistants group **+** |
 
-Rule of thumb: **Changing a repo → Project. Watching repos → Super Agent. Anything else → Private Assistant.**
+Rule of thumb: **Changing a repo → Project. Watching repos → Coordinator. Anything else → Assistant.**
 
 ---
 
@@ -48,7 +57,7 @@ Four independent layers. The first three are **walls** the agent cannot change. 
 Key consequences:
 
 - **The walls hold even in `bypass`.** A bypass-only CLI can do anything *inside* its folder, and nothing outside it.
-- **Safe mode** (`interactionMode !== 'bypass'`) normally greys out bypass-only CLIs. Private Assistants are exempt by default (**Settings → Private Assistants → Allow bypass-only adapters**, default **on**). Spawn approval is unchanged.
+- **Safe mode** (`interactionMode !== 'bypass'`) normally greys out bypass-only CLIs. Assistants are exempt by default (**Settings → Assistants → Allow bypass-only adapters**, default **on**). Spawn approval is unchanged.
 - **Helpers** inherit layers 1–3 (same project; a profile can only narrow) and run `bypass` internally, as children do today.
 - **Hub-side sidecars** (`/btw`, Enhance, the handoff summariser) force tools-off and no project `cwd`, so a prompt-injected transcript cannot read the host filesystem.
 
@@ -56,7 +65,7 @@ Compared with the others:
 
 - *Project + normal sandbox:* layer 1 only, and loosely (rw project, rw `~/.<agent>`, host network).
 - *Project, no sandbox:* layer 4 only.
-- *Super:* layers 1–3 with a fixed shape (read-only everywhere, no plugins, delegation only through cards).
+- *Coordinator:* layers 1–3 with a fixed shape (read-only everywhere, no plugins, delegation only through cards).
 
 ---
 
@@ -102,7 +111,7 @@ Each rule pairs a destination with its own ports (≤32 rules; duplicates merged
 
 Local in practice is **HTTP(S) to LAN services** (a NAS web UI, Home Assistant, an internal git forge, a local LLM on `:11434`). Non-HTTP protocols do not go through an HTTP proxy.
 
-**Test a destination** before the agent hits it: **Settings → Private Assistants** has a check box that calls `POST /assistants/:id/network/test` `{ host, port }` and reports allowed/blocked plus the matching rule or reason. Suggestions (`GET /assistants/network/suggestions`) come from the hub’s private subnets (e.g. this LAN on 80/443).
+**Test a destination** before the agent hits it: **Settings → Assistants** has a check box that calls `POST /assistants/:id/network/test` `{ host, port }` and reports allowed/blocked plus the matching rule or reason. Suggestions (`GET /assistants/network/suggestions`) come from the hub’s private subnets (e.g. this LAN on 80/443).
 
 ### Coupling the UI must show
 
@@ -151,8 +160,8 @@ Hub-socket allowlist is built from that set (`hubPathAllowFor`): `/agent/help/` 
 
 | Action | What happens |
 |---|---|
-| **Create** | Sidebar Assistants **+**, or Settings → Private Assistants. Cookie `POST /assistants`. Server assigns the space under `<dataDir>/isolated/<id>/` (0700, `git init`) and creates the single inbox conversation (`projects.assistant_conversation_id`) in the same transaction, returning `conversationId`. Defaults: enabled, both network switches off, profile `minimal`, 60-minute idle reset, no grants, no delegation template. Refused if the isolated sandbox is not ready. |
-| **Chat & context** | **One** inbox conversation per assistant (`POST /conversations` into an isolated project returns **409** `assistant_single_conversation`; inbox is exempt from idle retention archival). Context is self-managed via `decideInboxResume` (per-assistant `idleResetMinutes` + optional `compactAtTokens`). The composer model picker stays free: switching models inside the idle window carries context via summary (no handoff modal); after idle reset the turn starts fresh. `/btw` and rewind-forks create hidden archived side threads. Header chip **🔒 Private** opens the read-only **Sandbox access** modal; **Edit in Settings** jumps to Settings → Private Assistants. |
+| **Create** | Sidebar Assistants **+**, or Settings → Assistants. Cookie `POST /assistants`. Server assigns the space under `<dataDir>/isolated/<id>/` (0700, `git init`) and creates the single inbox conversation (`projects.assistant_conversation_id`) in the same transaction, returning `conversationId`. Defaults: enabled, both network switches off, profile `minimal`, 60-minute idle reset, no grants, no delegation template. Refused if the isolated sandbox is not ready. |
+| **Chat & context** | **One** inbox conversation per assistant (`POST /conversations` into an isolated project returns **409** `assistant_single_conversation`; inbox is exempt from idle retention archival). Context is self-managed via `decideInboxResume` (per-assistant `idleResetMinutes` + optional `compactAtTokens`). The composer model picker stays free: switching models inside the idle window carries context via summary (no handoff modal); after idle reset the turn starts fresh. `/btw` and rewind-forks create hidden archived side threads. Header chip **🔒 Private** opens the read-only **Sandbox access** modal; **Edit in Settings** jumps to Settings → Assistants. |
 | **Enable / Disable** | Per-assistant **Enable** toggle in Settings or row overflow. Disabling reaps live/parked sessions and rejects turns with `assistant_disabled`. |
 | **Archive Keep** | Hides the assistant from the sidebar. Inbox conversation, folder, and memories stay. Default button. |
 | **Archive Wipe** | Same hide, plus deletes folder contents **and** every memory row for that project (pending suggestions included) in one transaction. Promoted rules / global presets stay (operator-owned). Restored assistant starts with empty memory if wiped. |
@@ -169,9 +178,9 @@ Getting files out: the topbar File browser (`GET /files/list`) on the assistant 
 
 | Surface | What it is |
 |---|---|
-| Sidebar **Assistants** group | Directly under Super Agents, rendered via the shared `AgentInboxGroup` component (identical header and **+** button). One row per non-archived assistant; clicking opens its single inbox conversation. Row overflow: Settings… / Enable or Disable / Archive… (Keep or Wipe) / Delete…. |
-| **New Private Assistant** modal | Name, optional Public / Local / grants / profile. Trifecta confirm when Public + grants. Opens the newly created inbox `conversationId`. Footer on New Project: “Not working on a repo? Create a Private Assistant.” |
-| **Settings → Private Assistants** | Mirrors Super Agent Settings card-for-card: **Header** (`SelectDropdown` switcher, status badge, Enable toggle, Display name, Capability profile), **Reach** (Public / Local rules + network test), **Access** (project grants table + hidden-file masks), **Timing** (idle reset minutes + compaction threshold), **Lifecycle** (workspace usage, Archive Keep/Wipe, Delete), and **Global Controls** (kill switch, allow bypass-only). Public + grants widening uses a Super-style typed confirm modal (`allow web with projects`). |
+| Sidebar **Assistants** group | Directly under Coordinators, rendered via the shared `AgentInboxGroup` component (identical header and **+** button). One row per non-archived assistant; clicking opens its single inbox conversation. Row overflow: Settings… / Enable or Disable / Archive… (Keep or Wipe) / Delete…. |
+| **New Assistant** modal | Name, optional Public / Local / grants / profile. Trifecta confirm when Public + grants. Opens the newly created inbox `conversationId`. Footer on New Project: “Not working on a repo? Create an Assistant.” |
+| **Settings → Assistants** | Mirrors Coordinator Settings card-for-card: **Header** (`SelectDropdown` switcher, status badge, Enable toggle, Display name, Capability profile), **Reach** (Public / Local rules + network test), **Access** (project grants table + hidden-file masks), **Timing** (idle reset minutes + compaction threshold), **Lifecycle** (workspace usage, Archive Keep/Wipe, Delete), and **Global Controls** (kill switch, allow bypass-only). Public + grants widening uses a Coordinator-style typed confirm modal (`allow web with projects`). |
 | Header **🔒 Private** chip | Read-only Sandbox access: files (rw/ro/hidden + mask counts), network (Public, Local rules, model hosts, always-blocked), tools (profile, plugins, web-plugin warning, memory, delegation). |
 
 ---
@@ -220,7 +229,7 @@ Enable is refused when the isolated sandbox is not ready (`sandboxReady` on `GET
 |---|---|
 | `bwrap missing` | Install bubblewrap; see [sandbox.md](sandbox.md) |
 | `bwrap --unshare-net unavailable` | User namespaces / AppArmor; `tierwyn setup` can install `tierwyn-bwrap` |
-| `forwarder missing` | Build the server; needs `dist/super/forwarder.mjs` (shared with Super) |
+| `forwarder missing` | Build the server; needs `dist/super/forwarder.mjs` (shared with Coordinator) |
 
 `tierwyn doctor` reports `bwrap --unshare-net`. A global kill switch blocks every assistant launch until turned off (it does not auto-resume).
 

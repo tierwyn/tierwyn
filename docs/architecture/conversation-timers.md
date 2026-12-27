@@ -27,7 +27,7 @@ When any new prompt is delivered into a conversation (operator message, child `s
 
 When a turn ends on a **confirmed** usage limit (quota-shaped text or an empty turn, and the usage card says the account is at its limit), the watcher may write one `auto-resume` timer. The failed prompt is never sent again: the resumed turn gets fixed server text asking the agent to check state before repeating any step. An unclassified probe creates no timer and offers no button.
 
-- **Which conversations:** `usageAutoResume` in Settings → Compaction is `off`, `delegates` (default: spawned children only) or `all`. Archived, system, Private Assistant, Super Agent and bare-prompt conversations are untouched. Schedule runs are notify-only.
+- **Which conversations:** `usageAutoResume` in Settings → Compaction is `off`, `delegates` (default: spawned children only) or `all`. Archived, system, Assistant, Coordinator and bare-prompt conversations are untouched. Schedule runs are notify-only.
 - **Which model:** a child stays inside its role's model list (roster lock); it never waits on a model the role no longer lists. A main chat uses `chatFallbackProfileIds` (Main chat fallbacks). An empty list means a notice and no timer.
 - **When:** about a minute if a fallback can start now; otherwise at the reported reset time, within `usageAutoResumeMaxDeferMs`. A turn with per-message options only falls back to the same agent, so a restriction is never dropped automatically.
 - **Attempts:** capped by `usageAutoResumeMaxAttempts`. The count is stored on the timer rows, so it survives a restart, and only a turn that succeeds clears it. After giving up the allowance stays used until then.

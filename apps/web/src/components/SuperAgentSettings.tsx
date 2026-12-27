@@ -11,6 +11,7 @@ import {
   type SuperExposureRow,
   type SuperGlobalSettings,
   type SuperSettings,
+  type SuperLevel,
 } from '@tierwyn/shared';
 import {
   api,
@@ -22,7 +23,9 @@ import {
   revokeAllSuperGrants,
   setSuperGlobal,
 } from '../api.js';
-import { exposureBadge, hasZeroGrantedProjects, nextLevel, sortExposureRows } from '../superExposure.js';
+import { exposureBadge, hasZeroGrantedProjects, sortExposureRows } from '../superExposure.js';
+import { coordinatorRow, needsDelegateConfirm } from '../projectAccess.js';
+import { DelegateConfirm, ProjectAccessTable } from './ProjectAccessTable.js';
 import { SelectDropdown } from './SelectDropdown.js';
 import { profilesForSuperProject, superConfirmMatches, superUnlockList } from '../superProfiles.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
@@ -34,24 +37,18 @@ interface Props {
   onChanged?: () => void;
 }
 
-const LEVEL_LABELS: Record<string, string> = {
-  none: 'None',
-  observe: 'Observe',
-  request: 'Request',
-  blocked: 'Blocked',
-};
-
 function superStatusPill(
   enabled: boolean,
   killSwitch: boolean,
   globalKill: boolean,
   sandboxOk: boolean,
+  live: boolean,
 ): { label: string; tone: 'error' | 'muted' | 'ok' } {
   if (globalKill) return { label: 'Killed (global)', tone: 'error' };
   if (killSwitch) return { label: 'Killed', tone: 'error' };
   if (!sandboxOk) return { label: 'Sandbox unavailable', tone: 'muted' };
   if (!enabled) return { label: 'Disabled', tone: 'muted' };
-  return { label: 'Running', tone: 'ok' };
+  return { label: live ? 'Running' : 'Ready', tone: 'ok' };
 }
 
 function maskCodeChips(items: readonly string[]) {
@@ -79,6 +76,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
   const [showRevokeConfirm, setShowRevokeConfirm] = useState(false);
   const [busyRevoke, setBusyRevoke] = useState(false);
   const [pendingRemovePattern, setPendingRemovePattern] = useState<string | null>(null);
+  const [pendingDelegate, setPendingDelegate] = useState<{ projectId: string | null } | null>(null);
   const [showRestoreDefaults, setShowRestoreDefaults] = useState(false);
   const [showGlobalKillConfirm, setShowGlobalKillConfirm] = useState(false);
   const [showAllowOtherStep1, setShowAllowOtherStep1] = useState(false);
@@ -116,7 +114,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
       setError(null);
     } catch (err) {
       setLoaded(true);
-      setError(err instanceof Error ? err.message : 'Failed to load Super Agent settings');
+      setError(err instanceof Error ? err.message : 'Failed to load Coordinator settings');
     }
   }, [initialSuperId]);
 
@@ -172,7 +170,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
       onChanged?.();
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save Super Agent settings');
+      setError(err instanceof Error ? err.message : 'Failed to save Coordinator settings');
     }
   };
 
@@ -198,7 +196,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
       onChanged?.();
       setError(null);
     } catch (err) {
-      setAllowOtherError(err instanceof Error ? err.message : 'Failed to enable non-Claude Super Agents');
+      setAllowOtherError(err instanceof Error ? err.message : 'Failed to enable non-Claude Coordinators');
     } finally {
       setBusyAllowOther(false);
     }
@@ -214,25 +212,33 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
       onChanged?.();
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to disable non-Claude Super Agents');
+      setError(err instanceof Error ? err.message : 'Failed to disable non-Claude Coordinators');
     } finally {
       setBusyAllowOther(false);
     }
   };
 
-  const handleCycleGrant = async (row: SuperExposureRow) => {
-    if (!activeSuperId || row.blocked === 'host_opt_in') return;
-    const target = nextLevel(row.level);
+  const applyGrant = async (projectId: string, target: SuperLevel | null) => {
+    if (!activeSuperId) return;
     try {
       if (target === null) {
-        await deleteSuperGrant(row.projectId, activeSuperId);
+        await deleteSuperGrant(projectId, activeSuperId);
       } else {
-        await putSuperGrant(row.projectId, target, activeSuperId);
+        await putSuperGrant(projectId, target, activeSuperId);
       }
       await loadExposure(activeSuperId);
       onChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update grant');
+    }
+  };
+
+  const handleChangeGrant = (projectId: string, level: SuperLevel | null) => {
+    const prev = exposure.find((r) => r.projectId === projectId)?.level ?? null;
+    if (needsDelegateConfirm(level, prev, superDto?.settings.autoApproveWorkRequests === true)) {
+      setPendingDelegate({ projectId });
+    } else {
+      void applyGrant(projectId, level);
     }
   };
 
@@ -310,10 +316,10 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
   if (!loaded) {
     return (
       <div className="settings-section">
-        <div className="settings-section-title">Super Agent</div>
+        <div className="settings-section-title">Coordinator</div>
         <div className="settings-card">
           <div className="settings-card-body">
-            <p className="modal-hint">Loading Super Agent settings…</p>
+            <p className="modal-hint">Loading Coordinator settings…</p>
           </div>
         </div>
       </div>
@@ -332,7 +338,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
       {showGlobalKillConfirm && (
         <ConfirmDialog
           title="Enable global kill switch?"
-          body="Stops every Super Agent's sessions and expires pending cards."
+          body="Stops every Coordinator's sessions and expires pending cards."
           confirmLabel="Enable global kill switch"
           danger
           onConfirm={() => {
@@ -345,19 +351,19 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
 
       {showAllowOtherStep1 && (
         <ConfirmDialog
-          title="Allow non-Claude Super Agents?"
+          title="Allow non-Claude Coordinators?"
           body={(
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {unlockRows.map((row) => (
                 <div key={row.agentType}>
                   <strong>{row.label}</strong>
                   <div style={{ marginTop: 2 }}>
-                    Tierwyn cannot strip this agent&apos;s MCP config; the Super sandbox hides your real config and blocks the network except{' '}
+                    Tierwyn cannot strip this agent&apos;s MCP config; the Coordinator sandbox hides your real config and blocks the network except{' '}
                     <code>{row.egressHosts.join(', ')}</code>.
                   </div>
                   {row.agentType === 'codex' && (
                     <div style={{ marginTop: 4 }}>
-                      Credentials are copied one-way from <code>~/.codex/auth.json</code> into the Super sandbox. If Codex rotates its refresh token inside the sandbox, your host login can be invalidated and require re-running <code>codex login</code> on the host (or using an API key in Settings → Agents → Environment).
+                      Credentials are copied one-way from <code>~/.codex/auth.json</code> into the Coordinator sandbox. If Codex rotates its refresh token inside the sandbox, your host login can be invalidated and require re-running <code>codex login</code> on the host (or using an API key in Settings → Agents → Environment).
                     </div>
                   )}
                   {!row.providerToolsOff && (
@@ -383,7 +389,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
 
       {showAllowOtherStep2 && (
         <Modal
-          title="Confirm non-Claude Super Agents"
+          title="Confirm non-Claude Coordinators"
           onClose={() => {
             if (!busyAllowOther) {
               setShowAllowOtherStep2(false);
@@ -438,8 +444,8 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
 
       {showAllowOtherDisableConfirm && (
         <ConfirmDialog
-          title="Disable non-Claude Super Agents?"
-          body="Codex Super Agents will be disabled and stopped. Grants are kept."
+          title="Disable non-Claude Coordinators?"
+          body="Codex Coordinators will be disabled and stopped. Grants are kept."
           confirmLabel={busyAllowOther ? 'Disabling…' : 'Disable'}
           danger
           onConfirm={() => {
@@ -468,7 +474,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
         margin: 0,
       }}
     >
-      <span>Global kill switch is on: all Super Agents are halted.</span>
+      <span>Global kill switch is on: all Coordinators are halted.</span>
       <button
         type="button"
         className="modal-btn"
@@ -493,7 +499,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
           <div className="settings-row-label">
             <strong>Global kill switch</strong>
             <div className="settings-row-desc">
-              Stops every Super Agent&apos;s sessions and expires pending cards.
+              Stops every Coordinator&apos;s sessions and expires pending cards.
             </div>
           </div>
           <button
@@ -517,7 +523,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
           <div className="settings-row-label">
             <strong>Allow other agents ({unlockRows.map((r) => r.label).join(', ')})</strong>
             <div className="settings-row-desc">
-              Unlock non-Claude Super Agents inside the Super sandbox.
+              Unlock non-Claude Coordinators inside the Coordinator sandbox.
             </div>
           </div>
           <button
@@ -542,7 +548,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
 
   const globalZone = (
     <>
-      <div className="settings-section-title">All Super Agents</div>
+      <div className="settings-section-title">All Coordinators</div>
       {globalControls}
     </>
   );
@@ -550,13 +556,13 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
   if (!superDto) {
     return (
       <div className="settings-section super-agent-settings">
-        <div className="settings-section-title">Super Agent</div>
+        <div className="settings-section-title">Coordinator</div>
         {error && <p className="field-error">{error}</p>}
         {globalKillBanner}
         <div className="settings-card">
           <div className="settings-card-body">
             <p className="modal-hint">
-              No Super Agents yet. Use the + button in the Super Agents sidebar group to create one.
+              No Coordinators yet. Use the + button in the Coordinators sidebar group to create one.
             </p>
           </div>
         </div>
@@ -577,12 +583,13 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
     s.killSwitch,
     globalSettings.killSwitch,
     sandboxReady.ok,
+    agents.some((x) => x.id === superDto.id && x.live),
   );
   const noProjectsGranted = hasZeroGrantedProjects(exposure.map(exposureBadge));
 
   return (
     <div className="settings-section super-agent-settings">
-      <div className="settings-section-title">Super Agent</div>
+      <div className="settings-section-title">Coordinator</div>
       {error && <p className="field-error">{error}</p>}
       {globalKillBanner}
 
@@ -613,7 +620,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
             <button
               type="button"
               role="switch"
-              aria-label="Enable Super Agent"
+              aria-label="Enable Coordinator"
               aria-checked={superDto.enabled}
               disabled={!sandboxReady.ok && !superDto.enabled}
               className={`toggle-switch${superDto.enabled ? ' on' : ''}`}
@@ -674,7 +681,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
                 <p className="modal-hint">
                   {globalSettings.allowOtherAgents
                     ? `No ${eligibleAgentsText} models in the catalogue. Enable one under Settings → Agents, then pick it here.`
-                    : 'No Claude Code models in the catalogue. Enable one under Settings → Agents, then pick it here. Super Agent is claude-code only.'}
+                    : 'No Claude Code models in the catalogue. Enable one under Settings → Agents, then pick it here. Coordinator is claude-code only.'}
                 </p>
               )}
             </div>
@@ -725,45 +732,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
             <div className="modal-hint">No projects found.</div>
           ) : (
             <div className="exposure-table-scroll">
-              <table className="exposure-table">
-                <thead>
-                  <tr>
-                    <th>Project</th>
-                    <th>Host</th>
-                    <th>Level</th>
-                    <th>Host opt-in</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {exposure.map((row) => {
-                    const badge = exposureBadge(row);
-                    return (
-                      <tr key={row.projectId}>
-                        <td className="exposure-table-project">{row.projectName}</td>
-                        <td>{row.hostName ?? 'Hub'}</td>
-                        <td className="exposure-table-level">
-                          <button
-                            type="button"
-                            className={`modal-btn exposure-level-${badge}`}
-                            disabled={row.blocked === 'host_opt_in'}
-                            onClick={() => {
-                              void handleCycleGrant(row);
-                            }}
-                          >
-                            {LEVEL_LABELS[badge]}
-                          </button>
-                          {row.blocked === 'host_opt_in' && (
-                            <div className="modal-hint exposure-table-blocked-hint">
-                              Enable Super access in Settings → Remote Hosts
-                            </div>
-                          )}
-                        </td>
-                        <td>{row.hostId === null ? 'N/A' : row.hostOptIn ? 'Enabled' : 'Disabled'}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+              <ProjectAccessTable rows={exposure.map(coordinatorRow)} onChange={handleChangeGrant} />
             </div>
           )}
           <div className="super-agent-masks-block">
@@ -833,7 +802,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
             <div className="settings-row-label">
               <strong>Auto-approve work requests</strong>
               <div className="settings-row-desc">
-                Create and continue conversations without waiting for an approval card. Project request grants, limits, and kill switch still apply.
+                Work you asked for starts without waiting for an approval card. Ideas the Coordinator proposes itself, and requests where it had to guess which model you meant, still wait for you. Read + delegate access, limits, and the kill switch still apply.
               </div>
             </div>
             <button
@@ -842,7 +811,11 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
               aria-checked={s.autoApproveWorkRequests}
               className={`toggle-switch${s.autoApproveWorkRequests ? ' on' : ''}`}
               onClick={() => {
-                void patchSuper({ settings: { autoApproveWorkRequests: !s.autoApproveWorkRequests } });
+                if (!s.autoApproveWorkRequests && exposure.some((r) => r.level === 'request')) {
+                  setPendingDelegate({ projectId: null });
+                } else {
+                  void patchSuper({ settings: { autoApproveWorkRequests: !s.autoApproveWorkRequests } });
+                }
               }}
             >
               <span className="toggle-knob" />
@@ -1025,10 +998,23 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
 
       {globalModals}
 
+      {pendingDelegate && (
+        <DelegateConfirm
+          name={superDto.name}
+          onConfirm={() => {
+            // projectId null = turning auto-approve on; otherwise granting Read + delegate.
+            if (pendingDelegate.projectId) void applyGrant(pendingDelegate.projectId, 'request');
+            else void patchSuper({ settings: { autoApproveWorkRequests: true } });
+            setPendingDelegate(null);
+          }}
+          onCancel={() => setPendingDelegate(null)}
+        />
+      )}
+
       {showRevokeConfirm && (
         <ConfirmDialog
           title={`Revoke all grants for ${superDto.name}?`}
-          body="This will remove Super Agent access from all projects for this Super Agent."
+          body="This will remove Coordinator access from all projects for this Coordinator."
           confirmLabel={busyRevoke ? 'Revoking…' : 'Revoke all'}
           danger
           onConfirm={() => {
@@ -1043,7 +1029,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
           title="Remove mask?"
           body={(
             <>
-              Unmask <code>{pendingRemovePattern}</code>? The Super Agent will be able to read matching files in granted projects. Live Super sessions restart.
+              Unmask <code>{pendingRemovePattern}</code>? The Coordinator will be able to read matching files in granted projects. Live Coordinator sessions restart.
             </>
           )}
           confirmLabel="Remove"

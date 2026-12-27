@@ -18,8 +18,8 @@ describe('buildSuperPreamble', () => {
     context: '--- STATE.md ---\nStanding note\n--- END STATE.md ---',
   });
 
-  it('identifies the Overseer and lists granted projects', () => {
-    expect(text).toContain('Overseer');
+  it('identifies the Coordinator and lists granted projects', () => {
+    expect(text).toContain('Coordinator');
     expect(text).toContain('Atlas');
     expect(text).toContain('HubApp');
     expect(text).toContain('RemoteBox');
@@ -77,7 +77,7 @@ describe('buildSuperPreamble', () => {
       context: '',
     });
     expect(autoText).toContain('Auto-approve: ON');
-    expect(autoText).toContain('without waiting for an approval card');
+    expect(autoText).toContain('dispatched immediately');
   });
 });
 

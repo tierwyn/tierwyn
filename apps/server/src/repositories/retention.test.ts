@@ -114,7 +114,7 @@ describe('listPurgeCandidates', () => {
     expect(ids).not.toContain(fresh.id);
   });
 
-  it('excludes Super Agent projects and their inboxes (M3)', async () => {
+  it('excludes Coordinator projects and their inboxes (M3)', async () => {
     const db = freshDb();
     const dataDir = tmpDir();
     const superAgent = ensureDefaultSuper(db, dataDir)!;
@@ -235,7 +235,7 @@ describe('runRetentionPurge', () => {
     expect(seen[0]).toContainEqual({ agentId: 'a1', nativeSessionId: 'nat-1', projectId: p.id });
   });
 
-  it('exempts isolated Private Assistant inbox conversations from retention purge', async () => {
+  it('exempts isolated Assistant inbox conversations from retention purge', async () => {
     const db = freshDb();
     const dataDir = tmpDir();
     const asst = createIsolatedProject(db, dataDir, { name: 'Research' });

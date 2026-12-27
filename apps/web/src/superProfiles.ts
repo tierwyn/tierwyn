@@ -40,5 +40,5 @@ export function isSuperProject(
 }
 
 export function lockedSuperProfileLabel(profile: Pick<AgentProfile, 'label'> | undefined): string {
-  return profile?.label ? `Super · ${profile.label}` : 'Super';
+  return profile?.label ? `Coordinator · ${profile.label}` : 'Coordinator';
 }

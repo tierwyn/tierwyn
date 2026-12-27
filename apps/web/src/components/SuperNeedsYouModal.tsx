@@ -104,7 +104,7 @@ export function SuperNeedsYouModal({
 
   const modalTitleText = sections.length === 1
     ? `${sections[0].superName} · Needs you`
-    : 'Super Agents · Needs you';
+    : 'Coordinators · Needs you';
 
   return (
     <Modal
@@ -166,7 +166,7 @@ export function SuperNeedsYouModal({
                                       className="super-needs-you-action-btn super-needs-you-action-btn--primary"
                                       onClick={() => handleAck(sec.superId, item.refId, 'deliver')}
                                     >
-                                      Deliver to Super
+                                      Deliver to Coordinator
                                     </button>
                                     <button
                                       type="button"

@@ -35,7 +35,7 @@ import {
   updateIsolation,
   wipeAssistantMemories,
 } from '../repositories/isolated.js';
-import { listConversations, setConversationCapabilityProfile } from '../repositories/conversations.js';
+import { listConversations, setConversationCapabilityProfile, setConversationTemplate } from '../repositories/conversations.js';
 import { archiveConversation } from '../repositories/retention.js';
 import {
   getPrivateAssistantsGlobal,
@@ -401,6 +401,11 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
       db.transaction(() => {
         if (nextName !== undefined) updateIsolatedName(db, existing.id, nextName);
         if (nextIso) updateIsolation(db, existing.id, nextIso);
+        // Sessions read the template from the inbox conversation, not from isolation.
+        const template = nextIso?.templateName ?? null;
+        if (nextIso && existing.assistantConversationId && template !== (existing.isolation?.templateName ?? null)) {
+          setConversationTemplate(db, existing.assistantConversationId, template);
+        }
       })();
 
       if (nextIso && (nextIso.defaultProfileId ?? null) !== prevProfile) {

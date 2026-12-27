@@ -146,7 +146,7 @@ export function validateProposal(
   if (getSuperGlobalSettings(db).killSwitch || superAgent.settings.killSwitch) {
     return fail('kill_switch', 'kill switch is on');
   }
-  if (!superAgent.enabled) return fail('super_disabled', 'Super Agent is disabled');
+  if (!superAgent.enabled) return fail('super_disabled', 'Coordinator is disabled');
 
   const drafts = i.drafts;
   if (drafts.length === 0) return fail('bad_request', 'at least one request is required');
@@ -252,7 +252,7 @@ export function validateProposal(
     if (d.mode === 'existing') {
       const target = d.targetConversationId ? getConversation(db, d.targetConversationId) : undefined;
       if (!target) return fail('target_not_in_project', 'target conversation missing', idx);
-      if (target.projectId === superAgent.projectId) return fail('target_is_super', 'cannot continue the Super conversation', idx);
+      if (target.projectId === superAgent.projectId) return fail('target_is_super', 'cannot continue the Coordinator conversation', idx);
       if (target.projectId !== d.projectId) return fail('target_not_in_project', 'target is not in the project', idx);
       if (target.parentConversationId) return fail('bad_request', 'cannot continue a child conversation', idx);
       if (target.kind === 'schedule_home') return fail('bad_request', 'cannot continue a schedule home', idx);

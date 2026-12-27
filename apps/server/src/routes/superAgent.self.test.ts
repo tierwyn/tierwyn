@@ -26,7 +26,7 @@ import { registerSuperAgentRoutes, type SuperAgentRouteDeps } from './superAgent
 const NOW = 1_800_000_000_000;
 const PROFILE_ID = 'claude-code:test-model';
 
-describe('Super Agent self routes (self/tail, self/search, own-inbox context)', () => {
+describe('Coordinator self routes (self/tail, self/search, own-inbox context)', () => {
   let db: Database.Database;
   let app: express.Express;
   let server: Server;

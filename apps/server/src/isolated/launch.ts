@@ -27,14 +27,14 @@ export { IsolatedError };
 export function isolatedErrorMessage(e: IsolatedError): string {
   if (e.code === 'isolated_sandbox_unavailable') {
     return e.message && e.message !== e.code
-      ? `Private Assistant sandbox unavailable: ${e.message}`
-      : 'Private Assistant sandbox unavailable';
+      ? `Assistant sandbox unavailable: ${e.message}`
+      : 'Assistant sandbox unavailable';
   }
-  if (e.code === 'isolated_killed') return 'Private Assistants are currently killed';
-  if (e.code === 'assistant_disabled') return 'This Private Assistant is disabled';
-  if (e.code === 'isolated_archived') return 'This Private Assistant is archived';
-  if (e.code === 'isolated_profile') return 'This agent cannot run in a Private Assistant';
-  if (e.code === 'isolated_remote') return 'Private Assistants cannot run on a remote host';
+  if (e.code === 'isolated_killed') return 'Assistants are currently killed';
+  if (e.code === 'assistant_disabled') return 'This Assistant is disabled';
+  if (e.code === 'isolated_archived') return 'This Assistant is archived';
+  if (e.code === 'isolated_profile') return 'This agent cannot run in an Assistant';
+  if (e.code === 'isolated_remote') return 'Assistants cannot run on a remote host';
   return e.message;
 }
 

@@ -118,7 +118,7 @@ Agents write long tasks under `.tierwyn/delegates/` and post with `/spawn/raw` s
 | **Plugins** | Per-instance ESM plugins agents can call | Settings → Plugins | [plugins.md](architecture/plugins.md) |
 | **Sandbox** | Optional bwrap isolation per agent process | Settings → Sandbox; per conversation | [sandbox.md](architecture/sandbox.md) |
 | **Remote Hosts** | Run a project's agents on another machine via `tierwyn node` | Settings → Remote Hosts | [remote-hosts.md](architecture/remote-hosts.md) |
-| **Super Agent (Overseer)** | Optional read-only agent(s) in an always-on network-isolated sandbox; watches granted projects and proposes work-request cards you approve (opt-in auto-approve for operator-asked cards) | Sidebar → Super Agents; Settings → Super Agent; header **Needs you** | [super-agent.md](architecture/super-agent.md) |
+| **Coordinator** | Optional agent(s) in an always-on network-isolated sandbox that delegate work across projects: they read granted projects and propose work-request cards you approve (opt-in auto-approve for operator-asked cards) | Sidebar → Coordinators; Settings → Coordinator; header **Needs you** | [super-agent.md](architecture/super-agent.md) |
 
 ---
 

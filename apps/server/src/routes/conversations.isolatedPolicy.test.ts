@@ -101,7 +101,7 @@ async function patch(path: string, body: unknown) {
   };
 }
 
-describe('Private Assistant single-inbox conversation policy', () => {
+describe('Assistant single-inbox conversation policy', () => {
   it('POST /conversations into an isolated project returns 409 assistant_single_conversation', async () => {
     const res = await post('/conversations', { projectId: assistantId, title: 'Second chat' });
     expect(res.status).toBe(409);

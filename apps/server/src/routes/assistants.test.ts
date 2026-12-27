@@ -180,6 +180,20 @@ describe('PATCH /assistants/:id validate-then-write (I-1)', () => {
     expect(row?.isolation?.defaultProfileId).not.toBe('bogus');
   });
 
+  it('PATCH templateName reaches the inbox conversation sessions read', async () => {
+    const { body } = await createAssistant();
+    for (const templateName of ['team', null]) {
+      await fetch(`${base}/assistants/${body.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ templateName }),
+      });
+      const row = getDb().prepare('SELECT template_name FROM conversations WHERE id = ?')
+        .get(body.conversationId) as { template_name: string | null };
+      expect(row.template_name).toBe(templateName);
+    }
+  });
+
   it('rejects an empty or overlong name without writing', async () => {
     const { body: asst } = await createAssistant('Research');
     const empty = await fetch(`${base}/assistants/${asst.id}`, {

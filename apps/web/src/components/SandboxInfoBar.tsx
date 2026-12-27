@@ -1,5 +1,6 @@
 import React from 'react';
 import type { AssistantDto } from '@tierwyn/shared';
+import { coordinatorSummary } from '../projectAccess.js';
 import type { SandboxControlState } from '../sandboxControl.js';
 
 export interface SandboxInfoBarProps {
@@ -7,7 +8,8 @@ export interface SandboxInfoBarProps {
   isIsolated: boolean;
   sandboxState: SandboxControlState | null;
   activeAssistant?: AssistantDto;
-  superGrantCount?: number;
+  superReadCount?: number;
+  superDelegateCount?: number;
   onOpenAccess?: () => void;
 }
 
@@ -59,7 +61,8 @@ export function SandboxInfoBar({
   isIsolated,
   sandboxState,
   activeAssistant,
-  superGrantCount,
+  superReadCount,
+  superDelegateCount,
   onOpenAccess,
 }: SandboxInfoBarProps) {
   if (isIsolated) {
@@ -93,21 +96,21 @@ export function SandboxInfoBar({
   }
 
   if (isSuper) {
-    const projectLabel = superGrantCount != null
-      ? `${superGrantCount} ${superGrantCount === 1 ? 'project' : 'projects'} (read-only)`
-      : 'read-only granted projects';
+    const projectLabel = superReadCount != null
+      ? coordinatorSummary(superReadCount, superDelegateCount ?? 0)
+      : 'granted projects';
 
     return (
       <button
         type="button"
         className="sandbox-info-bar is-interactive"
         onClick={onOpenAccess}
-        title="View Super Agent sandbox permissions"
-        aria-label="View Super Agent sandbox permissions"
+        title="View Coordinator sandbox permissions"
+        aria-label="View Coordinator sandbox permissions"
       >
         <span className="sandbox-info-bar-main">
           {lockIcon}
-          <span className="sandbox-info-bar-label">Super Sandbox</span>
+          <span className="sandbox-info-bar-label">Coordinator Sandbox</span>
           {renderItems(['Preset', 'Isolated home', projectLabel])}
         </span>
         <span className="sandbox-info-bar-action">

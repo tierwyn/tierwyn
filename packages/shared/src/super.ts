@@ -3,7 +3,7 @@ import { ISOLATED_ADAPTERS, ISOLATED_WORKSPACE_WIPE, type IsolatedAdapterSpec } 
 
 export type SuperLevel = 'observe' | 'request';
 
-export const DEFAULT_SUPER_NAME = 'Super Agent';
+export const DEFAULT_SUPER_NAME = 'Coordinator';
 
 export const DEFAULT_SUPER_MASKS: readonly string[] = ['.env*', '*.pem', '*.key', 'id_*', 'data/', '*.db'];
 
@@ -89,7 +89,7 @@ export const SUPER_GLOBAL_DEFAULTS: SuperGlobalSettings = {
   defaultCreated: false,
 };
 
-export const SUPER_OTHER_AGENTS_CONFIRM = 'allow other super agents';
+export const SUPER_OTHER_AGENTS_CONFIRM = 'allow other coordinators';
 
 export type SuperAdapterSpec = IsolatedAdapterSpec;
 
@@ -119,6 +119,9 @@ export function sanitiseSuperGlobal(raw: unknown): SuperGlobalSettings {
 
 export interface SuperAgentListItem extends SuperAgentDto {
   grantCount: number;
+  /** Usable grants (host-blocked ones excluded): all, and those that allow delegation. */
+  readCount: number;
+  delegateCount: number;
   needsYou: number;
   live: boolean;
 }

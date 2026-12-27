@@ -196,7 +196,7 @@ describe('SessionManager Super hybrid resume', () => {
     await vi.waitFor(() => expect(prompts.length).toBe(1));
     expect(ml.prepare).toHaveBeenCalledWith(db, expect.objectContaining({ preserveSession: true }));
     expect(started[0]?.nativeSessionId).toBe('native-super-1');
-    expect(prompts[0]).toContain('Overseer session continues.');
+    expect(prompts[0]).toContain('Coordinator session continues.');
     expect(prompts[0]).not.toContain('Inbox tail');
     expect(listHandoffs(db, inboxId)).toHaveLength(0);
   });
@@ -394,7 +394,7 @@ describe('SessionManager Super hybrid resume', () => {
     await vi.waitFor(() => expect(prompts.length).toBe(1));
     expect(ml.prepare).toHaveBeenCalledWith(db, expect.objectContaining({ preserveSession: false }));
     expect(started[0]?.nativeSessionId).toBeUndefined();
-    expect(prompts[0]).toContain('You are the Overseer');
+    expect(prompts[0]).toContain('You are the Coordinator');
     expect(prompts[0]).toContain('Inbox tail');
     expect(prompts[0]).toContain('Earlier operator request before slash command');
     expect(prompts[0]).toContain('/status check');

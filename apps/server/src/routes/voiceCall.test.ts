@@ -219,7 +219,7 @@ describe('voice-call routes', () => {
       expect(r.seen).toHaveLength(0);
     });
 
-    it('a Private Assistant stays on Claude Haiku', async () => {
+    it('an Assistant stays on Claude Haiku', async () => {
       addPi();
       db.prepare("UPDATE projects SET kind = 'isolated' WHERE id = (SELECT project_id FROM conversations WHERE id = ?)").run(cid);
       const r = await startWith(PI);
@@ -227,7 +227,7 @@ describe('voice-call routes', () => {
       expect(r.seen[0]?.agentType).toBe('claude-code');
     });
 
-    it('a Super Agent stays on Claude Haiku', async () => {
+    it('a Coordinator stays on Claude Haiku', async () => {
       addPi();
       const sup = createSuper(db, dataDir, { name: 'S', profileId: null });
       cid = (db.prepare('SELECT conversation_id AS c FROM super_agents WHERE id = ?').get(sup.id) as { c: string }).c;

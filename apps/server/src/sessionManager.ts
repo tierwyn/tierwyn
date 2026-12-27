@@ -125,7 +125,7 @@ function assertIsolatedProjectTurn(
 ): void {
   if (project?.kind !== 'isolated') return;
   if (project.isolation?.enabled === false) {
-    throw new IsolatedError('assistant_disabled', 'This Private Assistant is disabled');
+    throw new IsolatedError('assistant_disabled', 'This Assistant is disabled');
   }
 }
 

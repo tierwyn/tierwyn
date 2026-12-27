@@ -2124,17 +2124,17 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
   const sandboxActive = Boolean(sandboxState?.on) || (!sandboxState && sandbox === 'on');
   const lockedSandboxState: SandboxControlState | null = isSuper
     ? {
-        label: 'Sandbox: on (Super Agent — locked)',
+        label: 'Sandbox: on (Coordinator — locked)',
         on: true,
         locked: true,
-        lockedTitle: 'Super sandbox — locked',
+        lockedTitle: 'Coordinator sandbox — locked',
         onDisabledReason: null,
         inheritLabel: 'Locked',
         warning: false,
       }
     : isIsolated
       ? {
-          label: 'Sandbox: on (Private Assistant — locked)',
+          label: 'Sandbox: on (Assistant — locked)',
           on: true,
           locked: true,
           lockedTitle: 'Assistant sandbox — locked',

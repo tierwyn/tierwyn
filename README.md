@@ -32,7 +32,7 @@ npx tierwyn   # clone + guided setup; details in Install below
 - **Git without a terminal:** stage, diff, commit, branch, stash and worktrees from the UI.
 - **Safe mode:** spawn approval and per-tool permission prompts for agents that support them.
 - **Remote hosts:** run agents on your other machines through `tierwyn node`.
-- **Super Agent (Overseer):** an optional, sandboxed read-only agent that watches the projects you grant it and proposes work as cards you approve. See [super-agent.md](docs/architecture/super-agent.md).
+- **Coordinator:** an optional, sandboxed agent that delegates work across your projects: it reads the ones you choose and starts work in them with your approval. See [super-agent.md](docs/architecture/super-agent.md).
 - **From your phone:** installable PWA with push notifications.
 - Also: MCP servers, project memories, operator rules, a global task log, agent mesh messaging and a prompt collection.
 

@@ -234,7 +234,7 @@ export function buildIsolatedStub(args: {
 }): string {
   const { token, port, plugins, usage = false, memoryEnabled, spawn, access } = args;
   const lines = [
-    '## Private Assistant',
+    '## Assistant',
     `**New Bearer — every earlier token is dead, use only this one:** \`${token}\``,
     'This conversation cannot schedule jobs, message peers, or manage Global Tasks.',
     `Syntax: \`GET http://127.0.0.1:${port}/agent/help/<topic>\`.`,

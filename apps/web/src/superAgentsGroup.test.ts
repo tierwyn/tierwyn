@@ -14,7 +14,7 @@ import {
 function makeAgent(overrides: Partial<SuperAgentListItem> = {}): SuperAgentListItem {
   return {
     id: 'sup-1',
-    name: 'Super Agent',
+    name: 'Coordinator',
     enabled: true,
     projectId: 'proj-super-1',
     conversationId: 'conv-super-1',
@@ -22,6 +22,8 @@ function makeAgent(overrides: Partial<SuperAgentListItem> = {}): SuperAgentListI
     settings: { ...SUPER_SETTINGS_DEFAULTS, killSwitch: false },
     createdAt: 1000,
     grantCount: 2,
+    readCount: 2,
+    delegateCount: 0,
     needsYou: 0,
     live: false,
     ...overrides,
@@ -115,7 +117,7 @@ describe('superRowMenu', () => {
     expect(kill?.disabled).toBe(false);
   });
 
-  it('omits kill switch item when Super Agent is disabled', () => {
+  it('omits kill switch item when Coordinator is disabled', () => {
     const items = superRowMenu(makeAgent({ enabled: false }), makeGlobal());
     expect(items.find((i) => i.id === 'toggle_kill')).toBeUndefined();
     expect(items.find((i) => i.id === 'toggle_enabled')?.label).toBe('Enable');

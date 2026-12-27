@@ -2,13 +2,13 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 
 describe('Super composer layout', () => {
-  it('InputBar.tsx uses locked SandboxPill (desktop + mobile) for Super Agent and Assistant and drops super-sandbox-chip', () => {
+  it('InputBar.tsx uses locked SandboxPill (desktop + mobile) for Coordinator and Assistant and drops super-sandbox-chip', () => {
     const src = readFileSync(new URL('./components/InputBar.tsx', import.meta.url), 'utf8');
     expect(src).not.toContain('super-sandbox-chip');
     expect(src).not.toContain('>Super sandbox<');
     const matches = src.match(/state=\{lockedSandboxState\}/g) ?? [];
     expect(matches).toHaveLength(2);
-    expect(src).toContain("lockedTitle: 'Super sandbox — locked'");
+    expect(src).toContain("lockedTitle: 'Coordinator sandbox — locked'");
     expect(src).toContain("lockedTitle: 'Assistant sandbox — locked'");
   });
 

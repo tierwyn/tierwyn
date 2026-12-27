@@ -12,7 +12,7 @@ const CATEGORIES: { key: keyof Pick<PublicNotificationSettings, 'conversationCom
   { key: 'scheduleRunEnded', label: 'Schedule run ended' },
   { key: 'scheduleDisabled', label: 'Schedule auto-disabled' },
   { key: 'agentMessage', label: 'Agent message' },
-  { key: 'superApprovals', label: 'Super Agent approvals' },
+  { key: 'superApprovals', label: 'Coordinator approvals' },
 ];
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array {

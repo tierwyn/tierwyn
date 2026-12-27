@@ -43,9 +43,9 @@ describe('profilesForSuperProject', () => {
 
 describe('superConfirmMatches', () => {
   it('is exact modulo surrounding whitespace', () => {
-    expect(superConfirmMatches(' allow other super agents ')).toBe(true);
-    expect(superConfirmMatches('Allow other super agents')).toBe(false);
-    expect(superConfirmMatches('allow other super agent')).toBe(false);
+    expect(superConfirmMatches(' allow other coordinators ')).toBe(true);
+    expect(superConfirmMatches('Allow other coordinators')).toBe(false);
+    expect(superConfirmMatches('allow other coordinator')).toBe(false);
   });
 });
 
@@ -70,10 +70,10 @@ describe('isSuperProject', () => {
 });
 
 describe('lockedSuperProfileLabel', () => {
-  it('shows Super · <label> and falls back to Super', () => {
-    expect(lockedSuperProfileLabel(makeProfile('claude-code:sonnet-4.6', 'claude-code'))).toBe('Super · claude-code:sonnet-4.6');
-    expect(lockedSuperProfileLabel({ ...makeProfile('p', 'claude-code'), label: 'Sonnet 4.6' })).toBe('Super · Sonnet 4.6');
-    expect(lockedSuperProfileLabel(undefined)).toBe('Super');
+  it('shows Coordinator · <label> and falls back to Coordinator', () => {
+    expect(lockedSuperProfileLabel(makeProfile('claude-code:sonnet-4.6', 'claude-code'))).toBe('Coordinator · claude-code:sonnet-4.6');
+    expect(lockedSuperProfileLabel({ ...makeProfile('p', 'claude-code'), label: 'Sonnet 4.6' })).toBe('Coordinator · Sonnet 4.6');
+    expect(lockedSuperProfileLabel(undefined)).toBe('Coordinator');
   });
 });
 
@@ -83,7 +83,7 @@ describe('Super composer wiring', () => {
 
   it('InputBar locks model and sandbox and hides MCP when isSuper', () => {
     expect(inputBar).toContain('lockedProfileLabel');
-    expect(inputBar).toContain('Super sandbox');
+    expect(inputBar).toContain('Coordinator sandbox');
     expect(inputBar).toMatch(/!isSuper[\s\S]{0,80}<McpStatusChip/);
   });
 

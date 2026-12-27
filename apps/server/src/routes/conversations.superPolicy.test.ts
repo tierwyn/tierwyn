@@ -120,7 +120,7 @@ describe('PATCH Super conversation policy fields', () => {
 
     const out = await patch(superConvId, { projectId: regularProjectId });
     expect(out.status).toBe(409);
-    expect(out.body?.error).toBe('Super conversations cannot be moved');
+    expect(out.body?.error).toBe('Coordinator conversations cannot be moved');
     expect(getConversation(getDb(), superConvId)?.projectId).toBe(superProjectId);
   });
 

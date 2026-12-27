@@ -236,7 +236,7 @@ export function PrivateAssistantsGroup({
       title="Assistants"
       headerTitle="A general-purpose assistant in its own sealed folder. It sees nothing else unless you allow it."
       storageKey={COLLAPSE_STORAGE_KEY}
-      addLabel="New Private Assistant"
+      addLabel="New Assistant"
       emptyText={emptyText}
       groupClassName="pa-group"
       headerBadge={global.killSwitch ? { label: 'Killed', tone: 'error', title: 'Global kill switch is active' } : null}

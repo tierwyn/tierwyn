@@ -45,7 +45,7 @@ export function collectMaskedPaths(
         const who = name ? `project "${name}"` : 'a granted project';
         throw new SuperError(
           'mask_walk_limit',
-          `Super Agent cannot start: ${who} at ${root} has too many files and folders to scan for masked secrets ` +
+          `Coordinator cannot start: ${who} at ${root} has too many files and folders to scan for masked secrets ` +
             `(${visited.toLocaleString('en-US')} visited, limit ${limit.toLocaleString('en-US')}). ` +
             'Narrow the project root, mask large folders (e.g. .worktrees/), or prune generated caches. ' +
             'Build trees (target/, dist/, .venv*/) are skipped automatically but still count as one entry each.',

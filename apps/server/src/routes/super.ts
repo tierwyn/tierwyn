@@ -21,7 +21,7 @@ import {
   updateSuper,
   upsertGrant,
 } from '../repositories/super.js';
-import { exposureRows } from '../super/access.js';
+import { grantedProjects, exposureRows } from '../super/access.js';
 import { SuperError } from '../super/errors.js';
 import {
   computeNeedsYou,
@@ -191,6 +191,8 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
       const agents: SuperAgentListItem[] = listSupers(db).map((s) => ({
         ...s,
         grantCount: listGrants(db, s.id).length,
+        readCount: grantedProjects(db, s.id).length,
+        delegateCount: grantedProjects(db, s.id, 'request').length,
         needsYou: computeNeedsYou(db, s.id, now, isLive).items.length,
         live: s.conversationId
           ? Boolean(deps.sessionManager.inFlightSessionForConversation(s.conversationId))
@@ -269,7 +271,7 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
         const phrase = typeof body.confirm === 'string' ? body.confirm.trim() : '';
         if (phrase !== SUPER_OTHER_AGENTS_CONFIRM) {
           res.status(400).json({
-            error: `Type "${SUPER_OTHER_AGENTS_CONFIRM}" to enable non-Claude Super Agents`,
+            error: `Type "${SUPER_OTHER_AGENTS_CONFIRM}" to enable non-Claude Coordinators`,
             code: 'confirm_required',
           });
           return;

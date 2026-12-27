@@ -82,7 +82,8 @@ Gotchas (full list in `CLAUDE.md`):
 - Operator rules (project + ancestor-chain conversation instructions, cookie-only, 4 KiB cap): `docs/architecture/operator-rules.md`.
 - Remote Hosts (`tierwyn node`): hub `apps/server/src/node/nodeHub.ts` + node `main.ts`; dual install (hub package default vs GitHub git); operator guide `docs/architecture/remote-hosts.md`.
 - Agent sandbox (bwrap): optional per-CLI-process isolation, 6-tier precedence (conversation → project → matrix defaults → global), monotonic spawn pin (parent-on → child `'on'`; off → `NULL`), operator-only control plane; guide `docs/architecture/sandbox.md`.
-- Super Agent (Overseer): optional read-only observer + cookie-approved work cards; guide `docs/architecture/super-agent.md`.
+- Coordinator: delegates work across projects via approval-gated work cards; guide `docs/architecture/super-agent.md`.
+- Names: people see **Coordinator** and **Assistant**; code, database and web addresses keep `super` and `isolated` (also for new features).
 
 ## Commit convention
 

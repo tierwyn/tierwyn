@@ -137,6 +137,7 @@ describe('/super/agents CRUD and delete-archive', () => {
     const agents = list.body!.agents as SuperAgentListItem[];
     expect(agents).toHaveLength(1);
     expect(agents[0]!.grantCount).toBe(1);
+    expect(agents[0]).toMatchObject({ readCount: 1, delegateCount: 1 });
     expect(agents[0]!.live).toBe(true);
     expect((list.body!.global as SuperGlobalSettings).killSwitch).toBe(false);
 
@@ -250,7 +251,7 @@ describe('/super/agents CRUD and delete-archive', () => {
   it('wrong-case confirm returns 400 confirm_required', async () => {
     const res = await req('POST', '/settings/super/global', {
       allowOtherAgents: true,
-      confirm: 'Allow Other Super Agents',
+      confirm: 'Allow Other Coordinators',
     });
     expect(res.status).toBe(400);
     expect(res.body?.code).toBe('confirm_required');
@@ -259,7 +260,7 @@ describe('/super/agents CRUD and delete-archive', () => {
   it('confirm with surrounding whitespace turns allowOtherAgents on and sets ackAt; GET returns ackAt', async () => {
     const res = await req('POST', '/settings/super/global', {
       allowOtherAgents: true,
-      confirm: '  allow other super agents ',
+      confirm: '  allow other coordinators ',
     });
     expect(res.status).toBe(200);
     const g = res.body?.global as SuperGlobalSettings;
@@ -283,7 +284,7 @@ describe('/super/agents CRUD and delete-archive', () => {
 
     await req('POST', '/settings/super/global', {
       allowOtherAgents: true,
-      confirm: 'allow other super agents',
+      confirm: 'allow other coordinators',
     });
 
     const onRes = await req('POST', '/super/agents', { name: 'CodexOn', profileId: codexProfile.id });
@@ -310,7 +311,7 @@ describe('/super/agents CRUD and delete-archive', () => {
     const codexProfile = catalogue.listAllProfiles().find((p) => p.agentType === 'codex')!;
     await req('POST', '/settings/super/global', {
       allowOtherAgents: true,
-      confirm: 'allow other super agents',
+      confirm: 'allow other coordinators',
     });
 
     const claudeSuper = (await req('POST', '/super/agents', { name: 'ClaudeS', profileId: CLAUDE_PROFILE })).body!.super as SuperAgentDto;

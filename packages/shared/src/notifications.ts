@@ -114,7 +114,7 @@ export function buildNotification(input: NotificationInput): BuiltNotification |
     }
     case 'superApproval': {
       if (!input.conversationId) return null;
-      const name = input.superName?.trim() || 'Super Agent';
+      const name = input.superName?.trim() || 'Coordinator';
       const goal = (input.goal ?? '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
       const extra = input.extraRequestCount ?? 0;
       const suffix = extra > 0 ? ` (+${extra} more)` : '';

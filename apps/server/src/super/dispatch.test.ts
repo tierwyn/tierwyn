@@ -124,7 +124,7 @@ describe('dispatchWorkRequest', () => {
     const conv = getConversation(db, input.conversationId as string)!;
     expect(conv.parentConversationId).toBeUndefined();
     expect(conv.templateName).toBeUndefined();
-    expect(conv.title.startsWith('Super: ')).toBe(true);
+    expect(conv.title.startsWith('Coordinator: ')).toBe(true);
     expect(getSuperByProjectId(db, conv.projectId)).toBeUndefined();
     expect(getRequest(db, id)?.dispatchedAt).toBe(NOW);
     expect(getRequest(db, id)?.targetConversationId).toBe(conv.id);

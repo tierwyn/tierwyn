@@ -109,7 +109,7 @@ async function dispatchClaimed(
 
     const profile = deps.catalogue.getProfile(req.profileId);
     if (!profile) throw new Error(`unknown profile: ${req.profileId}`);
-    const title = `Super: ${req.goal.slice(0, 60)}`;
+    const title = `Coordinator: ${req.goal.slice(0, 60)}`;
     const conv = createConversation(db, {
       projectId: req.projectId,
       title,

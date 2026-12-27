@@ -492,7 +492,7 @@ describe('baseline schema', () => {
     function seedSuper(db: Database.Database) {
       db.prepare("INSERT INTO projects (id, name, root_path, created_at) VALUES ('p','P','/p',1)").run();
       db.prepare(
-        "INSERT INTO super_agents (id, name, enabled, project_id, settings, created_at) VALUES ('s','Super Agent',0,'p','{}',1)",
+        "INSERT INTO super_agents (id, name, enabled, project_id, settings, created_at) VALUES ('s','Coordinator',0,'p','{}',1)",
       ).run();
     }
 
@@ -528,7 +528,7 @@ describe('baseline schema', () => {
     function seedSuper(db: Database.Database) {
       db.prepare("INSERT INTO projects (id, name, root_path, created_at) VALUES ('p','P','/p',1)").run();
       db.prepare(
-        "INSERT INTO super_agents (id, name, enabled, project_id, settings, created_at) VALUES ('s','Super Agent',0,'p','{}',1)",
+        "INSERT INTO super_agents (id, name, enabled, project_id, settings, created_at) VALUES ('s','Coordinator',0,'p','{}',1)",
       ).run();
     }
 

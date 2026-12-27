@@ -19,7 +19,7 @@ describe('Phase 6 + Redesign contract call sites', () => {
     expect(create).not.toContain('trifectaConfirm:');
     expect(create).not.toContain('res.adapters');
     expect(create).not.toContain('res.assistant');
-    expect(create).toContain('grantableProjects');
+    expect(create).toContain('assistantRows');
   });
 
   it('Create modal still completes create when grants PUT fails (N-8) and opens inbox conversationId', () => {
@@ -55,7 +55,7 @@ describe('Phase 6 + Redesign contract call sites', () => {
     expect(settings).toContain('usage.bytes');
     expect(settings).not.toContain('usage.fileCount');
     expect(settings).not.toContain('res.settings');
-    expect(settings).toContain('grantableProjects');
+    expect(settings).toContain('assistantRows');
     expect(settings).toContain('ConfirmDialog');
     expect(settings).toContain('idleResetMinutes');
     expect(settings).toContain('compactAtTokens');

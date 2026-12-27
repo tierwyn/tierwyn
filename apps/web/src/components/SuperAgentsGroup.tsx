@@ -2,12 +2,16 @@ import { useState, useEffect } from 'react';
 import type {
   AgentProfile,
   AgentStatus,
+  Project,
+  SuperLevel,
   SuperAgentDto,
   SuperAgentListItem,
   SuperGlobalSettings,
 } from '@tierwyn/shared';
 import {
+  api,
   createSuperAgent,
+  putSuperGrant,
   deleteSuperAgent,
   patchSuperAgent,
   type DeleteSuperError,
@@ -20,6 +24,8 @@ import {
   superRowState,
   type SuperRowMenuItem,
 } from '../superAgentsGroup.js';
+import { newCoordinatorRows } from '../projectAccess.js';
+import { ProjectAccessTable } from './ProjectAccessTable.js';
 import { AgentInboxGroup, type AgentInboxRow } from './AgentInboxGroup.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 import { Modal } from './Modal.js';
@@ -47,11 +53,15 @@ export interface SuperAgentsGroupProps {
 function NewSuperAgentModal({
   profiles,
   allowOtherAgents,
+  sandboxReady,
+  onToast,
   onClose,
   onCreated,
 }: {
   profiles: AgentProfile[];
   allowOtherAgents: boolean;
+  sandboxReady: boolean;
+  onToast?: (message: string) => void;
   onClose: () => void;
   onCreated: (created: SuperAgentDto) => void;
 }) {
@@ -60,6 +70,26 @@ function NewSuperAgentModal({
   const [profileId, setProfileId] = useState<string>(() => eligibleProfiles[0]?.id ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [hosts, setHosts] = useState<{ id: string; name: string; superAccess?: boolean }[]>([]);
+  const [levels, setLevels] = useState<ReadonlyMap<string, SuperLevel>>(new Map());
+  const [enableNow, setEnableNow] = useState(true);
+
+  useEffect(() => {
+    api.listProjects().then(setProjects).catch(() => setError('Failed to load projects'));
+    // Without host data remote projects stay blocked, which is the safe side.
+    api.listRemoteHosts().then(setHosts).catch(() => {});
+  }, []);
+
+  const setLevel = (projectId: string, level: SuperLevel | null) => {
+    setLevels((prev) => {
+      const next = new Map(prev);
+      if (level) next.set(projectId, level);
+      else next.delete(projectId);
+      return next;
+    });
+  };
+  const rows = newCoordinatorRows(projects, hosts, levels);
 
   useEffect(() => {
     if (!profileId && eligibleProfiles.length > 0) {
@@ -82,16 +112,22 @@ function NewSuperAgentModal({
     setError(null);
     try {
       const res = await createSuperAgent({ name: trimmed, profileId });
+      try {
+        for (const [projectId, level] of levels) await putSuperGrant(projectId, level, res.super.id);
+        if (enableNow && sandboxReady) await patchSuperAgent(res.super.id, { enabled: true });
+      } catch (err) {
+        onToast?.(`Created, but setup did not finish${err instanceof Error ? `: ${err.message}` : ''}. Finish it in Settings → Coordinator.`);
+      }
       onCreated(res.super);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create Super Agent');
+      setError(err instanceof Error ? err.message : 'Failed to create Coordinator');
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <Modal title="New Super Agent" onClose={onClose}>
+    <Modal title="New Coordinator" onClose={onClose}>
       <form onSubmit={(e) => { void handleSubmit(e); }} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div className="modal-field">
           <label className="modal-label" htmlFor="new-super-name">Name</label>
@@ -100,7 +136,7 @@ function NewSuperAgentModal({
             type="text"
             className="modal-input"
             maxLength={60}
-            placeholder="e.g. Ops Overseer"
+            placeholder="e.g. Ops Coordinator"
             value={name}
             onChange={(e) => setName(e.target.value)}
             autoFocus
@@ -118,8 +154,30 @@ function NewSuperAgentModal({
           />
         </div>
         <p className="modal-hint" style={{ margin: 0 }}>
-          Created disabled: grant projects and enable it in Settings.
+          Delegates work across your projects. It reads the projects you choose and starts work in them with your approval.
         </p>
+        {rows.length > 0 && (
+          <div className="modal-field">
+            <span className="modal-label">Project access</span>
+            <div className="exposure-table-scroll">
+              <ProjectAccessTable rows={rows} busy={busy} onChange={setLevel} />
+            </div>
+          </div>
+        )}
+        <label className="pa-checkbox-row">
+          <input
+            type="checkbox"
+            checked={enableNow && sandboxReady}
+            disabled={!sandboxReady}
+            onChange={(e) => setEnableNow(e.target.checked)}
+          />
+          <span>
+            <span className="pa-checkbox-title">Enable now</span>
+            <span className="modal-hint" style={{ display: 'block' }}>
+              A disabled Coordinator is managed in Settings and hidden from the sidebar.
+            </span>
+          </span>
+        </label>
         {error && <p className="field-error" style={{ margin: 0 }}>{error}</p>}
         <div className="modal-footer">
           <button type="button" className="modal-btn" onClick={onClose} disabled={busy}>
@@ -166,16 +224,13 @@ export function SuperAgentsGroup({
   const [forceDeleteTarget, setForceDeleteTarget] = useState<{ agent: SuperAgentListItem; count: number } | null>(null);
   const [busyAction, setBusyAction] = useState(false);
 
-  if (!shouldShowSuperAgentsGroup(agents, sandboxReady)) {
-    return null;
-  }
 
   const handleToggleEnabled = async (agent: SuperAgentListItem, nextEnabled: boolean) => {
     try {
       await patchSuperAgent(agent.id, { enabled: nextEnabled });
       onMutated?.();
     } catch (err) {
-      onToast?.(err instanceof Error ? err.message : 'Failed to update Super Agent');
+      onToast?.(err instanceof Error ? err.message : 'Failed to update Coordinator');
     }
   };
 
@@ -207,7 +262,7 @@ export function SuperAgentsGroup({
       setRenameTarget(null);
       onMutated?.();
     } catch (err) {
-      setRenameError(err instanceof Error ? err.message : 'Failed to rename Super Agent');
+      setRenameError(err instanceof Error ? err.message : 'Failed to rename Coordinator');
     } finally {
       setRenameBusy(false);
     }
@@ -229,7 +284,7 @@ export function SuperAgentsGroup({
       } else {
         setDeleteTarget(null);
         setForceDeleteTarget(null);
-        onToast?.(err instanceof Error ? err.message : 'Failed to delete Super Agent');
+        onToast?.(err instanceof Error ? err.message : 'Failed to delete Coordinator');
       }
     } finally {
       setBusyAction(false);
@@ -273,7 +328,7 @@ export function SuperAgentsGroup({
       : undefined;
     const modelLabel = profile
       ? lockedSuperProfileLabel(profile)
-      : (agent.profileId ? `Super · ${agent.profileId}` : 'Super');
+      : (agent.profileId ? `Coordinator · ${agent.profileId}` : 'Coordinator');
 
     return {
       id: agent.id,
@@ -305,33 +360,42 @@ export function SuperAgentsGroup({
     };
   });
 
+  const createModal = showCreate && (
+    <NewSuperAgentModal
+      profiles={profiles}
+      allowOtherAgents={global.allowOtherAgents}
+      sandboxReady={sandboxReady.ok}
+      onToast={onToast}
+      onClose={() => setShowCreate(false)}
+      onCreated={(created) => {
+        setShowCreate(false);
+        onCreated?.(created);
+        onMutated?.();
+        if (created.conversationId) {
+          onOpen(created.conversationId);
+        }
+      }}
+    />
+  );
+
+  // The group hides when every Coordinator is disabled; the sidebar + menu must still create one.
+  if (!shouldShowSuperAgentsGroup(agents, sandboxReady)) {
+    return <>{createModal}</>;
+  }
+
   return (
     <AgentInboxGroup
-      title="Super Agents"
+      title="Coordinators"
       storageKey={COLLAPSE_STORAGE_KEY}
-      addLabel="New Super Agent"
-      emptyText="No Super Agents yet. Click + to create one."
+      addLabel="New Coordinator"
+      emptyText="No Coordinators yet. Click + to create one."
       headerBadge={global.killSwitch ? { label: 'Killed', tone: 'error', title: 'Global kill switch is active' } : null}
       overflowPrefix="super"
       rows={rows}
       onAdd={() => setShowCreate(true)}
     >
 
-      {showCreate && (
-        <NewSuperAgentModal
-          profiles={profiles}
-          allowOtherAgents={global.allowOtherAgents}
-          onClose={() => setShowCreate(false)}
-          onCreated={(created) => {
-            setShowCreate(false);
-            onCreated?.(created);
-            onMutated?.();
-            if (created.conversationId) {
-              onOpen(created.conversationId);
-            }
-          }}
-        />
-      )}
+      {createModal}
 
       {renameTarget && (
         <Modal title={`Rename ${renameTarget.name}`} onClose={() => setRenameTarget(null)}>
@@ -392,7 +456,7 @@ export function SuperAgentsGroup({
       {forceDeleteTarget && (
         <ConfirmDialog
           title={`${forceDeleteTarget.agent.name} has open work`}
-          body={`${forceDeleteTarget.agent.name} has ${forceDeleteTarget.count} open work request${forceDeleteTarget.count === 1 ? '' : 's'}. Delete anyway? Running child sessions keep running, but this Super Agent's tracking records will be removed.`}
+          body={`${forceDeleteTarget.agent.name} has ${forceDeleteTarget.count} open work request${forceDeleteTarget.count === 1 ? '' : 's'}. Delete anyway? Running child sessions keep running, but this Coordinator's tracking records will be removed.`}
           confirmLabel={busyAction ? 'Deleting…' : 'Delete anyway'}
           danger
           onConfirm={() => {

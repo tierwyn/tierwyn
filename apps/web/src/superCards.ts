@@ -112,8 +112,8 @@ export function draftErrors(s: CardDraftState): Record<string, string[]> {
   return errors;
 }
 
-export function cardBadge(card: SuperCardDto): 'Super proposed' | null {
-  return card.origin === 'super_proposed' ? 'Super proposed' : null;
+export function cardBadge(card: SuperCardDto): 'Coordinator proposed' | null {
+  return card.origin === 'super_proposed' ? 'Coordinator proposed' : null;
 }
 
 export function expiresInLabel(expiresAt: number, now: number): string {

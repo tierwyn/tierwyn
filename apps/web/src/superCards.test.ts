@@ -242,8 +242,8 @@ describe('superCards', () => {
     expect(draftErrors(state)).toEqual({});
   });
 
-  it('cardBadge returns Super proposed only for super_proposed', () => {
-    expect(cardBadge(makeCard({ origin: 'super_proposed' }))).toBe('Super proposed');
+  it('cardBadge returns Coordinator proposed only for super_proposed', () => {
+    expect(cardBadge(makeCard({ origin: 'super_proposed' }))).toBe('Coordinator proposed');
     expect(cardBadge(makeCard({ origin: 'operator_asked' }))).toBeNull();
   });
 

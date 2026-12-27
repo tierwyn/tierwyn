@@ -1,21 +1,25 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import {
-  ASSISTANT_TRIFECTA_CONFIRM,
   SUPER_ALWAYS_MASKS,
   type AssistantGrantDto,
   type Project,
   type SuperExposureRow,
+  type SuperLevel,
 } from '@tierwyn/shared';
 import {
   api,
+  deleteSuperGrant,
   getAssistantGrants,
   getConversationSandbox,
   getSuperExposure,
   getSuperSettings,
   putAssistantGrants,
+  putSuperGrant,
   type ConversationSandboxResponse,
 } from '../api.js';
-import { grantableProjects } from '../isolatedChat.js';
+import { ACCESS_LABELS, assistantRows, coordinatorRow, needsDelegateConfirm } from '../projectAccess.js';
+import { DelegateConfirm, ProjectAccessTable } from './ProjectAccessTable.js';
+import { TrifectaConfirm } from './TrifectaConfirm.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 import { Modal } from './Modal.js';
 
@@ -56,12 +60,12 @@ export function SandboxProjectGrantsSection({
   onToggleGrant,
   onRequestRevokeAll,
 }: SandboxProjectGrantsSectionProps) {
-  const readableProjects = useMemo(() => grantableProjects(projects), [projects]);
+  const rows = useMemo(() => assistantRows(projects, grantedIds), [projects, grantedIds]);
 
   return (
     <div className="pa-sandbox-section pa-sandbox-grants-section">
       <div className="pa-sandbox-grants-header">
-        <div className="pa-sandbox-heading">Project access (read-only)</div>
+        <div className="pa-sandbox-heading">Project access</div>
         <button
           type="button"
           className="modal-btn danger pa-sandbox-revoke-btn"
@@ -80,39 +84,18 @@ export function SandboxProjectGrantsSection({
 
       {loading ? (
         <div className="modal-hint">Loading project grants…</div>
-      ) : readableProjects.length === 0 ? (
+      ) : rows.length === 0 ? (
         <div className="modal-hint">No hub projects available to grant.</div>
       ) : (
         <div className="exposure-table-scroll pa-sandbox-grants-scroll">
-          <table className="exposure-table pa-sandbox-grants-table">
-            <thead>
-              <tr>
-                <th>Project</th>
-                <th>Access</th>
-              </tr>
-            </thead>
-            <tbody>
-              {readableProjects.map((p) => {
-                const granted = grantedIds.has(p.id);
-                return (
-                  <tr key={p.id}>
-                    <td className="exposure-table-project">{p.name}</td>
-                    <td className="exposure-table-level">
-                      <button
-                        type="button"
-                        className={`modal-btn ${granted ? 'exposure-level-observe' : 'exposure-level-none'}`}
-                        disabled={busy}
-                        aria-pressed={granted}
-                        onClick={() => onToggleGrant(p)}
-                      >
-                        {granted ? 'Read-only' : 'None'}
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <ProjectAccessTable
+            rows={rows}
+            busy={busy}
+            onChange={(id) => {
+              const project = projects.find((p) => p.id === id);
+              if (project) onToggleGrant(project);
+            }}
+          />
         </div>
       )}
     </div>
@@ -220,7 +203,7 @@ export function SandboxAccessBody({
     return (
       <div className="pa-sandbox-body">
         <div className="pa-sandbox-muted">
-          Preset bubblewrap sandbox (read-only observer; managed in Super Agent settings).
+          Preset bubblewrap sandbox (managed in Coordinator settings).
         </div>
 
         <div className="pa-sandbox-section">
@@ -241,7 +224,7 @@ export function SandboxAccessBody({
                     {row.projectName}
                     <span className="pa-sandbox-muted">
                       {' · '}
-                      {row.level === 'request' ? 'observe + work requests' : 'observe'}
+                      {ACCESS_LABELS[row.level!]}
                       {row.hostName ? ` · ${row.hostName}` : ''}
                     </span>
                   </div>
@@ -276,7 +259,7 @@ export function SandboxAccessBody({
           <div className="pa-sandbox-list">
             <div>Policy: Isolated network namespace (bridge proxy only)</div>
             <div className="pa-sandbox-muted">
-              Model API and Tierwyn hub observer endpoints only; public internet and local network blocked.
+              Model API and Tierwyn hub Coordinator endpoints only; public internet and local network blocked.
             </div>
           </div>
         </div>
@@ -284,9 +267,9 @@ export function SandboxAccessBody({
         <div className="pa-sandbox-section">
           <div className="pa-sandbox-heading">Capabilities</div>
           <div className="pa-sandbox-list">
-            <div>Read-only observation across granted projects</div>
+            <div>Reads granted projects; delegates work where access is Read + delegate</div>
             <div className="pa-sandbox-muted">
-              Project changes require operator-approved work cards.
+              The Coordinator never edits files itself. Work starts from work cards, approved by you unless automatic approval is on.
             </div>
           </div>
         </div>
@@ -396,7 +379,8 @@ export function SandboxAccessModal({
   const [grantError, setGrantError] = useState<string | null>(null);
   const [loadedProjects, setLoadedProjects] = useState<Project[]>([]);
   const [pendingTrifecta, setPendingTrifecta] = useState<{ projectId: string; projectName: string } | null>(null);
-  const [trifectaInput, setTrifectaInput] = useState('');
+  const [superAutoApprove, setSuperAutoApprove] = useState(false);
+  const [pendingDelegate, setPendingDelegate] = useState<string | null>(null);
   const [trifectaError, setTrifectaError] = useState<string | null>(null);
   const [showRevokeConfirm, setShowRevokeConfirm] = useState(false);
 
@@ -472,6 +456,7 @@ export function SandboxAccessModal({
       if (ac.signal.aborted) return;
       if (exposureRes) setSuperExposure(exposureRes.rows);
       if (settingsRes?.super?.settings?.masks) setSuperMasks(settingsRes.super.settings.masks);
+      setSuperAutoApprove(settingsRes?.super?.settings?.autoApproveWorkRequests === true);
       setSuperExposureLoading(false);
     });
     return () => ac.abort();
@@ -516,12 +501,34 @@ export function SandboxAccessModal({
     }
   };
 
+  const applySuperLevel = async (projectId: string, level: SuperLevel | null) => {
+    if (!superId) return;
+    setGrantsBusy(true);
+    setGrantError(null);
+    try {
+      if (level) await putSuperGrant(projectId, level, superId);
+      else await deleteSuperGrant(projectId, superId);
+      const { rows } = await getSuperExposure(superId);
+      if (mountedRef.current) setSuperExposure(rows);
+      onGrantsChanged?.();
+    } catch (err) {
+      if (mountedRef.current) setGrantError(err instanceof Error ? err.message : 'Failed to update access');
+    } finally {
+      if (mountedRef.current) setGrantsBusy(false);
+    }
+  };
+
+  const handleSuperChange = (projectId: string, level: SuperLevel | null) => {
+    const prev = superExposure?.find((r) => r.projectId === projectId)?.level ?? null;
+    if (needsDelegateConfirm(level, prev, superAutoApprove)) setPendingDelegate(projectId);
+    else void applySuperLevel(projectId, level);
+  };
+
   const handleToggleGrant = (project: Project) => {
     if (!assistantId || grantsBusy) return;
     const current = grants.map((g) => g.targetProjectId);
     const alreadyGranted = current.includes(project.id);
     if (!alreadyGranted && data?.isolated?.network.public) {
-      setTrifectaInput('');
       setTrifectaError(null);
       setPendingTrifecta({ projectId: project.id, projectName: project.name });
       return;
@@ -532,24 +539,15 @@ export function SandboxAccessModal({
     void applyGrants(nextIds);
   };
 
-  const handleConfirmTrifecta = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleConfirmTrifecta = async (confirm: string) => {
     if (!pendingTrifecta) return;
-    const confirm = trifectaInput.trim();
-    if (confirm !== ASSISTANT_TRIFECTA_CONFIRM) {
-      setTrifectaError(`Type "${ASSISTANT_TRIFECTA_CONFIRM}" to confirm.`);
-      return;
-    }
     setTrifectaError(null);
     const current = grants.map((g) => g.targetProjectId);
     const nextIds = current.includes(pendingTrifecta.projectId)
       ? current
       : [...current, pendingTrifecta.projectId];
     const ok = await applyGrants(nextIds, confirm);
-    if (ok && mountedRef.current) {
-      setPendingTrifecta(null);
-      setTrifectaInput('');
-    }
+    if (ok && mountedRef.current) setPendingTrifecta(null);
   };
 
   const handleRevokeAllGrants = async () => {
@@ -560,7 +558,7 @@ export function SandboxAccessModal({
   const modalTitle = isIsolated
     ? 'Sandbox access'
     : isSuper
-      ? (superName ? `${superName} — Sandbox permissions` : 'Super Agent sandbox permissions')
+      ? (superName ? `${superName} — Sandbox permissions` : 'Coordinator sandbox permissions')
       : 'Project sandbox permissions';
 
   const settingsButtonLabel = isIsolated
@@ -592,6 +590,19 @@ export function SandboxAccessModal({
                 projectName={projectName}
                 projectRootPath={projectRootPath}
               />
+              {isSuper && superId && superExposure && (
+                <div className="pa-sandbox-section">
+                  <div className="pa-sandbox-heading">Project access</div>
+                  {grantError && <div className="pa-error-box">{grantError}</div>}
+                  <div className="exposure-table-scroll pa-sandbox-grants-scroll">
+                    <ProjectAccessTable
+                      rows={superExposure.map(coordinatorRow)}
+                      busy={grantsBusy}
+                      onChange={handleSuperChange}
+                    />
+                  </div>
+                </div>
+              )}
               {isIsolated && assistantId && data.isolated && (
                 <SandboxProjectGrantsSection
                   projects={projects}
@@ -631,64 +642,33 @@ export function SandboxAccessModal({
       </Modal>
 
       {pendingTrifecta && (
-        <Modal
-          title="Allow public internet with readable projects?"
-          onClose={() => {
-            if (!grantsBusy) {
-              setPendingTrifecta(null);
-              setTrifectaError(null);
-            }
+        <TrifectaConfirm
+          projectName={pendingTrifecta.projectName}
+          busy={grantsBusy}
+          error={trifectaError}
+          onConfirm={(phrase) => { void handleConfirmTrifecta(phrase); }}
+          onCancel={() => {
+            setPendingTrifecta(null);
+            setTrifectaError(null);
           }}
-        >
-          <form
-            onSubmit={(e) => {
-              void handleConfirmTrifecta(e);
-            }}
-            style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-          >
-            <p style={{ margin: 0, fontSize: 14, color: 'var(--text-2)' }}>
-              Granting read access to {pendingTrifecta.projectName} while Public internet is enabled lets a prompt-injected session exfiltrate project files over HTTP/HTTPS.
-            </p>
-            <p style={{ margin: 0, fontSize: 14, color: 'var(--text-2)' }}>
-              Type <code>{ASSISTANT_TRIFECTA_CONFIRM}</code> to confirm.
-            </p>
-            <input
-              type="text"
-              className="modal-input"
-              placeholder={ASSISTANT_TRIFECTA_CONFIRM}
-              value={trifectaInput}
-              onChange={(e) => setTrifectaInput(e.target.value)}
-              autoFocus
-            />
-            {trifectaError && <p className="field-error" style={{ margin: 0 }}>{trifectaError}</p>}
-            <div className="modal-footer">
-              <button
-                type="button"
-                className="modal-btn"
-                disabled={grantsBusy}
-                onClick={() => {
-                  setPendingTrifecta(null);
-                  setTrifectaError(null);
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="modal-btn danger"
-                disabled={grantsBusy || trifectaInput.trim() !== ASSISTANT_TRIFECTA_CONFIRM}
-              >
-                {grantsBusy ? 'Saving…' : 'Confirm'}
-              </button>
-            </div>
-          </form>
-        </Modal>
+        />
+      )}
+
+      {pendingDelegate && (
+        <DelegateConfirm
+          name={superName ?? 'This Coordinator'}
+          onConfirm={() => {
+            void applySuperLevel(pendingDelegate, 'request');
+            setPendingDelegate(null);
+          }}
+          onCancel={() => setPendingDelegate(null)}
+        />
       )}
 
       {showRevokeConfirm && (
         <ConfirmDialog
           title={`Revoke all grants${assistantName ? ` for ${assistantName}` : ''}?`}
-          body="This will remove read-only project access from all projects for this Private Assistant."
+          body="This will remove read-only project access from all projects for this Assistant."
           confirmLabel={grantsBusy ? 'Revoking…' : 'Revoke all'}
           danger
           busy={grantsBusy}

@@ -254,9 +254,9 @@ curl -s "http://127.0.0.1:<PORT>/agent/conversations/<CONVERSATION_ID>/context?e
 \`schedule_home\` conversations are never searchable. Operator setting \`off\` → \`403 agent_search_off\`. Rate limit: 30 requests/minute per conversation.
 `;
 
-const SUPER_MD = `# Super work-request cards
+const SUPER_MD = `# Coordinator work-request cards
 
-Filing a card is Super's action. The operator approves; Tierwyn runs the work. Do not guess catalogue ids — pass the operator's words as \`"profile"\`.
+Filing a card is the Coordinator's action. The operator approves; Tierwyn runs the work. Do not guess catalogue ids — pass the operator's words as \`"profile"\`.
 
 ## New conversation
 

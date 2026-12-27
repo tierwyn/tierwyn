@@ -101,7 +101,7 @@ export function registerProjectMutationRoutes(
     try {
       const { name, rootPath, remoteHostId, cloneUrl, createIfMissing, kind } = (req.body ?? {}) as CreateProjectRequest & { kind?: unknown };
       if (kind === 'isolated') {
-        res.status(400).json({ error: 'use POST /assistants to create a Private Assistant' });
+        res.status(400).json({ error: 'use POST /assistants to create an Assistant' });
         return;
       }
       if (!name || !rootPath) { res.status(400).json({ error: 'name and rootPath required' }); return; }

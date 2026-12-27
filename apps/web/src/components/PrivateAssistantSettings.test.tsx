@@ -10,8 +10,8 @@ import {
 describe('PrivateAssistantSettings', () => {
   it('renders empty state and Global Controls with zero assistants', () => {
     const html = renderToStaticMarkup(<PrivateAssistantSettings projects={[]} />);
-    expect(html).toContain('No Private Assistants yet. Use the + button in the Assistants sidebar group to create one.');
-    expect(html).toContain('All Private Assistants');
+    expect(html).toContain('No Assistants yet. Use the + button in the Assistants sidebar group to create one.');
+    expect(html).toContain('All Assistants');
     expect(html).toContain('Global Controls');
     expect(html).toContain('Global kill switch');
     expect(html).toContain('Allow bypass-only adapters');

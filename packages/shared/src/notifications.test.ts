@@ -168,11 +168,11 @@ describe('buildNotification superApproval', () => {
     const out = buildNotification({
       category: 'superApproval',
       conversationId: CID,
-      superName: 'Super Agent',
+      superName: 'Coordinator',
       goal: 'triage Beta',
     });
     expect(out?.body).toBe('triage Beta');
-    expect(out?.title).toBe('Super Agent requests approval');
+    expect(out?.title).toBe('Coordinator requests approval');
   });
 });
 

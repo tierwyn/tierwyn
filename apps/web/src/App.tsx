@@ -2814,7 +2814,8 @@ function Shell({ onDeauthenticate }: ShellProps) {
       isIsolated={isIsolated}
       sandboxState={sandboxState}
       activeAssistant={isIsolated ? assistants.find((a) => a.id === project?.id) : undefined}
-      superGrantCount={activeSuperAgent?.grantCount}
+      superReadCount={activeSuperAgent?.readCount}
+      superDelegateCount={activeSuperAgent?.delegateCount}
       onOpenAccess={() => setShowSandboxAccess(true)}
     />
   ) : null;
@@ -4090,7 +4091,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
           {superEnabled && (() => {
             const chipName = superNeedsYouSections.length === 1
               ? superNeedsYouSections[0].superName
-              : 'Super Agents';
+              : 'Coordinators';
             const label = needsYouChipLabel(chipName, totalSuperNeedsYou);
             const badge = needsYouBadgeCount(totalSuperNeedsYou);
             if (!label || !badge) return null;
@@ -5015,7 +5016,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
             <>
               {activeSuperAgent.grantCount === 0 && (
                 <div className="super-empty-exposure-hint" style={{ padding: '6px 12px', fontSize: '12px', color: 'var(--text-2)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span>No projects granted. Open Settings → Super Agent → Project Exposure.</span>
+                  <span>No projects granted. Choose them in the Permissions window above, or in Settings → Coordinator → Access.</span>
                   <button
                     type="button"
                     className="modal-btn"
@@ -5247,7 +5248,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
           projectName={!isIsolated && !isSuper ? project?.name : undefined}
           projectRootPath={!isIsolated && !isSuper ? project?.rootPath : undefined}
           projects={directoryRef.current.projects}
-          onGrantsChanged={() => { void refreshAssistants(); }}
+          onGrantsChanged={() => { void refreshAssistants(); void refreshSuper(); }}
           onClose={() => setShowSandboxAccess(false)}
           onEditInSettings={() => {
             if (isIsolated) {

@@ -114,10 +114,10 @@ describe('SessionManager Super Phase 2 fresh wakeups', () => {
 
     await vi.waitFor(() => expect(prompts.length).toBeGreaterThan(0));
     expect(started[0]?.nativeSessionId).toBeUndefined();
-    expect(prompts[0]).toContain('You are the Overseer');
+    expect(prompts[0]).toContain('You are the Coordinator');
     expect(prompts[0]).toContain('Durable state: your workspace is your memory');
     expect(prompts[0]).toContain('Remember alpha');
-    expect(prompts[0]).not.toContain('Overseer session continues.');
+    expect(prompts[0]).not.toContain('Coordinator session continues.');
   });
 
   it('8. stops a parked Super session instead of adopting it when idleResetMinutes is 0, even with matching grant fp', async () => {

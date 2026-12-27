@@ -49,6 +49,8 @@ describe('assistantToProject & resolveProjectForConversation', () => {
     settings: SUPER_SETTINGS_DEFAULTS,
     createdAt: 200,
     grantCount: 0,
+    readCount: 0,
+    delegateCount: 0,
     needsYou: 0,
     live: false,
   };
@@ -186,8 +188,8 @@ describe('Phase 6 isolated-chat UI wiring', () => {
     expect(outputPane).toMatch(/\{onDeleteTurn && \(/);
   });
 
-  it('New Project modal has the Private Assistant footer link', () => {
-    expect(sidebar).toContain('Not working on a repo? Create a Private Assistant.');
+  it('New Project modal has the Assistant footer link', () => {
+    expect(sidebar).toContain('Not working on a repo? Create an Assistant.');
   });
 
   it('SandboxPill keeps configure path for normal chats; Private chip opens access (I-1)', () => {

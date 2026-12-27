@@ -4,7 +4,7 @@ import { groupNeedsYou, isNeedsYouDismissable, needsYouBadgeCount, needsYouChipL
 
 describe('needsYouChipLabel', () => {
   it('returns null when count is 0', () => {
-    expect(needsYouChipLabel('Super Agent', 0)).toBeNull();
+    expect(needsYouChipLabel('Coordinator', 0)).toBeNull();
   });
 
   it('returns formatted label when count > 0', () => {

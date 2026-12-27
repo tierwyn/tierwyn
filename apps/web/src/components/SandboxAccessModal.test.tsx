@@ -83,7 +83,7 @@ describe('SandboxAccessBody (C-3)', () => {
     expect(html).not.toContain('Sandbox: Off');
   });
 
-  it('renders preset read-only permissions breakdown for Super Agent chats', () => {
+  it('renders preset read-only permissions breakdown for Coordinator chats', () => {
     const html = renderToStaticMarkup(
       <SandboxAccessBody
         data={normalFixture}
@@ -121,17 +121,17 @@ describe('SandboxAccessBody (C-3)', () => {
         superMasks={['*.secret']}
       />,
     );
-    expect(html).toContain('Preset bubblewrap sandbox (read-only observer');
+    expect(html).toContain('Preset bubblewrap sandbox (managed');
     expect(html).toContain('Isolated home &amp; scratch workspace');
     expect(html).toContain('Alpha');
-    expect(html).toContain('observe');
+    expect(html).toContain('Read');
     expect(html).toContain('Beta');
-    expect(html).toContain('observe + work requests');
+    expect(html).toContain('Read + delegate');
     expect(html).toContain('worker-1');
     expect(html).not.toContain('Unshared');
     expect(html).toContain('*.secret');
     expect(html).toContain('Isolated network namespace (bridge proxy only)');
-    expect(html).toContain('operator-approved work cards');
+    expect(html).toContain('never edits files itself');
   });
 });
 
@@ -144,7 +144,7 @@ const sampleProjects: Project[] = [
 ];
 
 describe('SandboxProjectGrantsSection', () => {
-  it('renders only grantable hub projects with Read-only and None toggle states', () => {
+  it('lists hub projects as Read/None and remote ones as unavailable', () => {
     const html = renderToStaticMarkup(
       <SandboxProjectGrantsSection
         projects={sampleProjects}
@@ -153,22 +153,22 @@ describe('SandboxProjectGrantsSection', () => {
         onRequestRevokeAll={() => {}}
       />,
     );
-    expect(html).toContain('Project access (read-only)');
+    expect(html).toContain('Project access');
     expect(html).toContain('Alpha');
     expect(html).toContain('Beta');
-    expect(html).toContain('Read-only');
+    expect(html).not.toContain('Read + delegate');
     expect(html).toContain('None');
     expect(html).toContain('exposure-level-observe');
     expect(html).toContain('exposure-level-none');
     expect(html).not.toContain('Secret Assistant');
     expect(html).not.toContain('Super System');
-    expect(html).not.toContain('Remote App');
+    expect(html).toContain('On another computer');
   });
 
   it('renders empty state and disables Revoke all when there are no grantable projects or grants', () => {
     const html = renderToStaticMarkup(
       <SandboxProjectGrantsSection
-        projects={[sampleProjects[2]!, sampleProjects[3]!, sampleProjects[4]!]}
+        projects={[sampleProjects[2]!, sampleProjects[3]!]}
         grantedIds={new Set()}
         onToggleGrant={() => {}}
         onRequestRevokeAll={() => {}}

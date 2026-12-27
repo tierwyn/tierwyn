@@ -1,4 +1,4 @@
-import type { SuperExposureRow, SuperLevel } from '@tierwyn/shared';
+import type { SuperExposureRow } from '@tierwyn/shared';
 
 export type ExposureBadge = 'none' | 'observe' | 'request' | 'blocked';
 
@@ -26,12 +26,6 @@ export function sortExposureRows(rows: SuperExposureRow[]): SuperExposureRow[] {
     if (ha !== hb) return ha - hb;
     return a.projectName.localeCompare(b.projectName);
   });
-}
-
-export function nextLevel(current: SuperLevel | null): SuperLevel | null {
-  if (current === null) return 'observe';
-  if (current === 'observe') return 'request';
-  return null;
 }
 
 /**

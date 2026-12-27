@@ -139,7 +139,7 @@ export function superRowMenu(
       nextKill: !killed,
       disabled: globalOnly,
       title: globalOnly
-        ? 'Global kill switch is active — turn it off in Settings → Super Agent'
+        ? 'Global kill switch is active — turn it off in Settings → Coordinator'
         : undefined,
     });
   }

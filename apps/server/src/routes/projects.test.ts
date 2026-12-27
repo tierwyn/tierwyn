@@ -737,7 +737,7 @@ describe('GET /projects (Super hiding)', () => {
     return d;
   };
 
-  it('hides both disabled and enabled Super Agent projects unconditionally', async () => {
+  it('hides both disabled and enabled Coordinator projects unconditionally', async () => {
     const dataDir = mkTmp();
     const root = mkTmp();
     const { app, db } = boot();

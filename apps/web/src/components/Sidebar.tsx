@@ -3678,13 +3678,13 @@ export function Sidebar({
                       role="menuitem"
                       className="sidebar-create-item"
                       disabled={!superAgentsAvailable}
-                      title={!superAgentsAvailable ? (superSandboxReady.reason ?? 'Super Agents require bwrap sandbox') : undefined}
+                      title={!superAgentsAvailable ? (superSandboxReady.reason ?? 'Coordinators require bwrap sandbox') : undefined}
                       onClick={() => {
                         setCreateMenuOpen(false);
                         setSuperCreateTick((t) => t + 1);
                       }}
                     >
-                      Super Agent
+                      Coordinator
                     </button>
                     <button
                       type="button"
@@ -4564,8 +4564,8 @@ export function Sidebar({
                     return (
                       <span
                         className={`project-super-badge project-super-badge-${sb}`}
-                        title={sb === 'request' ? 'Super Agent can observe and request work' : 'Super Agent can observe'}
-                        aria-label={sb === 'request' ? 'Super Agent can observe and request work' : 'Super Agent can observe'}
+                        title={sb === 'request' ? 'Coordinator can read and delegate' : 'Coordinator can read'}
+                        aria-label={sb === 'request' ? 'Coordinator can read and delegate' : 'Coordinator can read'}
                       >
                         <SuperExposureIcon mode={sb} />
                       </span>
@@ -4734,7 +4734,7 @@ export function Sidebar({
             }}
             onMutated={onSuperMutated}
             onDeleted={onSuperDeleted}
-            onToast={(msg) => showAlert(msg, 'Super Agent')}
+            onToast={(msg) => showAlert(msg, 'Coordinator')}
             createRequestTick={superCreateTick}
           />
         );
@@ -5261,7 +5261,7 @@ export function Sidebar({
                 }}
                 onMutated={() => onAssistantsMutated?.()}
                 onDeleted={onAssistantDeleted}
-                onToast={(msg) => showAlert(msg, 'Private Assistant')}
+                onToast={(msg) => showAlert(msg, 'Assistant')}
                 trailing={grokBotsProject && (groupBy === 'project' || groupBy === 'host')
                   ? renderProjectGroup(grokBotsProject)
                   : undefined}
@@ -5519,8 +5519,8 @@ export function Sidebar({
                       return (
                         <span
                           className={`project-super-badge project-super-badge-${sb}`}
-                          title={sb === 'request' ? 'Super Agent can observe and request work' : 'Super Agent can observe'}
-                          aria-label={sb === 'request' ? 'Super Agent can observe and request work' : 'Super Agent can observe'}
+                          title={sb === 'request' ? 'Coordinator can read and delegate' : 'Coordinator can read'}
+                          aria-label={sb === 'request' ? 'Coordinator can read and delegate' : 'Coordinator can read'}
                         >
                           <SuperExposureIcon mode={sb} />
                         </span>
@@ -6260,7 +6260,7 @@ export function Sidebar({
                   setAssistantCreateTick((t) => t + 1);
                 }}
               >
-                Not working on a repo? Create a Private Assistant.
+                Not working on a repo? Create an Assistant.
               </button>
               <button type="button" className="modal-btn" onClick={() => setShowProjectModal(false)}>Cancel</button>
               <button

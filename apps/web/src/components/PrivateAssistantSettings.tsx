@@ -30,7 +30,8 @@ import {
   type AssistantUsage,
 } from '../api.js';
 import { summariseReach } from '../assistantSummary.js';
-import { grantableProjects } from '../isolatedChat.js';
+import { assistantRows } from '../projectAccess.js';
+import { ProjectAccessTable } from './ProjectAccessTable.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 import { LocalRulesEditor } from './LocalRulesEditor.js';
 import { Modal } from './Modal.js';
@@ -258,7 +259,6 @@ export function PrivateAssistantSettings({
   }, [projects]);
 
   const effectiveProjects = projects && projects.length > 0 ? projects : loadedProjects;
-  const readableProjects = useMemo(() => grantableProjects(effectiveProjects), [effectiveProjects]);
 
   const handleGlobalChange = async (patch: Partial<PrivateAssistantsGlobal>) => {
     setBusy(true);
@@ -598,7 +598,7 @@ export function PrivateAssistantSettings({
         margin: 0,
       }}
     >
-      <span>Global kill switch is on: all Private Assistants are halted.</span>
+      <span>Global kill switch is on: all Assistants are halted.</span>
       <button
         type="button"
         className="modal-btn"
@@ -614,7 +614,7 @@ export function PrivateAssistantSettings({
 
   const globalZone = (
     <>
-      <div className="settings-section-title">All Private Assistants</div>
+      <div className="settings-section-title">All Assistants</div>
       <div className="settings-card" id="pa-global-controls">
         <div className="settings-card-header">
           <div className="settings-card-title-group">
@@ -626,7 +626,7 @@ export function PrivateAssistantSettings({
             <div className="settings-row-label">
               <strong>Global kill switch</strong>
               <div className="settings-row-desc">
-                Stops every Private Assistant&apos;s sessions and blocks new launches until turned off.
+                Stops every Assistant&apos;s sessions and blocks new launches until turned off.
               </div>
             </div>
             <button
@@ -652,7 +652,7 @@ export function PrivateAssistantSettings({
             <div className="settings-row-label">
               <strong>Allow bypass-only adapters</strong>
               <div className="settings-row-desc">
-                Permit bypass-only isolated adapters (such as Pi) inside the Private Assistant sandbox even when safe mode is enabled.
+                Permit bypass-only isolated adapters (such as Pi) inside the Assistant sandbox even when safe mode is enabled.
               </div>
             </div>
             <button
@@ -679,7 +679,7 @@ export function PrivateAssistantSettings({
       {showGlobalKillConfirm && (
         <ConfirmDialog
           title="Enable global kill switch?"
-          body="Stops every Private Assistant's live and parked sessions and blocks new launches."
+          body="Stops every Assistant's live and parked sessions and blocks new launches."
           confirmLabel="Enable global kill switch"
           danger
           onConfirm={() => {
@@ -695,13 +695,13 @@ export function PrivateAssistantSettings({
   if (!selected) {
     return (
       <div className="settings-section super-agent-settings private-assistant-settings">
-        <div className="settings-section-title">Private Assistant</div>
+        <div className="settings-section-title">Assistant</div>
         {error && <p className="field-error">{error}</p>}
         {globalKillBanner}
         <div className="settings-card">
           <div className="settings-card-body">
             <p className="modal-hint" style={{ margin: 0 }}>
-              No Private Assistants yet. Use the + button in the Assistants sidebar group to create one.
+              No Assistants yet. Use the + button in the Assistants sidebar group to create one.
             </p>
           </div>
         </div>
@@ -717,7 +717,7 @@ export function PrivateAssistantSettings({
 
   return (
     <div className="settings-section super-agent-settings private-assistant-settings">
-      <div className="settings-section-title">Private Assistant</div>
+      <div className="settings-section-title">Assistant</div>
       {error && <p className="field-error">{error}</p>}
       {globalKillBanner}
 
@@ -749,7 +749,7 @@ export function PrivateAssistantSettings({
             <button
               type="button"
               role="switch"
-              aria-label="Enable Private Assistant"
+              aria-label="Enable Assistant"
               aria-checked={selected.enabled}
               disabled={busy || selected.archived || (!sandboxReady.ok && !selected.enabled)}
               className={`toggle-switch${selected.enabled ? ' on' : ''}`}
@@ -933,38 +933,18 @@ export function PrivateAssistantSettings({
           </button>
         </div>
         <div className="settings-card-body">
-          {readableProjects.length === 0 ? (
+          {assistantRows(effectiveProjects, grantedIds).length === 0 ? (
             <div className="modal-hint">No hub projects available to grant.</div>
           ) : (
             <div className="exposure-table-scroll">
-              <table className="exposure-table">
-                <thead>
-                  <tr>
-                    <th>Project</th>
-                    <th>Access</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {readableProjects.map((p) => {
-                    const granted = grantedIds.has(p.id);
-                    return (
-                      <tr key={p.id}>
-                        <td className="exposure-table-project">{p.name}</td>
-                        <td className="exposure-table-level">
-                          <button
-                            type="button"
-                            className={`modal-btn ${granted ? 'exposure-level-observe' : 'exposure-level-none'}`}
-                            disabled={busy}
-                            onClick={() => handleToggleGrant(p)}
-                          >
-                            {granted ? 'Read-only' : 'None'}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+              <ProjectAccessTable
+                rows={assistantRows(effectiveProjects, grantedIds)}
+                busy={busy}
+                onChange={(id) => {
+                  const project = effectiveProjects.find((p) => p.id === id);
+                  if (project) handleToggleGrant(project);
+                }}
+              />
             </div>
           )}
 
@@ -1195,7 +1175,7 @@ export function PrivateAssistantSettings({
       {showRevokeConfirm && (
         <ConfirmDialog
           title={`Revoke all grants for ${selected.name}?`}
-          body="This will remove read-only project access from all projects for this Private Assistant."
+          body="This will remove read-only project access from all projects for this Assistant."
           confirmLabel={busy ? 'Revoking…' : 'Revoke all'}
           danger
           busy={busy}
