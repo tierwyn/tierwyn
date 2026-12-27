@@ -17,6 +17,7 @@ import {
 } from '@tierwyn/shared';
 import {
   api,
+  ApiError,
   archiveAssistant,
   deleteAssistant,
   getAssistantAdapters,
@@ -115,6 +116,17 @@ export function normalizeAssistantDto(raw: Partial<AssistantDto> & { id: string 
   };
 }
 
+/** The server decides whether a turn is live: the page's status may be older than the turn. */
+export async function stopSandbox(id: string, confirm: boolean): Promise<'stopped' | 'needs_confirm'> {
+  try {
+    await restartAssistantSandbox(id, confirm);
+    return 'stopped';
+  } catch (err) {
+    if (!confirm && err instanceof ApiError && err.code === 'confirm_required') return 'needs_confirm';
+    throw err;
+  }
+}
+
 export function PrivateAssistantSettings({
   assistantId: initialAssistantId,
   projects,
@@ -142,13 +154,20 @@ export function PrivateAssistantSettings({
   const [showGlobalKillConfirm, setShowGlobalKillConfirm] = useState(false);
   const [showRevokeConfirm, setShowRevokeConfirm] = useState(false);
   const [showArchiveModal, setShowArchiveModal] = useState(false);
-  const [showRestartConfirm, setShowRestartConfirm] = useState(false);
+  const [restartConfirmId, setRestartConfirmId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmForceDelete, setConfirmForceDelete] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
-  const [restartMessage, setRestartMessage] = useState<string | null>(null);
+  const [stoppedId, setStoppedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [restarting, setRestarting] = useState(false);
+
+  const begin = () => {
+    setBusy(true);
+    setError(null);
+    setStoppedId(null);
+  };
 
   const load = useCallback(async (opts?: { preserveError?: boolean }) => {
     try {
@@ -270,8 +289,7 @@ export function PrivateAssistantSettings({
   const effectiveProjects = projects && projects.length > 0 ? projects : loadedProjects;
 
   const handleGlobalChange = async (patch: Partial<PrivateAssistantsGlobal>) => {
-    setBusy(true);
-    setError(null);
+    begin();
     try {
       const res = await saveAssistantGlobalSettings(patch);
       setGlobal((prev) => normalizeAssistantGlobal(res && res.global, prev));
@@ -289,8 +307,7 @@ export function PrivateAssistantSettings({
     patch: Parameters<typeof patchAssistant>[1],
   ): Promise<boolean> => {
     if (!selected) return false;
-    setBusy(true);
-    setError(null);
+    begin();
     try {
       await patchAssistant(selected.id, patch);
       await load();
@@ -304,19 +321,24 @@ export function PrivateAssistantSettings({
     }
   };
 
-  const handleRestartSandbox = async () => {
-    if (!selected) return;
-    setBusy(true);
-    setError(null);
-    setRestartMessage(null);
+  const handleRestartSandbox = async (confirm: boolean) => {
+    if (!selected || busy) return;
+    const { id } = selected;
+    begin();
+    setRestarting(true);
     try {
-      await restartAssistantSandbox(selected.id, selected.status === 'running');
+      if (await stopSandbox(id, confirm) === 'needs_confirm') {
+        setRestartConfirmId(id);
+        await load();
+        return;
+      }
       await load();
-      setRestartMessage('Sandbox stopped. The next message will start a fresh sandbox.');
+      setStoppedId(id);
       onChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to restart assistant sandbox');
     } finally {
+      setRestarting(false);
       setBusy(false);
     }
   };
@@ -327,8 +349,7 @@ export function PrivateAssistantSettings({
     edit: (fresh: IsolationSettings) => NonNullable<Parameters<typeof patchAssistant>[1]['isolation']>,
   ): Promise<boolean> => {
     if (!selected) return false;
-    setBusy(true);
-    setError(null);
+    begin();
     try {
       const fresh = await freshAssistant(selected.id);
       await patchAssistant(selected.id, { isolation: edit(fresh.isolation) });
@@ -379,8 +400,7 @@ export function PrivateAssistantSettings({
 
   const applyGrants = async (change: (ids: string[]) => string[], confirm?: string): Promise<boolean> => {
     if (!selected) return false;
-    setBusy(true);
-    setError(null);
+    begin();
     try {
       const fresh = await freshAssistant(selected.id);
       await putAssistantGrants(selected.id, {
@@ -426,7 +446,7 @@ export function PrivateAssistantSettings({
     }
     setTrifectaError(null);
     if (pendingTrifecta.kind !== 'grant') {
-      setBusy(true);
+      begin();
       try {
         const network = pendingTrifecta.kind === 'public'
           ? { public: true }
@@ -523,8 +543,7 @@ export function PrivateAssistantSettings({
 
   const handleArchive = async (wipe: boolean) => {
     if (!selected) return;
-    setBusy(true);
-    setError(null);
+    begin();
     try {
       await archiveAssistant(selected.id, wipe ? { wipe: true } : {});
       setShowArchiveModal(false);
@@ -546,8 +565,7 @@ export function PrivateAssistantSettings({
 
   const handleUnarchive = async () => {
     if (!selected) return;
-    setBusy(true);
-    setError(null);
+    begin();
     try {
       await unarchiveAssistant(selected.id);
       await load();
@@ -561,8 +579,7 @@ export function PrivateAssistantSettings({
 
   const executeDelete = async (force: boolean) => {
     if (!selected) return;
-    setBusy(true);
-    setError(null);
+    begin();
     try {
       await deleteAssistant(selected.id, { force });
       setConfirmDelete(false);
@@ -698,7 +715,7 @@ export function PrivateAssistantSettings({
           onCancel={() => setShowGlobalKillConfirm(false)}
         />
       )}
-      {showRestartConfirm && selected && (
+      {selected && restartConfirmId === selected.id && (
         <ConfirmDialog
           title={`Stop ${selected.name}'s current sandbox?`}
           body="This stops the Assistant's live turn. Any in-progress work in the sandbox will end, and the next message will start a fresh sandbox. This does not save or apply unsaved network-rule edits."
@@ -706,10 +723,10 @@ export function PrivateAssistantSettings({
           danger
           busy={busy}
           onConfirm={() => {
-            setShowRestartConfirm(false);
-            void handleRestartSandbox();
+            setRestartConfirmId(null);
+            void handleRestartSandbox(true);
           }}
-          onCancel={() => setShowRestartConfirm(false)}
+          onCancel={() => setRestartConfirmId(null)}
         />
       )}
     </>
@@ -936,6 +953,7 @@ export function PrivateAssistantSettings({
 
           {selected.isolation.network.private && (
             <LocalRulesEditor
+              key={selected.id}
               assistantId={selected.id}
               rules={selected.isolation.network.localRules}
               disabled={busy}
@@ -967,15 +985,17 @@ export function PrivateAssistantSettings({
                 || !sandboxReady.ok
               }
               onClick={() => {
-                if (selected.status === 'running') setShowRestartConfirm(true);
-                else void handleRestartSandbox();
+                if (selected.status === 'running') setRestartConfirmId(selected.id);
+                else void handleRestartSandbox(false);
               }}
             >
-              {busy ? 'Stopping sandbox…' : 'Stop sandbox'}
+              {restarting ? 'Stopping sandbox…' : 'Stop sandbox'}
             </button>
           </div>
-          {restartMessage && (
-            <p role="status" className="modal-hint" style={{ margin: 0 }}>{restartMessage}</p>
+          {stoppedId === selected.id && (
+            <p role="status" className="modal-hint" style={{ margin: 0 }}>
+              Sandbox stopped. The next message will start a fresh sandbox.
+            </p>
           )}
         </div>
       </div>

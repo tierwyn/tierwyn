@@ -68,9 +68,8 @@ describe('Phase 6 + Redesign contract call sites', () => {
     expect(editor).not.toContain('{ url }');
   });
 
-  it('LocalRulesEditor preserves dirty drafts across refreshed assistant props', () => {
-    expect(editor).toContain('lastSyncedRules');
-    expect(editor).toContain('rulesEqual(current, previous)');
+  it('each Assistant gets its own LocalRulesEditor, and stopping does not claim to save its draft', () => {
+    expect(settings).toMatch(/<LocalRulesEditor\s+key=\{selected\.id\}/);
     expect(settings).toContain('does not save or apply unsaved network-rule edits');
   });
 

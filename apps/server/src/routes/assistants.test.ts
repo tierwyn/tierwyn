@@ -16,7 +16,7 @@ import { registerProjectMutationRoutes } from './projects.js';
 import { createProject, getProject } from '../repositories/projects.js';
 import { createConversation } from '../repositories/conversations.js';
 import { saveMemory, searchVisibleMemories } from '../repositories/memories.js';
-import { issueSpawnToken, SUPER_CAPABILITIES } from '../spawn/tokens.js';
+import { issueSpawnToken, peekSpawnToken, SUPER_CAPABILITIES } from '../spawn/tokens.js';
 import {
   ASSISTANT_TRIFECTA_CONFIRM,
   ISOLATION_DEFAULTS,
@@ -30,7 +30,7 @@ const mockReap = vi.fn(async () => 0);
 const mockStop = vi.fn(async () => ({ stopped: false }));
 const mockInFlight = vi.fn(() => undefined);
 const mockHelperCount = vi.fn(() => 0);
-const mockActive = vi.fn(() => [] as Array<{ conversationId: string }>);
+const mockBroadcast = vi.fn();
 const mockLookup = vi.fn<(host: string) => Promise<string>>();
 
 beforeEach(async () => {
@@ -38,11 +38,10 @@ beforeEach(async () => {
   mockStop.mockReset();
   mockInFlight.mockReset();
   mockHelperCount.mockReset();
-  mockActive.mockReset();
+  mockBroadcast.mockReset();
   mockLookup.mockReset();
   mockInFlight.mockReturnValue(undefined);
   mockHelperCount.mockReturnValue(0);
-  mockActive.mockReturnValue([]);
   mockLookup.mockRejectedValue(Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' }));
   vi.spyOn(isolatedLaunch, 'isolatedSandboxReady').mockReturnValue({ ok: true });
   dataDir = mkdtempSync(join(tmpdir(), 'tierwyn-asst-rt-'));
@@ -64,9 +63,8 @@ beforeEach(async () => {
       stopSession: mockStop,
       reapParkedSessions: mockReap,
       runningHelperCount: mockHelperCount,
-      activeSessions: mockActive,
     },
-    broadcastAll: () => {},
+    broadcastAll: mockBroadcast,
     lookup: mockLookup,
   });
   registerProjectMutationRoutes(app, getDb);
@@ -476,7 +474,7 @@ describe('archive wipe', () => {
     });
     expect(wipe.status).toBe(200);
     expect(existsSync(join(asst.rootPath!, 'notes.md'))).toBe(false);
-    expect(order).toEqual(['inFlight', 'stop', 'reap']);
+    expect(order.slice(0, 3)).toEqual(['inFlight', 'stop', 'reap']);
     expect(mockStop).toHaveBeenCalledWith('live-sess', expect.objectContaining({ initiatedBy: 'system' }));
   });
 });
@@ -737,7 +735,6 @@ describe('single inbox, enabled toggle, and timing settings', () => {
   it('POST /assistants/:id/restart requires confirmation before stopping a live session', async () => {
     const { body: asst } = await createAssistant('LiveRestartBot');
     mockInFlight.mockReturnValue({ id: 'live-session' });
-    mockActive.mockReturnValue([{ conversationId: asst.conversationId! }]);
     mockStop.mockClear();
     mockReap.mockClear();
 
@@ -759,5 +756,56 @@ describe('single inbox, enabled toggle, and timing settings', () => {
     expect(confirmed.status).toBe(200);
     expect(mockStop).toHaveBeenCalledWith('live-session', { initiatedBy: 'system' });
     expect(mockReap).toHaveBeenCalledWith(asst.conversationId, { all: true });
+  });
+
+  const restart = (id: string, body: unknown) => fetch(`${base}/assistants/${id}/restart`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+  it('restart needs no confirmation for a parked session, but does while its helpers run', async () => {
+    const { body: asst } = await createAssistant('ParkedBot');
+    // Parked: the session manager still holds it, but no turn is in flight.
+    const parked = await restart(asst.id!, {});
+    expect(parked.status).toBe(200);
+    expect((await parked.json() as { status: string }).status).toBe('ready');
+    expect(mockReap).toHaveBeenCalledWith(asst.conversationId, { all: true });
+
+    mockReap.mockClear();
+    mockHelperCount.mockReturnValue(1);
+    expect((await restart(asst.id!, {})).status).toBe(400);
+    expect(mockReap).not.toHaveBeenCalled();
+    expect((await restart(asst.id!, { confirm: true })).status).toBe(200);
+  });
+
+  it('restart accepts only a boolean confirmation', async () => {
+    const { body: asst } = await createAssistant('StrictBot');
+    mockInFlight.mockReturnValue({ id: 'live-session' });
+    for (const confirm of ['true', 1, {}]) {
+      const res = await restart(asst.id!, { confirm });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual(expect.objectContaining({ code: 'confirm_required' }));
+    }
+    expect(mockStop).not.toHaveBeenCalled();
+  });
+
+  it('restart is 404 for unknown and ordinary projects', async () => {
+    const plain = createProject(getDb(), { name: 'Plain', rootPath: dataDir });
+    for (const id of ['missing', plain.id]) expect((await restart(id, { confirm: true })).status).toBe(404);
+    expect(mockReap).not.toHaveBeenCalled();
+  });
+
+  it('restart reaps every conversation, revokes their tokens, and tells clients', async () => {
+    const { body: asst } = await createAssistant('ThreadsBot');
+    const thread = createConversation(getDb(), { projectId: asst.id!, title: 'Thread' });
+    const ids = [asst.conversationId!, thread.id];
+    const tokens = ids.map((id) => issueSpawnToken(id, `s-${id}`));
+    mockBroadcast.mockClear();
+
+    expect((await restart(asst.id!, {})).status).toBe(200);
+    for (const id of ids) expect(mockReap).toHaveBeenCalledWith(id, { all: true });
+    for (const token of tokens) expect(peekSpawnToken(token)).toBeUndefined();
+    expect(mockBroadcast).toHaveBeenCalledWith({ type: 'conversations_changed', projectIds: [asst.id] });
   });
 });

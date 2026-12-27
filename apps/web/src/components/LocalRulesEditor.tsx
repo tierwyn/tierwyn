@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import type { LocalRule } from '@tierwyn/shared';
+import { sanitiseIsolation, type LocalRule } from '@tierwyn/shared';
 import {
   getAssistantNetworkSuggestions,
   testAssistantNetwork,
@@ -14,8 +14,18 @@ export interface LocalRulesEditorProps {
   disabled?: boolean;
 }
 
-function rulesEqual(a: LocalRule[], b: LocalRule[]): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+/** Compare rules as the server stores them: trimmed, canonical ports, no duplicates, any order. */
+export function rulesEqual(a: LocalRule[], b: LocalRule[]): boolean {
+  const key = (rules: LocalRule[]) => {
+    const saved = sanitiseIsolation({ network: { localRules: rules } });
+    return JSON.stringify((saved.ok ? saved.value.network.localRules : rules).map((r) => JSON.stringify(r)).sort());
+  };
+  return key(a) === key(b);
+}
+
+/** Adopt refreshed server rules unless the editor holds an unsaved edit. */
+export function nextDraft(draft: LocalRule[], previous: LocalRule[], rules: LocalRule[]): LocalRule[] {
+  return rulesEqual(draft, previous) || rulesEqual(draft, rules) ? rules : draft;
 }
 
 export function LocalRulesEditor({
@@ -38,7 +48,7 @@ export function LocalRulesEditor({
     // was unchanged since the previous sync, or when it already matches it
     // (the latter is the normal post-save acknowledgement).
     const previous = lastSyncedRules.current;
-    setDraft((current) => rulesEqual(current, previous) || rulesEqual(current, rules) ? rules : current);
+    setDraft((current) => nextDraft(current, previous, rules));
     lastSyncedRules.current = rules;
   }, [rules]);
 

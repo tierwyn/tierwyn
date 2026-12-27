@@ -1,10 +1,11 @@
 import React from 'react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   PrivateAssistantSettings,
   normalizeAssistantDto,
   normalizeAssistantGlobal,
+  stopSandbox,
 } from './PrivateAssistantSettings.js';
 
 describe('PrivateAssistantSettings', () => {
@@ -49,5 +50,27 @@ describe('PrivateAssistantSettings', () => {
     });
     expect(dto.isolation.masks).toEqual([]);
     expect(dto.isolation.idleResetMinutes).toBe(60);
+  });
+});
+
+describe('stopSandbox', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const reply = (status: number, body: unknown) => {
+    const fetch = vi.fn(async (_url: string, _init: { body: string }) => new Response(JSON.stringify(body), { status }));
+    vi.stubGlobal('fetch', fetch);
+    return fetch;
+  };
+
+  it('asks for confirmation when a turn started after the page loaded', async () => {
+    reply(400, { error: 'confirm_required', code: 'confirm_required' });
+    expect(await stopSandbox('a', false)).toBe('needs_confirm');
+  });
+
+  it('sends the confirmation, and still reports other failures', async () => {
+    const fetch = reply(200, {});
+    expect(await stopSandbox('a', true)).toBe('stopped');
+    expect(JSON.parse(fetch.mock.calls[0]![1].body)).toEqual({ confirm: true });
+    reply(404, { error: 'not_found', code: 'not_found' });
+    await expect(stopSandbox('a', false)).rejects.toThrow('not_found');
   });
 });

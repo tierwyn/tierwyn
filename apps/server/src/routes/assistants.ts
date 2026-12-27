@@ -54,7 +54,6 @@ export interface AssistantRouteDeps {
     inFlightSessionForConversation(conversationId: string): { id: string } | undefined;
     stopSession(sessionId: string, opts?: { initiatedBy?: string }): Promise<unknown>;
     runningHelperCount?(conversationId: string): number;
-    activeSessions?(): Array<{ conversationId: string }>;
   };
   broadcastAll: (f: ServerFrame) => void;
   isolatedSandboxReady?: () => { ok: boolean; reason?: string };
@@ -110,19 +109,16 @@ function requireTrifectaTransition(
   }
 }
 
+/** Work a stop would interrupt: a turn, or native helpers. A parked session between turns is not live. */
 function liveOnProject(
   db: Database,
   deps: AssistantRouteDeps,
   projectId: string,
 ): boolean {
-  const ids = new Set(listConversations(db, projectId, { includeArchived: true }).map((c) => c.id));
-  if (deps.sessionManager.activeSessions) {
-    return deps.sessionManager.activeSessions().some((s) => ids.has(s.conversationId));
-  }
-  for (const id of ids) {
-    if (deps.sessionManager.inFlightSessionForConversation(id)) return true;
-  }
-  return false;
+  const { sessionManager } = deps;
+  return listConversations(db, projectId, { includeArchived: true }).some((c) =>
+    Boolean(sessionManager.inFlightSessionForConversation(c.id))
+    || (sessionManager.runningHelperCount?.(c.id) ?? 0) > 0);
 }
 
 function assistantStatus(
