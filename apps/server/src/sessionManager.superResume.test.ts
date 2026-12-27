@@ -159,7 +159,7 @@ describe('SessionManager Super hybrid resume', () => {
     const fiveMinAgo = Date.now() - 5 * 60_000;
 
     const grantFp = grantFingerprint(db, superAgent.id, superAgent.settings.masks);
-    const matchingFp = makeFingerprint('super', { v: 2, grantFp, limits: superAgent.settings.limits });
+    const matchingFp = makeFingerprint('super', { v: 3, grantFp, limits: superAgent.settings.limits });
     db.prepare(
       `INSERT INTO sessions (id, conversation_id, agent_id, agent_model_id, native_session_id, context_window_pct, created_at, updated_at, preamble_fp)
        VALUES (?, ?, 'claude-code', 'claude-code:sonnet-4.6', 'native-super-1', 10, ?, ?, ?)`,
