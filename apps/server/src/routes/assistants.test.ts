@@ -713,4 +713,23 @@ describe('single inbox, enabled toggle, and timing settings', () => {
     expect(cleared.isolation.idleResetMinutes).toBe(15);
     expect(cleared.isolation.compactAtTokens).toBeUndefined();
   });
+
+  it('POST /assistants/:id/restart reaps the assistant sessions without changing settings', async () => {
+    const { body: asst } = await createAssistant('RestartBot', {
+      isolation: { network: { private: true, localRules: [{ dest: '192.168.1.50', ports: '8080' }] } },
+    });
+    mockReap.mockClear();
+
+    const res = await fetch(`${base}/assistants/${asst.id}/restart`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    expect(res.status).toBe(200);
+    const restarted = await res.json() as { id: string; isolation: { network: { private: boolean; localRules: unknown[] } } };
+    expect(restarted.id).toBe(asst.id);
+    expect(restarted.isolation.network.private).toBe(true);
+    expect(restarted.isolation.network.localRules).toHaveLength(1);
+    expect(mockReap).toHaveBeenCalledWith(asst.conversationId, { all: true });
+  });
 });

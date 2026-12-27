@@ -428,6 +428,20 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
     }
   });
 
+  app.post('/assistants/:id/restart', async (req, res) => {
+    try {
+      const db = deps.getDb();
+      const existing = requireIsolated(db, req.params.id);
+      await reapIsolatedProject(db, deps, existing.id);
+      const updated = requireIsolated(db, existing.id);
+      const global = getPrivateAssistantsGlobal(db);
+      deps.broadcastAll({ type: 'conversations_changed', projectIds: [existing.id] });
+      res.json(toDto(db, deps, updated, global, sandboxReady(deps)));
+    } catch (e) {
+      if (!sendErr(res, e)) throw e;
+    }
+  });
+
   app.get('/assistants/:id/grants', (req, res) => {
     try {
       const db = deps.getDb();

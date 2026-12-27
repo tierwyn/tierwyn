@@ -25,6 +25,7 @@ import {
   getAssistantUsage,
   patchAssistant,
   putAssistantGrants,
+  restartAssistantSandbox,
   saveAssistantGlobalSettings,
   unarchiveAssistant,
   type AssistantAdapterSupported,
@@ -296,6 +297,21 @@ export function PrivateAssistantSettings({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update assistant');
       return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRestartSandbox = async () => {
+    if (!selected) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await restartAssistantSandbox(selected.id);
+      await load();
+      onChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to restart assistant sandbox');
     } finally {
       setBusy(false);
     }
@@ -911,6 +927,23 @@ export function PrivateAssistantSettings({
               }}
             />
           )}
+
+          <div className="settings-row">
+            <div className="settings-row-label">
+              <strong>Apply network changes</strong>
+              <div className="settings-row-desc">
+                Network rules are fixed when the sandbox starts. Restart it to stop the current process; the next message starts with the latest rules.
+              </div>
+            </div>
+            <button
+              type="button"
+              className="modal-btn"
+              disabled={busy}
+              onClick={() => void handleRestartSandbox()}
+            >
+              Restart sandbox
+            </button>
+          </div>
         </div>
       </div>
 
