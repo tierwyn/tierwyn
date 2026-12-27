@@ -84,7 +84,7 @@ There is no “internet off” mode: a model CLI needs its provider API. Both sw
 
 ### Allowed sites
 
-A per-assistant list of public site names (≤32), for example a model provider the adapter row does not list (`openrouter.ai`). They are treated like model API hosts: **port 443 only**, **public addresses only**, reachable even with Public off. Plain names only: no scheme, port, path, wildcard or IP address (**400** `site_bad_host`). The operator edits the list in **Settings → Assistants → Reach**; the agent cannot. It applies to every adapter. It does not turn on DeepSeek's web tools. Anything the assistant can read, granted projects included, could be sent to a listed site (so adding a site to an assistant with readable projects, or granting a project to one with sites, needs the typed confirmation `allow web with projects`), and a listed service that fetches web pages for you can bring public content back, and a shared CDN or multi-tenant host is only as narrow as its name.
+A per-assistant list of public site names (≤32), for example a model provider the adapter row does not list (`openrouter.ai`). They are treated like model API hosts: **port 443 only** (the bridge does not check that the traffic is HTTPS), **public addresses only**, reachable even with Public off. Plain names only: no scheme, port, path, wildcard or IP address (**400** `site_bad_host`). The operator edits the list in **Settings → Assistants → Reach**; the agent cannot. It applies to every adapter. It does not turn on DeepSeek's web tools. Anything the assistant can read, granted projects included, could be sent to a listed site (so adding a site to an assistant with readable projects, or granting a project to one with sites, needs the typed confirmation `allow web with projects`), and a listed service that fetches web pages for you can bring public content back, and a shared CDN or multi-tenant host is only as narrow as its name.
 
 ### Address classes
 
@@ -95,7 +95,7 @@ A per-assistant list of public site names (≤32), for example a model provider 
 | Private / LAN | `10/8`, `172.16/12`, `192.168/16`, `100.64/10` (CGNAT), IPv6 ULA `fc00::/7` | | ✔ only what a rule allows | |
 | **Always blocked** | loopback; link-local; cloud metadata (`169.254.169.254`, `fd00:ec2::254`, `100.100.100.200`); multicast/broadcast; **every address of the hub machine** (LAN IPs included) | | | ✔ |
 
-The hub’s own addresses are read from `os.networkInterfaces()` at bridge start. Without that rule, the web preview, Piper/Kokoro, or other hub-local services would be one hop away. Reach a service **on the hub** with a plugin, not Local rules.
+The hub’s own addresses are read from `os.networkInterfaces()` at bridge start. A public address that belongs to a router in front of the hub is not among them, so it counts as any other public address. Without that rule, the web preview, Piper/Kokoro, or other hub-local services would be one hop away. Reach a service **on the hub** with a plugin, not Local rules.
 
 A hostname rule whose name resolves to a public IP **does not match** (so `nas.lan` pointing at a public IP cannot bypass the Public switch). Rules into blocked classes are rejected at save (**400** `rule_blocked_dest`).
 

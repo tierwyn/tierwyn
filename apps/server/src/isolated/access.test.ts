@@ -56,8 +56,10 @@ describe('assistantEgress allowed sites', () => {
 
     expect(reach(project(), '104.18.2.115', 443)).toBe(false);
     expect(reach(project(['openrouter.ai']), '104.18.2.115', 443)).toBe(true);
-    expect(reach(project(['openrouter.ai']), '104.18.2.115', 80)).toBe(false);
-    expect(reach(project(['openrouter.ai']), '192.168.1.5', 443)).toBe(false);
+    for (const port of [80, 8443]) expect(reach(project(['openrouter.ai']), '104.18.2.115', port)).toBe(false);
+    for (const ip of ['192.168.1.5', '127.0.0.1', '169.254.169.254']) {
+      expect(reach(project(['openrouter.ai']), ip, 443)).toBe(false);
+    }
   });
 });
 

@@ -30,7 +30,7 @@ export function AllowedSitesEditor({ sites, onChange, disabled }: AllowedSitesEd
     <div className="pa-local-rules">
       <strong>Allowed sites</strong>
       <div className="modal-hint">
-        Reachable over HTTPS even with Public internet off, for example another model provider. Anything this
+        Reachable on port 443 even with Public internet off, for example another model provider. Anything this
         Assistant can read could be sent to these sites.
       </div>
       {sites.length > 0 && (

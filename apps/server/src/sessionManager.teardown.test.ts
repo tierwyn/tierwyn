@@ -66,6 +66,33 @@ describe('SessionManager failed turn', () => {
   });
 });
 
+describe('SessionManager stop during start()', () => {
+  it.each(['handlePrompt', 'handleCommand'] as const)('%s: stops the adapter, ends the session and never prompts', async (method) => {
+    const { projectId, conversationId } = boot();
+    const adapter = new TestFakeAdapter();
+    let started!: () => void;
+    const starting = new Promise<void>((entered) => {
+      adapter.start = () => { entered(); return new Promise<void>((r) => { started = r; }); };
+    });
+    registry.register('grok-build', () => adapter);
+    const frames: string[] = [];
+    const mgr = new SessionManager({ broadcast: (_c, f) => { frames.push(f.type); } });
+    const base = { projectId, conversationId, agent: 'grok-build' as const, model: 'grok-4.6', profileId: 'grok-build:grok-4.6' };
+    const turn = method === 'handlePrompt'
+      ? mgr.handlePrompt({ ...base, text: 'hi' })
+      : mgr.handleCommand({ ...base, name: 'review', args: '' });
+    await starting;
+    const live = mgr.activeSessions().find((s) => s.conversationId === conversationId)!;
+    expect(await mgr.stopSession(live.id)).toEqual({ stopped: true, reason: 'aborted_pre_start' });
+    started();
+    await turn;
+    expect(adapter.stopCount).toBe(1);
+    expect(adapter.promptsSeen).toEqual([]);
+    expect(mgr.activeSessions()).toEqual([]);
+    expect(frames.filter((t) => t === 'session_ended')).toHaveLength(1);
+  });
+});
+
 describe('SessionManager stopWhenSettled teardown race guard', () => {
   it('prevents teardown from killing a concurrent follow-up prompt on the same conversation', async () => {
     const { db, projectId, conversationId } = boot();

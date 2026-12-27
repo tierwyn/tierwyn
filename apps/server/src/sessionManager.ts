@@ -953,6 +953,16 @@ function stopFailedAdapter(adapter: AgentAdapter): void {
     .catch((e) => console.warn('[session] stop after a failed turn:', e));
 }
 
+/** For a stop during start(): stopSession left the adapter alone, because `started` was still false. */
+async function abandonStarted(adapter: AgentAdapter, cleanup: () => void): Promise<void> {
+  try {
+    await adapter.stop();
+  } catch (e) {
+    console.warn('[session] stop after an aborted start:', e);
+  }
+  cleanup();
+}
+
 export class SessionManager {
   private sessions = new Map<string, SessionRecord>();
   private steerResolvers = new Map<string, ((msg: QueuedMessage | null) => void)[]>();
@@ -2087,10 +2097,8 @@ export class SessionManager {
       });
       record.started = true;
 
-      // Stop arrived between adapter.start() and sendPrompt(). The adapter
-      // subprocess is alive — but its stop() will be invoked by stopSession
-      // since `started` is now true, so we only need to skip sendPrompt.
       if (record.abortController.signal.aborted) {
+        await abandonStarted(adapter, cleanup);
         return sessionId;
       }
 
@@ -2934,6 +2942,7 @@ export class SessionManager {
       record.started = true;
 
       if (record.abortController.signal.aborted) {
+        await abandonStarted(adapter, cleanup);
         return sessionId;
       }
 

@@ -403,6 +403,34 @@ describe('allowed sites with readable projects', () => {
     const after = await send('PATCH', '', { isolation: { idleResetMinutes: 5 } });
     expect(after.body.isolation.network.allowHosts).toBeUndefined();
   });
+
+  it('a site is reaped in and out, survives an unrelated edit, and is what the network test allows', async () => {
+    const { body: asst } = await createAssistant('SiteBot');
+    const send = async (method: string, path: string, body: unknown) => (await fetch(`${base}/assistants/${asst.id}${path}`, {
+      method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    })).json() as Promise<any>;
+    const sites = (allowHosts: string[]) => send('PATCH', '', { isolation: { network: { allowHosts } } });
+    const test = (host: string, port: number) => send('POST', '/network/test', { host, port });
+    mockReap.mockClear();
+
+    await sites(['a.example.com']);
+    expect(mockReap).toHaveBeenCalledTimes(1);
+    const kept = await send('PATCH', '', { isolation: { idleResetMinutes: 5 } });
+    expect(kept.isolation.network.allowHosts).toEqual(['a.example.com']);
+    expect(mockReap).toHaveBeenCalledTimes(1);
+
+    mockLookup.mockResolvedValue('8.8.8.8');
+    expect(await test('a.example.com', 443)).toMatchObject({ allow: true });
+    expect(await test('a.example.com', 80)).toMatchObject({ allow: false });
+    expect(await test('sub.a.example.com', 443)).toMatchObject({ allow: false });
+    mockLookup.mockResolvedValue('192.168.1.5');
+    expect(await test('a.example.com', 443)).toMatchObject({ allow: false });
+
+    await sites([]);
+    expect(mockReap).toHaveBeenCalledTimes(2);
+    mockLookup.mockResolvedValue('8.8.8.8');
+    expect(await test('a.example.com', 443)).toMatchObject({ allow: false });
+  });
 });
 
 describe('archive wipe', () => {
