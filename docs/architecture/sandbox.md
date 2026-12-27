@@ -82,6 +82,8 @@ All hub-side git invocations (checkpoints, git panel, worktree creation, status,
 
 ## Secrets: `prod.env`, per-agent vault, and sandbox
 
+A sandboxed agent can still read its **own** saved logins (the config and data folders its sandbox profile mounts) and its own environment variables. Keep only the keys that agent needs there.
+
 bwrap hides **files** (`/etc/tierwyn`, the hub data dir, `.env*` at the Tierwyn install root) from a sandboxed CLI. It does **not** strip **environment variables**: if a provider key lives only in `/etc/tierwyn/prod.env`, the hub loads it into `process.env` and `buildChildEnv()` still passes it to **every** agent child until the name is vault-managed.
 
 Per-agent vault entries (`env.<agentType>.<NAME>` under `tierwyn:agents`, Settings → Agents → **Encrypted environment (vault)**) change env behaviour: every vault-managed name is deleted from **all** spawns (agents, MCP stdio, shell), then only the matching agent type gets its own values back. That fixes cross-agent **env leakage** even when keys remain in `prod.env`; deleting them from `prod.env` and restarting prod clears them from the hub process too.
