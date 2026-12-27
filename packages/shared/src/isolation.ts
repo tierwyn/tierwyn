@@ -75,7 +75,7 @@ export const ISOLATED_ADAPTERS: Readonly<Record<string, IsolatedAdapterSpec>> = 
     label: 'Antigravity',
   },
   deepseek: {
-    egressHosts: ['api.deepseek.com', 'api.z.ai'],
+    egressHosts: ['api.deepseek.com', 'api.z.ai', 'openrouter.ai'],
     homeDirs: ['.dsh'],
     credFiles: [], // key comes from the agent env vault; never copy .credentials.yaml
     sessionDirs: ['.dsh/sessions', '.dsh/attachments'],
