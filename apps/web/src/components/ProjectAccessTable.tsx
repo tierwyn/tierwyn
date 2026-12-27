@@ -1,6 +1,7 @@
 import type { SuperLevel } from '@tierwyn/shared';
-import { ACCESS_LABELS, type AccessRow } from '../projectAccess.js';
+import { ACCESS_HINTS, ACCESS_LABELS, type AccessRow } from '../projectAccess.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
+import { SelectDropdown } from './SelectDropdown.js';
 
 export function ProjectAccessTable({
   rows,
@@ -28,18 +29,21 @@ export function ProjectAccessTable({
               {row.name}
               {row.note && <span className="modal-hint"> · {row.note}</span>}
             </td>
-            <td className="exposure-table-level">
-              <select
-                className={`modal-input exposure-level-${row.level ?? 'none'}`}
-                aria-label={`Access: ${row.name}`}
+            <td className={`exposure-table-level exposure-level-${row.level ?? 'none'}`}>
+              <SelectDropdown
+                ariaLabel={`Access: ${row.name}`}
+                showDescriptions
                 value={row.level ?? ''}
                 disabled={busy || Boolean(row.disabledReason)}
-                onChange={(e) => onChange(row.id, (e.target.value || null) as SuperLevel | null)}
-              >
-                <option value="">{ACCESS_LABELS.none}</option>
-                <option value="observe">{ACCESS_LABELS.observe}</option>
-                {row.canDelegate && <option value="request">{ACCESS_LABELS.request}</option>}
-              </select>
+                options={(['none', 'observe', 'request'] as const)
+                  .filter((key) => key !== 'request' || row.canDelegate)
+                  .map((key) => ({
+                    value: key === 'none' ? '' : key,
+                    label: ACCESS_LABELS[key],
+                    description: ACCESS_HINTS[key],
+                  }))}
+                onChange={(value) => onChange(row.id, (value || null) as SuperLevel | null)}
+              />
               {row.disabledReason && (
                 <div className="modal-hint exposure-table-blocked-hint">{row.disabledReason}</div>
               )}

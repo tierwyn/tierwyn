@@ -16,6 +16,9 @@ interface SelectDropdownBaseProps<T extends string> {
   disabled?: boolean;
   placement?: 'top' | 'bottom';
   searchable?: boolean;
+  ariaLabel?: string;
+  /** Show option descriptions under labels in single-select (multi always does). */
+  showDescriptions?: boolean;
   /** Called each time the panel opens (lazy option loading). */
   onOpen?: () => void;
 }
@@ -139,6 +142,8 @@ export function SelectDropdown<T extends string = string>(props: SelectDropdownP
     disabled,
     placement = 'bottom',
     searchable = false,
+    ariaLabel,
+    showDescriptions = false,
   } = props;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -312,7 +317,7 @@ export function SelectDropdown<T extends string = string>(props: SelectDropdownP
               {(props.multiple || isSelected) && (
                 <span className="ms-check" style={isSelected ? undefined : { visibility: 'hidden' }}>✓</span>
               )}
-              {props.multiple ? (
+              {props.multiple || showDescriptions ? (
                 <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
                   <span className="ms-item-label">{option.label}</span>
                   {option.description && <span className="ms-item-desc">{option.description}</span>}
@@ -338,6 +343,7 @@ export function SelectDropdown<T extends string = string>(props: SelectDropdownP
         disabled={disabled}
         title={triggerTitle}
         aria-haspopup="listbox"
+        aria-label={ariaLabel ? `${ariaLabel}, ${triggerLabel}` : undefined}
         aria-expanded={open}
       >
         <span className="ms-trigger-label">{triggerLabel}</span>

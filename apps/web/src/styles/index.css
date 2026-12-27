@@ -13596,6 +13596,9 @@ html[data-theme="light"] .codex-login-waiting {
 .exposure-table-level .modal-btn {
   white-space: nowrap;
 }
+.exposure-table-level .ms-trigger {
+  min-width: 11rem;
+}
 .exposure-table-blocked-hint {
   margin-top: 4px;
   max-width: 11rem;

@@ -12,6 +12,11 @@ export interface AccessRow {
 }
 
 export const ACCESS_LABELS = { none: 'None', observe: 'Read', request: 'Read + delegate' } as const;
+export const ACCESS_HINTS = {
+  none: 'Cannot see this project',
+  observe: 'Can look, but not start work',
+  request: 'Can also ask for work to be done',
+} as const;
 
 export const HOST_BLOCKED_REASON = 'Enable Coordinator access in Settings → Remote Hosts';
 export const ASSISTANT_REMOTE_REASON = 'On another computer, so Assistants cannot use it';
