@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
 import { DeepSeekRpc } from './rpc.js';
@@ -148,6 +148,24 @@ describe('DeepSeekRpc transport', () => {
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+
+  it('killAndWait waits for the exit, escalates to SIGKILL, and gives up rather than hang', async () => {
+    const child = fakeChild();
+    const kill = vi.fn((sig?: string) => { if (sig === 'SIGKILL') child.emit('close', null); });
+    child.kill = kill;
+    const rpc = new DeepSeekRpc({ spawnFn: () => child as never });
+    rpc.start({});
+    child.emit('spawn');
+    await rpc.killAndWait(5);
+    expect(kill.mock.calls).toEqual([['SIGTERM'], ['SIGKILL']]);
+    await rpc.killAndWait(5); // already gone
+
+    const stuck = fakeChild();
+    stuck.kill = () => {};
+    const rpc2 = new DeepSeekRpc({ spawnFn: () => stuck as never });
+    rpc2.start({});
+    await expect(rpc2.killAndWait(5)).rejects.toThrow('did not exit');
   });
 
   it('spawns with --profile sdk', () => {

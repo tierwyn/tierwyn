@@ -210,6 +210,21 @@ export class DeepSeekRpc extends EventEmitter {
 
   kill(): void {
     this.rl?.close();
+  /** SIGTERM, then SIGKILL after `graceMs`. Resolves once the process is gone; rejects if it will not die. */
+  async killAndWait(graceMs = 3000): Promise<void> {
+    const child = this.child;
+    if (!child) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await new Promise<void>((resolve, reject) => {
+      child.once('close', () => resolve());
+      timer = setTimeout(() => {
+        try { child.kill('SIGKILL'); } catch { /* already gone */ }
+        timer = setTimeout(() => reject(new Error('dsh did not exit')), graceMs);
+      }, graceMs);
+      this.kill();
+    }).finally(() => clearTimeout(timer));
+  }
+
     try { this.child?.kill('SIGTERM'); } catch { /* already gone */ }
   }
 }

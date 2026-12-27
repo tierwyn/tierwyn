@@ -13,7 +13,7 @@ export const ASSISTANT_DISABLED_ROWS: readonly string[] = [
   'session-telemetry-otel',
 ];
 
-/** Known `tool-*` rows allowed to remain enabled when not in the disabled set. */
+/** Known rows that carry a tool package and may stay enabled when not in the disabled set. */
 export const ASSISTANT_KNOWN_TOOL_ROWS: ReadonlySet<string> = new Set([
   'tool-bash',
   'tool-pwsh',
@@ -33,6 +33,9 @@ export const ASSISTANT_KNOWN_TOOL_ROWS: ReadonlySet<string> = new Set([
   'tool-ask-user',
   'tool-registry-native',
   'tool-registry-ptc',
+  'timeout-policy',
+  'workspace-dependencies',
+  'present',
 ]);
 
 export function assistantDisabledRows(superLockdown: boolean): string[] {
@@ -49,47 +52,45 @@ export function buildAssistantPatch(superLockdown: boolean): string {
   ].join('\n');
 }
 
-function parseRows(dumpedConfig: string): Map<string, string[]> {
-  const byId = new Map<string, string[]>();
-  for (const block of dumpedConfig.split(/^(?=- id: )/m)) {
-    const firstLine = block.split('\n', 1)[0]?.trim() ?? '';
-    if (!firstLine.startsWith('- id: ')) continue;
-    const id = firstLine.slice('- id: '.length).trim();
-    const list = byId.get(id) ?? [];
-    list.push(block);
-    byId.set(id, list);
-  }
-  return byId;
-}
+interface Row { id?: string; name?: string; disabled: boolean }
 
-function isDisabled(block: string): boolean {
-  return /^ {2}disabled: true\s*$/m.test(block);
+/** Every list entry in the dump, at any depth: a group row nests its own rows, and a row may have no id. */
+function parseRows(dumpedConfig: string): Row[] {
+  const lines = dumpedConfig.split('\n');
+  return lines.flatMap((line, i) => {
+    const pad = /^( *)- /.exec(line)?.[1];
+    if (pad === undefined) return [];
+    let end = i + 1;
+    while (end < lines.length && (lines[end]!.trim() === '' || lines[end]!.startsWith(`${pad}  `))) end++;
+    const keys = [line.replace('- ', '  '), ...lines.slice(i + 1, end)];
+    const get = (key: string) => {
+      const prefix = `${pad}  ${key}: `;
+      return keys.find((l) => l.startsWith(prefix))?.slice(prefix.length).trim().replace(/^(['"])(.*)\1$/, '$2');
+    };
+    return [{ id: get('id'), name: get('name'), disabled: get('disabled') === 'true' }];
+  });
 }
 
 /**
  * True when `dsh --dump-config` output proves every required lockdown row is
- * present exactly once with `disabled: true`, AND every enabled `tool-*` row
- * is in the known allow-list (catching renamed or newly added tools).
+ * present exactly once with `disabled: true`, no other enabled row loads the
+ * package behind one of them, AND every enabled tool row (by id or package) is
+ * in the known allow-list (catching renamed or newly added tools).
  */
 export function assistantPatchApplied(dumpedConfig: string, superLockdown: boolean): boolean {
-  if (!dumpedConfig.trim()) return false;
   const rows = parseRows(dumpedConfig);
-  const mustDisable = assistantDisabledRows(superLockdown);
+  const blocked: string[] = [];
 
-  for (const id of mustDisable) {
-    const hits = rows.get(id);
-    if (!hits || hits.length !== 1 || !isDisabled(hits[0]!)) return false;
+  for (const id of assistantDisabledRows(superLockdown)) {
+    const hits = rows.filter((r) => r.id === id);
+    if (hits.length !== 1 || !hits[0]!.disabled || !hits[0]!.name) return false;
+    blocked.push(hits[0]!.name.split('/').slice(0, 2).join('/')); // package without its subpath
   }
 
-  for (const [id, hits] of rows) {
-    if (!id.startsWith('tool-')) continue;
-    if (mustDisable.includes(id)) continue;
-    for (const block of hits) {
-      if (isDisabled(block)) continue;
-      if (id === 'tool-web' && !superLockdown) continue;
-      if (!ASSISTANT_KNOWN_TOOL_ROWS.has(id)) return false;
-    }
-  }
-
-  return true;
+  return rows.every(({ id = '', name = '', disabled }) => {
+    if (disabled) return true;
+    if (blocked.some((pkg) => `${name}/`.includes(`${pkg}/`))) return false;
+    if (!id.startsWith('tool-') && !name.includes('/dsh-tool-')) return true;
+    return ASSISTANT_KNOWN_TOOL_ROWS.has(id) || (id === 'tool-web' && !superLockdown);
+  });
 }

@@ -406,13 +406,15 @@ export class DeepSeekAdapter implements AgentAdapter {
   }
 
   /** Kill the live RPC and spawn a new one (model and/or effort bind at initialize). */
-  private _respawnRpc(reasoningEffort?: string): void {
+  private async _respawnRpc(reasoningEffort?: string): Promise<void> {
     const old = this._rpc;
     if (old) {
       old.removeAllListeners();
-      old.kill();
+      this._rpc = null;
+      // The next spawn wipes and restages the private home: a dying dsh must not write into it after that.
+      if (this._isolated) await old.killAndWait();
+      else old.kill();
     }
-    this._rpc = null;
     this._readyError = null;
     if (this._hasPrompted) this._needsResume = true;
     this._beginRpc(reasoningEffort);
@@ -463,7 +465,11 @@ export class DeepSeekAdapter implements AgentAdapter {
           extraPatches.push(file);
           childEnv = built.env;
         } catch (err) {
-          if (this._isolated) throw err;
+          if (this._isolated) {
+            this._rpc = null;
+            this._removeAssistantDir();
+            throw err;
+          }
           // ignore unwritable dshHome
         }
       }
@@ -621,7 +627,7 @@ export class DeepSeekAdapter implements AgentAdapter {
       this._refreshContextWindow();
     }
     if (nextModel || effort !== this._initializedEffort) {
-      this._respawnRpc(effort);
+      await this._respawnRpc(effort);
       if (this._readyPromise) { await this._readyPromise; this._readyPromise = null; }
       if (this._readyError) throw this._readyError;
     }

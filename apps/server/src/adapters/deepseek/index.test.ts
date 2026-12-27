@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { EventEmitter } from 'events';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
@@ -13,6 +13,11 @@ import { toDeepSeekMcpPatch } from '../../mcp/inject.js';
 const STEER_PLUGIN_DIR = join(dirname(fileURLToPath(import.meta.url)), 'steer-plugin');
 const STEER_PATCH = join(STEER_PLUGIN_DIR, 'cordis.patch.yml');
 const STEER_JS = join(STEER_PLUGIN_DIR, 'index.js');
+
+/** What `dsh --dump-config` prints once the lockdown patch holds. */
+const lockedDump = (superLockdown: boolean) => assistantDisabledRows(superLockdown)
+  .map((id) => `- id: ${id}\n  name: '@deepseek-ai/dsh-${id}'\n  disabled: true\n`).join('')
+  + (superLockdown ? '' : "- id: tool-web\n  name: '@deepseek-ai/dsh-tool-web'\n");
 
 type Scripted = EventEmitter & {
   stdin: PassThrough;
@@ -1236,7 +1241,7 @@ describe('DeepSeekAdapter textOnly', () => {
         proc.stdout = new PassThrough();
         proc.stderr = new PassThrough();
         proc.kill = () => {};
-        const dump = assistantDisabledRows(true).map((id) => `- id: ${id}\n  disabled: true`).join('\n') + '\n';
+        const dump = lockedDump(true);
         queueMicrotask(() => {
           proc.stdout.write(dump);
           proc.stdout.end();
@@ -1324,10 +1329,95 @@ describe('DeepSeekAdapter textOnly', () => {
     })).rejects.toThrow(/could not be locked down/);
     await spawned;
     await adapter.stop();
-    dump.stdout.write(assistantDisabledRows(true).map((id) => `- id: ${id}\n  disabled: true`).join('\n') + '\n');
+    dump.stdout.write(lockedDump(true));
     dump.stdout.end();
     dump.emit('close', 0);
     await rejected;
     expect(calls).toHaveLength(1);
+  });
+
+  /** Isolated adapter whose config check passes; each dsh child is handed to the test. */
+  function isolatedAdapter(superLockdown: boolean) {
+    const calls: string[][] = [];
+    const children: ReturnType<typeof scriptedChild>[] = [];
+    const adapter = new DeepSeekAdapter({
+      dshHome: join(tmpdir(), `dsh-iso-respawn-${process.pid}`),
+      isolated: true,
+      spawnFn: (_cmd, args) => {
+        calls.push(args);
+        const child = scriptedChild();
+        if (args.includes('--dump-config')) {
+          queueMicrotask(() => { child.proc.stdout.end(lockedDump(superLockdown)); child.proc.emit('close', 0); });
+        } else {
+          children.push(child);
+        }
+        return child.proc as never;
+      },
+    });
+    const start = (over: object = {}) => adapter.start({
+      sessionId: 'iso-r', conversationId: 'c-iso-r', cwd: '/tmp',
+      model: 'deepseek-official/deepseek-chat', superLockdown, ...over,
+    });
+    return { adapter, calls, children, start, dir: () => (adapter as unknown as { _assistantDir: string | null })._assistantDir };
+  }
+
+  it('isolated respawn waits for the old dsh to exit and keeps the lockdown patch last', async () => {
+    const h = isolatedAdapter(true);
+    await h.start();
+    const old = h.children[0]!.proc;
+    old.kill = vi.fn();
+    old.emit('spawn');
+    const done = h.adapter.sendPrompt('hello', [], undefined, undefined, { reasoningEffort: 'high' });
+    await vi.waitFor(() => expect(old.kill).toHaveBeenCalledWith('SIGTERM'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(h.children).toHaveLength(1); // the home is only restaged by the next spawn
+    old.emit('close', null);
+    await vi.waitFor(() => expect(h.children).toHaveLength(2));
+    expect(h.calls.at(-1)!.at(-1)).toBe(join(h.dir()!, 'assistant.yml'));
+    const next = h.children[1]!;
+    next.proc.emit('spawn');
+    await next.promptPromise;
+    emitEvent(next.proc.stdout, 'iso-r', { type: 'turn/end', turn: 1 });
+    await done;
+    await h.adapter.stop();
+  });
+
+  it('isolated respawn does not start dsh again when stop() runs during the wait', async () => {
+    const h = isolatedAdapter(true);
+    await h.start();
+    const old = h.children[0]!.proc;
+    old.kill = vi.fn();
+    old.emit('spawn');
+    const rejected = expect(h.adapter.sendPrompt('hello', [], undefined, undefined, { reasoningEffort: 'high' }))
+      .rejects.toThrow(/could not be locked down/);
+    await vi.waitFor(() => expect(old.kill).toHaveBeenCalled());
+    await h.adapter.stop();
+    old.emit('close', null);
+    await rejected;
+    expect(h.children).toHaveLength(1);
+  });
+
+  it('isolated mode with Public on starts with the web tools left enabled', async () => {
+    const h = isolatedAdapter(false);
+    await h.start();
+    expect(readFileSync(join(h.dir()!, 'assistant.yml'), 'utf8')).not.toContain('tool-web');
+    expect(h.children).toHaveLength(1);
+    await h.adapter.stop();
+  });
+
+  it('isolated mode removes its temp directory when the MCP patch cannot be written', async () => {
+    const h = isolatedAdapter(true);
+    const prepare = vi.spyOn(h.adapter as never as { _prepareAssistant(): Promise<void> }, '_prepareAssistant');
+    let dir = '';
+    prepare.mockImplementation(async () => {
+      dir = mkdtempSync(join(tmpdir(), 'dsh-iso-mcp-'));
+      mkdirSync(join(dir, 'mcp-iso-r.yml')); // a directory where the file should go
+      (h.adapter as unknown as { _assistantDir: string })._assistantDir = dir;
+    });
+    await expect(h.start({
+      mcpServers: [{ id: 'm1', name: 'm1', transport: 'stdio', command: 'echo', args: [], env: {}, headers: {}, secretEnvKeys: [], secretHeaderKeys: [] }],
+    })).rejects.toThrow(/EISDIR/);
+    expect(existsSync(dir)).toBe(false);
+    expect(h.children).toHaveLength(0);
   });
 });

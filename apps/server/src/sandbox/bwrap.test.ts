@@ -1946,7 +1946,10 @@ describe('temp attachments ro-bind', () => {
     }
   });
 
-  it('preserves sessionDirs on second spawn while wiping config; first spawn honours preserveSession: false', () => {
+  it.each([
+    ['antigravity', 'agy', '.gemini/antigravity-cli/conversations', '.gemini/settings.json'],
+    ['claude-code', 'claude', '.claude/projects', '.claude/settings.json'],
+  ])('%s: second spawn preserves sessionDirs while wiping config; first spawn honours preserveSession: false', (agentType, bin, sessionDir, cfg) => {
     mockSpawnSync.mockReturnValue({ status: 0, error: undefined });
     mockSpawn.mockReturnValue({ pid: 1, kill: vi.fn() });
     const parent = mkdtempSync(join(tmpdir(), 'sb-respawn-'));
@@ -1958,17 +1961,17 @@ describe('temp attachments ro-bind', () => {
     const fwd = join(ws, 'forwarder.mjs');
     writeFileSync(fwd, '');
     try {
-      const convDir = join(dummyHome, '.gemini', 'antigravity-cli', 'conversations');
-      const cfgFile = join(dummyHome, '.gemini', 'settings.json');
+      const convDir = join(dummyHome, sessionDir);
+      const cfgFile = join(dummyHome, cfg);
       mkdirSync(convDir, { recursive: true });
       writeFileSync(join(convDir, 'old.db'), 'old');
       writeFileSync(cfgFile, '{}');
 
-      const sb = sandboxSpawnFor('antigravity', {
+      const sb = sandboxSpawnFor(agentType, {
         isolated: {
           spec: {
             space: ws,
-            agentType: 'antigravity',
+            agentType,
             dummyHome,
             roProjects: [],
             proxySock: join(sockDir, 'proxy.sock'),
@@ -1981,7 +1984,7 @@ describe('temp attachments ro-bind', () => {
       });
 
       // First spawn honours preserveSession: false
-      sb('agy', [], { cwd: ws });
+      sb(bin, [], { cwd: ws });
       expect(existsSync(join(convDir, 'old.db'))).toBe(false);
       expect(existsSync(cfgFile)).toBe(false);
 
@@ -1991,7 +1994,7 @@ describe('temp attachments ro-bind', () => {
       writeFileSync(cfgFile, '{"planted":true}');
 
       // Second spawn keeps sessionDirs but still wipes config
-      sb('agy', [], { cwd: ws });
+      sb(bin, [], { cwd: ws });
       expect(readFileSync(join(convDir, 'new.db'), 'utf8')).toBe('new');
       expect(existsSync(cfgFile)).toBe(false);
     } finally {
