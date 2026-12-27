@@ -27,6 +27,13 @@ function err(ts: number): TranscriptEvent {
   };
 }
 
+function promptEv(ts: number): TranscriptEvent {
+  return {
+    id: `p${ts}`, sessionId: 's', type: 'prompt',
+    payload: { text: 'update docs' }, sender: 'user', seq: ts, ts,
+  };
+}
+
 describe('pickupWindow', () => {
   it.each([
     ['nothing after the cursor',        [msg(1)],              { lastReportTs: 5, ifFresh: true }, null],
@@ -36,6 +43,7 @@ describe('pickupWindow', () => {
     ['an old unresolved approval',      [approval(1), msg(2)], { lastReportTs: 5, ifFresh: true }, [1, 2]],
     ['replay ignores the cursor',       [msg(1)],              { lastReportTs: 5, replay: true }, [1]],
     ['plain report, as today',          [msg(1), done(6)],     { lastReportTs: 5 }, [6]],
+    ['plain report, prompt-only dropped', [msg(1), promptEv(6)], { lastReportTs: 5 }, null],
     ['first report of a call',          [msg(1)],              { lastReportTs: null }, [1]],
     ['an error after the cursor',       [msg(1), err(6)],      { lastReportTs: 5, ifFresh: true }, [6]],
   ])('%s', (_n, events, o, want) => {

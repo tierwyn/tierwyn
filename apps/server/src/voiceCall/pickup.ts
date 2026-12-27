@@ -20,6 +20,6 @@ export function pickupWindow(
     return full;
   }
   const since = events.filter((e) => e.ts > cursor);
-  if (o.ifFresh && !since.some(isNews)) return null;
+  if ((o.ifFresh || since.some((e) => e.type === 'prompt')) && !since.some(isNews)) return null;
   return since;
 }
