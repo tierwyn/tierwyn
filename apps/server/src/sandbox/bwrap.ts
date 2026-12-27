@@ -738,6 +738,11 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
   }
   if (exists(dotGit) && isFile(dotGit)) argv.push('--ro-bind', dotGit, dotGit);
 
+  // dsh loads cwd/.env at boot and aborts on PATH/HOST/PORT: hide it so the session can start in the project.
+  if (i.agentType === 'deepseek' && !superSpec && exists(join(cwd, '.env'))) {
+    argv.push('--ro-bind', '/dev/null', join(cwd, '.env'));
+  }
+
   if (superSpec) {
     const projects = [...superSpec.roProjects].sort(
       (a, b) => normAbs(a.root).length - normAbs(b.root).length,

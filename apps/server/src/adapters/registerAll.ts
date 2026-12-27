@@ -124,6 +124,7 @@ export function registerStdioAdapters(
     return new DeepSeekAdapter({
       ...(iso ? { dshHome: join(iso.spec.dummyHome, '.dsh'), isolated: true } : {}),
       ...sb('deepseek', opts, iso ? [dirname(deepSeekSteerPatchPath())] : undefined),
+      sandboxed: Boolean(iso || opts?.sandbox),
     });
   }, 'DeepSeek Harness');
 }

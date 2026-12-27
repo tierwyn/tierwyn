@@ -2002,4 +2002,21 @@ describe('temp attachments ro-bind', () => {
       rmSync(sockDir, { recursive: true, force: true });
     }
   });
+
+describe('deepseek project .env (regression: session started in home)', () => {
+  const base = {
+    cmd: 'dsh', args: ['--profile', 'sdk'], cwd: '/work/repo', home: '/home/u',
+    profile: SANDBOX_PROFILES.deepseek, tierwynRoot: '/opt/tierwyn',
+    exists: (p: string) => ['/usr', '/work/repo/.env'].includes(p), isFile: () => false,
+  };
+  it('chdirs to the project and masks its .env', () => {
+    const argv = buildBwrapArgv({ ...base, agentType: 'deepseek' });
+    expect(argv.slice(argv.indexOf('--chdir'), argv.indexOf('--chdir') + 2)).toEqual(['--chdir', '/work/repo']);
+    const m = argv.findIndex((v, k) => v === '--ro-bind' && argv[k + 1] === '/dev/null' && argv[k + 2] === '/work/repo/.env');
+    expect(m).toBeGreaterThan(-1);
+  });
+  it('does not mask for other agents', () => {
+    expect(buildBwrapArgv({ ...base, agentType: 'codex' })).not.toContain('/work/repo/.env');
+  });
+});
 });

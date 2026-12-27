@@ -219,4 +219,23 @@ describe('DeepSeekRpc transport', () => {
       rmSync(ws, { recursive: true, force: true });
     }
   });
+
+  it('keeps workspace cwd when sandboxed and .env sets PATH/HOST/PORT', async () => {
+    const { mkdtempSync, writeFileSync, rmSync } = await import('fs');
+    const { tmpdir } = await import('os');
+    const { join } = await import('path');
+    const ws = mkdtempSync(join(tmpdir(), 'dsh-sb-cwd-'));
+    try {
+      writeFileSync(join(ws, '.env'), 'PATH=/x\nHOST=h\nPORT=1\n');
+      const cwds: Array<string | undefined> = [];
+      const rpc = new DeepSeekRpc({
+        sandboxed: true,
+        spawnFn: ((_c: string, _a: string[], o: { cwd?: string }) => { cwds.push(o.cwd); return fakeChild() as never; }) as never,
+      });
+      rpc.start({ cwd: ws });
+      expect(cwds).toEqual([ws]);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
 });

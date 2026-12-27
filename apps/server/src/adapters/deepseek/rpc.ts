@@ -63,6 +63,8 @@ export interface DeepSeekRpcOptions {
   bin?: string;
   /** When true (isolated Assistant), keep targetCwd instead of falling back to home on `.env` bootstrap names. */
   isolated?: boolean;
+  /** Sandboxed: bwrap masks cwd/.env and rejects a home cwd, so keep the project cwd. */
+  sandboxed?: boolean;
   /** Handle an inbound server→client JSON-RPC request.
    *  Call `reply(result)` to send the response — may be called asynchronously.
    *  If omitted, replies with `{}`. Seam for a future permission round-trip. */
@@ -106,7 +108,7 @@ export class DeepSeekRpc extends EventEmitter {
     if (process.env.ZAI_API_KEY) extraEnv.ZAI_API_KEY = process.env.ZAI_API_KEY;
     const inner = this.opts.spawn ?? this.opts.spawnFn ?? spawn;
     const spawnFn: SpawnFn = (c, a, o) => inner(c, a, { ...o, stdio: ['pipe', 'pipe', 'pipe'], env: buildChildEnv(extraEnv, undefined, 'deepseek') });
-    const spawnCwd = this.opts.isolated ? cfg.cwd : safeDshSpawnCwd(cfg.cwd);
+    const spawnCwd = this.opts.isolated || this.opts.sandboxed ? cfg.cwd : safeDshSpawnCwd(cfg.cwd);
     const child = spawnFn(this.opts.bin ?? 'dsh', ['--profile', 'sdk', ...(cfg.args ?? [])], { cwd: spawnCwd });
     this.child = child;
     child.stdin?.on('error', () => {}); // async EPIPE must not crash the server

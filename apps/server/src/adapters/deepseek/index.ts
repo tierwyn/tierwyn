@@ -238,7 +238,7 @@ export class DeepSeekAdapter implements AgentAdapter {
   interruptTurn?: () => void;
   readonly _spawn: SpawnFn;
 
-  constructor(private opts: { spawn?: SpawnFn; spawnFn?: SpawnFn; bin?: string; dshHome?: string; isolated?: boolean } = {}) {
+  constructor(private opts: { spawn?: SpawnFn; spawnFn?: SpawnFn; bin?: string; dshHome?: string; isolated?: boolean; sandboxed?: boolean } = {}) {
     this._dshHome = opts.dshHome ?? process.env.DSH_HOME ?? join(homedir(), '.dsh');
     this._isolated = Boolean(opts.isolated);
     const extraEnv: NodeJS.ProcessEnv = {};
@@ -427,7 +427,7 @@ export class DeepSeekAdapter implements AgentAdapter {
       throw new Error('DeepSeek Harness could not be locked down for an Assistant session.');
     }
     const { provider, modelId } = toDshInit(this._model);
-    const rpc = new DeepSeekRpc({ spawn: this._spawn, bin: this.opts.bin, isolated: this._isolated });
+    const rpc = new DeepSeekRpc({ spawn: this._spawn, bin: this.opts.bin, isolated: this._isolated, sandboxed: this.opts.sandboxed });
     this._rpc = rpc;
 
     rpc.on('notification', ({ method, params }: { method: string; params: Record<string, unknown> }) => {
