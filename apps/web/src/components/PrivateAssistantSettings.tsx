@@ -34,6 +34,7 @@ import { assistantRows } from '../projectAccess.js';
 import { ProjectAccessTable } from './ProjectAccessTable.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 import { LocalRulesEditor } from './LocalRulesEditor.js';
+import { AllowedSitesEditor } from './AllowedSitesEditor.js';
 import { Modal } from './Modal.js';
 import { SelectDropdown } from './SelectDropdown.js';
 
@@ -93,6 +94,7 @@ export function normalizeAssistantDto(raw: Partial<AssistantDto> & { id: string 
         public: net?.public === true,
         private: net?.private === true,
         localRules: Array.isArray(net?.localRules) ? net.localRules : [],
+        allowHosts: Array.isArray(net?.allowHosts) ? net.allowHosts : [],
       },
       masks: Array.isArray(iso?.masks) ? iso.masks : [],
       enabled: typeof iso?.enabled === 'boolean' ? iso.enabled : true,
@@ -875,6 +877,20 @@ export function PrivateAssistantSettings({
               <span className="toggle-knob" />
             </button>
           </div>
+
+          <AllowedSitesEditor
+            key={selected.id}
+            sites={selected.isolation.network.allowHosts ?? []}
+            disabled={busy}
+            onChange={(allowHosts) =>
+              handlePatch({
+                isolation: {
+                  ...selected.isolation,
+                  network: { ...selected.isolation.network, allowHosts },
+                },
+              })
+            }
+          />
 
           <div className="settings-row">
             <div className="settings-row-label">

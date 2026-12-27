@@ -160,7 +160,7 @@ export function SandboxAccessBody({
             ))}
             {iso.network.modelHosts.length > 0 && (
               <div className="pa-sandbox-muted">
-                Model hosts: {iso.network.modelHosts.join(', ')}
+                Always reachable: {iso.network.modelHosts.join(', ')}
               </div>
             )}
             {iso.network.alwaysBlocked.length > 0 && (

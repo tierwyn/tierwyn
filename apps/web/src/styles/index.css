@@ -25470,6 +25470,18 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
   align-items: center;
 }
 
+.pa-site-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.pa-site-row > :first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .pa-rule-remove {
   background: transparent;
   border: none;

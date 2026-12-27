@@ -75,7 +75,7 @@ export const ISOLATED_ADAPTERS: Readonly<Record<string, IsolatedAdapterSpec>> = 
     label: 'Antigravity',
   },
   deepseek: {
-    egressHosts: ['api.deepseek.com', 'api.z.ai', 'openrouter.ai'],
+    egressHosts: ['api.deepseek.com', 'api.z.ai'],
     homeDirs: ['.dsh'],
     credFiles: [], // key comes from the agent env vault; never copy .credentials.yaml
     sessionDirs: ['.dsh/sessions', '.dsh/attachments'],
@@ -124,6 +124,8 @@ export interface IsolationNetwork {
   public: boolean;
   private: boolean;
   localRules: LocalRule[];
+  /** Public sites reachable on port 443 even with Public off. Operator-written only. */
+  allowHosts?: string[];
 }
 
 export const ISOLATED_IDLE_RESET_DEFAULT_MINUTES = 60;
@@ -149,8 +151,9 @@ export const ISOLATION_DEFAULTS: IsolationSettings = {
 };
 
 export const MAX_LOCAL_RULES = 32;
+export const MAX_ALLOW_HOSTS = 32;
 
-export type RuleError = 'rule_blocked_dest' | 'rule_bad_dest' | 'rule_bad_ports' | 'too_many_rules' | 'local_needs_rule';
+export type RuleError = 'rule_blocked_dest' | 'rule_bad_dest' | 'rule_bad_ports' | 'too_many_rules' | 'local_needs_rule' | 'site_bad_host' | 'too_many_sites';
 
 const PRIVATE_V4: Array<[string, number]> = [
   ['10.0.0.0', 8],
@@ -281,6 +284,13 @@ const HOSTNAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,
 
 function validHostname(s: string): boolean {
   return s.length > 0 && s.length <= 253 && HOSTNAME_RE.test(s);
+}
+
+/** A plain site name (`api.example.com`): no scheme, port, path, wildcard, IP or single label. */
+export function normaliseAllowHost(raw: string): string | null {
+  const host = raw.trim().toLowerCase();
+  // A top-level label starting with a letter rules out every dotted-number IP form.
+  return validHostname(host) && /\.[a-z][a-z0-9-]*$/.test(host) ? host : null;
 }
 
 export function parsePorts(s: string): { any: true } | { ranges: [number, number][] } | null {
@@ -433,6 +443,17 @@ export function sanitiseIsolation(raw: unknown): { ok: true; value: IsolationSet
     }
     if (merged.length > MAX_LOCAL_RULES) return { ok: false, error: 'too_many_rules' };
     value.network.localRules = merged;
+
+    const rawHosts = Array.isArray(n.allowHosts) ? n.allowHosts : [];
+    const hosts = new Set<string>();
+    for (let i = 0; i < rawHosts.length; i++) {
+      const raw: unknown = rawHosts[i];
+      const host = typeof raw === 'string' ? normaliseAllowHost(raw) : null;
+      if (!host) return { ok: false, error: 'site_bad_host', index: i };
+      hosts.add(host);
+    }
+    if (hosts.size > MAX_ALLOW_HOSTS) return { ok: false, error: 'too_many_sites' };
+    if (hosts.size > 0) value.network.allowHosts = [...hosts];
   }
 
   if (value.network.private && value.network.localRules.length === 0) {

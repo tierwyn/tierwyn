@@ -105,6 +105,8 @@ export function assistantEgress(
   }
   const network: IsolationNetwork = project.isolation?.network
     ?? { public: false, private: false, localRules: [] };
+  // Operator-listed sites get the model-host treatment: public address, port 443, even with Public off.
+  for (const h of network.allowHosts ?? []) hosts.add(h);
   return { network, modelHosts: [...hosts] };
 }
 
@@ -262,7 +264,7 @@ export function renderSandboxPreamble(a: SandboxAccess): string {
     return `- ${f.mode} ${f.label}${path}${hide}`;
   });
   const netLines = [
-    `- model hosts: ${a.network.modelHosts.join(', ') || '(none listed)'}`,
+    `- always reachable (model hosts and allowed sites): ${a.network.modelHosts.join(', ') || '(none listed)'}`,
     `- public internet: ${a.network.public ? 'on (ports 80/443)' : 'off'}`,
     `- local network: ${a.network.private ? `on (${a.network.localRules.length} rule(s))` : 'off'}`,
     `- always blocked: ${a.network.alwaysBlocked.join(', ')}`,

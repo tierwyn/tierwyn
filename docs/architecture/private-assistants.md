@@ -80,7 +80,11 @@ Two independent switches on top of the always-on model API:
 | **Public internet** | Any public IP, ports **80 and 443** only | Off |
 | **Local network** | Private-class IPs that match a `localRules` entry | Off (Local on with zero rules is **400** `local_needs_rule`) |
 
-There is no “internet off” mode: a model CLI needs its provider API. Both switches off = **model API only**.
+There is no “internet off” mode: a model CLI needs its provider API. Both switches off = **model API plus any Allowed sites**.
+
+### Allowed sites
+
+A per-assistant list of public site names (≤32), for example a model provider the adapter row does not list (`openrouter.ai`). They are treated like model API hosts: **port 443 only**, **public addresses only**, reachable even with Public off. Plain names only: no scheme, port, path, wildcard or IP address (**400** `site_bad_host`). The operator edits the list in **Settings → Assistants → Reach**; the agent cannot. It applies to every adapter. It does not turn on DeepSeek's web tools. Anything the assistant can read, granted projects included, could be sent to a listed site, and a shared CDN or multi-tenant host is only as narrow as its name.
 
 ### Address classes
 
@@ -180,8 +184,8 @@ Getting files out: the topbar File browser (`GET /files/list`) on the assistant 
 |---|---|
 | Sidebar **Assistants** group | Directly under Coordinators, rendered via the shared `AgentInboxGroup` component (identical header and **+** button). One row per non-archived assistant; clicking opens its single inbox conversation. Row overflow: Settings… / Enable or Disable / Archive… (Keep or Wipe) / Delete…. |
 | **New Assistant** modal | Name, optional Public / Local / grants / profile. Trifecta confirm when Public + grants. Opens the newly created inbox `conversationId`. Footer on New Project: “Not working on a repo? Create an Assistant.” |
-| **Settings → Assistants** | Mirrors Coordinator Settings card-for-card: **Header** (`SelectDropdown` switcher, status badge, Enable toggle, Display name, Capability profile), **Reach** (Public / Local rules + network test), **Access** (project grants table + hidden-file masks), **Timing** (idle reset minutes + compaction threshold), **Lifecycle** (workspace usage, Archive Keep/Wipe, Delete), and **Global Controls** (kill switch, allow bypass-only). Public + grants widening uses a Coordinator-style typed confirm modal (`allow web with projects`). |
-| Header **🔒 Private** chip | Read-only Sandbox access: files (rw/ro/hidden + mask counts), network (Public, Local rules, model hosts, always-blocked), tools (profile, plugins, web-plugin warning, memory, delegation). |
+| **Settings → Assistants** | Mirrors Coordinator Settings card-for-card: **Header** (`SelectDropdown` switcher, status badge, Enable toggle, Display name, Capability profile), **Reach** (Public / Allowed sites / Local rules + network test), **Access** (project grants table + hidden-file masks), **Timing** (idle reset minutes + compaction threshold), **Lifecycle** (workspace usage, Archive Keep/Wipe, Delete), and **Global Controls** (kill switch, allow bypass-only). Public + grants widening uses a Coordinator-style typed confirm modal (`allow web with projects`). |
+| Header **🔒 Private** chip | Read-only Sandbox access: files (rw/ro/hidden + mask counts), network (Public, Local rules, model hosts and Allowed sites, always-blocked), tools (profile, plugins, web-plugin warning, memory, delegation). |
 
 ---
 
@@ -191,11 +195,11 @@ A CLI needs an `ISOLATED_ADAPTERS` row (`packages/shared/src/isolation.ts`): whi
 
 Shipped rows: **`claude-code`**, **`codex`**, **`pi`**, **`antigravity`**, **`deepseek`**. Never supported: **`grok-bot`** (desktop app). Other CLIs land as later isolation rows; until then they stay greyed.
 
-**DeepSeek Harness** takes its provider key from Settings → Agents (the env vault: `DEEPSEEK_API_KEY`, `ZAI_API_KEY` or `OPENROUTER_API_KEY`). The host's `~/.dsh/.credentials.yaml`, `settings.yaml`, `cordis.patch.yml`, and `.env` are never copied into the dummy home. Sessions run with a verified lockdown patch (`--dump-config` checked before the first prompt) that disables plugin/schedule/MCP management and session telemetry/log upload; `tool-web` (`web_search` and `web_fetch`) follows the **Public** switch. A `.env` file that the agent writes into its own space can stop DeepSeek from starting (it fails closed); delete that file to recover.
+**DeepSeek Harness** takes its provider key from Settings → Agents (the env vault: `DEEPSEEK_API_KEY`, `ZAI_API_KEY` or `OPENROUTER_API_KEY`). Only the DeepSeek and z.ai API hosts are built in; for another provider such as OpenRouter, also add its host (`openrouter.ai`) under Allowed sites. The host's `~/.dsh/.credentials.yaml`, `settings.yaml`, `cordis.patch.yml`, and `.env` are never copied into the dummy home. Sessions run with a verified lockdown patch (`--dump-config` checked before the first prompt) that disables plugin/schedule/MCP management and session telemetry/log upload; `tool-web` (`web_search` and `web_fetch`) follows the **Public** switch. A `.env` file that the agent writes into its own space can stop DeepSeek from starting (it fails closed); delete that file to recover.
 
 **Antigravity** needs the hub's **file-backed** login (Settings → Agents → Antigravity → Log in). One login serves every assistant: the token is copied one-way into each dummy home at launch. The token is a full Google OAuth token (`cloud-platform` scope), so use a dedicated Google account. Antigravity's web tools run on Google's servers over the model host, so the network toggle does not stop them (same class as Pi). The slash-command list shows hub skills the assistant cannot load. The egress list includes `daily-cloudcode-pa.googleapis.com` (`agy acp`'s default `--cloud_code_endpoint`), `cloudcode-pa.googleapis.com`, `oauth2.googleapis.com`, and `www.googleapis.com` (which also serves Google Cloud Storage and other Google APIs, so treat it as Google-API-wide egress for anyone holding the staged token).
 
-**Blocked hosts.** A failed turn's error lists hosts the network bridge refused during that turn; the fix is to add the host to the adapter's `egressHosts` row in `packages/shared/src/isolation.ts`.
+**Blocked hosts.** A failed turn's error lists hosts the network bridge refused during that turn. For a provider you chose, add the host under Allowed sites (Pi needs this too for built-in providers without a `baseUrl` in `~/.pi/agent/models.json`). A host the agent CLI itself always needs belongs in the adapter's `egressHosts` row in `packages/shared/src/isolation.ts`.
 
 ---
 

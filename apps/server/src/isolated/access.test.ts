@@ -10,7 +10,9 @@ import { createProject } from '../repositories/projects.js';
 import { createConversation } from '../repositories/conversations.js';
 import { createIsolatedProject, setGrants } from '../repositories/isolated.js';
 import { updateGeneralSettings } from '../repositories/settings.js';
-import { hubPathAllowFor, describeSandboxAccess, templateIsolatable } from './access.js';
+import { hubPathAllowFor, describeSandboxAccess, templateIsolatable, assistantEgress } from './access.js';
+import { decide } from '../sandbox/netPolicy.js';
+import type { Project } from '@tierwyn/shared';
 import type { TokenCapability } from '../spawn/tokens.js';
 
 describe('hubPathAllowFor', () => {
@@ -42,6 +44,20 @@ describe('hubPathAllowFor', () => {
     expect(rules.some((r) => r.prefix === '/spawn' && r.exact && r.methods.includes('POST'))).toBe(true);
     expect(rules.some((r) => r.prefix === '/spawn/' && r.methods.includes('GET') && r.methods.includes('POST'))).toBe(true);
     expect(JSON.stringify(rules)).not.toMatch(/schedules|timers|\/tasks|\/agent\/super/);
+  });
+});
+
+describe('assistantEgress allowed sites', () => {
+  it('opens a listed site on public 443 only, for any adapter, with Public off', () => {
+    const project = (allowHosts?: string[]) =>
+      ({ isolation: { network: { public: false, private: false, localRules: [], allowHosts } } }) as unknown as Project;
+    const reach = (p: Project, ip: string, port: number) =>
+      decide('openrouter.ai', port, ip, assistantEgress(p, 'pi', 'openrouter/x'), new Set()).allow;
+
+    expect(reach(project(), '104.18.2.115', 443)).toBe(false);
+    expect(reach(project(['openrouter.ai']), '104.18.2.115', 443)).toBe(true);
+    expect(reach(project(['openrouter.ai']), '104.18.2.115', 80)).toBe(false);
+    expect(reach(project(['openrouter.ai']), '192.168.1.5', 443)).toBe(false);
   });
 });
 

@@ -584,7 +584,7 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
       }
       const network = existing.isolation?.network ?? { public: false, private: false, localRules: [] };
       // N-C: always lookup → decide; never decide on the raw operator string.
-      const decision = decide(host, port, ip, { network, modelHosts: [] }, hubOwnAddresses());
+      const decision = decide(host, port, ip, { network, modelHosts: network.allowHosts ?? [] }, hubOwnAddresses());
       if (decision.allow) {
         res.json({ allow: true, ip: decision.ip, ...(decision.rule !== undefined ? { rule: decision.rule } : {}) });
         return;

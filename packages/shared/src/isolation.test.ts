@@ -55,7 +55,7 @@ describe('ISOLATED_ADAPTERS / SUPER_ADAPTERS split', () => {
     expect(row.superCapable).toBe(false);
     expect(row.providerToolsOff).toBe(true);
     expect(superAgentAllowed('deepseek', { allowOtherAgents: true })).toBe(false);
-    expect(row.egressHosts).toEqual(['api.deepseek.com', 'api.z.ai', 'openrouter.ai']);
+    expect(row.egressHosts).toEqual(['api.deepseek.com', 'api.z.ai']);
     expect(row.egressHosts.some((h) => h.includes('telemetry') || h.includes('harness') || h.includes('platform.deepseek'))).toBe(false);
     expect(ISOLATED_WORKSPACE_WIPE).toContain('.dsh');
   });
@@ -174,5 +174,26 @@ describe('sanitiseIsolation', () => {
       expect(invalid.value.idleResetMinutes).toBe(60);
       expect(invalid.value.compactAtTokens).toBeUndefined();
     }
+  });
+});
+
+describe('allowed sites', () => {
+  const save = (allowHosts: unknown[]) => sanitiseIsolation({ network: { allowHosts } });
+
+  it('keeps lowercased, de-duplicated site names and omits an empty list', () => {
+    const r = save(['OpenRouter.ai ', 'openrouter.ai', 'api.mistral.ai']);
+    expect(r.ok && r.value.network.allowHosts).toEqual(['openrouter.ai', 'api.mistral.ai']);
+    const empty = save([]);
+    expect(empty.ok && 'allowHosts' in empty.value.network).toBe(false);
+  });
+
+  it('rejects anything that is not a plain public-style site name', () => {
+    for (const bad of ['https://a.com', 'a.com:443', 'a.com/v1', '*.a.com', '*', 'localhost', '10.0.0.1', '127.1', '::1', 'a.com.', 5]) {
+      expect(save([bad]), String(bad)).toMatchObject({ ok: false, error: 'site_bad_host', index: 0 });
+    }
+  });
+
+  it('caps the list', () => {
+    expect(save(Array.from({ length: 33 }, (_, i) => `s${i}.example.com`))).toMatchObject({ error: 'too_many_sites' });
   });
 });

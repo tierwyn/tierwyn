@@ -45,6 +45,7 @@ describe('PrivateAssistantSettings', () => {
       public: false,
       private: false,
       localRules: [],
+      allowHosts: [],
     });
     expect(dto.isolation.masks).toEqual([]);
     expect(dto.isolation.idleResetMinutes).toBe(60);

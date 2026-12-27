@@ -27,6 +27,11 @@ export function summariseReach(
     extras.push(`Reach ${count} local network ${count === 1 ? 'rule' : 'rules'}`);
   }
 
+  const sites = assistant.isolation.network.allowHosts ?? [];
+  if (sites.length > 0) {
+    extras.push(`Reach ${sites.join(', ')}`);
+  }
+
   for (const grant of assistant.grants) {
     extras.push(`Read ${grant.targetName} (read-only)`);
   }
