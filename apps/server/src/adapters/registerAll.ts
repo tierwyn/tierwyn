@@ -1,4 +1,4 @@
-import { join } from 'path';
+import { dirname, join } from 'path';
 import { homedir } from 'os';
 import { spawn as nodeSpawn } from 'child_process';
 import type { AgentAdapter } from '@tierwyn/shared';
@@ -16,7 +16,7 @@ import { QwenAdapter } from './qwen/index.js';
 import { OpenClawAdapter } from './openclaw/index.js';
 import { CopilotAdapter } from './copilot/index.js';
 import { KimiAdapter } from './kimi/index.js';
-import { DeepSeekAdapter } from './deepseek/index.js';
+import { DeepSeekAdapter, deepSeekSteerPatchPath } from './deepseek/index.js';
 
 type StdioRegistry = {
   register(
@@ -29,12 +29,13 @@ type StdioRegistry = {
 /** Always inject a spawn that sets `PWD=cwd`. Sandboxed path also wraps bwrap. */
 const isolatedOf = (opts?: AdapterFactoryOpts) => opts?.isolated ?? opts?.superSandbox;
 
-const sb = (type: string, opts?: AdapterFactoryOpts) =>
+const sb = (type: string, opts?: AdapterFactoryOpts, extraRo?: string[]) =>
   isolatedOf(opts) || opts?.sandbox
     ? { spawn: sandboxSpawnFor(type, {
         customPaths: opts?.sandboxPaths,
         roots: opts?.sandboxRoots,
         extraDeny: opts?.sandboxDeny,
+        extraRo,
         isolated: isolatedOf(opts),
       }), sandboxed: true as const }
     : { spawn: withPwdSpawn(nodeSpawn) };
@@ -118,5 +119,11 @@ export function registerStdioAdapters(
     interactionMode: opts?.interactionMode ?? defaultMode(),
     ...sb('kimi', opts),
   }), 'Kimi Code');
-  reg.register('deepseek', (opts) => new DeepSeekAdapter({ ...sb('deepseek', opts) }), 'DeepSeek Harness');
+  reg.register('deepseek', (opts) => {
+    const iso = isolatedOf(opts);
+    return new DeepSeekAdapter({
+      ...(iso ? { dshHome: join(iso.spec.dummyHome, '.dsh'), isolated: true } : {}),
+      ...sb('deepseek', opts, iso ? [dirname(deepSeekSteerPatchPath())] : undefined),
+    });
+  }, 'DeepSeek Harness');
 }

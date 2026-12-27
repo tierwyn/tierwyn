@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url';
 import { PassThrough } from 'stream';
 import type { NormalisedEvent } from '@tierwyn/shared';
 import { DeepSeekAdapter, ensurePiAiProviderPatch, resolveDeepSeekReasoningEffort } from './index.js';
+import { assistantDisabledRows } from './assistantPatch.js';
 import { toDeepSeekMcpPatch } from '../../mcp/inject.js';
 
 const STEER_PLUGIN_DIR = join(dirname(fileURLToPath(import.meta.url)), 'steer-plugin');
@@ -1222,5 +1223,111 @@ describe('DeepSeekAdapter textOnly', () => {
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
+  });
+
+  it('isolated mode puts lockdown patch last, writes MCP/provider patches to temp dir, and removes it on stop', async () => {
+    const calls: Array<{ args: string[]; cwd?: string }> = [];
+    const rpc = scriptedChild();
+    const spawnFn = (_cmd: string, args: string[], opts: { cwd?: string }) => {
+      calls.push({ args, cwd: opts.cwd });
+      if (args.includes('--dump-config')) {
+        const proc = new EventEmitter() as Scripted;
+        proc.stdin = new PassThrough();
+        proc.stdout = new PassThrough();
+        proc.stderr = new PassThrough();
+        proc.kill = () => {};
+        const dump = assistantDisabledRows(true).map((id) => `- id: ${id}\n  disabled: true`).join('\n') + '\n';
+        queueMicrotask(() => {
+          proc.stdout.write(dump);
+          proc.stdout.end();
+          proc.emit('close', 0);
+        });
+        return proc as never;
+      }
+      return rpc.proc as never;
+    };
+
+    const adapter = new DeepSeekAdapter({ spawnFn, dshHome: join(tmpdir(), `dsh-iso-home-${process.pid}`), isolated: true });
+    await adapter.start({
+      sessionId: 'iso-1',
+      conversationId: 'c-iso',
+      cwd: '/tmp',
+      model: 'zai/glm-5.3',
+      superLockdown: true,
+      mcpServers: [{ id: 'm1', name: 'm1', transport: 'stdio', command: 'echo', args: [], env: {}, headers: {}, secretEnvKeys: [], secretHeaderKeys: [] }] as never,
+    });
+    rpc.proc.emit('spawn');
+    const dir = (adapter as unknown as { _assistantDir: string })._assistantDir;
+    expect(dir).toBeTruthy();
+    expect(existsSync(dir)).toBe(true);
+
+    // Dump call + RPC call
+    expect(calls).toHaveLength(2);
+    const rpcArgs = calls[1]!.args;
+    const patches = rpcArgs.reduce<string[]>((acc, a, i) => (a === '--patch' ? [...acc, rpcArgs[i + 1]!] : acc), []);
+    expect(patches.at(-1)).toBe(join(dir, 'assistant.yml'));
+    expect(patches.some((p) => p === join(dir, 'pi-ai-zai.yml'))).toBe(true);
+    expect(patches.some((p) => p === join(dir, 'mcp-iso-1.yml'))).toBe(true);
+
+    await adapter.stop();
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it('isolated mode refuses to start and sends no prompt when lockdown check fails', async () => {
+    const calls: Array<{ args: string[] }> = [];
+    const spawnFn = (_cmd: string, args: string[]) => {
+      calls.push({ args });
+      const proc = new EventEmitter() as Scripted;
+      proc.stdin = new PassThrough();
+      proc.stdout = new PassThrough();
+      proc.stderr = new PassThrough();
+      proc.kill = () => {};
+      queueMicrotask(() => {
+        proc.stdout.write('- id: tool-web\n  config: {}\n');
+        proc.stdout.end();
+        proc.emit('close', 0);
+      });
+      return proc as never;
+    };
+
+    const adapter = new DeepSeekAdapter({ spawnFn, dshHome: join(tmpdir(), `dsh-iso-fail-${process.pid}`), isolated: true });
+    await expect(adapter.start({
+      sessionId: 'iso-fail',
+      conversationId: 'c-iso-fail',
+      cwd: '/tmp',
+      model: 'deepseek-official/deepseek-chat',
+      superLockdown: true,
+    })).rejects.toThrow(/could not be locked down/);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.args).toContain('--dump-config');
+    expect((adapter as unknown as { _assistantDir: string | null })._assistantDir).toBeNull();
+  });
+
+  it('isolated mode never spawns dsh when stop() runs during the config check', async () => {
+    const calls: string[][] = [];
+    const dump = new EventEmitter() as Scripted;
+    dump.stdin = new PassThrough();
+    dump.stdout = new PassThrough();
+    dump.stderr = new PassThrough();
+    dump.kill = () => {};
+    let dumpSpawned!: () => void;
+    const spawned = new Promise<void>((r) => { dumpSpawned = r; });
+    const spawnFn = (_cmd: string, args: string[]) => {
+      calls.push(args);
+      dumpSpawned();
+      return dump as never;
+    };
+    const adapter = new DeepSeekAdapter({ spawnFn, dshHome: join(tmpdir(), `dsh-iso-stop-${process.pid}`), isolated: true });
+    const rejected = expect(adapter.start({
+      sessionId: 'iso-stop', conversationId: 'c-iso-stop', cwd: '/tmp',
+      model: 'deepseek-official/deepseek-chat', superLockdown: true,
+    })).rejects.toThrow(/could not be locked down/);
+    await spawned;
+    await adapter.stop();
+    dump.stdout.write(assistantDisabledRows(true).map((id) => `- id: ${id}\n  disabled: true`).join('\n') + '\n');
+    dump.stdout.end();
+    dump.emit('close', 0);
+    await rejected;
+    expect(calls).toHaveLength(1);
   });
 });

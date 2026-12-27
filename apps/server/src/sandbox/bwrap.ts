@@ -1051,6 +1051,7 @@ export type SandboxSpawnExtras = {
   customPaths?: SandboxPath[];
   roots?: string[];
   extraDeny?: string[];
+  extraRo?: string[];
   isolated?: IsolatedSandboxLaunch;
   /** Super alias for `isolated`. */
   superSandbox?: IsolatedSandboxLaunch;
@@ -1058,6 +1059,8 @@ export type SandboxSpawnExtras = {
 
 export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawnExtras): SpawnLike {
   if (agent === undefined) return spawn;
+
+  let spawned = false;
 
   return ((cmd, a?, o?) => {
     const args = Array.isArray(a) ? a : [];
@@ -1116,6 +1119,7 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
     const profile = SANDBOX_PROFILES[agent];
     const extraRo = [
       ...binaryExtraRo(cmd, home),
+      ...(extras?.extraRo ?? []),
       ...(isolated
         ? [
             ...binaryExtraRo(process.execPath, home),
@@ -1130,8 +1134,9 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
         isolated.spec.dummyHome,
         home,
         isolated.spec.agentType,
-        { preserveSession: isolated.preserveSession },
+        { preserveSession: isolated.preserveSession || spawned },
       );
+      spawned = true;
       try {
         extraRo.push(realpathSync(process.execPath));
       } catch { /* ignore */ }

@@ -178,4 +178,27 @@ describe('DeepSeekRpc transport', () => {
       args: ['--profile', 'sdk', '--patch', '/abs/steer-plugin/cordis.patch.yml'],
     }]);
   });
+
+  it('keeps workspace cwd in isolated mode when .env sets PORT=', async () => {
+    const { mkdtempSync, writeFileSync, rmSync } = await import('fs');
+    const { tmpdir } = await import('os');
+    const { join } = await import('path');
+    const ws = mkdtempSync(join(tmpdir(), 'dsh-iso-cwd-'));
+    try {
+      writeFileSync(join(ws, '.env'), 'PORT=3000\n');
+      const child = fakeChild();
+      const cwds: Array<string | undefined> = [];
+      const rpc = new DeepSeekRpc({
+        isolated: true,
+        spawnFn: ((_cmd: string, _args: string[], opts: { cwd?: string }) => {
+          cwds.push(opts.cwd);
+          return child as never;
+        }) as never,
+      });
+      rpc.start({ cwd: ws });
+      expect(cwds).toEqual([ws]);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
 });

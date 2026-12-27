@@ -1931,4 +1931,72 @@ describe('temp attachments ro-bind', () => {
     expect(attIdx).toBeGreaterThan(tmpIdx);
     expect(rwBindTripleIndex(argv, TEMP_ATTACHMENTS_DIR)).toBe(-1);
   });
+
+  it('binds extraRo read-only from sandboxSpawnFor extras', () => {
+    mockSpawnSync.mockReturnValue({ status: 0, error: undefined });
+    mockSpawn.mockReturnValue({ pid: 1, kill: vi.fn() });
+    const dir = mkdtempSync(join(tmpdir(), 'sb-extra-ro-'));
+    try {
+      sandboxSpawnFor('claude-code', { extraRo: [dir] })('agent', [], { cwd: '/tmp/w' });
+      const argv = mockSpawn.mock.calls[0][1] as string[];
+      expect(roBindTripleIndex(argv, dir)).toBeGreaterThan(-1);
+      expect(rwBindTripleIndex(argv, dir)).toBe(-1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves sessionDirs on second spawn while wiping config; first spawn honours preserveSession: false', () => {
+    mockSpawnSync.mockReturnValue({ status: 0, error: undefined });
+    mockSpawn.mockReturnValue({ pid: 1, kill: vi.fn() });
+    const parent = mkdtempSync(join(tmpdir(), 'sb-respawn-'));
+    const ws = join(parent, 'ws');
+    const dummyHome = join(parent, 'dummy-home');
+    const sockDir = mkdtempSync(join(tmpdir(), 'sb-respawn-sock-'));
+    mkdirSync(ws);
+    mkdirSync(dummyHome);
+    const fwd = join(ws, 'forwarder.mjs');
+    writeFileSync(fwd, '');
+    try {
+      const convDir = join(dummyHome, '.gemini', 'antigravity-cli', 'conversations');
+      const cfgFile = join(dummyHome, '.gemini', 'settings.json');
+      mkdirSync(convDir, { recursive: true });
+      writeFileSync(join(convDir, 'old.db'), 'old');
+      writeFileSync(cfgFile, '{}');
+
+      const sb = sandboxSpawnFor('antigravity', {
+        isolated: {
+          spec: {
+            space: ws,
+            agentType: 'antigravity',
+            dummyHome,
+            roProjects: [],
+            proxySock: join(sockDir, 'proxy.sock'),
+            hubSock: join(sockDir, 'hub.sock'),
+          },
+          hubPort: 8788,
+          forwarderPath: fwd,
+          preserveSession: false,
+        },
+      });
+
+      // First spawn honours preserveSession: false
+      sb('agy', [], { cwd: ws });
+      expect(existsSync(join(convDir, 'old.db'))).toBe(false);
+      expect(existsSync(cfgFile)).toBe(false);
+
+      // Write session file and config file after first spawn
+      mkdirSync(convDir, { recursive: true });
+      writeFileSync(join(convDir, 'new.db'), 'new');
+      writeFileSync(cfgFile, '{"planted":true}');
+
+      // Second spawn keeps sessionDirs but still wipes config
+      sb('agy', [], { cwd: ws });
+      expect(readFileSync(join(convDir, 'new.db'), 'utf8')).toBe('new');
+      expect(existsSync(cfgFile)).toBe(false);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+      rmSync(sockDir, { recursive: true, force: true });
+    }
+  });
 });

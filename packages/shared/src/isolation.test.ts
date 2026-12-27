@@ -46,6 +46,19 @@ describe('ISOLATED_ADAPTERS / SUPER_ADAPTERS split', () => {
   it('workspace wipe includes planted .pi', () => {
     expect(ISOLATED_WORKSPACE_WIPE).toContain('.pi');
   });
+
+  it('deepseek is isolatable with empty credFiles, no telemetry host, not Super-capable, and .dsh wiped', () => {
+    expect(isolatedAgentAllowed('deepseek')).toBe(true);
+    const row = ISOLATED_ADAPTERS.deepseek!;
+    expect(row).toBeDefined();
+    expect(row.credFiles).toEqual([]);
+    expect(row.superCapable).toBe(false);
+    expect(row.providerToolsOff).toBe(true);
+    expect(superAgentAllowed('deepseek', { allowOtherAgents: true })).toBe(false);
+    expect(row.egressHosts).toEqual(['api.deepseek.com', 'api.z.ai']);
+    expect(row.egressHosts.some((h) => h.includes('telemetry') || h.includes('harness') || h.includes('platform.deepseek'))).toBe(false);
+    expect(ISOLATED_WORKSPACE_WIPE).toContain('.dsh');
+  });
 });
 
 describe('sanitiseIsolation', () => {

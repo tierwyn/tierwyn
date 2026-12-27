@@ -74,6 +74,17 @@ export const ISOLATED_ADAPTERS: Readonly<Record<string, IsolatedAdapterSpec>> = 
     superCapable: false,
     label: 'Antigravity',
   },
+  deepseek: {
+    egressHosts: ['api.deepseek.com', 'api.z.ai'],
+    homeDirs: ['.dsh'],
+    credFiles: [], // key comes from the agent env vault; never copy .credentials.yaml
+    sessionDirs: ['.dsh/sessions', '.dsh/attachments'],
+    env: { DSH_HOME: '$HOME/.dsh', DSH_TELEMETRY_MODE: 'DISABLED' },
+    baseUrlEnv: 'DEEPSEEK_BASE_URL',
+    providerToolsOff: true,
+    superCapable: false,
+    label: 'DeepSeek Harness',
+  },
 };
 
 export const ISOLATED_WORKSPACE_WIPE: readonly string[] = [
@@ -88,6 +99,7 @@ export const ISOLATED_WORKSPACE_WIPE: readonly string[] = [
   '.gemini',
   '.pi',
   '.antigravity',
+  '.dsh',
   'AGENTS.md',
   'AGENTS.override.md',
   'CLAUDE.md',

@@ -159,7 +159,7 @@ Like Coordinator, isolated sessions **do not** follow the conversation → proje
 | **Token** | `{plugin, memory}` plus `spawn` only when a delegation template is set. Never `schedule`, `mesh`, `tasks`. Default profile `minimal`. |
 | **Fail closed** | No isolation row → picker grey + session `isolated_profile`. Remote Host bind → `isolated_remote`. |
 
-Shipped isolation rows: `claude-code`, `codex`, `pi`. Never: `antigravity`, `grok-bot`. Header **🔒 Private** chip opens the read-only Sandbox access modal (`GET /conversations/:id/sandbox` `isolated` block). Settings → Sandbox pills do not apply.
+Shipped isolation rows: `claude-code`, `codex`, `pi`, `antigravity`, `deepseek`. Never: `grok-bot`. Header **🔒 Private** chip opens the read-only Sandbox access modal (`GET /conversations/:id/sandbox` `isolated` block). Settings → Sandbox pills do not apply.
 
 ## Quick reference
 

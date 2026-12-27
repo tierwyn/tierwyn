@@ -190,4 +190,22 @@ registerStdioAdapters({
       rmSync(dummyHome, { recursive: true, force: true });
     }
   });
+
+  it('deepseek: isolated redirects dshHome into dummy .dsh and enables isolated mode; non-isolated keeps hub defaults', () => {
+    const factories: Record<string, (opts?: AdapterFactoryOpts) => AgentAdapter> = {};
+    registerStdioAdapters({ register(t: string, f: (o?: AdapterFactoryOpts) => AgentAdapter) { factories[t] = f; } }, () => 'bypass');
+    const dummyHome = mkdtempSync(join(tmpdir(), 'dsh-dummy-'));
+    try {
+      const iso = factories.deepseek({
+        isolated: { spec: { dummyHome, agentType: 'deepseek' } },
+      } as unknown as AdapterFactoryOpts) as unknown as { _dshHome: string; _isolated: boolean };
+      expect(iso._dshHome).toBe(join(dummyHome, '.dsh'));
+      expect(iso._isolated).toBe(true);
+      const plain = factories.deepseek() as unknown as { _dshHome: string; _isolated: boolean };
+      expect(plain._dshHome).not.toContain(dummyHome);
+      expect(plain._isolated).toBe(false);
+    } finally {
+      rmSync(dummyHome, { recursive: true, force: true });
+    }
+  });
 });
