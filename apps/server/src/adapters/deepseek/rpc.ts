@@ -208,8 +208,6 @@ export class DeepSeekRpc extends EventEmitter {
     this.pending.clear();
   }
 
-  kill(): void {
-    this.rl?.close();
   /** SIGTERM, then SIGKILL after `graceMs`. Resolves once the process is gone; rejects if it will not die. */
   async killAndWait(graceMs = 3000): Promise<void> {
     const child = this.child;
@@ -225,6 +223,8 @@ export class DeepSeekRpc extends EventEmitter {
     }).finally(() => clearTimeout(timer));
   }
 
+  kill(): void {
+    this.rl?.close();
     try { this.child?.kill('SIGTERM'); } catch { /* already gone */ }
   }
 }
