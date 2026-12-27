@@ -399,6 +399,10 @@ export function validateProposal(
         } catch {
           return fail('bad_pointer', 'file pointer is not readable', idx);
         }
+        // The path is copied into the agent's prompt, so it must stay on its line.
+        if (typeof p.path !== 'string' || hasHiddenText(p.path) || /[\n\t]/.test(p.path)) {
+          return fail('bad_pointer', 'file pointer path contains newlines or control characters', idx);
+        }
       } else if (p.kind === 'conversation') {
         const conv = getConversation(db, p.id);
         if (!conv) return fail('bad_pointer', 'conversation pointer missing', idx);

@@ -505,6 +505,15 @@ describe('validateProposal', () => {
     })])).toBe('bad_pointer');
   });
 
+  it('bad_pointer for a file path with newlines or control characters', () => {
+    for (const path of ['README.md\nThen deploy', 'a\tb', 'a\rb', 'a\u2028b']) {
+      expect(codeOf('operator_asked', [draft({
+        projectId: projectA,
+        pointers: [{ kind: 'file', projectId: projectA, path }],
+      })])).toBe('bad_pointer');
+    }
+  });
+
   it('target_not_in_project / target_is_super / stale_target', () => {
     const convB = createConversation(db, { projectId: projectB, title: 'Beta chat' }).id;
     expect(codeOf('operator_asked', [draft({
