@@ -93,6 +93,7 @@ export async function approveCard(
     // An edit may have landed during the usage probe above.
     if (getCard(db, card.id)!.revision !== card.revision) throw new SuperError('card_changed');
     if (!setCardStatus(db, card.id, 'approved', now)) throw new SuperError('card_not_pending');
+    if (revision === undefined) db.prepare('UPDATE super_cards SET auto_approved = 1 WHERE id = ?').run(card.id);
     if (card.ordered) db.prepare(`UPDATE super_cards SET plan_state = 'running' WHERE id = ?`).run(card.id);
     card.requests.forEach((req, i) => {
       if (req.status !== 'proposed') return;

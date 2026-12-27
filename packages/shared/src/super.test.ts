@@ -65,6 +65,12 @@ describe('sanitiseSuperSettings', () => {
     expect(sanitiseSuperSettings(null)).toEqual(SUPER_SETTINGS_DEFAULTS);
   });
 
+  it('sanitises jevNoteCheck as a strict boolean defaulting to false', () => {
+    expect(sanitiseSuperSettings({ jevNoteCheck: true }).jevNoteCheck).toBe(true);
+    expect(sanitiseSuperSettings({ jevNoteCheck: 'yes' }).jevNoteCheck).toBe(false);
+    expect(sanitiseSuperSettings({}).jevNoteCheck).toBe(false);
+  });
+
   it('sanitises autoApproveWorkRequests as a strict boolean defaulting to false', () => {
     expect(sanitiseSuperSettings({ autoApproveWorkRequests: true }).autoApproveWorkRequests).toBe(true);
     expect(sanitiseSuperSettings({ autoApproveWorkRequests: false }).autoApproveWorkRequests).toBe(false);

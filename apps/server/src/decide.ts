@@ -10,7 +10,7 @@ export type Answer =
   | { type: 'choice'; choice: string; probabilities: Record<string, number>; confidence: number }
   | { type: 'score'; score: number; probabilities: Record<string, number>; confidence: number };
 /** Closed union so the `[decide]` log label can never carry free text. */
-export type DecideConsumer = 'notify' | 'autotag' | 'memory' | 'test';
+export type DecideConsumer = 'notify' | 'autotag' | 'memory' | 'notes' | 'test';
 export interface DecideResult { answers: Record<string, Answer>; model: string; latencyMs: number }
 
 /** Test seam, like notifierDeps. */

@@ -43,6 +43,8 @@ export interface SuperSettings {
   killSwitch: boolean;
   /** Automatically approve and dispatch work-request cards without waiting for an approval card. */
   autoApproveWorkRequests: boolean;
+  /** Let auto-approve cover a single-request card with notes when Jev finds nothing risky (note text goes to TypeSafe). */
+  jevNoteCheck: boolean;
   /** Operator-written standing rules for this Coordinator ('' = none, ≤ RULES_MAX_BYTES). */
   rules: string;
 }
@@ -63,6 +65,7 @@ export const SUPER_SETTINGS_DEFAULTS: SuperSettings = {
   masks: [...DEFAULT_SUPER_MASKS],
   killSwitch: false,
   autoApproveWorkRequests: false,
+  jevNoteCheck: false,
   rules: '',
 };
 
@@ -259,6 +262,10 @@ export interface SuperCardDto {
   revision: number;
   planState: PlanState | null;
   pauseReason: PauseReason | null;
+  /** Approved by the server, not by an operator click. */
+  autoApproved: boolean;
+  /** Fixed text saying why the note check left the card waiting. */
+  holdReason: string | null;
   requests: WorkRequestDto[];
 }
 
@@ -314,6 +321,7 @@ export function sanitiseSuperSettings(raw: unknown): SuperSettings {
     autoApproveWorkRequests: typeof r.autoApproveWorkRequests === 'boolean'
       ? r.autoApproveWorkRequests
       : d.autoApproveWorkRequests,
+    jevNoteCheck: typeof r.jevNoteCheck === 'boolean' ? r.jevNoteCheck : d.jevNoteCheck,
     rules: sanitiseRulesText(r.rules),
   };
 }

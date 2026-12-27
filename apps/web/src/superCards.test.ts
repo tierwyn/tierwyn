@@ -70,6 +70,8 @@ function makeCard(overrides: Partial<SuperCardDto> = {}): SuperCardDto {
     revision: 1,
     planState: null,
     pauseReason: null,
+    autoApproved: false,
+    holdReason: null,
     ...overrides,
   };
 }

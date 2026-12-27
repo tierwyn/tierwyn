@@ -37,6 +37,8 @@ interface CardRow {
   revision: number;
   plan_state: PlanState | null;
   pause_reason: PauseReason | null;
+  auto_approved: number;
+  hold_reason: string | null;
 }
 
 interface RequestRow {
@@ -143,6 +145,8 @@ function toCard(row: CardRow, requests: WorkRequestDto[]): SuperCardDto {
     revision: row.revision,
     planState: row.plan_state,
     pauseReason: row.pause_reason,
+    autoApproved: row.auto_approved === 1,
+    holdReason: row.hold_reason,
     requests,
   };
 }
@@ -164,16 +168,17 @@ export function createCard(
     drafts: WorkRequestDraft[];
     ordered?: boolean;
     sharedNotes?: string;
+    holdReason?: string | null;
   },
 ): SuperCardDto {
   const now = Date.now();
   const cardId = randomUUID();
   const tx = db.transaction(() => {
     db.prepare(
-      `INSERT INTO super_cards (id, super_id, conversation_id, origin, status, expires_at, created_at, ordered, shared_notes)
-       VALUES (?, ?, ?, ?, 'proposed', ?, ?, ?, ?)`,
+      `INSERT INTO super_cards (id, super_id, conversation_id, origin, status, expires_at, created_at, ordered, shared_notes, hold_reason)
+       VALUES (?, ?, ?, ?, 'proposed', ?, ?, ?, ?, ?)`,
     ).run(cardId, i.superId, i.conversationId, i.origin, now + i.ttlMs, now,
-      i.ordered ? 1 : 0, redactAll(i.sharedNotes ?? ''));
+      i.ordered ? 1 : 0, redactAll(i.sharedNotes ?? ''), i.holdReason ?? null);
     const insertReq = db.prepare(
       `INSERT INTO super_work_requests (
          id, super_id, requesting_conversation_id, card_id, project_id, mode,

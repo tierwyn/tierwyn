@@ -55,6 +55,22 @@ describe('buildWorkPrompt', () => {
   });
 });
 
+describe('buildWorkPrompt approval wording', () => {
+  const req = { intentQuote: 'q', goal: 'g', notes: 'n', doneWhen: '', pointers: [], attempt: 1 } as never;
+
+  it('does not claim an operator approval on an auto-approved card', () => {
+    const text = buildWorkPrompt(req, 'Ops', '', undefined, true);
+    expect(text).toContain('Requested by Ops (approved automatically under a setting the operator turned on).');
+    expect(text).toContain('the operator did not review them');
+    expect(text).not.toContain('approved by the operator');
+  });
+
+  it('keeps the wording for operator-approved cards', () => {
+    const text = buildWorkPrompt(req, 'Ops');
+    expect(text).toContain('Notes drafted by the Coordinator and approved by the operator:');
+  });
+});
+
 describe('dispatchWorkRequest', () => {
   let db: Database.Database;
   let dataDir: string;

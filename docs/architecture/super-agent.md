@@ -353,10 +353,21 @@ Per-Coordinator boolean (default **off**), stored in `super_agents.settings_json
 origin === 'operator_asked' && !hasProfileGuess
 ```
 
-`hasProfileGuess` is true if any draft's profile resolved via best guess. `super_proposed` cards, guessed cards, [plans and cards with notes](#plans-and-notes) still wait for cookie approval. The 201 response then also carries `dispatched`, `queued`, and per-request `status` / `targetConversationId`. All limits, the kill switch, grant checks, and the `intent_not_operator` substring check still apply before approval. The preamble tells the Coordinator whether auto-approve is on.
+`hasProfileGuess` is true if any draft's profile resolved via best guess. `super_proposed` cards, guessed cards and [plans and cards with notes](#plans-and-notes) still wait for cookie approval, except as described in [Jev note check](#jev-note-check-jevnotecheck). The 201 response then also carries `dispatched`, `queued`, and per-request `status` / `targetConversationId`. All limits, the kill switch, grant checks, and the `intent_not_operator` substring check still apply before approval. The preamble tells the Coordinator whether auto-approve is on.
 
 > [!WARNING]
 > Auto-approve removes the operator's cookie click from the loop for operator-asked cards: a prompt-injected Coordinator that can quote a substring of the operator's latest prompt can dispatch work into any `request`-granted project without review. Keep it off unless every `request` grant is a project you would let the Coordinator start work in unattended.
+
+### Jev note check (`jevNoteCheck`)
+
+Per-Coordinator boolean (default **off**), toggled next to auto-approve. It lets a card with `notes` and/or `sharedNotes` auto-approve when it holds exactly one request, is not a plan, meets every auto-approve condition above, and [Jev](jev.md) is configured (master switch on and a key set).
+
+Before the card is stored, the operator's quote, goal, `doneWhen` and notes are redacted and **sent to TypeSafe** with two questions: is this hard to undo or visible outside the project, and does it involve credentials, sending data elsewhere, running remote code or weakening a safeguard. The card waits if either score is 0.3 or higher, or if the call fails, takes over 5 s or lacks an answer. The approval card shows which of these happened. With Jev not configured or the setting off, noted cards wait as before.
+
+The prompt sent for an auto-approved card says it was approved automatically, not by the operator.
+
+> [!WARNING]
+> This is a filter, not a security barrier. Instructions kept in files, issues or comments that the notes merely point to are not seen, and harmless-looking extra work that nobody asked for gets through.
 
 ### Kill switch
 
@@ -408,7 +419,7 @@ The header **Needs you** chip and Settings panel subscribe to WebSocket **`super
 
 ## Plans and notes
 
-A card with `ordered: true` is a **plan**: 2–8 steps run one at a time, approved once. A project may appear more than once, and every step needs a `doneWhen` (≤300 characters). Any card may carry `notes` per request and `sharedNotes` for every project on it (≤4000 characters each, plain text; hidden, bidirectional, zero-width and control characters are refused; known secrets are redacted on save). **Plans and cards with notes always need one click**, even with auto-approve on.
+A card with `ordered: true` is a **plan**: 2–8 steps run one at a time, approved once. A project may appear more than once, and every step needs a `doneWhen` (≤300 characters). Any card may carry `notes` per request and `sharedNotes` for every project on it (≤4000 characters each, plain text; hidden, bidirectional, zero-width and control characters are refused; known secrets are redacted on save). **Plans and cards with notes always need one click**, even with auto-approve on, except a single-request card that passes the [Jev note check](#jev-note-check-jevnotecheck).
 
 While the card is pending the operator can edit every field, reorder or remove steps. Each edit raises the card `revision`; approval sends the revision on screen and gets 409 `card_changed` if it moved.
 

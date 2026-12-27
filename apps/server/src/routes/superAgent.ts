@@ -14,9 +14,11 @@ import { SuperError } from '../super/errors.js';
 import { grantedProjects, requireGrant } from '../super/access.js';
 import { getConversation } from '../repositories/conversations.js';
 import { listEventsForConversation } from '../repositories/events.js';
+import { getSuper } from '../repositories/super.js';
 import { getProject } from '../repositories/projects.js';
-import { listTemplates } from '../repositories/settings.js';
+import { getDecisionSettings, listTemplates } from '../repositories/settings.js';
 import type { ProfileCatalogue } from '../catalogue.js';
+import { checkCardNotes } from '../super/noteCheck.js';
 import { resolveSuperProfile, usableSuperProfiles, type ProfileRef } from '../super/resolveProfile.js';
 import { extractRecallKeywords, searchVisibleMemories } from '../repositories/memories.js';
 import { toMatchQuery } from './search.js';
@@ -28,7 +30,7 @@ import {
   searchAgentConversations,
 } from './agentSearch.js';
 import { literalTokens } from '../searchSnippets.js';
-import { touchSpawnToken } from '../spawn/tokens.js';
+import { peekSpawnToken, touchSpawnToken } from '../spawn/tokens.js';
 import type { FileRoutesNodeHub } from './files.js';
 import type { SessionManager } from '../sessionManager.js';
 import type { AgentUsageDeps } from './agentUsage.js';
@@ -538,17 +540,47 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
         });
       }
     }
-    const fail = validateProposal(
+    // Await usage first: validate and createCard must run with no await between them, or
+    // parallel filings all pass the open-request limits.
+    const loadQuota = () => loadQuotaPct(deps.usage, (id) => catalogue.getProfile(id));
+    const validate = (agent: typeof superAgent, quotaPct: Awaited<ReturnType<typeof loadQuota>>) => validateProposal(
       c.db,
-      superAgent,
-      { conversationId: c.conversationId, origin: body.origin, drafts, ordered, sharedNotes },
+      agent,
+      { conversationId: c.conversationId, origin: body.origin as WorkRequestOrigin, drafts, ordered, sharedNotes },
       {
-        quotaPct: await loadQuotaPct(deps.usage, (id) => catalogue.getProfile(id)),
+        quotaPct,
         now: () => Date.now(),
         catalogue,
         remoteHostView: deps.remoteHostView,
       },
     );
+    let current = superAgent;
+    let fail = validate(current, await loadQuota());
+    const hasProfileGuess = profileResolutions.length > 0;
+    const hasNotes = !!sharedNotes || drafts.some((d) => d.notes);
+    let holdReason: string | null = null;
+    let notesCleared = false;
+    const only = drafts.length === 1 && !ordered ? drafts[0] : undefined;
+    const jev = getDecisionSettings(c.db);
+    if (!fail && only && hasNotes && !hasProfileGuess && body.origin === 'operator_asked'
+      && current.settings.autoApproveWorkRequests && current.settings.jevNoteCheck
+      && jev.enabled && jev.apiKey) {
+      // Before createCard, so the operator cannot edit the card while it is being checked.
+      holdReason = await checkCardNotes(jev, {
+        operatorAsked: only.intentQuote,
+        goal: only.goal,
+        doneWhen: only.doneWhen ?? '',
+        notes: [only.notes, sharedNotes].filter(Boolean).join('\n\n'),
+      }, c.conversationId);
+      notesCleared = holdReason === null;
+      // The session, settings, grants and limits may have changed during the call.
+      const quotaPct = await loadQuota();
+      current = getSuper(c.db, superAgent.id) ?? superAgent;
+      fail = validate(current, quotaPct);
+      notesCleared &&= current.settings.jevNoteCheck
+        && getDecisionSettings(c.db).enabled
+        && !!peekSpawnToken(c.token);
+    }
     if (fail) {
       if (LIMIT_CODES.has(fail.code)) {
         recordDecision(c.db, superAgent.id, 'limit_hit', null, { code: fail.code });
@@ -569,8 +601,8 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
       drafts,
       ordered,
       sharedNotes,
+      holdReason,
     });
-    const hasProfileGuess = profileResolutions.length > 0;
     recordDecision(
       c.db,
       superAgent.id,
@@ -578,11 +610,11 @@ export function registerSuperAgentRoutes(app: Express, deps: SuperAgentRouteDeps
       card.id,
       hasProfileGuess ? { profileResolutions } : {},
     );
-    const canAutoApprove = superAgent.settings.autoApproveWorkRequests
+    const canAutoApprove = current.settings.autoApproveWorkRequests
       && body.origin === 'operator_asked'
       && !hasProfileGuess
-      // Plans and notes always need one click: long agent-written text must be read first.
-      && !ordered && !sharedNotes && !drafts.some((d) => d.notes);
+      // Plans always need one click; so do notes, unless the Jev note check passed.
+      && !ordered && (!hasNotes || notesCleared);
     if (canAutoApprove) {
       try {
         const approved = await approveCard(c.db, {

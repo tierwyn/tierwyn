@@ -200,6 +200,12 @@ export function SuperCardView({
         )}
       </div>
 
+      {card.holdReason && (
+        <div className="super-card-banner super-card-banner--decision">
+          Waiting for you. {card.holdReason}.
+        </div>
+      )}
+
       <SuperNotesField
         label={`Shared notes — sent to every project in this ${isPlan ? 'plan' : 'card'}`}
         value={draft.sharedNotes ?? ''}

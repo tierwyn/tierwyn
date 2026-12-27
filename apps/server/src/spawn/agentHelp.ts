@@ -291,7 +291,7 @@ A step is done only when its agent reports so and its work has stopped without a
 
 - \`notes\` (per request, ≤4000 characters) and \`sharedNotes\` (top level, ≤4000, sent to **every** project on the card) work on any card. \`doneWhen\` is ≤300 characters.
 - Plain text only: hidden, zero-width, bidirectional and control characters are rejected.
-- Plans and cards with notes always need the operator's click, even with auto-approve on.
+- Plans and multi-request cards with notes always need the operator's click, even with auto-approve on. A single-request card with notes does too, unless the operator turned on the note check and it passes.
 
 ## 400 shapes
 

@@ -22,7 +22,8 @@ const here = dirname(fileURLToPath(import.meta.url));
  * 010 renames the `cursor-usage` plugin id to `grok-build-usage` (secrets, invocations, settings).
  * 011 adds schedule_jobs.fallback_profile_ids (nullable JSON array of catalogue ids).
  * 012 adds Coordinator plans: ordered steps, notes, card revision, outcome reporting.
- * The next new migration must be **13**.
+ * 013 adds super_cards.auto_approved and super_cards.hold_reason (Jev note check).
+ * The next new migration must be **14**.
  */
 export const migrations: Migration[] = [
   { version: 1, sql: readFileSync(join(here, '001_baseline.sql'), 'utf-8') },
@@ -37,4 +38,5 @@ export const migrations: Migration[] = [
   { version: 10, sql: '', up: renameCursorUsagePlugin },
   { version: 11, sql: readFileSync(join(here, '011_schedule_job_fallback_profile_ids.sql'), 'utf-8') },
   { version: 12, sql: readFileSync(join(here, '012_super_plans.sql'), 'utf-8') },
+  { version: 13, sql: readFileSync(join(here, '013_super_note_check.sql'), 'utf-8') },
 ];

@@ -8,6 +8,7 @@ Jev is TypeSafe's decision model (`POST /v1/systemone`, pinned model). Tierwyn c
 |---|---|---|---|
 | Notification filter | `notify` | Before a completion / inbound / run-ended notification | `enabled` + key |
 | Conversation auto-tagging | `autotag` | Detached, once per conversation, on a `done` turn | `enabled` + key + `autoTagEnabled` |
+| Coordinator card note check | `notes` | Before a single-request card with notes is stored | `enabled` + key + per-Coordinator `jevNoteCheck` and auto-approve; fails closed (the card waits). See [super-agent.md](super-agent.md#jev-note-check-jevnotecheck) |
 | Settings → Test probe | `test` | On demand | key only (ignores `enabled`) |
 
 `decide()` requires a `consumer`; every call and failure line from `decide.ts` carries it (`[decide] consumer=autotag model=… in=… ms=…`, failures `[decide] consumer=… failed: <reason>`). The notifier's own `[decide] verdict …` tuning line is notify-only and has no `consumer=`. The label is a closed union, so logs never carry free text. Logs never contain state, question text, tags, or the key.
@@ -41,7 +42,7 @@ Routes (cookie-only, registered with the Jev routes after `requireAuth`): `GET /
 
 ## Usage & cost
 
-Every System One call is recorded in the `decision_usage` table; one row per `callSystemOne` invocation, so 429 retries collapse into the final result. Rows are content-free: `ts`, `consumer` (`notify` | `autotag` | `test` | `memory`), nullable `conversation_id` (no foreign key, billing history survives conversation deletion), `model`, `input_tokens` / `output_tokens` (NULL when the response lacked `usage` or the call failed), `latency_ms`, and `outcome` (`ok` or the safe reason `callSystemOne` throws: `timeout`, `network error`, `bad response`, `http NNN`). Failed calls are recorded too, which gives rate-limit visibility (`http 429 ×3`). A `200` that fails validation still records its parsed token counts because TypeSafe billed it.
+Every System One call is recorded in the `decision_usage` table; one row per `callSystemOne` invocation, so 429 retries collapse into the final result. Rows are content-free: `ts`, `consumer` (`notify` | `autotag` | `test` | `memory` | `notes`), nullable `conversation_id` (no foreign key, billing history survives conversation deletion), `model`, `input_tokens` / `output_tokens` (NULL when the response lacked `usage` or the call failed), `latency_ms`, and `outcome` (`ok` or the safe reason `callSystemOne` throws: `timeout`, `network error`, `bad response`, `http NNN`). Failed calls are recorded too, which gives rate-limit visibility (`http 429 ×3`). A `200` that fails validation still records its parsed token counts because TypeSafe billed it.
 
 ### Consumer: `memory` (background memory check)
 

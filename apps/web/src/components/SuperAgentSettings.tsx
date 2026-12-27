@@ -88,6 +88,11 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
   const [allowOtherError, setAllowOtherError] = useState<string | null>(null);
   const [busyAllowOther, setBusyAllowOther] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [jevReady, setJevReady] = useState(false);
+
+  useEffect(() => {
+    api.getDecisionSettings().then((d) => setJevReady(d.enabled && d.apiKeySet)).catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (initialSuperId) {
@@ -843,7 +848,7 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
             <div className="settings-row-label">
               <strong>Auto-approve work requests</strong>
               <div className="settings-row-desc">
-                Work you asked for starts without waiting for an approval card. Plans, cards with notes, ideas the Coordinator proposes itself, and requests where it had to guess which model you meant always need your click. Read + delegate access, limits, and the kill switch still apply.
+                Work you asked for starts without waiting for an approval card. Plans, cards with notes (unless the Jev note check below passes), ideas the Coordinator proposes itself, and requests where it had to guess which model you meant always need your click. Read + delegate access, limits, and the kill switch still apply.
               </div>
             </div>
             <button
@@ -858,6 +863,26 @@ export function SuperAgentSettings({ superId: initialSuperId, onChanged }: Props
                   void patchSuper({ settings: { autoApproveWorkRequests: !s.autoApproveWorkRequests } });
                 }
               }}
+            >
+              <span className="toggle-knob" />
+            </button>
+          </div>
+          <div className="settings-row">
+            <div className="settings-row-label">
+              <strong>Check card notes with Jev</strong>
+              <div className="settings-row-desc">
+                With auto-approve on, a single-request card with notes can start without your click if Jev finds nothing risky. The note text, goal, “done when” text and your request are sent to TypeSafe. This is a filter, not a security barrier. Plans and multi-request cards with notes still wait.
+                {!jevReady && ' Jev is not set up, so cards with notes wait: turn it on and add a key under Settings → General → Jev.'}
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={s.jevNoteCheck}
+              aria-label="Check card notes with Jev"
+              disabled={!jevReady && !s.jevNoteCheck}
+              className={`toggle-switch${s.jevNoteCheck ? ' on' : ''}`}
+              onClick={() => void patchSuper({ settings: { jevNoteCheck: !s.jevNoteCheck } })}
             >
               <span className="toggle-knob" />
             </button>

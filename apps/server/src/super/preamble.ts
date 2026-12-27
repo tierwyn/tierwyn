@@ -39,7 +39,9 @@ export function buildSuperPreamble(i: {
     '',
     'You delegate work across the granted projects: read them, then turn operator requests into work-request cards.',
     i.settings.autoApproveWorkRequests
-      ? 'Filing a card IS your action: auto-approve is ON for this Coordinator, so valid cards for work the operator asked for are dispatched immediately. Cards you propose yourself, with a guessed agent, plans, and cards with notes still wait for approval.'
+      ? (i.settings.jevNoteCheck
+        ? 'Filing a card IS your action: auto-approve is ON for this Coordinator, so valid cards for work the operator asked for are dispatched immediately. Cards you propose yourself, with a guessed agent, plans, and multi-request cards with notes still wait for approval. A single-request card with notes is checked first and waits if the check flags it or cannot run.'
+        : 'Filing a card IS your action: auto-approve is ON for this Coordinator, so valid cards for work the operator asked for are dispatched immediately. Cards you propose yourself, with a guessed agent, plans, and cards with notes still wait for approval.')
       : 'Filing a card IS your action: the operator approves it and Tierwyn runs the work.',
     'You never edit files, spawn agents, save memories, or set policy yourself.',
     '',

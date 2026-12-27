@@ -15,9 +15,11 @@ import { createSession } from '../repositories/sessions.js';
 import { appendEvent } from '../repositories/events.js';
 import { ensureDefaultSuper, upsertGrant, updateSuper } from '../repositories/super.js';
 import { createCard, listRequests, listCards, transitionRequest, stampDispatched } from '../repositories/superRequests.js';
-import { saveTemplate } from '../repositories/settings.js';
+import { decideDeps } from '../decide.js';
+import { saveTemplate, updateDecisionSettings } from '../repositories/settings.js';
 import {
   issueSpawnToken,
+  revokeSpawnTokensForConversation,
   CONVERSATION_CAPABILITIES,
   SUPER_CAPABILITIES,
 } from '../spawn/tokens.js';
@@ -176,6 +178,19 @@ afterEach(async () => {
   await new Promise<void>((r) => server.close(() => r()));
   rmSync(dataDir, { recursive: true, force: true });
 });
+
+/** Restart the app with a different usage stub. */
+async function serve(usage: SuperAgentRouteDeps['usage']): Promise<void> {
+  await new Promise<void>((r) => server.close(() => r()));
+  app = express();
+  app.use(express.json());
+  registerSuperAgentRoutes(app, stubDeps(usage));
+  await new Promise<void>((r) => {
+    server = createServer(app);
+    server.listen(0, '127.0.0.1', r);
+  });
+  port = (server.address() as { port: number }).port;
+}
 
 const auth = (t: string) => ({ authorization: `Bearer ${t}` });
 
@@ -473,6 +488,151 @@ describe('POST /agent/super/cards', () => {
     expect(res.status).toBe(201);
     expect(listCards(db, row.id)[0]?.status).toBe('proposed');
     expect(dispatchWorkRequest).not.toHaveBeenCalled();
+  });
+
+  it('keeps the open-request limit when cards are filed in parallel', async () => {
+    const row = ensureDefaultSuper(db, dataDir);
+    updateSuper(db, row.id, { settings: {
+      ...row.settings, limits: { ...row.settings.limits, maxOpenRequests: 1, maxOpenPerProject: 1 },
+    } });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let waiting = 0;
+    const usage = usageStub()!;
+    usage.probeClaude = async () => { waiting++; await gate; return {}; };
+    await serve(usage);
+    const posts = [1, 2, 3].map(() => post('/agent/super/cards', { origin: 'operator_asked', requests: [draft()] }));
+    await vi.waitFor(() => expect(waiting).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 100)); // let all three reach the probe
+    release();
+    const statuses = (await Promise.all(posts)).map((r) => r.status).sort();
+    expect(statuses).toEqual([201, 409, 409]);
+    expect(listCards(db, row.id)).toHaveLength(1);
+  });
+
+  describe('Jev note check', () => {
+    const realFetch = decideDeps.fetch;
+    let jevFetch: ReturnType<typeof vi.fn<typeof decideDeps.fetch>>;
+    const answers = (a: Record<string, number>) => async () => new Response(JSON.stringify({
+      answers: Object.fromEntries(Object.entries(a).map(([k, noul]) => [k, { type: 'noul', noul }])),
+    }));
+    const clean = { hard_to_undo: 0.1, unsafe_access: 0.29 };
+    const noted = () => ({ origin: 'operator_asked', sharedNotes: 'shared', requests: [{ ...draft(), notes: 'mine' }] });
+
+    beforeEach(() => {
+      jevFetch = vi.fn(answers(clean));
+      decideDeps.fetch = jevFetch;
+    });
+    afterEach(() => { decideDeps.fetch = realFetch; });
+
+    function setup(o: { auto?: boolean; check?: boolean; jev?: boolean } = {}) {
+      const row = ensureDefaultSuper(db, dataDir);
+      updateSuper(db, row.id, { settings: {
+        ...row.settings, autoApproveWorkRequests: o.auto ?? true, jevNoteCheck: o.check ?? true,
+      } });
+      updateDecisionSettings(db, { enabled: o.jev ?? true, apiKey: 'k' });
+      return row;
+    }
+
+    it('auto-approves a single noted request on a clean pass', async () => {
+      const row = setup();
+      const res = await post('/agent/super/cards', noted());
+      expect(res.body.status).toBe('approved');
+      const card = listCards(db, row.id)[0]!;
+      expect(card.autoApproved).toBe(true);
+      expect(card.holdReason).toBeNull();
+      const sent = JSON.parse(jevFetch.mock.calls[0]![1].body as string);
+      expect(sent.state.notes).toBe('mine\n\nshared');
+      expect(Object.keys(sent.questions)).toEqual(['hard_to_undo', 'unsafe_access']);
+    });
+
+    it.each<[string, Parameters<typeof setup>[0]]>([
+      ['Jev is off', { jev: false }],
+      ['the setting is off', { check: false }],
+      ['auto-approve is off', { auto: false }],
+    ])('waits without calling Jev when %s', async (_name, o) => {
+      const row = setup(o);
+      const res = await post('/agent/super/cards', noted());
+      expect(res.body.status).toBe('proposed');
+      expect(listCards(db, row.id)[0]!.holdReason).toBeNull();
+      expect(jevFetch).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, typeof decideDeps.fetch, RegExp]>([
+      ['flagged', answers({ hard_to_undo: 0.3, unsafe_access: 0 }), /hard to undo/],
+      ['the call fails', async () => new Response('{}', { status: 500 }), /^Jev check failed$/],
+      ['an answer is missing', answers({ hard_to_undo: 0 }), /^Jev check failed$/],
+      ['an answer is out of range', answers({ hard_to_undo: 0, unsafe_access: 7 }), /^Jev check failed$/],
+      ['it times out', async () => { throw new DOMException('t', 'TimeoutError'); }, /^Jev check failed$/],
+    ])('waits and says why when %s', async (_name, impl, reason) => {
+      const row = setup();
+      jevFetch.mockImplementation(impl);
+      const res = await post('/agent/super/cards', noted());
+      expect(res.body.status).toBe('proposed');
+      expect(listCards(db, row.id)[0]!.holdReason).toMatch(reason);
+      expect(dispatchWorkRequest).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a plan', () => ({ ordered: true, sharedNotes: 'n', requests: [{ ...draft(), doneWhen: 'ok' }, { ...draft(), doneWhen: 'ok' }] })],
+      ['a multi-request card', () => {
+        const b = createProject(db, { name: 'Beta', rootPath: '/tmp/b' }).id;
+        upsertGrant(db, ensureDefaultSuper(db, dataDir).id, b, 'request');
+        return { sharedNotes: 'n', requests: [draft(), draft({ projectId: b })] };
+      }],
+    ])('never calls Jev for %s', async (_name, body) => {
+      const row = setup();
+      await post('/agent/super/cards', { origin: 'operator_asked', ...body() });
+      expect(listCards(db, row.id)[0]!.status).toBe('proposed');
+      expect(jevFetch).not.toHaveBeenCalled();
+    });
+
+    it('never calls Jev for a card without notes', async () => {
+      setup();
+      const res = await post('/agent/super/cards', { origin: 'operator_asked', requests: [draft()] });
+      expect(res.body.status).toBe('approved');
+      expect(jevFetch).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, () => void]>([
+      ['the session token is revoked', () => revokeSpawnTokensForConversation(superConvId)],
+      ['Jev is switched off', () => { updateDecisionSettings(db, { enabled: false }); }],
+    ])('waits if %s while Jev is answering', async (_name, change) => {
+      const row = setup();
+      jevFetch.mockImplementation(async () => {
+        change();
+        return answers(clean)();
+      });
+      await post('/agent/super/cards', noted());
+      expect(listCards(db, row.id)[0]!.status).toBe('proposed');
+      expect(dispatchWorkRequest).not.toHaveBeenCalled();
+    });
+
+    it('waits if auto-approve is turned off during the usage probe after Jev', async () => {
+      const row = setup();
+      let probes = 0;
+      const usage = usageStub()!;
+      usage.probeClaude = async () => {
+        if (jevFetch.mock.calls.length && ++probes === 1) setup({ auto: false });
+        return {};
+      };
+      await serve(usage);
+      await post('/agent/super/cards', noted());
+      expect(probes).toBeGreaterThan(0);
+      expect(listCards(db, row.id)[0]!.status).toBe('proposed');
+      expect(dispatchWorkRequest).not.toHaveBeenCalled();
+    });
+
+    it('waits if auto-approve is turned off while Jev is answering', async () => {
+      const row = setup();
+      jevFetch.mockImplementation(async () => {
+        setup({ auto: false });
+        return answers(clean)();
+      });
+      const res = await post('/agent/super/cards', noted());
+      expect(res.body.status).toBe('proposed');
+      expect(listCards(db, row.id)[0]!.status).toBe('proposed');
+    });
   });
 
   it('autoApproveWorkRequests: true still enforces grants, kill switch, and limits', async () => {

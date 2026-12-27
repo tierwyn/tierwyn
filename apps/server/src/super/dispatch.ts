@@ -40,8 +40,10 @@ export function buildWorkPrompt(
   superName: string,
   sharedNotes = '',
   step?: StepContext,
+  autoApproved = false,
 ): string {
-  const lines = [`Requested by ${superName} (approved by the operator).`];
+  const approval = autoApproved ? 'approved automatically under a setting the operator turned on' : 'approved by the operator';
+  const lines = [`Requested by ${superName} (${approval}).`];
   if (step) lines.push(`This is step ${step.n} of ${step.total} in a plan. Do only this step.`);
   if (req.attempt > 1) {
     lines.push('This step is being tried again. Check the current state before repeating anything.');
@@ -50,7 +52,11 @@ export function buildWorkPrompt(
   if (quote) lines.push(`Operator's words: "${quote}"`);
   lines.push(`Goal: ${req.goal}`);
   if (req.doneWhen) lines.push(`Done when: ${req.doneWhen}`);
-  if (req.notes) lines.push('', 'Notes drafted by the Coordinator and approved by the operator:', req.notes);
+  if (req.notes) {
+    lines.push('', autoApproved
+      ? 'Notes drafted by the Coordinator, approved automatically (the operator did not review them):'
+      : 'Notes drafted by the Coordinator and approved by the operator:', req.notes);
+  }
   if (sharedNotes) {
     lines.push('', `Shared with every project in this ${step ? 'plan' : 'request'}:`, sharedNotes);
   }
@@ -148,7 +154,7 @@ async function dispatchClaimed(
   const name = superNameOf(db, req.superId);
   const card = getCard(db, req.cardId)!;
   const step = card.ordered ? stepContext(db, deps, req) : undefined;
-  const text = buildWorkPrompt(req, name, card.sharedNotes, step);
+  const text = buildWorkPrompt(req, name, card.sharedNotes, step, card.autoApproved);
   const superRequest = { workRequestId: req.id, superId: req.superId, superName: name };
 
   try {
