@@ -1,6 +1,12 @@
 # Agent schedule creation: discoverability weaknesses and fixes
 
-Status: implemented, uncommitted. Written after two field reports from agents asked to
+Status: implemented. This is a historical design note; for current behaviour see
+[scheduled-jobs.md](scheduled-jobs.md). Two things have changed since it was written:
+`?resolve=` now needs a schedule or spawn bearer token, and agent-created jobs are no longer
+always disabled (one-shots are created enabled unless approval, safe mode or settings say
+otherwise; interval jobs start disabled unless recurring agent schedules are allowed).
+
+Written after two field reports from agents asked to
 create a recurring schedule; one succeeded only after side-channel database access, one
 failed entirely and never found the scheduler.
 

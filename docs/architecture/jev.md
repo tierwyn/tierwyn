@@ -9,6 +9,7 @@ Jev is TypeSafe's decision model (`POST /v1/systemone`, pinned model). Tierwyn c
 | Notification filter | `notify` | Before a completion / inbound / run-ended notification | `enabled` + key |
 | Conversation auto-tagging | `autotag` | Detached, once per conversation, on a `done` turn | `enabled` + key + `autoTagEnabled` |
 | Coordinator card note check | `notes` | Before a single-request card with notes is stored | `enabled` + key + per-Coordinator `jevNoteCheck` and auto-approve; fails closed (the card waits). See [super-agent.md](super-agent.md#jev-note-check-jevnotecheck) |
+| Memory check | `memory` | Detached, after an agent saves a memory | `enabled` + key + `memoryCheckEnabled`; fails open. See [below](#consumer-memory-background-memory-check) |
 | Settings → Test probe | `test` | On demand | key only (ignores `enabled`) |
 
 `decide()` requires a `consumer`; every call and failure line from `decide.ts` carries it (`[decide] consumer=autotag model=… in=… ms=…`, failures `[decide] consumer=… failed: <reason>`). The notifier's own `[decide] verdict …` tuning line is notify-only and has no `consumer=`. The label is a closed union, so logs never carry free text. Logs never contain state, question text, tags, or the key.
@@ -40,10 +41,6 @@ Built-ins (24, in `packages/shared/src/conversationTagCatalogue.ts`) each carry 
 
 Routes (cookie-only, registered with the Jev routes after `requireAuth`): `GET /settings/tag-catalogue` → `{ builtins, catalogue }`; `POST /settings/tag-catalogue` takes the whole `{ custom, disabledBuiltins }` document, 400 `{ error }` on invalid input.
 
-## Usage & cost
-
-Every System One call is recorded in the `decision_usage` table; one row per `callSystemOne` invocation, so 429 retries collapse into the final result. Rows are content-free: `ts`, `consumer` (`notify` | `autotag` | `test` | `memory` | `notes`), nullable `conversation_id` (no foreign key, billing history survives conversation deletion), `model`, `input_tokens` / `output_tokens` (NULL when the response lacked `usage` or the call failed), `latency_ms`, and `outcome` (`ok` or the safe reason `callSystemOne` throws: `timeout`, `network error`, `bad response`, `http NNN`). Failed calls are recorded too, which gives rate-limit visibility (`http 429 ×3`). A `200` that fails validation still records its parsed token counts because TypeSafe billed it.
-
 ### Consumer: `memory` (background memory check)
 
 When `memoryCheckEnabled` is turned on (Settings → General → Jev), saved memories are classified by Jev in the background:
@@ -51,7 +48,11 @@ When `memoryCheckEnabled` is turned on (Settings → General → Jev), saved mem
 - A suspicious verdict sets `status = 'flagged'`, hiding the memory from prompt recall and agent search until reviewed and approved by the operator in the Memories modal.
 - Fails open: if Jev times out or encounters an error, the memory remains active.
 
-Recording is fail-closed in the other direction: it is wrapped in its own try/catch (`decideDeps.record`, wired to `insertDecisionUsage` at boot), so a DB error never changes Jev's answer. Non-integer / negative / non-numeric token values are stored as NULL.
+## Usage & cost
+
+Every System One call is recorded in the `decision_usage` table; one row per `callSystemOne` invocation, so 429 retries collapse into the final result. Rows are content-free: `ts`, `consumer` (`notify` | `autotag` | `test` | `memory` | `notes`), nullable `conversation_id` (no foreign key, billing history survives conversation deletion), `model`, `input_tokens` / `output_tokens` (NULL when the response lacked `usage` or the call failed), `latency_ms`, and `outcome` (`ok` or the safe reason `callSystemOne` throws: `timeout`, `network error`, `bad response`, `http NNN`). Failed calls are recorded too, which gives rate-limit visibility (`http 429 ×3`). A `200` that fails validation still records its parsed token counts because TypeSafe billed it.
+
+Recording never affects the result: it is wrapped in its own try/catch (`decideDeps.record`, wired to `insertDecisionUsage` at boot), so a DB error never changes Jev's answer. Non-integer / negative / non-numeric token values are stored as NULL.
 
 **Pricing:** $0.042 per 1M input tokens, output free (`JEV_INPUT_USD_PER_MTOK` in `repositories/decisionUsage.ts`). Cost is computed at read time, never stored, so changing the constant re-prices history. At ~200–400 input tokens per call this is fractions of a cent per day.
 

@@ -319,7 +319,7 @@ Each registry server carries a `placement` (`auto` | `agent` | `hub`): `agent` s
 
 Per-host **Allow agent env secrets** (`allowAgentEnvSecrets`, default **off**). With the toggle on, the per-agent env stored in the hub vault (Settings → Agents → Environment, `env.<agentType>.<NAME>` under the agent vault) is replicated to the node over the `agentEnv.sync` RPC:
 
-- Values go over the host's WebSocket link into **node memory only**; nothing is written to node disk; are lost on node restart, and are re-sent on the next reconnect.
+- Values go over the host's WebSocket link into **node memory only**; nothing is written to node disk; values are lost on node restart and are re-sent on the next reconnect.
 - **Plaintext guard:** if the host was enrolled against a non-loopback `http://` hub URL, the hub refuses to send values over the unencrypted link and delivers only the managed variable **names** (still enough for the login badge and child-env scrub), logging `[hub] refusing to send agent env secrets over plaintext ws:// to non-loopback host <id>`. Loopback `http://` (`localhost`, `127.*`, `::1`) is exempt; put a TLS reverse proxy in front to get values on a LAN.
 - The hub sends values only for agents the host allows. Every vault-managed name is still scrubbed from the node's other children, as on the hub.
 - With the toggle on, the vault value **beats `node.env`** for its agent.

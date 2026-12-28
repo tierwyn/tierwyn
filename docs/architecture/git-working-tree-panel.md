@@ -23,7 +23,10 @@ Pushing committed changes to configured remotes (`origin`) is supported.
   Closing the diff (Esc, ✕, overlay, **Close**) returns straight to the working tree panel; the pen icon in the diff header opens the file view/editor instead.
 - **Generate / Regenerate** fills the commit message box from the `commit` sidecar (Settings → Direct LLM). Overwrites the box; the operator still presses **Commit**.
 - **Commit** records **only the index** with a message + confirm step (supports Ctrl+Enter shortcut).
-- **Push to origin** pushes committed changes to the configured remote when remotes are available, with confirmation on protected branches.
+- **Push to origin** pushes committed changes to `origin` (shown when remotes are configured), with confirmation on `main` / `master` or while an agent is live on the tree.
+- **Discard** (tracked file, restores it to the index) and **Delete** (untracked file) on unstaged rows, each behind a confirm.
+- **Fetch** / **Pull** (fast-forward only), **Stash** (includes untracked files) / **Pop stash**.
+- Branch switching and creation, worktree creation, and a commit-history browser.
 
 Vocabulary is **Stage / Unstage**, never Track.
 
@@ -63,7 +66,7 @@ FileModal's diff is `git diff HEAD -- <file>`: **combined staged + unstaged vs H
 - **Cookie session only**: routes mount after `requireAuth`; spawn/schedule bearers cannot call them.
 - **Cwd allow-list**: project `rootPath` or a worktree of that repo (stored conversation workdir or `git worktree list` entry).
 - **Pathspec validation**: no `..`, no `.git` segments, no symlink escape; `index.lock` surfaces as git stderr (409 when locked).
-- Pre-commit hooks run; no `--no-verify`.
+- Repository hooks (pre-commit included) are **disabled** unless the server runs with `TIERWYN_GIT_RUN_HOOKS=1`.
 - **Commit-message LLM input** is `git diff --cached` + `git log --format=%s` only; no transcripts, env, or vault. The generated message (subject + short body) is model output over untrusted repo content; always read the diff you are committing.
 
 ---
@@ -91,7 +94,8 @@ short sha, upstream, state: `current` / `merged into <target>` / `unmerged`).
   path, state: `clean` / `dirty` / `locked` / `detached` / `N agent(s)`). The
   project root has no row. **Remove** is disabled for the main worktree, a
   **locked** worktree (`force` does not override; unlock from a terminal), and
-  a checkout with live agents. A **dirty** worktree needs the **Remove anyway
+  a checkout with live agents; one that contains other worktrees is refused
+  until those are removed. A **dirty** worktree needs the **Remove anyway
   (force)** checkbox (its uncommitted and untracked files are discarded
   permanently); a detached HEAD is called out because its commits live on no
   branch. Removing the tree that was selected in the switcher falls back to the

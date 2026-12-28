@@ -127,7 +127,8 @@ never appear in response bodies, logs, audit rows, or error strings.
 ### Set / clear
 
 - `PUT /plugins/:id/credentials/:key` `{ value }`; cookie only. 404
-  unknown plugin; 400 undeclared or blocklisted key; 400 empty value;
+  unknown plugin; 400 undeclared or blocklisted key; 400 value empty, shorter than 8 or
+  longer than 4096 characters;
   503 when the vault is unavailable. Success returns the same status-only
   payload as `GET /plugins`. The value is never echoed.
 - `DELETE /plugins/:id/credentials/:key` removes the vault row. An env
@@ -170,7 +171,9 @@ reflects which source actually served (`plugin` vs `built-in`). See
 1. `PORT`, `HOST` (listen-port theft)
 2. `SESSION_SECRET`, `OPERATOR_PASSWORD_HASH`, `TIERWYN_PLUGIN_VAULT_KEY`
 3. every plugin-declared credential key
-4. each comma-token of `TIERWYN_CHILD_ENV_DENY`
+4. `TIERWYN_DB`, `SPAWN_TOKEN`, `TIERWYN_AA_API_KEY` and every `TIERWYN_MCP_*`
+5. each comma-token of `TIERWYN_CHILD_ENV_DENY`
+6. every name held in the per-agent env vault (re-injected only for the matching agent type)
 
 then applies `extra`. `TIERWYN_LISTEN_PORT`, `PATH`, `HOME`, `OPENAI_API_KEY`,
 and `OPENAI_BASE_URL` survive; agent CLIs and preamble curls need them.
@@ -203,7 +206,7 @@ rejected for agents. Conversation/session ids come from the token
 entry, never the body. `agentCallable: false` is enforced inside `host.invoke()`,
 not by route shape. Usage plugins keep `usage.get` agent-callable (quota
 windows / remaining credits). Account identity and dashboard insights
-(`grok-build-usage` `insights.get`, Kilo profile name/email) stay on the
+(for example Kilo profile name/email) stay on the
 operator cookie path and the Settings → Agent Usage UI.
 
 ## Operator REST (cookie, after `requireAuth`)
@@ -219,7 +222,7 @@ operator cookie path and the Settings → Agent Usage UI.
 | GET | `/plugins/:id/invocations?limit=` | newest-first, limit clamp 1..200; `error` is already-safe text |
 | GET/POST | `/plugins/:id/…` | plugin `ctx.operatorRoute()` handlers; resolved at **request time** so routes registered during async `activate()` are reachable |
 
-Nothing is auto-installed: a fresh clone has an empty runtime `plugins/` (gitignored) and `GET /plugins` is `[]` until the operator imports a `.tar.gz`. First-party source lives in `plugin-src/<id>/`. Tracked archives in `plugin-archives/` (`firecrawl.tar.gz`, `gemini-image.tar.gz`, `grok-build-usage.tar.gz`, `kilo-usage.tar.gz`, `openrouter-usage.tar.gz`, `zai-usage.tar.gz`) are for import via Settings → Plugins (or `POST /plugins`); they are **not** extracted into the scan dir at boot. Rebuild them with `npm run package:plugins`.
+Nothing is auto-installed: a fresh clone has an empty runtime `plugins/` (gitignored) and `GET /plugins` is `[]` until the operator imports a `.tar.gz`. First-party source lives in `plugin-src/<id>/`. Tracked archives in `plugin-archives/` (`firecrawl`, `gemini-audiobook`, `gemini-image`, `gemini-music`, `gemini-podcast`, `gemini-video`, `kilo-usage`, `openrouter-usage`, `zai-usage`) are for import via Settings → Plugins (or `POST /plugins`); they are **not** extracted into the scan dir at boot. Rebuild them with `npm run package:plugins`.
 
 Upgrading an existing checkout that previously had tracked source in `plugins/`: restore instance files **before** the next API restart (keeps existing `plugin.json`):
 
@@ -229,7 +232,7 @@ npm run package:plugins -- --out /tmp/tierwyn-plugin-archives \
   && ls plugins/*/index.js plugins/*/plugin.json
 ```
 
-(Expect 5 `index.js` + 5 `plugin.json`. `plugin-archives/*.tar.gz` in the repo can be used the same way if they are already current.)
+(Expect one `index.js` and one `plugin.json` per plugin. `plugin-archives/*.tar.gz` in the repo can be used the same way if they are already current.)
 
 `AUTH_DISABLED=true` collapses operator auth on these routes exactly as it
 does on `/spawn`; documented, not fixed (F13).
@@ -310,7 +313,9 @@ of 403-ing and **keeps** usageProvider capabilities the grant allows.
 `GET /agent/usage[/:target]` uses the same rule (`usage` **or** `plugins: '*'`).
 Operator-cookie callers are never restricted.
 
-Built-in: `all` (initial default). Plugins are not bundled, so custom profiles
+Built-in: `all` (initial default). The operator can pick another default with
+`POST /settings/capability-profiles/default { id }`; the default cannot be
+deleted. Plugins are not bundled, so custom profiles
 are created by the operator as needed; missing or unknown profiles fail closed
 to `minimal` (empty grant). Custom profiles are operator CRUD at
 `/settings/capability-profiles` (built-in ids reserved, 409; in-use profiles
@@ -350,6 +355,7 @@ agent can still read `/proc/<server-pid>/environ` (the kernel exposes the
 exec-time block: `delete process.env.X` does not alter it) and the
 world-readable `data/*.db`. The only structural fix is a separate UID for
 agent children (systemd `User=` + sandbox), which is out of scope for v1.
+The optional [agent sandbox](sandbox.md) narrows this for sandboxed agents.
 Phase 2's honest claim is the same: *server-held keys are not inherited by
 agent children and never transit an agent-visible API*; not *agents cannot
 obtain them*. The vault's real win is over DB backup/exfiltration, not the

@@ -50,7 +50,7 @@ DeepSeek Harness runs a one-shot as a private, locked-down session: the same `--
 
 | Limit | Value |
 |---|---|
-| Per attempt | the site's `timeoutSecs` (5–600 s; site defaults: transcribe 60, enhance 60, tts 60, describe 30, commit 120). Read-only agents use at least 120 s. |
+| Per attempt | the site's `timeoutSecs` (5–600 s; site defaults: transcribe 60, enhance 60, tts 60, describe 30, commit 120, btw 240; with nothing set, a Direct LLM route uses its profile's timeout and an agent route 60 s). Read-only agents use at least 120 s. |
 | Whole list | twice the per-attempt time; `enhance` and `commit` cap it at 150 s |
 | Later attempts | also bounded by the caller's outer deadline (HTTP request or lock), so the list never outlives the request |
 
@@ -62,7 +62,7 @@ Settings → Compaction holds `preferredProfileId` and `fallbackProfileIds`. Eac
 
 ## Spawn roles and scheduled jobs
 
-Both lists are evaluated by the same pre-start selector, in order. A model is skipped when it is disabled, missing, not installed on the project's host, host disconnected, limited (confirmed usage-limit card), refused by the current permission or MCP mode, unable to take images when the prompt has them, not allowed in an isolated project, Grok Bot, or a repeat. If nothing is usable the spawn or run fails with `All profiles unavailable: …`. A marker naming the skipped primary and the reason is added to the parent spawn line, the child transcript and the result. A job that resumes a bound conversation (`resume_conversation`, `inherit`) has no fallbacks.
+Both lists are evaluated by the same pre-start selector, in order. A model is skipped when it is disabled, missing, not installed on the project's host, host disconnected, limited (confirmed usage-limit card), refused by the current permission or MCP mode, unable to take images when the prompt has them, not allowed in an isolated project, Grok Bot, or a repeat. If nothing is usable the spawn or run fails with `All profiles unavailable: …`; a disconnected host ends the walk at once with `not available on host`. A marker naming the skipped primary and the reason is added to the parent spawn line, the child transcript and the result. A job that resumes a bound conversation (`resume_conversation`, `inherit`) has no fallbacks.
 
 ## Main chat and usage limits
 

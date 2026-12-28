@@ -41,7 +41,7 @@ Last Fast/Slow choice is remembered (`tierwyn.voice.dictationMode`, default Slow
 
 **Enhance with context** is the seamless path: one rewrite that both tidies the raw dictation (filler, punctuation, obvious STT errors) **and** resolves references from recent chat (`it`, `that bug`, `the file we discussed`). It is **not** cleanup then a second ✨.
 
-**Enhance with the project** is the same single rewrite, but the enhancer may read, search, and list files under the conversation's working directory, to correct file names, symbols, and speech-to-text errors that the repo confirms. It never edits files, runs shell, or carries out the prompt. It always uses the project prompt (Settings → Sidecar job routing → Enhance → Project-reads enhance prompt), with recent prose attached when there is any. The timeout is at least 120 s.
+**Enhance with the project** is the same single rewrite, but the enhancer may read, search, and list files under the conversation's working directory, to correct file names, symbols, and speech-to-text errors that the repo confirms. It never edits files, runs shell, or carries out the prompt. It always uses the project prompt (Settings → Sidecar LLMs → Sidecar job routing → Dictation enhance → Project-reads enhance prompt), with recent prose attached when there is any. The timeout is at least 120 s.
 
 ArrowUp/ArrowDown cycle the enabled rows; Enter picks; Escape/Cancel never records.
 
@@ -54,9 +54,9 @@ The ✨ button on the input bar is unchanged (Quick / Context / Enhance with the
 | Path | Needs |
 |---|---|
 | Fast | Whisper binary + model |
-| Slow → Cleanup only | Whisper + Voice cleanup enabled/configured. If cleanup is off, Slow-No is effectively Fast (raw transcript). |
-| Slow → Enhance with context | Whisper + **Settings → General → Prompt enhancer** (provider + model). Same connection as ✨. |
-| Slow → Enhance with the project | Whisper + Settings → Sidecar job routing → Enhance: an agent row whose adapter supports read-only one-shot, **or** a direct row with "Adapter/Model for project reads" set. The conversation needs an absolute working directory (checked when it runs). |
+| Slow → Cleanup only | Whisper + Voice cleanup enabled (Settings → Voice) with a model (Settings → Sidecar LLMs). If cleanup is off, Slow-No is effectively Fast (raw transcript). |
+| Slow → Enhance with context | Whisper + **Settings → Sidecar LLMs → Dictation enhance** (a model for the job). Same connection as ✨. |
+| Slow → Enhance with the project | Whisper + Settings → Sidecar LLMs → Dictation enhance: an agent row whose adapter supports read-only one-shot, **or** a direct row with "Adapter/Model for project reads" set. The conversation needs an absolute working directory (checked when it runs). |
 
 If enhance is not configured, **Enhance with context** is disabled with a settings hint. **Cleanup only** still works. If project reads are not configured, the row is disabled with the reason from the server.
 

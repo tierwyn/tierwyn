@@ -13,7 +13,7 @@ peer messaging, built on top of the tree this page creates.
 
 ## Why
 
-Tierwyn drives 15 CLI agents plus the Grok Bot desktop app. Each can already use its *own* native
+Tierwyn drives 14 CLI agents plus the Grok Bot desktop app. Each can already use its *own* native
 sub-agent mechanism (Claude's Task tool, etc.). There was no way for Pi to
 delegate to Claude Code/Opus (or vice versa) and have that show up as
 first-class, tracked activity inside Tierwyn.
@@ -64,7 +64,8 @@ Two paths, either passes the gate:
 
 1. **Bearer token** (`Authorization: Bearer <ephemeral>`); for agent shell calls.
    The token is **minted per session, scoped to that conversation**, and
-   **revoked when the session ends** (30-min TTL backstop). Issuer lives at
+   **revoked when the session ends** (backstopped by a sliding idle TTL,
+   30 min by default). Issuer lives at
    `apps/server/src/spawn/tokens.ts` (`issueSpawnToken` /
    `validateSpawnToken` / `revokeSpawnTokensForSession`). Nothing is read from
    the env, written to disk, or shared across conversations.
@@ -74,7 +75,7 @@ The token check runs even when `AUTH_DISABLED=true`, so dev and prod behave
 identically. Because tokens are session-scoped, a token stolen from logs or
 DB-persisted events is useless after the issuing session ends, and live
 tokens are scrubbed from persisted events before they hit the DB
-(`repositories/events.ts` → `redactSpawnTokens()`), so they never appear in
+(`repositories/events.ts` → `redactAll()`), so they never appear in
 the DB file or the `/conversations/:id/transcript` REST output.
 
 The route is mounted **before** `requireAuth` so bearer-token agent calls
@@ -86,13 +87,13 @@ The route is mounted **before** `requireAuth` so bearer-token agent calls
 // Request (agent shell or UI)
 {
   "parentConversationId": "C1",          // required
-  "profileId": "claude-code:opus-4.8",   // exactly one of profileId | role
+  "profileId": "claude-code:opus-4.8",   // profileId and/or role (both must agree)
   "role": "reviewer",                    // optional; resolves via template
   "prompt": "audit the auth changes",
   "wait": true,                          // true = block + return prose
-  "workdir": "worktree",                 // "shared" | "worktree"; default = target profile
+  "workdir": "worktree",                 // "shared" | "worktree"; see Workdir for precedence
   "confirmShared": false,                // ack non-git fallback (see Workdir)
-  "notifyParent": false                  // async only; re-feed result into parent's turn
+  "notifyParent": false                  // async only; re-feed result into parent's turn (default true when wait is not set)
 }
 
 // Response (sync)
@@ -107,7 +108,7 @@ The route is mounted **before** `requireAuth` so bearer-token agent calls
 
 ### Handler flow
 
-1. **Auth**: bearer XOR operator cookie.
+1. **Auth**: bearer token or operator cookie.
 2. **Validate parent**: exists; rejected with 400 `depth limit` once its
    spawn-policy depth reaches `MAX_SPAWN_DEPTH` (`apps/server/src/spawn/config.ts`,
    default 5, env `TIERWYN_MAX_SPAWN_DEPTH`). Bearer spawns are also capped per
@@ -182,7 +183,7 @@ A spawn child on grok-bot:
 
 ### Result handling
 
-The watcher (`watchChildResult` in `routes/spawn.ts`) subscribes to the
+The watcher (`watchChildResult` in `spawn/watch.ts`) subscribes to the
 child's event stream via `sessionHub` and resolves on any of:
 
 - **`session_ended`**: adapter emitted `'end'` and `SessionManager.cleanup()`
@@ -191,9 +192,11 @@ child's event stream via `sessionHub` and resolves on any of:
   Explicitly handled because claude-agent-sdk holds the subprocess stdin open
   after `result` for follow-up turns: `session_ended` may never fire on a
   successful child.
-- **stall**: no `message`/`tool_call`/`tool_result` for 5 min
-  (`HEARTBEAT_STALL_MS`). Watcher rejects, `onStalled` force-stops the wedged
-  session so its record doesn't park in the breadth-cap count.
+- **stall**: no event of any kind from the child for the spawn stall timeout
+  (15 min by default, `HEARTBEAT_STALL_MS`; adjustable in Settings). Watcher
+  rejects, `onStalled` force-stops the wedged session so its record doesn't
+  park in the breadth-cap count. The parent is told even with
+  `notifyParent:false`.
 
 Accumulated `message` chunks become the prose for the `◀ result:` marker.
 
@@ -217,26 +220,26 @@ defences now stack to keep the parent informed:
    to the operator.
 3. **Token-authorized GET endpoint** (`GET /spawn/:childConversationId/result`): recovery path. Parent re-fetches the child's full transcript + assembled
    prose after the fact. Auth is the same per-turn spawn token OR operator
-   cookie. **Ancestry walk** (`spawn.ts:366-376`) is the load-bearing security
+   cookie. **Ancestry walk** (`isDescendedFrom` in `routes/spawn.ts`) is the load-bearing security
    property: walks `parent_conversation_id` upward and 403s if the chain
    doesn't contain the token's conversation. Prevents cross-conversation reads.
    Returns `{ conversationId, parentConversationId, prose, degenerate, events }`.
-4. **Auto-recover notify text** (`onResult` in `spawn.ts:293-304`), when the
+4. **Auto-recover notify text** (`onResult` in `routes/spawn.ts`), when the
    result is degenerate, the parent's `notifyParentSubagentResult` payload
    includes the exact GET path to re-fetch, so the parent LLM can self-recover
    without operator intervention.
 
 **Why per-turn tokens make this work at scale:** `issueSpawnToken` runs inside
-`handlePrompt` (`sessionManager.ts:536`), so a parent on turn *N* always holds a
+`handlePrompt` (`sessionManager.ts`), so a parent on turn *N* always holds a
 fresh token. The GET endpoint is scoped to the **parent conversation**, not the
 specific spawn moment; any turn's token reads any descendant, however old. The
-only real failure window is a single turn that burns >30 min of wall-clock
-before issuing a GET, in which case the preamble's standing 401-recovery
+only real failure window is a token that has sat idle past its TTL (the TTL
+slides on session events) before issuing a GET, in which case the preamble's standing 401-recovery
 instruction applies ("ask the user to re-inject").
 
 **Blast radius of one exfiltrated live token = the entire descendant subtree**
 (conversation-scoped GET). Acceptable for single-user localhost; the first thing
-to revisit if Tierwyn ever goes multi-tenant. TTL stays at 30 min; extending it
+to revisit if Tierwyn ever goes multi-tenant. The default idle TTL is 30 min; extending it
 would grow the in-window exfil replay surface without closing any real gap.
 
 ### Subprocess cleanup
@@ -250,7 +253,7 @@ cap slot for the next spawn.
 ### Heartbeat
 
 The watcher still ticks every `HEARTBEAT_INTERVAL_MS` (30s) of silence to
-detect stalls; tool activity (`tool_call`/`tool_result`) resets that clock,
+detect stalls; any child event (including tool activity) resets that clock,
 so a child busy with long tool calls is making progress, not stalled. The
 callback is a no-op: spawn no longer writes `heartbeat` markers into the
 parent transcript.
@@ -308,9 +311,26 @@ The parent's transcript also gets a plain notice when the child is scheduled to
 switch or wait, or when attempts run out. A resumed child reports its result up
 as usual. See [`conversation-timers.md`](./conversation-timers.md#usage-limit-auto-resume-auto-resume).
 
+## Talk-back, stop and push
+
+- `POST /spawn/:childId/message` (bearer or cookie): a parent sends text to a
+  descendant. JSON body `{ "parentConversationId", "text" }`, plus optional
+  `profileId` / `role`, `notifyParent`, `wait` (idle child only, not with
+  deferral; returns `result`), `fireInMs` / `fireAtMs` (deferred resume) and
+  `handoff` (`fresh` | `summary` | `transcript`, idle child only).
+- `POST /spawn/:childId/stop`: stops a strict descendant. JSON
+  `{ "parentConversationId", "graceMs" }` (default 3000, max 15000).
+- `POST /spawn/:childId/push` (cookie only): the operator pushes a child's last
+  reply to its parent; 409 while the child is mid-turn.
+
+Lateral (peer) messaging on the same message route is described in
+[Agent Mesh](agent-mesh.md).
+
 ## Workdir (Q13)
 
-Precedence: **request `workdir` → target profile's `defaultWorkdir` → `shared`.**
+Precedence: **manual choice (SpawnModal) → the conversation's pinned spawn
+workdir → request `workdir` → template role's `defaultWorkdir` → global default
+→ `shared`.** A pin beats an agent's request (the spawn marker says so).
 
 - `shared` → `cwd = project.rootPath`.
 - `worktree` on a git repo → `git worktree add` a sibling dir named after
@@ -428,7 +448,7 @@ dispatch immediately; the operator already authored the prompt.
 ```
 Agent (bearer)  →  POST /spawn[/raw]  →  202 { requestId, status: 'pending' }
 Operator (cookie) → POST /spawn/requests/:id/approve  →  dispatchSpawn() → child runs
-Operator (cookie) → POST /spawn/requests/:id/deny     →  request cancelled; parent notified
+Operator (cookie) → POST /spawn/requests/:id/deny     →  request denied; parent notified
 ```
 
 **Policy resolution** (`approvalRequired` in `routes/spawn.ts`):
@@ -453,8 +473,8 @@ that can't start until the operator returns).
 **Idempotent approve**: `approveSpawnRequest` is a compare-and-set on
 `status='pending'`; a double-click or second tab gets 409 `{ ok: false, status }`.
 
-**Lifecycle**: pending rows expire when the parent session ends (and via a TTL
-backstop sweep on every `GET /spawn/requests`). Deny emits a `✗ spawn denied`
+**Lifecycle**: pending rows survive the parent session ending; they expire only
+after 24 hours, by a lazy sweep when the queue is listed or approved. Deny emits a `✗ spawn denied`
 marker + a `subagent_notify` to the parent so it stops waiting on the child.
 
 **Preamble**: when `spawnApprovalRequired` is on, `buildDelegationPreamble`
@@ -478,7 +498,7 @@ approve regardless of which conversation is currently open.
 ### Capability filter (safe mode Phase 4)
 
 When the parent conversation is in a permission mode (`interactionMode !==
-'bypass'`), bypass-only adapters cannot honour per-tool gates. Three enforcement
+'bypass'`), bypass-only adapters cannot honour per-tool gates. Four enforcement
 points keep them out of the delegation path:
 
 1. **`/profiles` response**: each row is stamped with a derived
@@ -497,7 +517,8 @@ points keep them out of the delegation path:
    internally (next section), but the role itself must be a capable agent.
 
 Permission-capable adapters: `claude-code`, `codex`, `hermes`, `grok-build`,
-`kiro`, `qwen`, `kimi`, `grok-bot`
+`kiro`, `qwen`, `kimi`, `opencode`, `kilocode`, `antigravity`, `copilot`,
+`grok-bot`
 (`PERMISSION_CAPABLE_ADAPTERS` in `packages/shared/src/profiles.ts`). All
 others are bypass-only.
 
@@ -526,8 +547,9 @@ emits `interaction_request`, nothing answers it, the subprocess sleeps.
 
 ## Schema
 
-Spawn columns on `conversations` / `agent_models` (pre-release migration 016,
-now part of `001_baseline.sql`):
+Spawn columns on `conversations` / `agent_models` as originally added
+(historical: pre-release migration 016, now part of `001_baseline.sql`, which
+has since added `max_grandchild_spawns` and no longer has `default_workdir`):
 
 ```sql
 ALTER TABLE conversations ADD COLUMN parent_conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE;
@@ -543,17 +565,18 @@ ALTER TABLE agent_models ADD COLUMN default_workdir TEXT;
 
 ```ts
 maxConcurrentSpawns?: number;   // 0/unset = spawning disabled
-defaultWorkdir?: 'shared' | 'worktree';
+maxGrandchildSpawns?: number;   // cap for non-root parents
 ```
 
-Both round-trip through the catalogue CRUD/editor
+`defaultWorkdir` belongs to a template role, not to the profile. The caps round-trip through the catalogue CRUD/editor
 (`apps/web/src/components/CatalogueSettings.tsx`).
 
 ## Files at a glance
 
 **Server:**
 - `apps/server/src/routes/spawn.ts`: `POST /spawn` (auth, validation,
-  breadth cap, workdir, markers, sync/async, bypass dispatch) +
+  breadth cap, workdir, markers, sync/async, bypass dispatch), `/message`,
+  `/stop`, `/push`, approval queue +
   `GET /spawn/:childConversationId/result` (token-authorized transcript fetch
   with ancestry walk)
 - `apps/server/src/worktree.ts`: `isGitRepo`, `createWorktree`
@@ -574,7 +597,8 @@ Both round-trip through the catalogue CRUD/editor
 **Shared:**
 - `packages/shared/src/domain.ts`: `Workdir`, `SpawnTemplate`,
   `Conversation.parentConversationId/templateName/workdirPath`
-- `packages/shared/src/profiles.ts`: `maxConcurrentSpawns`, `defaultWorkdir`
+- `packages/shared/src/profiles.ts`: `maxConcurrentSpawns`, `maxGrandchildSpawns`
+- `packages/shared/src/spawnPolicy.ts`: `resolveSpawnWorkdir`
 - `packages/shared/src/protocol.ts`: `SpawnRequest`, `SpawnResponse`,
   `SpawnResultResponse` (GET `/spawn/:id/result`), `CreateConversationRequest.templateName`
 - `packages/shared/src/events.ts`: `SpawnMarker`
@@ -587,7 +611,7 @@ Both round-trip through the catalogue CRUD/editor
 - `apps/web/src/components/OutputPane.tsx`; marker rendering
 - `apps/web/src/components/Sidebar.tsx`; nested children
 - `apps/web/src/components/CatalogueSettings.tsx`:
-  `maxConcurrentSpawns`/`defaultWorkdir` editor fields
+  spawn-cap editor fields
 
 ## Sharp edges
 
@@ -622,6 +646,10 @@ Both round-trip through the catalogue CRUD/editor
 - Templates as a queryable table (Q9): JSON blob for now.
 
 ## Verified behaviour
+
+Historical test record (at that time the stall timeout was 5 minutes, heartbeat
+markers were written and a one-off SQL update set the cap to 1; fresh installs
+now have no cap set, so agent spawning is off until you set one).
 
 End-to-end test against prod after bypass + watcher patches:
 

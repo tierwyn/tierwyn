@@ -38,8 +38,9 @@ Every `TIERWYN_GROKBOT_WATCH_MS` (default 25 s) the watcher:
 
    When ownership moves between conversations, a **handover card** (`⇄ Grok Bot moved`)
    is posted in both the old and new owner conversations with a link to the other chat.
-4. Chats whose `newestEntryId` matches the persisted cursor are skipped; no
-   replica read.
+4. Chats whose `newestEntryId` matches the persisted cursor are not ingested.
+   (The replica is still read for open question cards, see
+   [Onboarding question cards](#onboarding-question-cards).)
 5. If any `grok-bot` turn is live across Tierwyn, the watcher **holds the cursor**
    (never fast-forwards) so that entries appearing after the live adapter's last poll
    are delivered to the owner conversation after the live turn settles.
@@ -69,11 +70,12 @@ tracks the last auto-written conversation title). No extra cursor table.
 ## Remote Agents container
 
 Boot seeds one system project (`id` `00000000-0000-4000-8000-00000000b07d`,
-`projects.system = 1`, name **Remote Agents**). It cannot be renamed or deleted
+`projects.system = 1`, shown in the UI as **Grok Bots**; "Remote Agents" is the
+name in the code and in this guide). It cannot be renamed or deleted
 (HTTP 409; the sidebar hides those menu items).
 
-When a non-group Bot appears in the roster and **Auto-create Remote Agents** is
-on (General settings, default on):
+When a non-group Bot appears in the roster and **Auto-create Grok Bots** is
+on (Settings → Grok Bot, default on):
 
 - Upsert its model row (`grok-bot:<botId>`) so the session FK holds; same
   descriptors `listModels()` publishes, so picker labels refresh within one tick.
@@ -86,7 +88,7 @@ on (General settings, default on):
   becomes read-only. Reappearing does **not** unarchive or duplicate.
 - An empty or failed roster read creates nothing and archives nothing.
 
-Turning **Auto-create Remote Agents** off skips **creation** only. Existing
+Turning **Auto-create Grok Bots** off skips **creation** only. Existing
 container conversations keep being watched, renamed, and retired.
 
 ### History backfill
@@ -135,7 +137,7 @@ those controls.
 ### Creation
 
 The operator can create a named Bot from the sidebar the same way as a normal
-conversation: **Remote Agents → New conversation → title → Create**. That path
+conversation: **Grok Bots → New conversation → title → Create**. That path
 does **not** call `POST /conversations` (still **403** for this project). It
 calls `POST /grok-bot/bots` with `{ title }`.
 
@@ -209,7 +211,7 @@ container:
 
 1. **Transcript truncation**: each *active* (unarchived) container
    conversation is reduced to the newest `grokBotTranscriptEventLimit` events
-   (Settings → General → Conversation Retention; default **2000**; `0` =
+   (Settings → Grok Bot; default **2000**; `0` =
    unlimited). Truncation does not bump `updated_at`, does not delete
    `sessions` rows, and does not VACUUM; freed pages are reused by the next
    night's inserts, so the DB file plateaus rather than shrinks. Use **Purge
@@ -242,7 +244,9 @@ window is swept on the next pass; the transcript is in the `.jsonl` archive.
   `closeStaleSessions`. Retirement is a `message` from `sender: 'system'`.
 - Yields to a live turn: if any grok-bot turn is live across Tierwyn, the watcher
   holds the cursor (never fast-forwards), delivering entries after the turn settles.
-  Backfill still lands (it is historical, not a live turn).
+  A pending backfill still lands (it is historical), unless the owner conversation
+  itself is live, in which case the backfill is dropped and the cursor moves to the
+  newest entry.
 - Does not move existing ad-hoc grok-bot conversations into the container.
   `PATCH /conversations/:id { projectId }` is 409 when the source or target is
   the Remote Agents project.
@@ -260,7 +264,7 @@ window is swept on the next pass; the transcript is in the `.jsonl` archive.
 When the Grok Bot app is closed, the interval stretches to 60 s, then 300 s after
 ten consecutive failures. A closed app is normal; no error events are written.
 
-Notifications: Settings → General → Notifications → **Agent message**.
+Notifications: Settings → Notifications → **Agent message**.
 
 ---
 
@@ -283,7 +287,7 @@ The inbound watcher never starts the desktop app. A separate supervisor
 
 **Launcher chain:** `systemctl --user start <unit>` → `systemd-run --user --unit=tierwyn-grokbot-adhoc` → detached `spawn`. Unit default `tierwyn-grokbot.service` (`TIERWYN_GROKBOT_UNIT`). Binary default `/opt/Grok Bot/grok-bot` (`TIERWYN_GROKBOT_BIN`).
 
-**Enabled gate:** `grokBotEnabled(db)` is the `grok-bot` agent `enabled_flag`. When off, the watcher tick re-arms without dialling, the prune sweep is skipped, and the supervisor stays `disabled`.
+**Enabled gate:** `grokBotEnabled(db)` is the `grok-bot` agent `enabled_flag`. When off, the watcher does not dial the app, the prune sweep is skipped, and the supervisor stays `disabled`. A watcher timer that fires while the agent is off is not re-armed, so restart the server after enabling Grok Bot to resume watching.
 
 **Kick:** the watcher's first unreachable edge per episode calls `supervisor.kick()`, which schedules an immediate periodic check (single-flight absorbs overlap). The supervisor never calls the watcher.
 
@@ -299,7 +303,7 @@ Grok Bot schedules always use **`resume_conversation`**. `executionMode` is immu
 
 **Bare prompt / no token / no steps.** Each tick sends only the substituted operator template (plus plain steer / pending context). No step-API footer, no run token, no `complete-job` URL. Packs, plan steps, worktrees, templates, and agent-may-complete are rejected for bare-prompt agents.
 
-**On-demand start.** Before binding the run, dispatch kicks `ensureRunning('on-demand')` without awaiting it and reads the live supervisor `status()` (`bindEnsureGrokBot`). A launchable app leaving `stopped` is marked `starting` synchronously before the CDP probe awaits, so a cold tick proceeds; `_awaitSupervisor` inside `handlePrompt` joins the same in-flight launch for the slow path (and surfaces a clear error if the launch dies). States `running` and `starting` proceed. Terminal non-runnable states fail with `grok_bot_unavailable: …` before any run bind. A short **5 s** race is only a safety net around a wedged status read; the tick is never held for the full launch. Disabled agent, `TIERWYN_GROKBOT_AUTOSTART=0`, and policy `off` / `manual` stay non-launchable (`canLaunch` false) so the kick does not mark `starting` and the live status fails immediately.
+**On-demand start.** Before binding the run, dispatch kicks `ensureRunning('on-demand')` without awaiting it and reads the live supervisor `status()` (`bindEnsureGrokBot`). A launchable app leaving `stopped` is marked `starting` synchronously before the CDP probe awaits, so a cold tick proceeds; `_awaitSupervisor` inside `handlePrompt` joins the same in-flight launch for the slow path (and surfaces a clear error if the launch dies). States `running` and `starting` proceed. Terminal non-runnable states fail with `grok_bot_unavailable: …` before any run bind. A short **5 s** race is only a safety net around a wedged status read; the tick is never held for the full launch. Disabled agent, `TIERWYN_GROKBOT_AUTOSTART=0`, and policy `off` stay non-launchable (`canLaunch` false) so the kick does not mark `starting` and the live status fails immediately.
 
 **Timeout.** Bot run timeout defaults to **30 minutes** (`run_timeout_ms` default `1800000`). Resume success does **not** call `stopSession` (that would send "Stop now" to the Bot).
 

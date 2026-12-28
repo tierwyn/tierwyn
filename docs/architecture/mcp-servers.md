@@ -24,6 +24,7 @@ and [SECURITY.md](../../SECURITY.md#mcp-injection).
 | Per-adapter config builders | `apps/server/src/mcp/inject.ts` |
 | Native config reader | `apps/server/src/mcp/native.ts` |
 | Hub-placed stdio/sse pipe | `apps/server/src/mcp/hubPipe.ts` |
+| Remote-session bridge & per-session keys | `apps/server/src/mcp/bridge.ts` |
 | Transcript secret redaction | `apps/server/src/secrets/mcpRedact.ts` |
 | REST routes | `apps/server/src/routes/mcp.ts` |
 | UI settings & native viewer | `apps/web/src/components/McpServerSettings.tsx` |
@@ -45,8 +46,8 @@ the cookie-authenticated REST API (`/mcp/servers`).
     `args` (array of up to 32 strings), optional `cwd` (working directory path),
     and `env` variables. Takes no URL and no headers.
   - `http` / `sse`: Connects to an HTTP or Server-Sent Events MCP endpoint. Takes
-    `url` (required `http://` or `https://` URL), optional `headers`, and optional
-    `args`. Takes no local command, `cwd`, or `env`.
+    `url` (required `http://` or `https://` URL) and optional `headers`. Takes no
+    local command, `args`, `cwd`, or `env`.
 
 Each server also defines:
 - `description`: Optional documentation for the operator.
@@ -105,9 +106,13 @@ Tierwyn delivers secrets to child processes using two secure patterns:
    - Placeholder variables are passed directly to `buildChildEnv()` for the child process
      only; `TIERWYN_MCP_*` boot-fallback prefixes are scrubbed from every child environment.
 2. **Standard Input Literals (ACP Adapters):**
-   - For Agent Client Protocol adapters (`grok-build`, `kiro`, `qwen`, `kimi`), MCP server
+   - For Agent Client Protocol adapters (`grok-build`, `kiro`, `qwen`, `kimi`, `hermes`,
+     `opencode`, `kilocode`), MCP server
      configurations and secrets are passed over JSON-RPC on **stdin** (`session/new` and
      `session/load`). They never touch command-line arguments.
+
+`deepseek` also uses `${TIERWYN_MCPV_n}` variables, referenced from a generated `--patch`
+YAML file; `copilot` reads literal values from a `0600` file (see [§6](#6-supported-injectable-adapters)).
 
 ### Output Redaction
 
@@ -164,12 +169,13 @@ Tierwyn injects registry MCP configurations into the following adapters (`MCP_IN
 | `kimi` | ACP `session/new` / `session/load` on stdin | `stdio`, `http`\*, `sse`\* |
 | `hermes` | ACP `session/new` / `session/load` on stdin (from 0.22) | `stdio` (until `mcpCapabilities` advertised) |
 | `opencode`, `kilocode` | ACP `session/new` / `session/load` on stdin | `stdio`, `http`\*, `sse`\* |
+| `deepseek` | `--patch` YAML mounting `@deepseek-ai/dsh-mcp-client`, secrets referenced from the child env | `stdio`, `http` |
 | `copilot` | `--additional-mcp-config @<0600 file>` under `<copilotHome>/.tierwyn-mcp/` (never inline on argv; unlinked on turn end / `stop()`; `--disable-builtin-mcps` stays) | `stdio`, `http`, `sse` |
 
 *\*For ACP adapters, `http` and `sse` transports are optimistically advertised on the first turn
 and subsequently filtered based on the agent's reported ACP capabilities.*
 
-Other adapters (`antigravity`, `pi`) do not
+Other adapters (`antigravity`, `pi`, `openclaw`, `grok-bot`) do not
 receive registry injection in Phase 1 (they use static native configs).
 
 ### Per-agent capability matrix
@@ -188,6 +194,7 @@ for agents that ignore native overrides the popover renders native rows read-onl
 | `qwen`, `kimi`, `kiro` | supported (ACP) | ignored | `http`/`sse` gated by runtime ACP caps |
 | `grok-build` | supported (ACP) | ignored | `http`/`sse` gated by runtime ACP caps; the unified CLI also loads `~/.cursor/mcp.json` itself |
 | `hermes` | supported (ACP, ≥ 0.22) | ignored | same ACP caps gate |
+| `deepseek` | supported (`--patch`) | ignored | `stdio` + `http` only; `sse` skipped |
 | `copilot` | supported (`@file`) | ignored | `--disable-builtin-mcps`; user `~/.copilot/mcp-config.json` still loads |
 | `antigravity` | unsupported | ignored | loads `~/.gemini/config/mcp_config.json` itself |
 | `opencode`, `kilocode` | supported (ACP) | ignored | `http`/`sse` gated by runtime ACP caps; native `opencode.json` / `kilo.json` still load |
@@ -205,7 +212,7 @@ to stop it.
 
 The operator can inspect existing agent-native MCP configurations (e.g. `~/.claude.json`,
 `.mcp.json`, `~/.codex/config.toml`, `~/.kimi-code/mcp.json`) in **Settings → MCP Servers**:
-- Read-only inspection; Tierwyn never modifies native configuration files.
+- The viewer itself is read-only; changes go only through the explicit install / remove actions in [§11](#11-write-through-install-into-an-agents-native-config).
 - All credential-looking arguments, environment variables, header values, and URL credentials
   are masked (`••••`).
 - Unparseable or malformed URLs are replaced with `'invalid-url'` to prevent leaking raw tokens.
@@ -320,8 +327,8 @@ HTTP write-through installs are supported for `claude-code`, `codex`, `kimi`, `o
 ### Atomic Updates, Backup, and Locking
 
 - **Per-Path Mutex:** All read-modify-write operations on a JSON config file are serialized using an in-process per-path mutex.
-- **Backup (`.bak`):** Prior to modifying an existing JSON file, Tierwyn copies the file to `<path>.bak` with mode `0600`.
-- **Atomic Replace:** New content is written to a sibling temporary file (`<file>.tierwyn-tmp-<pid>-<ts>`) with mode `0600`, atomically renamed over the target file, and verified with `chmod(0600)`. On write failure, the temporary file is deleted.
+- **Backup:** Prior to modifying an existing JSON file, Tierwyn copies it to `<path>.bak-<timestamp>-<random>` with mode `0600`, keeping the three newest.
+- **Atomic Replace:** New content is written to a sibling temporary file (`.<file>.tierwyn-tmp-<random>`) with mode `0600`, atomically renamed over the target file, and verified with `chmod(0600)`. On write failure, the temporary file is deleted.
 - **JSONC Comments Refusal:** If an existing JSON configuration file contains JavaScript-style comments (`//` or `/* */`), Tierwyn refuses the write with HTTP 400 (`file contains JSONC comments that would be lost, edit it manually`) to prevent destructive comment loss during JSON serialization.
 - **Codex (`config.toml`):** Locking, TOML serialization, and atomic mode `0600` updates are handled by Codex's own `config/batchWrite` writer (`apps/server/src/adapters/codex/configWrite.ts`).
 
@@ -331,7 +338,7 @@ When targeting `project` scope, Tierwyn checks whether any active agent sessions
 
 ### Removal
 
-The `DELETE /mcp/native/:agentType/entry/:name` endpoint removes an entry from the agent's native config file using the same mutex, `.bak` backup, and atomic write-rename guarantees for JSON-file agents, or `config/batchWrite` (`keyPath: 'mcp_servers.<name>'`, `value: null`, `mergeStrategy: 'replace'`) for `codex`.
+The `DELETE /mcp/native/:agentType/entry/:name` endpoint removes an entry from the agent's native config file using the same mutex, backup, and atomic write-rename guarantees for JSON-file agents, or `config/batchWrite` (`keyPath: 'mcp_servers.<name>'`, `value: null`, `mergeStrategy: 'replace'`) for `codex`.
 
 ## 12. Placement (P2a: remote hosts)
 

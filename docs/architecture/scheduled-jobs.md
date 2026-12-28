@@ -15,7 +15,7 @@ Project-scoped jobs fire on an interval, cron, or **once** (absolute time), adva
 
 Opt-in OS / PWA notifications when a job fires, a run ends, or a `once` job auto-disables: [browser-notifications.md](browser-notifications.md). Fire and “run conversation started” are one toast.
 
-**Workflow blueprints on top of jobs**: the six shipped schedule packs (single PR, phased feature, feature wave, fix from failure, PR review, verify after change), custom pack import, and save-job-as-pack: [schedule-packs.md](schedule-packs.md).
+**Workflow blueprints on top of jobs**: the seven shipped schedule packs (single PR, phased feature, feature wave, fix from failure, PR review, verify after change, docs campaign), custom pack import, and save-job-as-pack: [schedule-packs.md](schedule-packs.md).
 
 ---
 
@@ -233,7 +233,7 @@ There is no separate “edit next step” control. **The next work unit is the c
 |---|---|
 | **Operator** (cookie) | Clock, timezone, profile, overlap, enable, **prompt template**, **variables**, carry-forward flag, workdir, initial steps, pending note (always); `POST /projects/:projectId/schedules` stamps `created_by=operator` |
 | **Agent** (run token / spawn bearer in the job tree) | **Steps only** (title/body/status/deps); may set pending context for the *following* tick **only if** carry is already on; cannot enable the flag, cannot change the template, variables, or schedule |
-| **Agent create** (spawn/schedule bearer) | Narrow create path: `POST /projects/:projectId/schedules/agent`; one-shot via real `once` kind (`fireInMs` / `fireAtMs`, 1 min–7 days horizon) or interval with `everyMs ≥ 5 min`; **interval jobs always inserted `enabled=0`** (operator must enable). May set `variables` at create only; no later PATCH. No cron. Timezone forced `UTC`. Conversation always derived from the token (client conversation id ignored). |
+| **Agent create** (spawn/schedule bearer) | Narrow create path: `POST /projects/:projectId/schedules/agent`; one-shot via real `once` kind (`fireInMs` / `fireAtMs`, 1 min–7 days horizon) or interval with `everyMs ≥ 5 min`; **interval jobs are inserted `enabled=0`** unless the operator has allowed recurring agent schedules (see the enable rule below). May set `variables` at create only; no later PATCH. No cron. Timezone forced `UTC`. Conversation always derived from the token (client conversation id ignored). |
 
 ### Agent-create caps (safe defaults: leave unless real 429 pressure)
 
@@ -270,13 +270,13 @@ Constants: `AGENT_JOB_CAP_CONVERSATION` / `AGENT_JOB_CAP_PROJECT` in `apps/serve
 
 | Topic | Behavior |
 |---|---|
-| Auth | Dual-auth: spawn token (depth-0 conversation in the same project) or operator cookie. Mounted pre-`requireAuth` with the step API. |
-| Depth | Only `spawnPolicyDepth === 0` (roots + schedule ⏱ tick runs). Deeper children → `403 depth_not_allowed`. |
-| Approval / enable | **Scoped enable rule (D3):** Agent-created `once` (one-shot) jobs self-start (`enabled: true`), bounded by 7-day horizon, conversation template roster lock, and 50/50 quota caps. `interval` (recurring) jobs land disabled (`enabled: false`, `status: "pending_operator_enable"`) unless the operator explicitly enabled `allowAgentRecurringSchedules` via the consent modal in **Settings → Schedules**. Safe mode (`spawnApprovalRequired: true`) always forces `enabled: false`. |
+| Auth | Dual-auth: spawn or schedule token (conversation in the same project) or operator cookie. Mounted pre-`requireAuth` with the step API. |
+| Depth | Not checked: any depth may create. Project match and the job caps are the boundary. |
+| Approval / enable | **Scoped enable rule (D3):** Agent-created `once` (one-shot) jobs self-start (`enabled: true`), bounded by 7-day horizon, conversation template roster lock, and 50/50 quota caps. `interval` (recurring) jobs land disabled (`enabled: false`, `status: "pending_operator_enable"`) unless the operator explicitly enabled `allowAgentRecurringSchedules` via the consent modal in **Settings → Schedules**. Safe mode (`spawnApprovalRequired: true`) always forces `enabled: false`, as do `allowAgentAutoScheduling: false` and a creating conversation on a stricter permission mode than the global one. |
 | Authorship columns | `created_by` (`operator` \| `agent`), `created_by_conversation_id`. |
 | One-shot (`once`) | `fireInMs: N` → `scheduleKind:'once'`, `{"atMs": now+N}`; `fireAtMs: N` → `once` with that absolute `atMs`. **365d interval hack removed.** `agentMayComplete` forced true. |
 | Interval | Genuine recurrence only: `everyMs ≥ 5 min` (`AGENT_MIN_INTERVAL_MS`). Optional `timeOfDay` `"HH:MM"` (24h UTC on this path). Land disabled unless operator enabled recurring schedules. |
-| Discoverability | Short preamble pointer (depth-0) + loopback-only `GET /agent/schedule-help` (markdown). **`/agent` is not in Vite `HTTP_ROUTES`**, that omission is the real remote-browser guarantee; raw-socket loopback check is defense-in-depth. |
+| Discoverability | Short preamble pointer (every depth) + loopback-only `GET /agent/schedule-help` (markdown; `?resolve=<fragment>` looks up template and profile names and needs a schedule or spawn token). **`/agent` is not in Vite `HTTP_ROUTES`**, that omission is the real remote-browser guarantee; raw-socket loopback check is defense-in-depth. |
 | Tick footer | Agent-created jobs with `agentMayComplete` get a creator note + `complete-job` URL in the step-API footer. |
 
 ---
@@ -377,7 +377,7 @@ Rules:
 4. If `carry_context_enabled`, **consume** `pending_context` (atomic clear, return text).
 5. `renderTickPrompt({ promptTemplate, job, step, steps, runId, stepApiBase, runToken, pendingContext })`.
 6. Dispatch (`spawn_child` under job home, or `resume_conversation` into bound chat).
-7. On turn end: if the agent never updated steps, move step `running` → `blocked` with reason `no_step_update`. Optionally the finishing agent may **set** a new pending note for the *next* tick when carry is on.
+7. On turn end: if the agent never updated steps, move step `running` → `ready` and record `no_step_update` on the run. Optionally the finishing agent may **set** a new pending note for the *next* tick when carry is on.
 
 Footer always tells the agent how to `GET`/`PUT` `/schedules/:jobId/steps` with the run token (and not invent schedule fields). **Status guidance is conditional:**
 
@@ -507,7 +507,7 @@ PUT /schedules/:jobId/pending-context
 { "text": "Investigation: divergence is path comparison; start at isGitRepo vs workdir_path." }
 ```
 
-7. Run ends `succeeded`. If the agent had **not** PUT steps while step 1 was still `running`, finalize would force step → `blocked` with `no_step_update`.
+7. Run ends `succeeded`. If the agent had **not** PUT steps while step 1 was still `running`, finalize would put the step back to `ready` and record `no_step_update` on the run.
 
 **After tick 1 plan:**
 

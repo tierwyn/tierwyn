@@ -1,5 +1,11 @@
 # Agent Commands & Skills: Discovery and Feasibility
 
+> **Historical design note.** This is the feasibility study written before
+> command discovery was built, when there were four agents. `listCommands()`,
+> the `agent_commands` table, the picker and the `command` frame now exist, and
+> the statements, line numbers and skill counts below have not been updated. For
+> current behaviour see [Command Discovery by Adapter](./command-discovery.md).
+
 How each agent adapter's slash-commands and skills could be enumerated and
 exposed dynamically in the Tierwyn UI. Companion document to
 [Model Discovery by Adapter](./model-discovery.md); reads as the parallel

@@ -14,7 +14,7 @@ stale doc to ignore.
 | API base | `http://127.0.0.1:8788` (prod) |
 | Web UI | `http://127.0.0.1:4173` (prod, logged in, cookie powers all operator endpoints) |
 | Settings start state | `meshAwareness` on, `meshMessaging` off (start from the kill switch so the first drill exercises re-arm) |
-| Agent tokens | Bearer token per spawned conversation; expires after **30 minutes**; always use the newest from the conversation's delegation preamble / UI |
+| Agent tokens | Bearer token per spawned conversation; **30 minute** idle TTL by default (Settings → Agent Mesh → Timeouts), sliding on activity; always use the newest from the conversation's delegation preamble / UI |
 | Operator API calls | `GET /mesh/edges`, `GET /mesh/messages`, `DELETE /mesh/edges/:id` are cookie-only. Do them in the web UI, or copy the session cookie from browser devtools |
 
 ## Fixtures
@@ -33,13 +33,14 @@ Root B (B)
 2. Mesh Settings → enable **messaging** (see Kill-switch drill below for the
    warning you should see). Mint edge **A1 ⇄ A2** (Add Edge; replies allowed →
    the reverse edge is minted automatically).
-3. Capture the bearer tokens for A1 and A2 (fresh ones). Note the
-   conversation IDs. **Lateral senders need a `mesh`-scoped token**: the
-   message route accepts `spawn`- **or** `mesh`-scoped bearers, but the
-   lateral path in `canMessage` additionally requires `mesh` scope; spawn
-   the children with a profile that mints it. An ordinary spawn-scoped child
-   token gets `403 {decision:"denied_scope"}` on lateral sends (that exact
-   behaviour is O15; worth observing deliberately).
+3. Send A1 and A2 a new turn now that messaging is on, then capture their
+   bearer tokens and note the conversation IDs. **Lateral senders need a
+   `mesh`-scoped token**: the message route accepts `spawn`- **or**
+   `mesh`-scoped bearers, but the lateral path in `canMessage` additionally
+   requires `mesh` scope. Every token minted while messaging is on gets it
+   (except bare-prompt adapters, which get no token); a token minted while
+   messaging was off does not, and gets `403 {decision:"denied_scope"}` on
+   lateral sends (O15).
 
 Substituting IDs below: `A1`, `A2`, `B1` = conversation IDs; `TOK_A2`, `TOK_A1`
 = their tokens.
@@ -113,7 +114,7 @@ Do these in the UI (and `GET /mesh/messages` / the DB snippet below).
 |---|---|---|---|
 | O1 | T0 descent still works with messaging ON | From A, talk back down to A1 (Spawn panel message) | `200 {ok:true,…}`; A's transcript gets spawn marker `⇩ message → <A1 title>`; **no** mesh audit row for the successful descent (by design) |
 | O2 | Descent marker is RAW, lateral is SANITIZED | Compare markers after the agent prompt ran | `⇩` shows A1's title verbatim; `⇄` shows A2's title sanitized (control chars/emoji stripped, length-capped) |
-| O3 | Redaction before delivery | Repeat Step 2 with a fake bearer token in the text | Message arrives in A1's transcript with the token redacted; the `⇄` frame is sanitized **before** framing |
+| O3 | Redaction before delivery | Repeat Step 2 with a live token value in the text (only live tokens and stored secrets are redacted, not look-alikes) | Message arrives in A1's transcript with the token redacted; the `⇄` frame is sanitized **before** framing |
 | O4 | Kill switch = MUTE | Mesh Settings → messaging **off** | Both edges still listed (not revoked); peers `live` flags gone |
 | O5 | Off-invariant byte-equality | With messaging OFF: O1 again; and `POST /spawn/<B1>/message` from A | Descent: `200`, marker identical to pre-mesh form. Wrong-tree: `403` with the **legacy prose string** `target conversation is not a strict descendant of the specified parent` (not `denied_wrong_tree`) and **zero** new audit rows; no 429s possible (flood gate is skipped while off) |
 | O6 | Re-arm warning | With ≥1 live edge, toggle messaging back **on** | Confirm dialog says **"N existing edge(s) will become active again."** (N = live edge count); confirming leaves all edges intact |
@@ -124,8 +125,8 @@ Do these in the UI (and `GET /mesh/messages` / the DB snippet below).
 | O11 | Peer cap on mint | Set `meshMaxPeersPerConversation` to 1, mint a second outbound edge from one conversation | `400 {error:"peer cap reached", decision:"denied_rate"}` (restore the setting after) |
 | O12 | Edge cascade on archive/delete | Archive (or delete) A1 | All edges touching A1 disappear from Mesh Settings; A2→A1 now `denied_no_edge` |
 | O13 | Awareness off | Settings → awareness **off**, then Step 1 with a live token | `403 {error:"mesh awareness is off"}`. Turn it back on |
-| O14 | Spawn-less token cannot descent-steer (H-1) | Messaging **on**; with a **mesh-scoped** token T (no `spawn` scope), `POST /spawn/<A1>/message` with `parentConversationId` = T's own id | `403 {decision:"denied_no_edge"}`; the descent branch requires `spawn` scope or operator, so the mesh-only token falls through to the edge lookup and a descendant pair has no edge. A token with **neither** `spawn` nor `mesh` scope is rejected earlier: `401` (token validation). With messaging **off**, the same mesh-token call gets the O5 legacy prose 403 with **no** `decision` field |
-| O15 | Ordinary (spawn-scoped) child token cannot lateral-message | Messaging **on**; with A2's plain spawn-scoped bearer, repeat Step 2 | `403 {decision:"denied_scope"}`; lateral needs a `mesh`-scoped token or operator (policy unit tests pin this) |
+| O14 | Spawn-less token cannot descent-steer (H-1) | Messaging **on**; with a **mesh-scoped** token T (no `spawn` scope), `POST /spawn/<A1>/message` with `parentConversationId` = T's own id | `403 {decision:"denied_no_edge"}`; the descent branch requires `spawn` scope or operator, so the mesh-only token falls through to the edge lookup and a descendant pair has no edge. A live token with **neither** `spawn` nor `mesh` scope is rejected earlier: `403 {decision:"denied_token_scope"}`. With messaging **off**, the same mesh-token call gets the O5 legacy prose 403 with **no** `decision` field |
+| O15 | A token without `mesh` scope cannot lateral-message | Messaging **on**; with a spawn-scoped bearer minted while messaging was off, repeat Step 2 | `403 {decision:"denied_scope"}`; lateral needs a `mesh`-scoped token or operator (policy unit tests pin this) |
 | O16 | Auto-mint ring on spawn | Messaging **on**, `meshAutoEdges` **on** (default). Spawn A3 as a sibling of A1/A2 | A3↔A, A3↔A1, A3↔A2 live in both directions (peer cap permitting). Turning `meshAutoEdges` **off** requires the confirm dialog; a subsequent spawn A4 gets **no** new ring; existing edges stay. |
 | O17 | Hop counter vs session taint | With default `meshMaxHops: 2`, have A1 receive a lateral (hop 1) then immediately send to A2 | Allowed (`hop: 2`); the old session-taint behaviour would have denied this. A further relay from A2 after receiving hop 2 is `denied_hop_cap`. |
 

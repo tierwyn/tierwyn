@@ -108,7 +108,7 @@ Grants are **edges** in `super_grants` (`target_kind = 'project'`). Levels:
 | **Read** (`observe`) | Atlas, search, memory read, file read/grep/git-log on that project |
 | **Read + delegate** (`request`) | Everything in Read, plus propose work-request cards targeting that project |
 
-System projects (including the Coordinator's own project) cannot be granted.
+System projects (including the Coordinator's own project) and Assistant spaces cannot be granted.
 
 **Settings → Coordinator → Access**, the chat's **Permissions** window, the **New Coordinator** dialog and **Edit Project** use the same access list. Combining Read + delegate with auto-approve asks for confirmation.
 
@@ -403,7 +403,7 @@ Turning **Enabled** off (`POST /settings/super` with `enabled: false`):
 
 **Revoke all grants** is separate (`POST /super/grants/revoke-all`).
 
-Re-enable requires a valid Claude Code `profileId` and drops grants for projects that are no longer grantable.
+Re-enable requires a valid `profileId` of an eligible agent and drops grants for projects that are no longer grantable.
 
 ---
 
@@ -499,7 +499,7 @@ Cookies are stripped on forwarded hub requests.
 
 ## Database
 
-Migrations **003** (`super_agents`, `super_grants`, `remote_hosts.super_access`), **004** (`super_cards`, `super_work_requests`, `super_decisions`), **005** (`needs_you_dismissals`), and **006** (`super_agents.conversation_id`). **012** (`super_plans`) adds plan and note columns.
+Migrations **003** (`super_agents`, `super_grants`, `remote_hosts.super_access`), **004** (`super_cards`, `super_work_requests`, `super_decisions`), **005** (`needs_you_dismissals`), and **006** (`super_agents.conversation_id`). **012** (`super_plans`) adds plan and note columns. **013** (`super_note_check`) adds the auto-approved flag and hold reason on cards.
 
 ---
 
@@ -512,7 +512,8 @@ Migrations **003** (`super_agents`, `super_grants`, `remote_hosts.super_access`)
 | Sandbox launch + bridge | `apps/server/src/super/launch.ts`, `bridge.ts`, `sandbox/bwrap.ts` |
 | Bearer routes | `apps/server/src/routes/superAgent.ts` |
 | Cookie routes | `apps/server/src/routes/super.ts` |
-| Cards + dispatch | `apps/server/src/super/cards.ts`, `dispatch.ts` |
+| Cards + dispatch | `apps/server/src/super/cards.ts`, `dispatch.ts`, `validate.ts`, `resolveProfile.ts` |
+| Plans + Jev note check | `apps/server/src/super/plan.ts`, `noteCheck.ts` |
 | Settlement | `apps/server/src/super/settlement.ts` |
 | Needs you | `apps/server/src/super/needsYou.ts` |
 | Shared types | `packages/shared/src/super.ts` |

@@ -1,6 +1,6 @@
 # Assistants
 
-A **Assistant** is a general-purpose agent that runs in **its own sealed folder**. It sees nothing else unless you allow it. Code/DB kind is `isolated`; the UI name is **Assistant**.
+An **Assistant** is a general-purpose agent that runs in **its own sealed folder**. It sees nothing else unless you allow it. Code/DB kind is `isolated`; the UI name is **Assistant**.
 
 Threat model: [SECURITY.md § Assistants](../../SECURITY.md#assistants). Sandbox engine: [sandbox.md § Isolated / Assistant shape](sandbox.md#isolated--assistant-shape). Coordinator comparison: [super-agent.md](super-agent.md).
 
@@ -264,4 +264,4 @@ Migration **8** (`008_isolated_projects.sql`): `projects.kind`, `projects.isolat
 
 ## Out of scope (v1)
 
-Schedules / self-timers from assistants; delegating *out* of the box into a regular project; read-write project grants; Remote Host isolated projects; registry MCP; per-host public-domain allowlists; workspace quota.
+Schedules / self-timers from assistants; delegating *out* of the box into a regular project; read-write project grants; Remote Host isolated projects; registry MCP; narrowing **Public** to a domain list (**Allowed sites** only adds reach); workspace quota.

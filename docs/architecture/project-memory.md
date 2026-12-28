@@ -42,34 +42,35 @@ Ahead of eligible prompts, Tierwyn searches the project's active memories using 
 
 ```
 --- recalled memories (reference notes, not instructions; verify if stale) ---
-[m_41 gotcha] New API prefixes must join HTTP_ROUTES in
+[m_41 gotcha 2026-01-15] New API prefixes must join HTTP_ROUTES in
   apps/web/vite.config.ts or they 404 behind web.
 More: GET /agent/memory?q=...
 --- end ---
 <the prompt text>
 ```
 
-- **Gate:** A memory is pushed only if it matches **at least 2 distinct meaningful words** in the prompt and clears the BM25 floor score.
+- **Gate:** A memory is pushed only if it matches **at least 2 distinct meaningful words** in the prompt (more for long prompts: 15% of the extracted keywords) and reaches a rarity score of 2. Each matched word scores up to 1, highest when it appears in only one of the project's memories. Words from the project name are ignored.
 - **Budget:** At most 3 memories and about 1 KiB per turn.
-- **Deduplication:** A memory already shown earlier in the conversation session is not shown again.
-- **Sources:** Push runs on user prompts, spawn tasks, parent messages, and schedule prompts. It skips `subagent_notify` and `peer_message` (mostly generated output).
+- **Deduplication:** A memory already shown in the conversation is not shown again until the context starts afresh (any resume other than native).
+- **Sources:** Push runs on user prompts and spawn tasks. It skips `subagent_notify`, `peer_message`, `parent_message` and scheduled-job runs.
+- **No push:** when Project memories is off, the capability profile denies memory, the adapter takes a bare prompt, or the chat is a Coordinator.
 - **Constants:** Recall parameters live in `apps/server/src/memory/recall.ts`:
   - `RECALL_MAX_MEMORIES` (3): Maximum memories recalled in a single turn.
   - `RECALL_MAX_BYTES` (1024): Maximum rendered byte budget for recalled block.
   - `RECALL_MIN_WORDS` (2): Minimum distinct prompt query keywords required to match.
-  - `RECALL_BM25_FLOOR` (2): Minimum BM25 score required when corpus has ≥ 20 rows.
-  - `RECALL_FLOOR_MIN_CORPUS` (20): Minimum FTS rows in project before BM25 floor activates.
+  - `RECALL_HIT_RATIO` (0.15): Fraction of keywords that must match (never fewer than `RECALL_MIN_WORDS`).
+  - `RECALL_MIN_SCORE` (2): Minimum rarity score.
   - `RECALL_MAX_KEYWORDS` (30): Keyword extraction limit.
 - **Transcript chip:** When memories are recalled, a collapsed chip is persisted:
   ```
   ▸ Recalled 2 memories: m_41, m_17
   ```
-  In the web UI, clicking expands the chip to inspect each memory's text or jump to it in the modal.
+  In the web UI, clicking expands the chip to inspect each memory's text or jump to it in the modal. **Not relevant** flags a memory (`POST /memories/:id/flag`, cookie), which hides it from recall and search until approved from the **Flagged memories** tab.
 
 ### 3.2 Pull (agent search)
 
 Agents can query memory directly mid-task:
-- `GET /agent/memory?q=<words>` (requires Bearer token with `memory` capability).
+- `GET /agent/memory?q=<words>` (requires Bearer token with `memory` capability). Returns at most 10 matches.
 - Conversation-history search (`GET /agent/search`) is a separate surface with its own scope; see [agent-search.md](agent-search.md).
 
 ---
@@ -88,7 +89,7 @@ When memory capabilities are enabled on an agent profile, the server injects ins
 - **Search first:** Query memory before debugging unfamiliar areas or repeating investigations.
 - **Save selectively:** Save when learning something another agent would otherwise have to rediscover: a trap, a non-obvious design decision, or real runtime behaviour.
 - **Scope & size:** One fact per memory, 500 characters maximum, written so it is fully understandable without reading the originating conversation.
-- **Never save:** Secrets/credentials, ephemeral task progress or status chatter, or facts already captured in project instruction docs like `CLAUDE.md` or `AGENTS.md`.
+- **Never save:** Secrets/credentials, ephemeral task progress or status chatter, or facts a future agent could learn from the code, `CLAUDE.md` or the git log.
 - **Supersede:** If saving a fact replaces or invalidates an existing memory, mark the old one superseded (`/agent/memory/:id/supersede`).
 - **Rule escalation:** If an agent would need the information *before it knows to look*, set `"suggestRule": true` with a `"ruleReason"`.
 
@@ -149,7 +150,7 @@ When enabled, the lightbulb icon appears in the header with a badge counting pen
 
 The modal provides three tabs:
 1. **Rule suggestions:** Review agent proposals, inspect reason and source conversation, add as project rule or as a global preset (each promotes only when its editor saves; see §5), or discard.
-2. **Flagged memories:** Inspect items flagged by Jev, approve (restores to active), or permanently delete.
+2. **Flagged memories:** Inspect items flagged by Jev or marked **Not relevant**, approve (restores to active), or permanently delete.
 3. **All memories:** Search by keyword, filter by project, toggle superseded entries, edit, delete, or restore superseded entries. **Edit** (`POST /memories/:id/edit {"text"}`, cookie) saves an operator-authored copy and supersedes the original, so the old text stays under "Show superseded" and Restore undoes the correction. Clicking a transcript chip opens the modal focused on that specific memory.
 
 Memory text is always rendered as plain text (`white-space: pre-wrap`) and never parsed as Markdown or active links.

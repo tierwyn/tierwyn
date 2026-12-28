@@ -6,7 +6,9 @@ This is distinct from project-memory pull (`GET /agent/memory`). Memories are op
 
 ## What is searched
 
-Hits come from prompt, assistant-message, and terminal native helper snapshot (label, description, summary) text in matching conversations. Spawn-child chats are ordinary conversations, so they are already in the index when they fall in scope.
+Hits come from prompt, assistant-message, and terminal native helper snapshot (label, description, summary) text in matching conversations. Spawn-child chats are ordinary conversations, so they are already in the index when they fall in scope. Schedule-home containers, sub-agent notify prompts, recalled-memory chips and heartbeat markers are left out.
+
+Assistants are walled off whatever the scope: an Assistant searches only its own project, and no other conversation can search or fetch context from an Assistant.
 
 Operator message search (`GET /conversations/search`, sidebar, Ctrl+K In messages, Ctrl+Shift+F) shares the same FTS index, including terminal helper snapshots on the parent transcript. Find-in-transcript (Ctrl+F) does not. Helper vs subagent: [helpers.md](helpers.md).
 
@@ -51,6 +53,7 @@ Fingerprint extras (absent when off or memory is not allowed): `{ ss: <effective
 |---|---|
 | `agent_search_off` | Effective scope is `off` (403) |
 | `cross_project_search_disabled` | `scope=all` or a foreign `projectIds` when effective is not `all` (403) |
+| `isolated_project` | A foreign `projectIds` entry or context target that is an Assistant, or an Assistant reading context outside its own project (403) |
 | `rate_limited` | More than 30 search/context requests per conversation per minute (429) |
 | `no_memory_capability` | Bearer lacks `memory` or the capability profile has `memory: false` (403) |
 

@@ -21,6 +21,12 @@ When any new prompt is delivered into a conversation (operator message, child `s
 
 ---
 
+## Operator timers
+
+Cookie-only routes: `GET|POST /conversations/:id/timers` (list, create), `PATCH /conversations/:id/timers/:timerId` (edit a pending timer), `DELETE /conversations/:id/timers/:timerId` (cancel). Editing or cancelling a timer that already fired or was cancelled returns `409`. A timer fires between 1 minute and 7 days ahead, with a prompt of at most 100,000 characters.
+
+---
+
 ## Usage-limit auto-resume (`auto-resume`)
 
 **Code:** `apps/server/src/schedules/autoResume.ts`, `apps/server/src/routes/continueWith.ts`

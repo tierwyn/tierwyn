@@ -21,7 +21,7 @@ Nightly archive-then-delete of idle unpinned chat conversations.
 
 ## Pin semantics
 
-Pinned conversations are **never** selected by the purge. Pinning does **not** bump `updated_at` (bookkeeping, not activity). Pin is **root-only** (PATCH on a spawn child returns 400); children follow their root and are deleted with it when the root expires. Schedule homes (`kind = 'schedule_home'`) are excluded by kind, independent of pin.
+Pinned conversations are **never** selected by the purge. Pinning does **not** bump `updated_at` (bookkeeping, not activity). Pin is **root-only** (PATCH on a spawn child returns 400); children follow their root and are deleted with it when the root expires. Schedule homes (`kind = 'schedule_home'`) are excluded by kind, independent of pin. Coordinator and Assistant projects are excluded too.
 
 ## Archived conversations
 
@@ -74,7 +74,13 @@ VACUUM writes a temp copy and then pushes the rewritten DB through the WAL, so t
 
 ## 0 = disabled
 
-`conversationRetentionDays = 0` means keep forever. The nightly timer still arms (so a later settings change takes effect) but `runRetentionPurge` is not invoked.
+`conversationRetentionDays = 0` means keep forever. The nightly timer still arms (so a later settings change takes effect); with trimming also off, `runRetentionPurge` is not invoked.
+
+## Trim old tool output
+
+A separate setting, General → **Trim old tool output (days)** (`toolResultTrimDays`, default `0` = off), runs on the same nightly pass, even when retention is `0`. `tool_result` content older than N days is shortened in place to its first 2000 characters plus a marker (rows under 2200 characters are left alone). Prompts and messages are not touched, and the trimmed text is not archived. It runs once per drain and can trigger the VACUUM below.
+
+The same nightly chain also prunes the Jev usage ledger, hidden Global Tasks, voice-call logs and, when Grok Bot is enabled, Remote Agents transcripts ([`grok-bot-watcher.md`](./grok-bot-watcher.md)).
 
 ---
 

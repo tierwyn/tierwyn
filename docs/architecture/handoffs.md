@@ -27,7 +27,7 @@ Every prompt dispatch (`SessionManager.handlePrompt` / `handleCommand`) calls
 | `native` | Prior turn's session belongs to the **same adapter** and its native session file still exists | `nativeSessionId`; the CLI resumes its own session (`--resume`, `switch_session`, …). Full fidelity, zero cost. |
 | `transcript` | Prior history is replayed as a primed prompt built from the **raw transcript** | `primingPrompt` (verbatim history) + re-attached images |
 | `compacted` | Prior history is folded into an **LLM-written summary** and primed | `primingPrompt` (summary) + re-attached images |
-| `fresh` | Nothing to carry (first turn, no history, or compaction disabled) | Nothing; the prompt goes through as typed |
+| `fresh` | Nothing to carry (first turn, no history, compaction disabled, or a Coordinator turn that cannot resume natively) | Nothing; the prompt goes through as typed |
 
 ## Switch choice modal & session reset (override semantics)
 
@@ -109,9 +109,9 @@ sequenceDiagram
     participant CLI as pi CLI
 
     U->>W: picks glm-5.3, sends prompt
-    W->>S: prompt {profileId: pi:glm-5.3, handoffOverride?}
+    W->>S: prompt {profileId: pi:glm-5.3} (Continue same session)
     Note over S: lastGlobal.agentId == "pi" ✓<br/>native session file exists ✓
-    S-->>S: plan = native (override ignored, native wins)
+    S-->>S: plan = native (no override)
     S->>CLI: spawn + resume <session.jsonl> + --model glm-5.3
     CLI-->>S: continues same session under the new model
     Note over S: handoffs table: nothing written<br/>(mode=native short-circuits the recorder)
@@ -419,8 +419,9 @@ resume rules, `BTW_OBSERVER_RULES` instead, and the body is capped to
 `btw.maxInputChars` *before* the UNTRUSTED wrapper.
 
 then `capForArgvSpawn()` trims from the front (keeping the most recent tail)
-if it exceeds ~400 KB; adapters that pass the prompt as a CLI positional
-(opencode, agy `--print`) would otherwise hit Linux `E2BIG`.
+if it exceeds ~400 KB (80 KB for `copilot`, `opencode`, `kilocode` and
+`openclaw`, which pass the whole prompt as one CLI argument and would otherwise
+hit Linux `E2BIG`).
 
 **Images:** transcripts and summaries can't carry binary, so image
 attachments from prior user prompts in the handoff window are re-attached to
@@ -486,7 +487,7 @@ it into polling UIs.
 | Scenario | Plan mode | Handoffs row | Modal (prompt mode) |
 |---|---|---|---|
 | Same profile, next turn | `native` | no | no |
-| Same agent, different model | `native` | no | yes (profile id changed); choice ignored by server |
+| Same agent, different model | `native` on *Continue*; otherwise per the chosen override | only with an override | yes (profile id changed) |
 | A → B switch | `compacted`/`transcript` | yes (A→B) | yes |
 | A → B → A return | `compacted` (never native) | yes (B→A) | yes |
 | Same agent, native file gone | `compacted`/`transcript` | only if profile changed | only if profile changed |

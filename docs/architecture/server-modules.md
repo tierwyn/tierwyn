@@ -8,29 +8,30 @@ Documentation of thinly-documented utility modules in `apps/server/src/`.
 
 **Purpose:** Single-operator fail-closed authentication via HMAC-signed session cookies and argon2 password hashing.
 
-**Files:** `auth/config.ts`, `auth/cookie.ts`, `auth/password.ts`, `auth/middleware.ts`, `auth/wsGuard.ts`, `auth/rateLimit.ts`, `auth/routes.ts`
+**Files:** `auth/config.ts`, `auth/cookie.ts`, `auth/password.ts`, `auth/middleware.ts`, `auth/wsGuard.ts`, `auth/rateLimit.ts`, `auth/routes.ts`, `auth/rejectBearer.ts`
 
 **Who calls it:** Every Express route and WebSocket upgrade. Operator-only routes are wrapped with `requireAuth()` middleware; the upgrade gate wraps `attachAuthenticatedWss()`.
 
 **How it works:**
 
-- **Config loading** (`loadAuthConfig()`): Reads `AUTH_DISABLED`, `SESSION_SECRET`, `OPERATOR_PASSWORD_HASH`, `COOKIE_SECURE` from `process.env`. When disabled, all auth is bypassed (dev only). When not configured (secrets missing), the server boots fail-closed: every protected route answers 401, no login succeeds.
+- **Config loading** (`loadAuthConfig()`): Reads `AUTH_DISABLED`, `SESSION_SECRET`, `OPERATOR_PASSWORD_HASH`, `COOKIE_SECURE` from `process.env`. When disabled, all auth is bypassed (dev only). When not configured (secrets missing), the server boots fail-closed: every protected route answers 401, no login succeeds (`POST /auth/login` answers 503). With `AUTH_DISABLED`, `assertAuthBindSafe()` refuses to start on a non-loopback `HOST`.
 
-- **Session cookies** (`cookie.ts`): Sessions are `<base64url(payload)>.<base64url(hmac)>` tokens where payload is `{iat, exp}` (no PII). Signed with HMAC-SHA256. Verified with timing-safe comparison. Defaults to 30-day max-age. Carries the `Secure` flag (HTTPS only, configurable via `COOKIE_SECURE=false` for localhost plain HTTP). When `COOKIE_SECURE=true` the cookie is `__Host-tierwyn_session`; over plain HTTP it is `tierwyn_session`.
+- **Session cookies** (`cookie.ts`): Sessions are `<base64url(payload)>.<base64url(hmac)>` tokens where payload is `{iat, exp, iatMs, ph}` (no PII; `ph` is a password-hash fingerprint, so changing the password or logging out revokes earlier sessions). Signed with HMAC-SHA256. Verified with timing-safe comparison. Defaults to 30-day max-age. Carries the `Secure` flag (HTTPS only, configurable via `COOKIE_SECURE=false` for localhost plain HTTP). When `COOKIE_SECURE=true` the cookie is `__Host-tierwyn_session`; over plain HTTP it is `tierwyn_session`.
 
 - **Password verification** (`verifyPassword()`): Async argon2 verification against the stored hash. Returns boolean only; never throws or logs the plaintext password.
 
 - **REST routes** (`routes.ts`): Mounts `POST /auth/login` (rate-limited per-IP, generates and sets cookie), `POST /auth/logout` (clears the session cookie name(s) for the current `COOKIE_SECURE` mode), and `GET /auth/session` (reads authentication state).
 
-- **Express middleware** (`middleware.ts`): `requireAuth()` returns 401 unless a valid session cookie is present. Fail-closed when not configured.
+- **Express middleware** (`middleware.ts`): `requireAuth()` returns 401 unless a valid session cookie is present (`OPTIONS` passes through). Fail-closed when not configured. The same file holds `csrfGuard()`, which refuses cross-origin mutating requests (403). `rejectBearer()` (`rejectBearer.ts`) is the operator-only check that answers 403 to Bearer callers.
 
-- **WebSocket upgrade gate** (`wsGuard.ts`): Intercepts the HTTP `upgrade` event. Rejects unauthenticated or cross-origin upgrades (401, socket destroyed) before any WebSocket object is created. Blocks DNS-rebinding attacks when `AUTH_DISABLED` by restricting Host to localhost, IP literals, or `TIERWYN_ALLOWED_HOSTS` env.
+- **WebSocket upgrade gate** (`wsGuard.ts`): Intercepts the HTTP `upgrade` event. Rejects unauthenticated (401) or cross-origin (403) upgrades, destroying the socket before any WebSocket object is created. `/ws/node` upgrades are handed to the Remote Hosts handler, which does its own authentication. Blocks DNS-rebinding attacks when `AUTH_DISABLED` by restricting Host to localhost, IP literals, or `TIERWYN_ALLOWED_HOSTS` env.
 
-- **Rate limiting** (`rateLimit.ts`): In-memory login throttle keyed by client IP. After `maxAttempts` failures within `windowMs`, the IP locks for `lockoutMs`. Single-process, no persistence. Used by `/auth/login` to return 429 with `Retry-After` header.
+- **Rate limiting** (`rateLimit.ts`): In-memory login throttle keyed by client IP. After `maxAttempts` failures within `windowMs`, the IP locks for `lockoutMs`. In-flight password checks are also capped (4 across all IPs). Single-process, no persistence. Used by `/auth/login` to return 429 with `Retry-After` header.
 
 **Environment variables:**
 
 - `AUTH_DISABLED=true`; bypass all auth (dev only, logs a warning)
+- `TIERWYN_ALLOW_AUTH_DISABLED_NONLOCAL=1`; allow `AUTH_DISABLED` on a non-loopback bind
 - `SESSION_SECRET`; ≥32-byte random string for HMAC cookie signing (required for auth)
 - `OPERATOR_PASSWORD_HASH`; argon2id hash of the single operator password (required for auth, e.g. `$argon2id$...`)
 - `COOKIE_SECURE=false`; allow plain-HTTP cookies (default true, set false only for localhost dev)
@@ -48,14 +49,15 @@ Documentation of thinly-documented utility modules in `apps/server/src/`.
 
 ## net
 
-**Purpose:** Minimal port-discovery utility.
+**Purpose:** Outbound URL (SSRF) checks, plus a minimal port-discovery utility.
 
-**Files:** `net/ports.ts`
+**Files:** `net/outboundUrl.ts`, `net/ports.ts`
 
-**Who calls it:** Test suites only (no production use detected).
+**Who calls it:** `outboundUrl.ts` is used wherever the server fetches a configured or supplied URL (push endpoints, TTS, files, MCP bridge, Direct LLM, sandbox network policy). `ports.ts` is used by test suites only.
 
 **What it does:**
 
+- `assertOutboundUrl()` / `safeFetch()`: validate a destination against a policy before connecting and block private, loopback, link-local and cloud-metadata addresses for public requests. `TIERWYN_OUTBOUND_ALLOW` lists exceptions.
 - `findFreePort()`: Binds a TCP server to `127.0.0.1:0`, reads the allocated port from `.address()`, closes the server, and returns the port number. Used to avoid port collisions in parallel tests.
 
 ---
@@ -66,7 +68,7 @@ Documentation of thinly-documented utility modules in `apps/server/src/`.
 
 **Files:** `shell/tokeniser.ts`, `shell/gate.ts`
 
-**Who calls it:** `routes/shell.ts` (the HTTP routes for shell execution).
+**Who calls it:** `routes/shell.ts` (the HTTP routes for shell execution and the per-project allow-list).
 
 **How it works:**
 
@@ -76,20 +78,20 @@ Documentation of thinly-documented utility modules in `apps/server/src/`.
 
 **Who calls it from the REST layer** (`routes/shell.ts`):
 
-- Wraps tokeniser and gate in the `POST /conversations/:id/shell` route.
+- Wraps tokeniser and gate in the `POST /conversations/:id/shell` route. System (Grok Bot) projects are refused (400), and so are remote-host projects (409).
 - Spawns the command with `shell: false`, `stdio: ['ignore', 'pipe', 'pipe']` (closes stdin to prevent `cat` from hanging).
-- Caps stdout + stderr at `SHELL_OUTPUT_CAP_BYTES` (shared constant).
+- Caps stdout + stderr at `SHELL_OUTPUT_CAP_BYTES` (shared constant, 1 MiB).
+- Runs with a scrubbed child environment; `git` commands get the safe git config and a repo-config check.
 - Enforces `SHELL_TIMEOUT_MS` (default 60 s).
 - Records all turns (command, cwd, result, duration) to the conversation transcript.
 
 **Allow-list lookup:**
 
-The gate checks `SHELL_BASE_ALLOW` (built-in allowlist, e.g. `["git"]`, `["npm", "run"]`) plus per-project rules from the `shell_allow` table. A command is allowed if it matches any rule by prefix (last token may end with `*` for prefix match).
+The gate checks `SHELL_BASE_ALLOW` (built-in allowlist, e.g. `["ls"]`, `["git", "status"]`) plus per-project rules from the `shell_allow` table (`GET|POST /projects/:id/shell-allow`, `DELETE /projects/:id/shell-allow/:ruleId`). Shells, interpreters and process wrappers (`SHELL_FORBIDDEN_ARGV0`) cannot be added as rules. A command is allowed if it matches any rule by prefix (last token may end with `*` for prefix match).
 
 **Constants:**
 
-- `SHELL_BASE_ALLOW` and `SHELL_DENY_ARG_TOKENS` are defined in `@tierwyn/shared/src/profiles.ts`.
-- `SHELL_TIMEOUT_MS` and `SHELL_OUTPUT_CAP_BYTES` are in `@tierwyn/shared/src/constants.ts`.
+- `SHELL_BASE_ALLOW`, `SHELL_DENY_ARG_TOKENS`, `SHELL_TIMEOUT_MS` and `SHELL_OUTPUT_CAP_BYTES` are defined in `packages/shared/src/shell.ts`.
 
 **Security notes:**
 
@@ -103,13 +105,14 @@ The gate checks `SHELL_BASE_ALLOW` (built-in allowlist, e.g. `["git"]`, `["npm",
 
 ## files
 
-**Purpose:** Operator file browsing and write-policy enforcement for agent file edits.
+**Purpose:** Operator file browsing, file search, and write-policy enforcement for operator file edits.
 
-**Files:** `files/listing.ts`, `files/writePolicy.ts`
+**Files:** `files/listing.ts`, `files/writePolicy.ts`, `files/grep.ts`
 
 **Who calls it:**
 
-- `listing.ts`: `routes/files.ts` (`GET /files/list`, `GET /project-browse/list`); also used by `node/` remote-host RPC.
+- `listing.ts`: `routes/files.ts` (`GET /files/list`), `routes/projectBrowse.ts` (`GET /project-browse/list`), `super/files.ts` (Coordinator file reads); also used by `node/` remote-host RPC.
+- `grep.ts`: `super/files.ts` and the node `files.grep` RPC (read-only Coordinator search).
 - `writePolicy.ts`: `routes/files.ts` (file-write validation); also used by `node/` remote-host RPC to enforce the same policy on the node.
 
 **Listing** (`listUnderRoot()`):
@@ -127,8 +130,8 @@ The gate checks `SHELL_BASE_ALLOW` (built-in allowlist, e.g. `["git"]`, `["npm",
 
 - Roots are project roots + the conversation's worktree only (never agent homes, temp, media).
 - Denies paths containing `.git`, dotfiles, files without an openable extension, and secret files.
-- Requires the target to be under one of the allowed roots (realpath check).
-- Returns a boolean only; used by `files.write` RPC and agent file-edit routes to validate edits before persisting.
+- Requires the target to be under one of the allowed roots. The check is lexical; callers realpath separately (`realpathWithinRoots()`) to defeat symlinks.
+- Returns a boolean only; used by the `files.write` RPC and the operator file-edit routes to validate edits before writing.
 
 **Environment variables:**
 
@@ -184,12 +187,12 @@ The gate checks `SHELL_BASE_ALLOW` (built-in allowlist, e.g. `["git"]`, `["npm",
 
 **Purpose:** Encrypted vault management for agent environment variables and MCP server secrets.
 
-**Files:** `secrets/agentEnv.ts`, `secrets/mcpRedact.ts`
+**Files:** `secrets/agentEnv.ts`, `secrets/mcpRedact.ts`, `secrets/redactAll.ts`
 
 **Who calls it:**
 
-- `agentEnv.ts`: `childEnv.ts` (load per-agent env vars for spawned child processes).
-- `mcpRedact.ts`: `repositories/events.ts` (redact secrets from persisted transcripts at the single append choke point).
+- `agentEnv.ts`: `index.ts` registers `loadAgentEnv()` as the env source for `childEnv.ts` (per-agent env vars for spawned child processes).
+- `redactAll.ts`: `repositories/events.ts` (redacts persisted transcripts at the single append choke point) and other routes and modules that return or store text. It composes spawn-token, run-token, MCP/agent secret (`mcpRedact.ts`) and plugin vault redaction.
 
 **Agent env vault** (`agentEnv.ts`):
 
@@ -202,26 +205,26 @@ The gate checks `SHELL_BASE_ALLOW` (built-in allowlist, e.g. `["git"]`, `["npm",
 **MCP secret redaction** (`mcpRedact.ts`):
 
 - Maintains an in-memory set of every MCP secret value (from the `tierwyn:mcp` vault and boot-captured `TIERWYN_MCP_*` env).
-- `refreshMcpRedactSet(db)`: Reads all vault rows for MCP servers and agents, collects values ≥8 bytes, and builds a sorted needle list (longest first).
-- `redactMcpSecrets(text)`: Replaces all needles in the text with `[REDACTED]`. Applied at `repositories/events.ts` appendEvent, the single persist choke point.
+- `refreshMcpRedactSet(db)`: Reads all vault rows for MCP servers, agents and integrations (plus boot-captured env values), collects values ≥8 bytes, and builds a sorted needle list (longest first).
+- `redactMcpSecrets(text)`: Replaces all needles in the text with `[REDACTED]`. Reached through `redactAll()` at `repositories/events.ts` appendEvent, the single persist choke point.
 - Also redacts escaped forms (JSON-stringified).
 
 **How it integrates:**
 
-- `childEnv.ts` calls `loadAgentEnv()` to build the spawn env for each agent type, injecting decrypted values and scrubbing managed names.
-- `repositories/events.ts` calls `redactMcpSecrets()` before persisting every event, preventing secrets from landing in the DB file or transcript REST outputs.
+- `childEnv.ts` calls the registered `loadAgentEnv()` source to build the spawn env for each agent type, injecting decrypted values and scrubbing managed names.
+- `repositories/events.ts` calls `redactAll()` before persisting every event, preventing secrets from landing in the DB file or transcript REST outputs.
 - Secrets are never logged, shown in REST responses, or included in the preamble.
 
 **Environment variables:**
 
-- `TIERWYN_MCP_*`; boot-captured MCP server secrets (encrypted in vault, never deleted from env before boot capture).
+- `TIERWYN_MCP_*`; MCP secret fallback. Captured into server memory at boot and deleted from `process.env`.
 
 **Security notes:**
 
 - Vault uses AES-256-GCM encryption (HKDF over `TIERWYN_PLUGIN_VAULT_KEY` or `SESSION_SECRET`).
 - Fail-closed if the derivation secret is &lt;32 bytes.
 - Redaction is applied at the single persist choke point, catching all output paths (DB, transcripts, REST responses).
-- Managed env names are scrubbed from output even if they are not decryptable, preventing enumeration of configured keys.
+- Managed env names are scrubbed from child environments even if their values cannot be decrypted.
 - This is disclosure-through-the-product-surface protection, **not** a boundary against same-UID `/proc/<pid>/environ` reads. Unsandboxed agents can still read env files and decrypt the vault.
 
 ---
@@ -240,12 +243,12 @@ The gate checks `SHELL_BASE_ALLOW` (built-in allowlist, e.g. `["git"]`, `["npm",
 
 **How it works:**
 
-- **Eligible categories:** `conversationComplete` (agent done/error), `agentMessage` (unsolicited inbound), `scheduleRunEnded` (job settled).
+- **Jev-eligible categories:** `conversationComplete` (agent done), `agentMessage` (unsolicited inbound), `scheduleRunEnded` (run succeeded or skipped). Errors and the other categories (for example `superApproval`, `grokBotApp`) are sent without a Jev check.
 - **Jev integration** (optional): When Jev is enabled and configured, `judgeInterrupt()` queries the decision service with per-category questions (`interrupt_worthy`, `needs_attention`, `expects_reply`, `urgency`, etc.). Returns `true` (send), `false` (suppress), or `undefined` (fail-open, send anyway).
 - **Suppression:** If `interruptWorthy === false` (Jev verdict), the notification is not sent. If settings are disabled or category is off, no send.
-- **Content scrubbing:** Only the last assistant text excerpt is sent to the decision service (max 1500 chars, with spawn/run tokens, code blocks, and paths scrubbed).
+- **Content scrubbing:** The decision service receives the event type, status, origin, title, description, job name and the last assistant text excerpt (max 1500 chars). All text is redacted; the excerpt also has code blocks and paths scrubbed.
 - **VAPID key generation:** On first run, keys are auto-generated and stored in settings.
-- **Push delivery** (`deliver()`): For each subscribed device, sends the payload via `web-push`. Removes 404/410 subscriptions (device deleted).
+- **Push delivery** (`deliver()`): For each subscribed device, checks the endpoint is a public HTTPS address, then sends the payload via `web-push`. Removes 404/410 subscriptions (device deleted).
 
 **What is not a notification:**
 
@@ -260,7 +263,7 @@ See [Browser Notifications](./browser-notifications.md) for the full topic: what
 
 **Security notes:**
 
-- Redacts spawn/run tokens before sending content to Jev, preventing token leakage.
+- Redacts tokens and vault secrets (`redactAll()`) before sending content to Jev or a push service.
 - Content extraction is at a single source (`lastAssistantText`), making audits easier.
 - Fire-and-forget: errors are logged but never bubble to the caller.
 - VAPID key generation is idempotent (first caller wins).

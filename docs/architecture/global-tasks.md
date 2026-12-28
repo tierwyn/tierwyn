@@ -21,13 +21,13 @@ Table `global_tasks` (migration **138**). Limits: title ≤ 200 chars and single
 | Stale | Derived: `status='in_progress'` and `now - updatedAt > staleAfterHours`. No column, no sweep. |
 | Hidden | `hidden_at` set. Hidden is not deleted. Auto-delete counts from `hidden_at`. |
 
-DTO extras (operator list only): `projectName`, `conversationArchived`, `parentConversationId`, `parentConversationTitle`, `live` (server-side `hasLiveSession`).
+DTO extras (operator list only): `projectName`, `conversationArchived`, `parentConversationId`, `parentConversationTitle`, `fromSchedule` (parent is a `schedule_home`), `live` (server-side `hasLiveSession`).
 
 ---
 
 ## Agent API (bearer, `'tasks'` capability)
 
-Mounted **before** `requireAuth`. Own conversation only. Server derives `projectId`, `conversationId`, `sessionId` and `conversationTitle`; never from the body. Text fields go through `redactSpawnTokens()`.
+Mounted **before** `requireAuth`. Own conversation only. Server derives `projectId`, `conversationId`, `sessionId` and `conversationTitle`; never from the body. Text fields go through `redactAll()`.
 
 | Route | Notes |
 |---|---|

@@ -42,13 +42,13 @@ Depth guard is **64** (cycles still break via a seen-set).
 
 Full block (`## Operator rules`) on a new session, a non-native resume/handoff, or a rules/preset edit (fingerprint `rules: <hash>` of **block texts** after truncation). Renaming a preset does not change the hash. A native resume with an unchanged fingerprint gets one line: *Operator rules given earlier still apply.*
 
-Hold-open adapters (`antigravity`, `deepseek`) that adopt a parked session receive an adapter-only prefix when the hash changed: *Operator rules (updated, these replace any earlier operator rules)*. The operator transcript still shows the original prompt.
+A turn that is delivered into an existing session instead of starting a new one (a live session, a parked `antigravity`/`deepseek` session, or a parked session with running helpers) gets an adapter-only prefix when the hash changed: *Operator rules (updated, these replace any earlier operator rules)*. If no rules apply any more, the prefix body says the earlier rules no longer apply. The operator transcript still shows the original prompt.
 
 The fingerprint key is omitted when no rules apply, so a deploy does not invalidate existing hashes.
 
 ## Excluded
 
-- The **Remote Agents** system project (`projects.system`)
+- System projects (`projects.system`): the **Remote Agents** project, and Coordinator chats. A Coordinator takes no project or conversation rules; it has its own rules field in its settings, injected the same way.
 - **Grok Bot** and other bare-prompt adapters (`ent.kind === 'none'`, no preamble)
 
 ## Auth

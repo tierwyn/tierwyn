@@ -40,7 +40,7 @@ Sandboxed agents' history search is capped to the project even when the operator
 The resolved *wanted* state is filtered through host capability:
 
 - **Remote node policy `sandbox: "require"`** forces sandbox **on** regardless of any tier; the node refuses to run unsandboxed.
-- **Wanted on but the host can't sandbox** (no `bwrap` binary, agent has no sandbox profile, node too old):
+- **Wanted on but the host can't sandbox** (no `bwrap` binary, agent has no sandbox profile, node too old, node policy `off`):
   - If the ON came from an **inherited** tier (defaults/global), the turn runs **unsandboxed with a loud notice**: `Sandbox: off (host can't sandbox)`.
   - If the ON is an **explicit** conversation/project `on`, the session **fails** (`sandbox_unavailable` / `sandbox_unsupported_agent`) rather than silently running unsandboxed. Fail-closed.
 - **grok-bot is never sandboxed** (CDP attach to a desktop app, not a spawned CLI).
@@ -68,7 +68,7 @@ All hub-side git invocations (checkpoints, git panel, worktree creation, status,
   - `core.editor=true`, `sequence.editor=true`, and `core.pager=cat` to prevent editor or pager spawns.
   - `protocol.ext.allow=never` and `protocol.file.allow=user` to prevent arbitrary protocol transport execution.
   - `commit.gpgSign=false` for background operations (retained for operator profile).
-- **Environment sanitization:** Strips execution-hijacking environment variables (`GIT_EXTERNAL_DIFF`, `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_ASKPASS`, `GIT_EXEC_PATH`, `GIT_PROXY_COMMAND`, `GIT_PAGER`, `GIT_EDITOR`, `SSH_ASKPASS`, and `GIT_CONFIG*`). Sets `GIT_TERMINAL_PROMPT=0` and `GIT_CONFIG_NOSYSTEM=1`. Background operations force `GIT_CONFIG_GLOBAL=/dev/null` and set fixed committer/author identities (`Tierwyn <tierwyn@localhost>`).
+- **Environment sanitization:** Strips execution-hijacking environment variables (`GIT_EXTERNAL_DIFF`, `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_ASKPASS`, `GIT_EXEC_PATH`, `GIT_PROXY_COMMAND`, `GIT_PAGER`, `GIT_EDITOR`, `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `SSH_ASKPASS`, and `GIT_CONFIG*`). Sets `GIT_TERMINAL_PROMPT=0` and `GIT_CONFIG_NOSYSTEM=1`. Background operations force `GIT_CONFIG_GLOBAL=/dev/null` and set fixed committer/author identities (`Tierwyn <tierwyn@localhost>`).
 - **Safe repo configuration checks (`assertSafeRepoConfig`):** Before running git in any repository or worktree, the repository-level `.git/config` (and `config.worktree` if present) is scanned for unsafe execution keys:
   - Custom filter, diff, or merge drivers (`clean`, `smudge`, `process`, `textconv`, `command`, `driver`).
   - Exec keys including `diff.external`, `submodule.*.update`, `core.fsmonitor`, `core.hookspath`, `core.sshcommand`, `core.gitproxy`, `core.askpass`, `core.editor`, `core.pager`, `core.alternaterefscommand`, `uploadpack.packobjectshook`, and `remote.*.{uploadpack,receivepack,vcs}`.
@@ -147,7 +147,7 @@ Operator guide: [super-agent.md](super-agent.md). `tierwyn doctor` reports wheth
 
 ## Isolated / Assistant shape
 
-A **Assistant** (`projects.kind = 'isolated'`) uses the **same isolated bwrap engine** as Coordinator (`IsolatedBwrapSpec` in `sandbox/bwrap.ts`, launch prep in `sandbox/isolatedLaunch.ts`, CONNECT + hub path bridge in `sandbox/netBridge.ts` + `netPolicy.ts`). Coordinator is a thin caller of that shape with a fixed allowlist. Operator guide: [private-assistants.md](private-assistants.md). Threat model: [SECURITY.md § Assistants](../../SECURITY.md#assistants).
+An **Assistant** (`projects.kind = 'isolated'`) uses the **same isolated bwrap engine** as Coordinator (`IsolatedBwrapSpec` in `sandbox/bwrap.ts`, launch prep in `sandbox/isolatedLaunch.ts`, CONNECT + hub path bridge in `sandbox/netBridge.ts` + `netPolicy.ts`). Coordinator is a thin caller of that shape with a fixed allowlist. Operator guide: [private-assistants.md](private-assistants.md). Threat model: [SECURITY.md § Assistants](../../SECURITY.md#assistants).
 
 Like Coordinator, isolated sessions **do not** follow the conversation → project → global sandbox chain. They always run this shape, independent of Settings → Sandbox. Missing `bwrap`, `bwrap --unshare-net`, or the forwarder refuses the turn (`isolated_sandbox_unavailable`) — never a silent unsandboxed fallback.
 

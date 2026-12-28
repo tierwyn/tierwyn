@@ -1,13 +1,13 @@
 # Schedule Packs: Workflow Blueprints for Scheduled Jobs
 
 A **schedule pack** is an instantiate-and-forget blueprint for a scheduled job: cadence, prompt
-template, steps, behavioural defaults, and; for the two long-running packs; a set of markdown
+template, steps, behavioural defaults, and; for the three long-running packs; a set of markdown
 policy files materialised into the repo at apply time. Applying a pack copies it into a normal
 `schedule_jobs` row; the pack is never referenced again. Pack updates never touch live jobs, and
 deleting a pack changes nothing about jobs already created from it.
 
 Packs live in a **global catalogue** (Settings → Agents is where spawn caps live; the pack
-picker is in the New Schedule modal). Six packs ship with the app; operators can import their own
+picker is in the New Schedule modal). Seven packs ship with the app; operators can import their own
 or promote an existing job to a pack.
 
 **Base machinery** (claim → prompt → dispatch → step API → overlap policies) is documented in
@@ -164,13 +164,14 @@ Agents holding a valid bearer token can apply packs via `POST /projects/:project
 | `verify-after-change` | once, +1 h | 1 | - | Delayed verification. Report PASS/FAIL, change nothing. |
 | `docs-campaign` | interval, daily | 1 (evergreen) | prompt · progress · roster · README | Eight documentation slices, one per tick, ending in a freshness check. |
 
-All carry the same shared prose blocks (`apps/server/src/schedules/packs/shared.ts`):
+The packs share prose blocks (`apps/server/src/schedules/packs/shared.ts`):
 **Guardrails** (never deploy, no destructive git, never clobber uncommitted `vite.config.ts` /
 `ws.ts`, migrations must be registered, `git add` exact paths, no secrets), **Verify** (typecheck
 + server suite, quote real output), and **Retiring this job** (derive the complete-job URL from
 the step-API footer URL; a pack apply is operator-created, so the footer does not print it
-directly). `docs-campaign` is the one exception: it skips the shared **Verify** block, because a
-documentation slice verifies itself with its own exit-test command, not with the server suite.
+directly). All seven carry **Retiring this job**. `docs-campaign` skips the shared **Verify** block,
+because a documentation slice verifies itself with its own exit-test command; `pr-review` and
+`verify-after-change` carry neither **Guardrails** nor **Verify** from the shared file.
 
 ### Documentation campaign (`docs-campaign`)
 

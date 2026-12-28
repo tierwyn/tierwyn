@@ -30,11 +30,19 @@ Not covered here: checkpoint shadow refs (`git/shadowOps.ts`,
 - **No shell.** Every call is `execFile('git', argv)`; user input is never
   interpolated into a command string. Path arguments are passed as
   `:(literal)<path>` pathspecs after `--`.
-- **Sync vs async.** Most operations use `gitExec` (synchronous `execFileSync`,
-  10 MiB output buffer). Fetch and pull use `gitExecAsync` with a 120 s timeout
-  and `GIT_TERMINAL_PROMPT=0`, so a credential prompt fails instead of hanging.
-  On remote hosts, fetch/pull/push RPCs get a 180 s timeout
-  (`GIT_NETWORK_TIMEOUT_MS`).
+- **Sync vs async.** Most operations, push included, use `gitExec` (synchronous
+  `execFileSync`, 60 s timeout, 10 MiB output buffer). Fetch and pull use
+  `gitExecAsync` with a 120 s timeout. `GIT_TERMINAL_PROMPT=0` is always set, so
+  a credential prompt fails instead of hanging. On remote hosts, fetch/pull/push
+  RPCs get a 180 s timeout (`GIT_NETWORK_TIMEOUT_MS`).
+- **Hardened git** (`git/gitExec.ts`). Repository hooks are **disabled**
+  (`core.hooksPath=/dev/null`); `TIERWYN_GIT_RUN_HOOKS=1` allows them for
+  `commit`, `push`, `pull`, `fetch` and the other operator commands. A repo
+  whose local or worktree config sets a command-running key (filters, custom
+  diff or merge drivers, `core.fsmonitor`, `core.sshCommand`, `credential.*`,
+  `include.*` and so on; the stock git-lfs filters are allowed) is refused with
+  an `unsafe repo config` error. System git config is ignored; the user's global
+  config applies only to the operator commands.
 
 ## Resolving which tree a request targets
 
@@ -46,9 +54,11 @@ Every request carries `conversationId` or `projectId`, and usually `cwd`.
 2. Pick the cwd: the requested `cwd` if it exists, else the project root. With
    no `cwd`, use the conversation's `workdirPath` if it exists, else the root. A
    requested directory that no longer exists falls back to the root rather than
-   failing, so a stale UI selection self-heals. **Exception:** mutation routes
-   that take a `cwd` return `404` for a missing directory instead, so a write
-   never lands silently on the project root.
+   failing, so a stale UI selection self-heals. **Exception:** switch-branch,
+   create-branch, fetch, pull, stash, stash-pop, delete-branch, remove-worktree
+   and the two inspect routes return `404` for a missing directory instead. On
+   remote hosts stage, unstage, discard, delete, commit and push do too; on the
+   hub those six still fall back to the root.
 3. Normalise to the repo top level (`git rev-parse --show-toplevel`).
 4. **Allow-list check** (`isCwdAllowedForProject`, compared by realpath). The
    cwd must be one of:
@@ -58,9 +68,9 @@ Every request carries `conversationId` or `projectId`, and usually `cwd`.
      common dir;
    - an entry in `git worktree list` for the root.
 
-   If the project root isn't a git repo, the only other allowed paths are
-   conversation workdirs that are git repos (and the root itself, which then
-   answers `400 not a git repository`). Anything else → `403 cwd is not a worktree of this
+   If the project root isn't a git repo, the only other allowed paths are nested
+   repos under it, conversation workdirs that are git repos, and the root itself
+   (which routes that need a repo answer with `400 not a git repository`). Anything else → `403 cwd is not a worktree of this
    project`.
 
 On remote hosts, step 4 instead checks membership in the tree list the node
@@ -87,7 +97,8 @@ directories are gone and runs `git worktree prune` on the root.
 
 **Live agents.** `liveAgentsFor()` lists non-parked sessions whose cwd resolves
 to the selected tree. Locally that's a realpath compare; on remote hosts it's
-the session cwd's top level on the same host.
+the session cwd's top level on the same host. For remove-worktree (and its
+inspect), an agent in any subdirectory of the tree counts too.
 
 | Operation | Live agent on the tree | Other guards |
 |---|---|---|
@@ -95,20 +106,21 @@ the session cwd's top level on the same host.
 | create-branch, pull, stash, stash-pop | **409** | Unmerged paths → 409 |
 | stage, unstage, commit, discard, delete | **409 on remote hosts only.** Locally the panel just shows a warning. | Commit: unmerged → 400, nothing staged → 400 |
 | fetch, push, create-worktree | Not checked | Push: detached HEAD → 400 |
-| delete-branch | Not checked (it changes no file in any checkout) | `main` / `master` → 400, `force` cannot override; checked out here or in another worktree → 409; unmerged without `force` → 409 `code: unmerged`; missing → 404. |
-| remove-worktree | **409**, local and remote alike | Not a listed worktree, the main worktree, or the project root itself → 400; locked → 409 and `force` does **not** override (unlock from a terminal); dirty without `force` → 409 `code: dirty`. |
+| delete-branch | Not checked (it changes no file in any checkout) | `main` / `master` → 400, `force` cannot override; checked out here or in another worktree → 409; unmerged without `force` → 409 `code: unmerged`; branch moved during the call → 409 `code: moved`; missing → 404. |
+| remove-worktree | **409**, local and remote alike | Not a listed worktree, the main worktree, or the project root itself → 400; locked → 409, or contains other worktrees → 409 `code: nested`, and `force` overrides **neither**; dirty without `force` → 409 `code: dirty`. |
 
 The 409 for branch/stash/pull operations exists because those change files
 under a running agent. Staging and committing only touch the index and history,
 so they are allowed next to a live local agent. Removing a worktree deletes the
-directory a parked agent would return to, so it is blocked everywhere.
+whole directory, so live agents block it everywhere. Parked (held-open) sessions
+don't block it; on the hub, those inside the removed tree are reaped afterwards.
 
 Git failures are mapped to HTTP codes in `mutationCatch()` / `historyCatch()`:
 
 - `GitGuardError` (thrown by `inspectBranchDelete`, `deleteLocalBranch`,
   `inspectWorktreeRemove`, `removeGitWorktree` in `git/workingTree.ts`) carries
-  its own status and an optional machine-readable `code` (`unmerged`, `dirty`)
-  that the UI uses to offer the force checkbox. The same messages arrive from a
+  its own status and an optional machine-readable `code` (`unmerged`, `dirty`,
+  `moved`, `nested`); `unmerged` and `dirty` are what the UI uses to offer the force checkbox. The same messages arrive from a
   remote node as `kind: 'error'` and are rebuilt into a `GitGuardError` on the
   hub (`guardErrorFromMessage`).
 
@@ -119,8 +131,10 @@ Git failures are mapped to HTTP codes in `mutationCatch()` / `historyCatch()`:
 - `502`: other fetch/pull failures, and push failures on remote hosts.
 - `400`: anything else.
 
-`//user:pass@` userinfo is removed from git stderr before it's returned, for
-every route (`stripUrlCredentials` in `routes/gitWorkingTree.ts`).
+`//user:pass@` userinfo is removed from git stderr for fetch, pull, remote
+push, and errors that fall through to the generic mapper
+(`stripUrlCredentials` in `routes/gitWorkingTree.ts`). Some specific 404/409
+answers from other routes pass git's stderr through unchanged.
 
 ## Operations
 
@@ -135,7 +149,7 @@ parameters. Mutations take the same keys in a JSON body.
 | `POST /files/working-tree/stage` · `/unstage` | `git add -- :(literal)p` · `git restore --staged -- :(literal)p`. One path per call; never `git add .`. |
 | `POST /files/working-tree/discard` | `git restore --worktree` for a **tracked** path (falls back to `checkout --` on git < 2.23). Untracked → 400. |
 | `POST /files/working-tree/delete` | Unlink an **untracked file**. Tracked or directory → 400. |
-| `POST /files/working-tree/commit` | Commit the index with the trimmed message. Hooks run (no `--no-verify`). Returns the short sha, clears the stored draft, and broadcasts an empty `git_commit_draft_updated`. |
+| `POST /files/working-tree/commit` | Commit the index with the trimmed message. Hooks are disabled unless `TIERWYN_GIT_RUN_HOOKS=1` (see [Auth and execution](#auth-and-execution)). Returns the short sha, clears the stored draft, and broadcasts an empty `git_commit_draft_updated`. |
 | `POST /files/working-tree/push` | Push the current branch to `remote` (default `origin`, else the first remote) or to `all`. Adds `-u` when there's no upstream on that remote. No force push. |
 
 ### Commit-message drafts
@@ -157,7 +171,7 @@ The draft is stored per tree (`git_commit_drafts`; keyed by cwd, prefixed with
 | `POST /files/working-tree/switch-branch` | Local branch → `git switch`. A remote ref like `origin/x`: switch to local `x` if it exists, otherwise `git switch --track`. |
 | `POST /files/working-tree/create-branch` | `git switch -c name [baseRef]`. A name whose first segment matches a remote name (e.g. `origin/foo`) is rejected (409), because it would shadow that remote's refs. |
 | `GET /files/git-branches/inspect?cwd&branch` | Why a **local** branch can / cannot be deleted: `isCurrent`, `isDefault`, `isMerged`, `mergedInto`, `checkedOutIn` (real path of another worktree holding it). Never throws for a refusable state; only context errors (400 / 403 / 404). |
-| `POST /files/working-tree/delete-branch` `{ cwd, branch, force? }` | `git branch -d` when merged into the merge target, `git branch -D` with `force` → `{ ok, branch }`. Guards are re-run server-side on every call (table above). |
+| `POST /files/working-tree/delete-branch` `{ cwd, branch, force? }` | `git update-ref -d`, pinned to the sha the merge check ran on → `{ ok, branch }`. `force` skips only the merged check. Guards are re-run server-side on every call (table above). |
 | `POST /files/working-tree/fetch` | `git fetch --all --prune`. No remotes → 400. Returns fresh upstream/ahead/behind. |
 | `POST /files/working-tree/pull` | `git pull --ff-only --no-rebase`. Detached HEAD or no upstream → 400. Diverged → 409; rebase or merge in a terminal or through an agent. |
 | `POST /files/working-tree/stash` · `/stash-pop` | `git stash push -u [-m msg]` (includes untracked files) · `git stash pop`. Nothing to stash / no entries → 400. |
@@ -186,7 +200,7 @@ remote-tracking refs are already cleaned up by `fetch --prune`.
   `git worktree list`.
 
 `GET /files/git-worktrees/inspect?cwd` → `{ cwd, isMain, isLocked, lockReason,
-isDirty, branch, detached, liveAgents }` and
+isDirty, branch, detached, nested, liveAgents }` and
 `POST /files/working-tree/remove-worktree` `{ cwd, force? }` → `{ ok, cwd }`.
 
 - The request's `cwd` **is** the worktree; the project comes from
@@ -200,6 +214,9 @@ isDirty, branch, detached, liveAgents }` and
   `worktree list` block) and the project root itself are refused with 400 even
   with `force`, and a **locked** worktree is refused with 409 (`force` does not
   override; unlock from a terminal).
+- A worktree with other listed worktrees inside it (for example under an
+  ignored `.worktrees/`) is refused with 409 `code: nested`, even with `force`;
+  remove the inner ones first.
 - Dirty means `git status --porcelain=v1` is non-empty (untracked included). It
   needs `force`, which discards those files permanently; the panel only sends
   `force` after the dirty warning and a second confirmation.
@@ -208,7 +225,8 @@ isDirty, branch, detached, liveAgents }` and
 - After a **local** removal the route runs `healProjectWorkingTrees()` so
   conversations whose `workdir_path` pointed at the removed checkout are
   un-pinned immediately (and `git worktree prune` runs), not on the next panel
-  GET. Remote projects skip the heal (see below).
+  GET, and reaps parked sessions running inside the removed directory. Remote
+  projects skip both (see below).
 
 ### History and diffs (read-only)
 
@@ -247,16 +265,17 @@ For a project bound to a `tierwyn node` host, `resolveGitRequest()` returns a
   `node.json`;
 - sets `GIT_TERMINAL_PROMPT=0` (`hardenGitEnv`). Git runs synchronously on the
   node's event loop, so a stalled network push blocks that node until git
-  returns.
+  returns or hits the 60 s cap.
 
 RPC errors map to HTTP: outside roots / not allowed → 403, host disconnected or
-timed out → 503, unknown method → 501 `remote host needs update`
-(`code: node_update_required`). `create-worktree` and `remove-worktree` also
+timed out → 503, a node without `git.call` → 501 `remote host needs update`
+(`code: node_update_required`), other failures → 502. `create-worktree` and `remove-worktree` also
 require the node to advertise the `git.worktree` feature (`501
 node_update_required` otherwise, before any `git.call`). The working-tree heal
 step and `git worktree prune` run only for local projects. Remote hosts need a
 node build that knows `inspectBranchDelete`, `deleteLocalBranch`,
-`inspectWorktreeRemove`, and `removeGitWorktree`; older nodes get the 501.
+`inspectWorktreeRemove`, and `removeGitWorktree`. Older nodes refuse the two
+branch methods with a 502 `remote git failed`; update the node.
 
 ## Gotchas
 
@@ -273,9 +292,10 @@ node build that knows `inspectBranchDelete`, `deleteLocalBranch`,
   main worktree, even with `force`.** The server is the authoritative guard;
   the panel only decides what to show. `force` means "unmerged is acceptable"
   (branch) or "discard uncommitted files" (worktree) — nothing more.
-- **`git branch -d` is used when our merge-target check says merged.** Git's own
-  `-d` rule (fully merged into the upstream, else `HEAD`) can still refuse in
-  edge cases (e.g. a stale upstream); that surfaces as a regular git error.
+- **Branch deletion does not use `git branch -d`.** Git's own `-d` rule (merged
+  into the upstream, else `HEAD`) would refuse a branch that is merged into
+  `main` when the panel sits on another checkout; the merge-target check above
+  is the only authority.
 - **A worktree whose directory is already gone** (prunable) is not removable
   through the route: its realpath fails, so it answers `400 not a worktree of
   this repository`. Prune it from a terminal.

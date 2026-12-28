@@ -29,7 +29,7 @@ summary (last 30 days: calls, input tokens, cost, per-consumer split, failure
 reasons) instead. It is appended by `GET /settings/agent-usage` only and is
 never returned by `/agent/usage`. See [`jev.md`](./jev.md#usage--cost).
 
-The Z.ai **provider** quota card is `kind: 'provider'`, `label: 'Z.AI'` (plan badge e.g. `[LITE]` unchanged).
+The Z.ai **provider** quota card is `kind: 'provider'`, `label: 'Z.AI'` (plan badge e.g. `[LITE]`). It comes from the `zai-usage` plugin only; there is no built-in Z.ai probe.
 
 ## Probe sources (built-in)
 
@@ -40,6 +40,7 @@ The Z.ai **provider** quota card is `kind: 'provider'`, `label: 'Z.AI'` (plan ba
 | **grok-build** | `probeGrokRateLimits` (`adapters/grok-build/probeUsage.ts`) | Throwaway `grok agent` ACP + `_x.ai/billing` | Grok login |
 | **codex** | `probeCodexRateLimits` (`adapters/codex/probeUsage.ts`) | Throwaway `codex app-server` + `rateLimits/read` | Codex login |
 | **kiro** | `probeKiroRateLimits` (`adapters/kiro/probeUsage.ts`) | `kiro-cli chat --no-interactive /usage` (**stderr**, ANSI text, no JSON mode). Monthly credits used/limit, plan name, billing-cycle reset. Conversation Usage also overlays ACP `contextUsagePercentage` plus optional `kiro-cli chat --no-interactive --resume-id <id> /context` breakdown (Context files / Tools / Kiro responses / Your prompts). | Kiro CLI login (`kiro-cli login`) |
+| **grok-bot** | Same probe as grok-build. The card appears only when the Grok Bot app is installed | Grok login |
 | **copilot** | `probeCopilotRateLimits` (`adapters/copilot/probeUsage.ts`) | `GET api.github.com/copilot_internal/user`; monthly premium requests used/entitlement (Free plan: chat quota), plan, reset date | `gh auth token` (GitHub CLI login) |
 
 All probes share the same shape: 20s TTL cache + single-flight
@@ -51,41 +52,33 @@ card's error row; the other cards are unaffected.
 
 **qwen** and **kimi** have no account-quota probe; they surface live context %
 from ACP `usage_update` only (`apps/server/src/usageCapabilities.ts`), so their
-panels never show a rate-limit bar.
+panels never show a rate-limit bar. The same applies to **pi**, **opencode**, **kilocode** and **deepseek**; **hermes** reports neither.
 
 **antigravity** reports context % (`usageCapabilities.ts`: `supportsContextWindow: true`). `agy`'s `result.usage` is cumulative tool-loop turnover, not the context occupied right now, so the adapter takes occupancy from the last `agent_response` step's `usage` (`input + cache_read`) and computes the % against the model's window. The last positive snapshot is kept across turns; until one arrives, no % is shown. Rate limits come from `agy --print /usage`.
 
-**Grok Build** (the unified Cursor + Grok CLI) reports context % from ACP occupancy and account credits from `_x.ai/billing`. Cursor-account quota (plus Grok Bot weekly quota) comes from the `grok-build-usage` plugin (v2.0.0+, matcher `^(grok-build|grok-bot)$`) when configured. Migration 010 renames an older `cursor-usage` install's vault key, invocation history, and settings overrides to `grok-build-usage`.
+**Grok Build** (the unified Cursor + Grok CLI) reports context % from ACP occupancy and account credits from `_x.ai/billing`. The `grok-build-usage` plugin (Cursor-account quota) is no longer shipped with Tierwyn; an already-installed copy still registers as a usage provider. Migration 010 renames an older `cursor-usage` install's vault key, invocation history, and settings overrides to `grok-build-usage`.
 
 A card only appears with built-in data when `discoverInstalledAgents()`
 reports the agent's binary installed; otherwise the card shows the install
 hint (unless a plugin usage-provider fills it).
 
-## Plugin usage providers (Z.AI, Grok Build and OpenRouter)
+## Plugin usage providers (Z.AI, OpenRouter and Kilo)
 
 Plugins declare `usageProvider: { label }` on a capability (see
-[`plugins.md`](./plugins.md)). `PluginHost.listUsageProviders()` merges
+[`plugins.md`](./plugins.md)). Nothing is pre-installed: import the archive from `plugin-archives/` in Settings → Plugins. `PluginHost.listUsageProviders()` merges
 those onto the usage response as `kind: 'provider'` cards.
 
 The web panel queries `POST /agent/plugins/:id/capabilities/usage.get` (operator cookie
 or agent spawn token) and displays quota bars, credits used/limit, and cycle reset timers:
 
-1. **`zai-usage` (`plugins/zai-usage/`)**:
+1. **`zai-usage` (`plugin-src/zai-usage/`)**:
    - Provider label: `Z.AI`
    - Capability: `usage.get`
    - Key: `ZAI_API_KEY` (from [z.ai/model-api-key](https://z.ai/model-api-key))
    - Endpoint: `GET https://api.z.ai/api/monitor/usage/quota/limit`
    - Data: 5h and 7d token limit windows, subscription tier (`lite`, `pro`, `max`).
 
-2. **`grok-build-usage` (`plugins/grok-build-usage/`)**:
-   - Provider label: `Grok Build`
-   - Capability: `usage.get`
-   - Key: `CURSOR_API_KEY` (User API Key from [cursor.com/dashboard/api](https://cursor.com/dashboard/api))
-     *(Also supports `CURSOR_AUTH_TOKEN` JWT or `CURSOR_SESSION_TOKEN` cookie)*
-   - Endpoints: Exchanged at `POST https://api2.cursor.sh/auth/exchange_user_api_key`, then queried at `GET https://cursor.com/api/usage`.
-   - Data: Fast requests used / limit (e.g. 142 of 500), monthly billing cycle reset date, on-demand spend / cap, and membership tier (`Pro`, `Business`, `Free`).
-
-3. **`openrouter-usage` (`plugins/openrouter-usage/`)**:
+2. **`openrouter-usage` (`plugin-src/openrouter-usage/`)**:
    - Provider label: `OpenRouter`
    - Capability: `usage.get`
    - Key: `OPENROUTER_API_KEY`; a single key, or a comma-separated list of up to 12,
@@ -109,10 +102,15 @@ or agent spawn token) and displays quota bars, credits used/limit, and cycle res
    the environment and be inherited by every agent child process. Manifest changed → server
    restart required.
 
+3. **`kilo-usage` (`plugin-src/kilo-usage/`)**:
+   - Provider label: `Kilo`; capability `usage.get`
+   - Key: `KILO_API_KEY` (single key or comma-separated, optionally named list)
+   - Data: prepaid credit balance per key. Default matcher: `kilocode` conversations.
+
 ## Configuring Provider API Keys
 
 ### Via Web UI Plugin Vault (Recommended)
-Navigate to **Settings → Plugins**, find the plugin (`zai-usage`, `grok-build-usage`, or `openrouter-usage`), and click **Set** to enter the API key into the encrypted SQLite vault (AES-256-GCM). Changes take effect immediately with no server restart required. For `openrouter-usage`, one Set/Clear row holds the whole comma-separated list.
+Navigate to **Settings → Plugins**, find the plugin (`zai-usage`, `openrouter-usage`, or `kilo-usage`), and click **Set** to enter the API key into the encrypted SQLite vault (AES-256-GCM). Changes take effect immediately with no server restart required. For `openrouter-usage`, one Set/Clear row holds the whole comma-separated list.
 
 ### Via Environment File
 Keys can also be defined in the environment file:
@@ -120,8 +118,8 @@ Keys can also be defined in the environment file:
 | Variable | Target Plugin | Where to Get It |
 |---|---|---|
 | `ZAI_API_KEY` | `zai-usage` | [z.ai/model-api-key](https://z.ai/model-api-key) |
-| `CURSOR_API_KEY` | `grok-build-usage` | [cursor.com/dashboard/api?section=user-keys](https://cursor.com/dashboard/api?section=user-keys) |
 | `OPENROUTER_API_KEY` | `openrouter-usage` | [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) |
+| `KILO_API_KEY` | `kilo-usage` | kilo.ai profile → API keys |
 
 A list value must be quoted in the env file: `OPENROUTER_API_KEY="Work=sk-or-v1-…,Personal=sk-or-v1-…"`.
 
@@ -135,10 +133,10 @@ After editing env files: restart `tierwyn-prod` in prod (`npm run deploy:prod:fu
 ### Verifying it works
 
 - Panel: Settings → Agent Usage → **Providers** → **Z.AI** card shows the
-  plan badge (e.g. `lite`) and the 5h window bar, with a `plugin` or
-  `built-in` source badge.
+  plan badge (e.g. `lite`) and the 5h window bar, with a `plugin` source
+  badge.
 - Weekly bar appears on plans that have a unit-6 window.
-- If neither plugin nor built-in key resolves, the card shows a configure /
+- If the plugin key does not resolve, the card shows a configure /
   error note rather than a dead empty row with no explanation.
 - **OpenRouter** card shows a `plugin` badge and one section per configured key.
   An Account section appears only when the first key is a management key.
@@ -146,11 +144,6 @@ After editing env files: restart `tierwyn-prod` in prod (`npm run deploy:prod:fu
 ### Gotchas
 
 - Plugin capability results never include credential values (host redaction).
-- Wrong-base-URL protection on the built-in probe is host-exact
-  (`api.z.ai.evil.com` does not match).
-- z.ai built-in probe failures are never cached (unlike successful probes):
-  each panel open retries, so a fixed key recovers without a server restart
-  for the built-in path; the plugin path requires the key at boot capture.
 
 ## Usage limits and auto-resume
 
@@ -178,7 +171,7 @@ endpoints on the same router as `/agent/plugins` (documented in
 alias of `builtins` kept for older consumers.
 
 - `builtins[]`; the allowlist projection described above (Claude Code, Codex,
-  Antigravity, Grok Build, Kiro, GitHub Copilot); `installed:false` entries are skipped-nothing:
+  Antigravity, Grok Build, Kiro, GitHub Copilot, plus Grok Bot when installed); `installed:false` entries are skipped-nothing:
   they are listed so agents know not to probe.
 - `providers[]`; one card per active usage plugin:
   `{ id, label, configured, ok, data?, error?, code?, fetchedAt }`. A provider
@@ -192,7 +185,7 @@ alias of `builtins` kept for older consumers.
 ### `GET /agent/usage/:target`: one card
 
 `target` is a built-in agent type (`claude-code`, `codex`, …) or a provider id
-(`zai-usage`, `grok-build-usage`, …). `200 { builtin }` / `200 { provider }` with
+(`zai-usage`, `openrouter-usage`, …). `200 { builtin }` / `200 { provider }` with
 the same card shapes; provider failure codes map to their plugin error HTTP
 status (`not_configured` → 503); unknown target → `404 { error, targets[] }`
 listing every valid id.

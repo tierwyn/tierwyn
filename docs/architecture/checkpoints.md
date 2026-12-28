@@ -49,7 +49,7 @@ The API supports creating/updating a checkpoint on an event (`POST /conversation
 
 ### Pre-restore safety
 
-Before some **code-only** restores on a dirty tree, Tierwyn may create a pinned checkpoint labelled **Before restore** so you can recover overwritten uncommitted work from the checkpoint list.
+Before some **code-only** restores on a dirty tree, Tierwyn may create a pinned checkpoint labelled **Before restore** so you can recover overwritten uncommitted work from the checkpoint list. It is created only when the conversation's latest event has no checkpoint yet. After a completed turn it usually has one, so **do not count on this**: commit or stash uncommitted edits first.
 
 ---
 
@@ -61,6 +61,8 @@ CWD for snapshots and restore:
 2. Project **root path**
 
 Same path is used for `git` operations.
+
+**Remote-host projects:** snapshot, diff and restore run on the host when it advertises `git.shadow`. With an older or disconnected node there is no code snapshot; **View Diff** and code-only restore answer 409, and a combined restore rewinds the conversation only (`remote_host`).
 
 ---
 
@@ -114,6 +116,7 @@ The UI maps server reasons to readable messages:
 | `diverged` | A git operation failed; files may be unchanged (or conversation already rewound in both-mode) |
 | `no_ref` | Checkpoint has no code snapshot |
 | `not_git` | Project path is not a git repository |
+| `remote_host` | The remote host can't run code snapshots (old or disconnected node) |
 
 On **both** mode (conversation + code), the server **gates code restore before truncating** the transcript when possible, so a failed gate leaves neither side half-applied. If conversation rewind succeeds and code restore fails afterward, you may get conversation rewound with `codeApplied: false` and a skip reason.
 
@@ -133,7 +136,7 @@ Agent-internal directories are excluded from displayed diffs so agent bookkeepin
 ## Operator caveats
 
 1. **Git required for code restore**: Non-git project roots still get conversation checkpoints; no file restore.
-2. **Worktree reset is harsh**: `reset --hard` + `clean -fd` discards uncommitted worktree state (except where a Before restore snapshot was taken for code-only).
+2. **Worktree reset is harsh**: `reset --hard` + `clean -fd` discards uncommitted worktree state (except where a Before restore snapshot was taken; see the caveat above).
 3. **Shared root is multi-conversation**: Restoring code rewrites files every conversation on that project sees; confirm carefully.
 4. **Code-only desync**: Chat history will describe work that no longer matches the tree (or vice versa).
 5. **Prod live tree**: Prefer worktrees for experimental agent work; treat shared-root restore as an operator action, not a casual undo.

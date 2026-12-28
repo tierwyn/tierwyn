@@ -15,6 +15,8 @@ A plugin is an ESM package directory. First-party **source** lives in `plugin-sr
 - `package.json`; must include `{"type": "module"}`.
 - `HELP.md` (optional); agent-facing documentation explaining parameters, capabilities, and usage examples.
 
+When scanning a directory, the loader falls back to `plugin.json.example`, then `plugin.sample.json`, if `plugin.json` is absent (first-party sources ship only the `.example`). An uploaded archive must contain `plugin.json` itself.
+
 ### Full Trust Model
 
 Plugins execute **directly inside the Tierwyn server process**.
@@ -72,7 +74,7 @@ The manifest defines the plugin identity and registers its surfaces with the ser
 | `name` | `string` | Yes | Capability name. Must match `^[a-z][a-z0-9.]*$`. |
 | `summary` | `string` | Yes | Human/agent-readable summary of what the capability does. |
 | `agentCallable` | `boolean` | Yes | If `true`, callable by agents with valid capability tokens. If `false`, operator-only. |
-| `timeoutMs` | `number` | No | Execution timeout in milliseconds (1 to 300,000 ms). Default: 15,000 ms. |
+| `timeoutMs` | `number` | No | Execution timeout in milliseconds (1 to 600,000 ms). Default: 15,000 ms. |
 | `rateLimitPerMin`| `number` | No | Maximum invocations per minute per caller. Default: 30. |
 | `usageProvider` | `UsageProviderDecl` | No | Exposes usage telemetry to Settings and `GET /agent/usage`. Fields: `label` (string, required), `section` (string, optional, defaults to `'providers'`), `matchAgent` (string, optional), `matchModel` (string, optional). |
 
@@ -128,7 +130,7 @@ The contents are served to agents over loopback at `GET /agent/plugins/<id>/help
 1. **Boot Scan**: The server scans `plugins/*/plugin.json` synchronously before any agent can spawn. Credential keys from all plugins (even disabled ones) are scrubbed from child process environments.
 2. **Activation**: Enabled plugins have their `index.js` dynamically imported and `activate(ctx)` is called. If `activate` throws an error, the error is logged, the plugin is marked disabled for that boot, and the server process continues normally.
 3. **Deactivation & Teardown**: When the server shuts down, or when a plugin is deleted via `DELETE /plugins/:id`, all registered `deactivate()` functions and `ctx.onDeactivate` callbacks are executed to release timers, sockets, and event listeners.
-4. **Enable/Disable**: Toggling a plugin with `PATCH /plugins/:id { "enabled": boolean }` flips an operational flag in the database settings. It does not unload the module from memory or re-execute `activate()`.
+4. **Enable/Disable**: Toggling a plugin with `PATCH /plugins/:id { "enabled": boolean }` flips an operational flag in the database settings. It does not unload the module from memory or re-execute `activate()`. A plugin that was disabled at boot (or was updated while disabled) has never been activated, so restart Tierwyn after enabling it; until then its capabilities answer `unknown_capability`.
 
 ---
 
@@ -139,7 +141,7 @@ The contents are served to agents over loopback at `GET /agent/plugins/<id>/help
 | Per-caller capability | `rateLimitPerMin` (default 30/min) | Returns `429 rate_limited` with `Retry-After` header. |
 | Global per-plugin | 120 invocations / min | Returns `429 rate_limited`. |
 | Global outbound HTTP | 60 requests / min via `ctx.http.fetch` | Throws rate limit error. |
-| Capability execution timeout | `timeoutMs` (default 15,000 ms, max 300,000 ms) | Returns `504 timeout`. |
+| Capability execution timeout | `timeoutMs` (default 15,000 ms, max 600,000 ms) | Returns `504 timeout`. |
 
 ---
 

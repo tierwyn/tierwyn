@@ -1,6 +1,6 @@
 # Browser and PWA notifications
 
-Tierwyn can raise OS notifications when work finishes away from the tab you are looking at: conversation completion, schedule fire (includes the run starting), schedule run end, auto-disable of a `once` job, and unsolicited inbound agent messages (Grok Bot watcher).
+Tierwyn can raise OS notifications when work finishes away from the tab you are looking at: conversation completion, schedule fire (includes the run starting), schedule run end, auto-disable of a `once` job, unsolicited inbound agent messages (Grok Bot watcher), Grok Bot app status, and Coordinator approvals.
 
 **Code:** `packages/shared/src/notifications.ts`, `apps/web/src/notifications.ts`, `apps/server/src/notifications/notifier.ts`
 
@@ -29,6 +29,9 @@ Off by default. Nothing fires until you opt in.
 | Schedule run ended | Run `succeeded` / `failed` / `timed_out` / `skipped` | `⏱ <job name>` · `Run <status> · <detail>` |
 | Schedule disabled | Server **auto-disables** a `once` job | `⏱ <job name>` · `Schedule auto-disabled · <detail>` |
 | Agent message | Unsolicited inbound message (Grok Bot watcher, conversation idle) | Conversation title (or `Agent`) · `New message · <detail>` |
+| Coordinator approvals | A card awaits approval, or a plan pauses | `<name> requests approval` · goal (`+N more`), or `<name> paused a plan` · reason |
+
+Grok Bot app status changes are pushed as `Grok Bot` · status text, controlled by the **Agent message** category.
 
 `<detail>` = the conversation **description** when one exists, else the **project name**, else no
 suffix (bare phrase). Same rule on every category; titles are unchanged.
@@ -89,7 +92,7 @@ Both use the same `buildNotification()` title/body/`tag`. Click focuses an exist
 
 Bodies never include prompt text, agent output, tool arguments, file paths, or spawn tokens.
 
-**Body detail suffix.** Every category appends `· <detail>` to its base phrase, where detail is the conversation **description** if there is one, otherwise the **project name**, and the suffix is dropped when there is neither:
+**Body detail suffix.** Every category except Coordinator approvals and Grok Bot app status appends `· <detail>` to its base phrase, where detail is the conversation **description** if there is one, otherwise the **project name**, and the suffix is dropped when there is neither:
 
 | Category | Body |
 |---|---|
@@ -107,7 +110,7 @@ The detail is **body-only**: titles are still the conversation title (or the lit
 
 | What | Where |
 |---|---|
-| Master + four categories + VAPID keypair | Server `settings` row `notifications` (`GET`/`POST /settings/notifications`) |
+| Master + six categories + VAPID keypair | Server `settings` row `notifications` (`GET`/`POST /settings/notifications`) |
 | Jev filter: enabled, key, model, base URL | Server `settings` row `decision` (`GET`/`POST /settings/decision`; key never returned) |
 | “This browser may notify” | `localStorage['tierwyn.notifications.device']` |
 | Push endpoints | `push_subscriptions` (migration **105**) |

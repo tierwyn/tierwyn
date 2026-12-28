@@ -11,8 +11,8 @@ Tierwyn includes a built-in library of high-leverage agent prompts (presets) and
 | Surface | Description |
 |---|---|
 | **Chat input toolbar** | Prompt collection book icon opens the catalog modal |
-| **Prompt collection modal** | Searchable list of all built-in presets and custom prompts with tags (`preset` / `custom`), live preview, edit, copy, and insert |
-| **Save prompt modal** | Save current draft or selection as a new custom prompt (name, description, body) |
+| **Prompt collection modal** | Searchable list of all built-in presets and custom prompts with origin filters (`preset` / `custom`). Each row has View, Export, Insert and Enhance & Insert; custom rows also have Edit and Delete |
+| **Save prompt modal** | Save the current composer draft (from the composer menu) as a new custom prompt (name, description, body) |
 | **Enhance prompt modal** | AI-assisted prompt enhancement (`✨`) with variable instructions |
 | **Prompt preview modal** | Fullscreen markdown preview of the prompt instructions before insertion |
 | **Prompt variables modal** | Collect values for `{{name}}` tokens before insert or enhance |
@@ -68,7 +68,7 @@ flowchart TD
 | Feature | Built-in Presets (`origin: 'preset'`) | Custom Prompts (`origin: 'custom'`) |
 |---|---|---|
 | **Storage** | Compiled in `@tierwyn/shared` (TypeScript) | SQLite `settings` table (`key = 'prompt_collection'`) |
-| **Mutability** | Read-only (can be cloned/copied into custom) | Full CRUD (create, edit, delete, enhance) |
+| **Mutability** | Read-only (export, then import, to make a custom copy) | Full CRUD (create, edit, delete, enhance) |
 | **ID Format** | Static string (`preset-<slug>`) | Random UUID or custom string (cannot start with `preset-`) |
 | **Availability** | Available immediately without DB or server dependency | Loaded via `/settings/prompts` REST API |
 
@@ -107,7 +107,7 @@ origin chip. Custom prompts are unaffected. The modal reads the setting itself v
 
 Most shipped presets expose variables (collected in the fill modal before insert). `preset-code-review`, `preset-commit-message`, `preset-security-review` and `preset-explain-codebase` are deliberately flat so insert stays one click. Any preset can gain a `{{token}}` by editing its compiled body string; the parser is origin-agnostic.
 
-**Orchestration tag:** presets that delegate to other agents rather than doing the work themselves carry the tag **`orchestration`**. New ones take the `preset-orch-*` id prefix; current members are `preset-orchestrate-pipeline`, `preset-orch-add-feature`, `preset-adversarial-review` and `preset-roster-survey` (the last two predate the prefix).
+**Orchestration presets:** presets that delegate to other agents rather than doing the work themselves. There is no tag field; new ones take the `preset-orch-*` id prefix; current members are `preset-orchestrate-pipeline`, `preset-orch-add-feature`, `preset-adversarial-review` and `preset-roster-survey` (the last two predate the prefix).
 
 ---
 
@@ -201,4 +201,4 @@ All endpoints are mounted under `/settings/prompts`. Cookie-auth operator routes
 
 `apps/web/src/promptSearch.ts` provides multi-term keyword search and regular expression filtering:
 - **Case-insensitive word search:** All query words must match against `name`, `description`, `body`, or variable names and labels. Defaults are excluded.
-- **Regex mode:** When enclosed in `/.../` or selected, evaluates query as a JavaScript RegExp. Invalid regex syntax fails gracefully without throwing.
+- **Regex mode:** When selected, evaluates the query as a case-insensitive JavaScript RegExp (type the pattern without `/` delimiters). Invalid regex syntax shows a hint and lists everything.

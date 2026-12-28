@@ -55,6 +55,9 @@ images. Every non-native plan is recorded in the `handoffs` table by
    session overall to be A's sends that case to compaction instead. Why an
    override is ignored when compaction is off: honouring it would skip native
    resume and then have nothing to prime with, wiping context.
+   A **Coordinator** turn with no override stops here: when native resume is not
+   possible the plan is `fresh` (the caller injects a recent tail instead of
+   summarising the whole history).
 3. **No prior session** → `fresh`.
 4. **Compaction disabled** (`compactionEnabled: false`) → `fresh`. Exception:
    `/btw` observer framing still gets a transcript plan, because a side question
@@ -154,7 +157,7 @@ on a permission prompt would stall the user's turn.
   that (240 s). A blank summary counts as a failure and is not reused. Stop
   ends the list; no further profile is tried. A content refusal does not fall
   back. Then the transcript fallback.
-- **`toolFreeOnly`** (`/btw` priming): the session path is refused for adapters
+- **`toolFreeOnly`** (`/btw` priming and Assistant chats): the session path is refused for adapters
   other than `claude-code`, which honours `textOnly`. The throw
   sends the plan to the transcript fallback.
 
@@ -168,8 +171,9 @@ intro line (resume or observer) → image note → rules block → body wrapped 
   explore the repo to "get oriented". `/btw` uses `BTW_OBSERVER_RULES` instead:
   it is an observer and must not continue the task.
 - The body is capped **before** wrapping (`capForArgvSpawn`, default 400,000
-  bytes, keeping the tail). This way, argv truncation inside an adapter can't
-  cut off the untrusted-content wrapper.
+  bytes, keeping the tail; 80,000 for adapters that pass the whole prompt as one
+  argv string: `copilot`, `opencode`, `kilocode`, `openclaw`). This way, argv
+  truncation inside an adapter can't cut off the untrusted-content wrapper.
 - `/btw` passes `inflightId` instead of `excludeId`. The in-flight session's
   events are kept up to its last completed boundary (`tool_result`,
   `file_change`, or a final message), or dropped if it has none.

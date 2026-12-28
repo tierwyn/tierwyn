@@ -209,8 +209,9 @@ evicts that edge's in-memory rate bucket. It is **prospective only**: text
 already delivered is in the target's context and cannot be un-said; the
 confirm dialog says so.
 
-`GET /mesh/edges` decorates rows with `fromTitle`/`toTitle` for the Settings
-list; this is an operator surface, which is why titles are acceptable here and
+`GET /mesh/edges` and `GET /mesh/messages` decorate rows with `fromTitle`/`toTitle`,
+project/role detail, descriptions and the pair's tree relation for the Settings
+lists; this is an operator surface, which is why titles are acceptable here and
 not in `/agent/mesh/peers`.
 
 ### `POST /spawn/:childConversationId/message`: the mesh branch
@@ -245,8 +246,8 @@ sufficient: `canMessage()` decides which path, if any, opens.
 | Extra scope | `spawn`, or operator | `mesh`, or operator |
 | Settings gate | none; works with messaging off | `meshMessaging === 'tree'` |
 | Size cap | none | 32 KiB utf8 (`413`) |
-| Rate caps | none | per-edge, fleet, per-caller |
-| Token redaction | `redactSpawnTokens()` | `redactSpawnTokens()` |
+| Rate caps | per-caller flood cap only, while messaging is on | per-edge, fleet, per-caller |
+| Token and secret redaction | `redactAll()` | `redactAll()` |
 | Extra body fields | `notifyParent`, `wait`, `handoff`, `fireInMs`/`fireAtMs`, `role`/`profileId` | none: `notifyParent`/`wait`/`handoff` answer `400` |
 | Delivery | `messageDescendant` | `deliverLateral` |
 | Marker | `⇩ message → <raw title>` | `⇄ message → <sanitised title>` |
@@ -276,7 +277,7 @@ Never block the sender. Four outcomes, in order:
    in-memory; a restart drops undelivered mail, same durability as the rate
    buckets.
 3. No live session → `delivered_new_turn`.
-4. Profile gone, disabled, or `agentType` drifted from the last session → `dropped_no_session`.
+4. No previous session, or profile gone, disabled, or `agentType` drifted from the last session → `dropped_no_session`.
 
 `wakeAsNewTurn` pins `interactionMode: 'bypass'` **only when the target is
 strictly below the sender**. Siblings and (D8) the sender's *parent* keep their
@@ -300,10 +301,12 @@ The mesh adds no new `ServerFrame` type. What clients see:
 
 ### `MeshSettings.tsx` (Settings → Agent Mesh)
 
-Four cards: **Kill switches** (awareness, messaging, and the auto-connect
-toggle), **Caps** (the four numeric settings), **Edges** (live/revoked list with
-per-row Revoke), **Recent attempts** (the last 40 `mesh_messages` rows, decision
-+ caller + truncated ids).
+Cards for the **kill switches** (awareness, messaging, and the auto-connect
+toggle), the **caps** (the numeric mesh settings) and **Timeouts** (spawn and
+schedule-run token idle TTLs, spawn stall timeout), a search box, then **Edges**
+(live/revoked list with an *Active (24h)* filter and per-row Revoke) and
+**Recent attempts** (up to 300 `mesh_messages` rows with an outcome filter).
+Both lists show 30 rows at a time.
 
 Turning awareness or messaging **off** is immediate and unconfirmed. Turning
 either **on** requires a danger `ConfirmDialog` whose body is the threat
@@ -355,8 +358,9 @@ increments, independent of ring length. Depth resets when a new session starts
 historical `allowed_interrupt` rows count toward depth.
 
 **Redaction before steer.** Message text on **both** paths passes through
-`redactSpawnTokens()` *before* framing and delivery, so a sender cannot pipe a
-live spawn token into another conversation's context (or into a deferred
+`redactAll()` (live spawn and run tokens, MCP and vault secrets) *before* framing
+and delivery, so a sender cannot pipe a live spawn token into another
+conversation's context (or into a deferred
 agent-resume timer on the descent path).
 
 **Cap before frame (F4).** The 32 KiB check runs *before* `frameSubagentProse`,
@@ -462,7 +466,7 @@ flowchart TD
 
     T3 --> SIZE{"utf8 bytes ≤ 32 KiB?"}
     SIZE -->|no| E413["413 denied_too_large (audited)"]
-    SIZE -->|yes| RED["redactSpawnTokens → frameSubagentProse(lateral)"]
+    SIZE -->|yes| RED["redactAll → frameSubagentProse(lateral)"]
     RED --> DELIVER["deliverLateral: steer / defer / new turn / drop"]
     DELIVER --> AUDIT["audit in finally; always exactly one row"]
     AUDIT --> MARK["marker: ⇄ sanitised title"]
@@ -483,7 +487,7 @@ flowchart TD
 | `403` | `denied_sender_mismatch` | Yes, one retry | The token is live but bound to a different conversation than the body's `parentConversationId`. The error names the bound id; resend with it. Not audited. |
 | `403` | `denied_token_scope` | No | Token is bound to the right conversation but carries neither `spawn` nor `mesh`. Stop; report upward. Not audited. |
 | `403` | `denied_scope` | No | Messaging is off fleet-wide, the token lacks `mesh`, or the edge's `scope` is not `'tree'`. All need an operator. Stop; report upward. |
-| `403` | `denied_wrong_tree` | No | Target is not adjacent (cousin, grandchild, other tree), or `parentConversationId` was empty, or sender === target. The topology will not change on retry. |
+| `403` | `denied_wrong_tree` | No | Target is not adjacent (cousin, grandchild, other tree), or sender === target. The topology will not change on retry. |
 | `403` | `denied_no_edge` | No | No edge was ever minted for this direction. Ask the operator; an agent can only mint among itself and its direct children. |
 | `403` | `denied_revoked` | No | Edge existed and was revoked (or expired). Deliberate operator action; do not route around it. |
 | `403` | `denied_hop_cap` | Not this session | The causal chain already reached `meshMaxHops`. Answer your own caller instead of relaying further. |
