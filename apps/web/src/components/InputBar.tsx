@@ -1080,9 +1080,9 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
     };
   }, [menuOpen]);
 
-  // Pending timers for the chip row. REST only — refetch on conversation
-  // switch and after create/cancel. A fired timer will linger at "0s" until
-  // the next refetch; that is accepted (no WS frame).
+  // Pending timers for the chip row. Fetched over REST on conversation switch,
+  // and again on `conversation-timers-changed` (create / edit / cancel / fire,
+  // and every socket open).
   useEffect(() => {
     if (!conversationId) {
       setPendingTimers([]);

@@ -465,6 +465,9 @@ export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtw
         if (wsRef.current === ws && ws.readyState === WebSocket.OPEN) setStatusesSynced(true);
       };
       pingOnce(5000).then(markSynced, markSynced);
+      // `timers_changed` sent while the socket was down is lost (a timer that
+      // fired with the app in the background), so refetch on every open.
+      window.dispatchEvent(new CustomEvent('conversation-timers-changed'));
       if (stalenessRef.current) clearInterval(stalenessRef.current);
       stalenessRef.current = setInterval(() => {
         if (isHeartbeatStale(lastHeartbeatRef.current, Date.now(), HEARTBEAT_STALE_MS)) ws.close();
