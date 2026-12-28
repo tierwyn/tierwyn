@@ -1,8 +1,9 @@
+import type { AgentStatus } from '@tierwyn/shared';
 import { copyText } from '../clipboard';
 import { UsageLimitCard } from './UsageLimitCard.js';
 import { activeUsageLimitEvent } from '../usageLimitCard.js';
-import { spawnCardNote, spawnResultBody } from '../spawnCard.js';
-import { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, memo, Fragment } from 'react';
+import { spawnCardNote, spawnResultBody, spawnStatus } from '../spawnCard.js';
+import { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, memo, Fragment, createContext, useContext } from 'react';
 import { formatElapsedMs, type NormalisedEvent, type PromptAttachment, type Handoff, type VoiceTtsSettings, type Checkpoint } from '@tierwyn/shared';
 import { EventItem } from './EventItem.js';
 import { promptOriginLabel } from '../promptOrigin.js';
@@ -62,6 +63,9 @@ export interface TerminalSpawnInfo {
   endedAt: number;
   kind: string;
 }
+
+/** Live status by conversation id. Context so memoized prior turns still update. */
+export const ChildStatusContext = createContext<Record<string, AgentStatus>>({});
 
 /** Operator `!` commands only. Agent CLIs (agy `run_command`, etc.) stay generic tool cards. */
 function isShellToolName(name?: string): boolean {
@@ -703,7 +707,8 @@ export function OutputPane({
       if (e.type !== 'message') continue;
       const sm = e.payload.spawnMarker;
       if ((sm?.kind === 'result' || sm?.kind === 'stalled' || sm?.kind === 'denied' || sm?.kind === 'expired' || sm?.kind === 'stopped') && sm.childConversationId) {
-        map.set(sm.childConversationId, { durationMs: sm.durationMs, endedAt: e.ts, kind: sm.kind });
+        const failed = sm.kind === 'result' && sm.text.includes('⚠ ◀ child failed');
+        map.set(sm.childConversationId, { durationMs: sm.durationMs, endedAt: e.ts, kind: failed ? 'failed' : sm.kind });
       }
     }
     return map;
@@ -2888,6 +2893,8 @@ const TurnBlock = memo(function TurnBlock({
                       {sm.childConversationId
                         ? <button className="spawn-card-link" onClick={() => onOpenConversation?.(sm.childConversationId)}>{childLabel}</button>
                         : <div className="spawn-card-text">{sm.text}</div>}
+                      {sm.profileId && <div className="spawn-card-agent">Agent: {profileLabels?.[sm.profileId] ?? sm.profileId}</div>}
+                      {sm.task && <div className="spawn-card-task" title={sm.task}>{sm.task}</div>}
                       {sm.kind === 'result' && (() => {
                         // Collapse by rendered height (CSS max-height) instead of
                         // slicing the source at N lines — slicing breaks markdown
@@ -2929,7 +2936,7 @@ const TurnBlock = memo(function TurnBlock({
                     </div>
                   </div>
                   {sm.kind === 'spawned' && !!sm.childConversationId && (
-                    <SpawnElapsedTimer startedAt={eventToRender.ts} role={sm.role} terminal={terminal} />
+                    <SpawnElapsedTimer childId={sm.childConversationId} startedAt={eventToRender.ts} role={sm.role} terminal={terminal} />
                   )}
                   </Fragment>
                 );
@@ -3118,23 +3125,28 @@ function ForceInterruptDivider() {
   );
 }
 
-/** Wall-clock wait under a spawned card. Live interval while active; freezes at final duration once finished. */
+/** Status + wall-clock time under a spawned card. Ticks while the child is busy; freezes once finished. */
 function SpawnElapsedTimer({
+  childId,
   startedAt,
   role,
   terminal,
 }: {
+  childId: string;
   startedAt: number;
   role?: string;
   terminal?: TerminalSpawnInfo;
 }) {
-  const isTerminal = !!terminal;
+  const live = useContext(ChildStatusContext)[childId];
+  const status = spawnStatus(terminal?.kind, live);
+  const ticking = status === 'running' || status === 'waiting for input';
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (isTerminal) return;
+    if (!ticking) return;
+    setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [isTerminal]);
+  }, [ticking]);
 
   const elapsedMs = terminal?.durationMs != null && Number.isFinite(terminal.durationMs)
     ? terminal.durationMs
@@ -3142,13 +3154,12 @@ function SpawnElapsedTimer({
       ? Math.max(0, terminal.endedAt - startedAt)
       : Math.max(0, now - startedAt);
 
-  const statusLabel = isTerminal
-    ? (terminal.kind === 'stalled' ? 'stalled' : 'completed')
-    : 'still running';
+  // No end marker and not busy: elapsed-since-spawn would mean nothing.
+  const showElapsed = ticking || !!terminal;
 
   return (
     <div className="spawn-heartbeat">
-      ⏱ {statusLabel}{role ? ` · ${role}` : ''} · {formatElapsedMs(elapsedMs)}
+      ⏱ {status}{role ? ` · ${role}` : ''}{showElapsed ? ` · ${formatElapsedMs(elapsedMs)}` : ''}
     </div>
   );
 }

@@ -78,6 +78,10 @@ export interface SpawnMarker {
   text: string;
   role?: string;
   workdir?: string;
+  /** 'spawned' only: the agent profile the child started on. */
+  profileId?: string;
+  /** 'spawned' only: what the child was asked to do (redacted, truncated). */
+  task?: string;
   /** Server-authored "Started on X because Y was …" for a child that started on a fallback. */
   fallbackNote?: string;
   /** Wall-clock ms from spawn_edges.created_at to resolve/stall. Absent on non-terminal markers. */

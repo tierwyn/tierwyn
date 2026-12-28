@@ -8,7 +8,7 @@ import { getDevicePrefs } from './notificationDevice.js';
 import { readNotificationSettings, writeNotificationSettings } from './notificationSettingsStore.js';
 import { Login } from './components/Login.js';
 import { LoadingScreen } from './components/LoadingScreen.js';
-import { OutputPane } from './components/OutputPane.js';
+import { OutputPane, ChildStatusContext } from './components/OutputPane.js';
 import { TranscriptErrorBoundary } from './components/TranscriptErrorBoundary.js';
 import { InputBar, type InputBarHandle } from './components/InputBar.js';
 import { HeldCallRows, VoiceCallBar } from './components/VoiceCallBar.js';
@@ -4829,6 +4829,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
         ) : (
           <>
             <TranscriptErrorBoundary resetKey={conversation?.id ?? ''}>
+            <ChildStatusContext.Provider value={conversationStatuses}>
             <OutputPane
               events={events}
               isChildConversation={!!conversation?.parentConversationId}
@@ -4957,6 +4958,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
               onCycleTtsProvider={() => { void cycleTtsProvider(); }}
               onOpenSidebar={() => setSidebarOpen(true)}
             />
+            </ChildStatusContext.Provider>
             </TranscriptErrorBoundary>
 
             <BtwPopup

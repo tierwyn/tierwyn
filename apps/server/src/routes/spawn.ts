@@ -584,6 +584,7 @@ async function dispatchSpawnInner(
   sessionManager.recordSpawnMarker(parent.id, {
     kind: 'spawned', childConversationId: child.id, childTitle: child.title,
     text: `⇪ spawned → ${child.title} — ${firstLine}${byNote}${suppressionNote}${fallbackMarker ? ` — ${fallbackMarker}` : ''}`, role, workdir: workdirPath,
+    profileId, task: redactAll(prompt).trim().slice(0, 300),
     ...(fallbackMarker ? { fallbackNote: fallbackMarker } : {}),
   });
   // Server-authored, so it sits outside any untrusted frame.

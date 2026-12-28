@@ -19402,6 +19402,17 @@ html[data-theme="light"] .icon-btn:disabled {
   padding: 2px 6px;
 }
 .spawn-card-toggle:hover { text-decoration: underline; }
+.spawn-card-agent { color: var(--text-3); font-size: 12px; margin-top: 2px; }
+.spawn-card-task {
+  color: var(--text-1);
+  font-size: 12px;
+  margin-top: 4px;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
 .spawn-card-workdir {
   color: var(--file-path-color);
   font-family: monospace;

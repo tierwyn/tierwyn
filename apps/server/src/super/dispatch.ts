@@ -1,4 +1,5 @@
 import type { Database } from 'better-sqlite3';
+import { redactAll } from '../secrets/redactAll.js';
 import type { AgentProfile, SuperUpdatedFrame, WorkRequestDto } from '@tierwyn/shared';
 import type { SessionManager } from '../sessionManager.js';
 import { DEFAULT_SUPER_NAME, stepReport } from '@tierwyn/shared';
@@ -193,6 +194,8 @@ async function dispatchClaimed(
         childConversationId: targetId,
         childTitle: target.title,
         role: 'work request',
+        profileId,
+        task: redactAll(req.goal).trim().slice(0, 300),
         text: `⇪ approved → prompted "${target.title}" with ${profile.label}`,
       });
       deps.noteActivity(targetId);
@@ -226,6 +229,8 @@ async function dispatchClaimed(
       childConversationId: conv.id,
       childTitle: title,
       role: 'work request',
+      profileId: req.profileId,
+      task: redactAll(req.goal).trim().slice(0, 300),
       text: `⇪ approved → started "${title}" with ${profile.label}`,
     });
     deps.noteActivity(conv.id);
