@@ -134,6 +134,7 @@ TTS voice and provider inherit Settings → Voice → Read aloud.
 - **B** side-question answers are delivered over the operator-global `btw_updated` WebSocket frame so a call can hear them from any chat. The on-screen BTW panel still refetches only for the open conversation. An unfinished `{ kind: 'btw' }` turn is dropped and stays pending until the answer is ready. The server drops any `{ kind: 'btw', btwId }` turn whose `btwId` is not owned by that call.
 - Assistant / Coordinator inbox conversations use the Claude Code session front only.
 - `getUserMedia` constraints request echoCancellation, noiseSuppression, and autoGainControl. While TTS plays, onset is raised ×1.8 and barge-in needs ≥ 400 ms of voiced audio (Headphones mode turns off echo cancellation and the ×1.8 boost). The noise floor cannot fall for 600 ms after TTS ends.
+- When the browser reports more than one microphone, the call bar shows a speaker icon that lists them. Choosing one reopens the mic mid-call. Chrome on Android names entries by audio route (for example Speakerphone and Bluetooth headset), and call playback follows the chosen route. On desktop it changes the microphone only.
 
 ---
 

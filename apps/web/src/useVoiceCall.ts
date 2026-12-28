@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentStatus, BtwUpdatedFrame, NormalisedEvent, TtsProvider, VoiceCallInputMode, VoiceCallSettings } from '@tierwyn/shared';
 import { VOICE_CALL_DEFAULTS, VOICE_CALL_ONSET_RATIO, voiceCallName } from '@tierwyn/shared';
 import { api, ApiError } from './api.js';
+import { switchMic } from './voiceCall/micSwitch.js';
 import { createVad, type Vad, type VadEvent, type VadOnset } from './voiceCall/vad.js';
 import { SampleRing } from './voiceCall/ringBuffer.js';
 import { sliceAndEncodeWav } from './voiceCall/wav.js';
@@ -109,6 +110,10 @@ export interface UseVoiceCallResult {
   renameCall: (conversationId: string, title: string) => void;
   dropCalls: (conversationIds: string[]) => void;
   toggleMute: () => void;
+  /** Microphones to choose from, and the one in use. */
+  mics: { id: string; label: string }[];
+  micId: string;
+  selectMic: (deviceId: string) => void;
   pendingSend: string | null;
   cancelPendingSend: () => void;
   inputMode: VoiceCallInputMode;
@@ -143,6 +148,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const [chip, setChip] = useState<VoiceCallChip>('listening');
   const [level, setLevel] = useState(0);
   const [muted, setMuted] = useState(false);
+  const [mics, setMics] = useState<{ id: string; label: string }[]>([]);
+  const [micId, setMicId] = useState('');
   const [captions, setCaptions] = useState<VoiceCallCaption[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [agentElapsedSec, setAgentElapsedSec] = useState(0);
@@ -174,6 +181,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const ttsRef = useRef<TtsQueue | null>(null);
   const ctxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const switchingMicRef = useRef(false);
   const workletRef = useRef<AudioWorkletNode | null>(null);
   const workletUrlRef = useRef<string | null>(null);
   const settingsRef = useRef<VoiceCallSettings>(VOICE_CALL_DEFAULTS);
@@ -866,6 +875,57 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   };
   tryAnnounceRef.current = tryAnnounce;
 
+  const micConstraints = (): MediaTrackConstraints => ({
+    echoCancellation: !settingsRef.current.headphones,
+    noiseSuppression: true,
+    autoGainControl: true,
+  });
+
+  const refreshMics = useCallback(async () => {
+    const all = (await navigator.mediaDevices.enumerateDevices?.()) ?? [];
+    setMics(all
+      .filter((d) => d.kind === 'audioinput' && d.deviceId)
+      .map((d, i) => ({ id: d.deviceId, label: d.label || `Microphone ${i + 1}` })));
+    setMicId(streamRef.current?.getAudioTracks?.()[0]?.getSettings().deviceId ?? '');
+  }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    const md = navigator.mediaDevices;
+    const onChange = () => { void refreshMics(); };
+    onChange();
+    md.addEventListener?.('devicechange', onChange);
+    return () => md.removeEventListener?.('devicechange', onChange);
+  }, [active, refreshMics]);
+
+  const selectMic = useCallback(async (deviceId: string) => {
+    const old = streamRef.current;
+    const ctx = ctxRef.current;
+    const node = workletRef.current;
+    if (!old || !ctx || !node || switchingMicRef.current) return;
+    switchingMicRef.current = true;
+    try {
+      const { stream, failed } = await switchMic(
+        old, deviceId, micConstraints(), (c) => navigator.mediaDevices.getUserMedia(c),
+      );
+      // Hung up while the mic was opening.
+      if (ctxRef.current !== ctx) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      streamRef.current = stream;
+      sourceRef.current?.disconnect();
+      sourceRef.current = ctx.createMediaStreamSource(stream);
+      sourceRef.current.connect(node);
+      setError(failed ? 'Could not switch to that device.' : null);
+      await refreshMics();
+    } catch {
+      if (ctxRef.current === ctx) setError('Microphone lost. Hang up and call again.');
+    } finally {
+      switchingMicRef.current = false;
+    }
+  }, [refreshMics]);
+
   const openMedia = async () => {
     const settings = await api.getVoiceSettings();
     const call = settings.call ?? VOICE_CALL_DEFAULTS;
@@ -893,13 +953,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     vadRef.current = vad;
     onsetsRef.current = [];
 
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: !call.headphones,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-    });
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: micConstraints() });
     streamRef.current = stream;
     const ctx = new AudioContext();
     ctxRef.current = ctx;
@@ -929,6 +983,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       }
     };
     const source = ctx.createMediaStreamSource(stream);
+    sourceRef.current = source;
     const mute = ctx.createGain();
     mute.gain.value = 0;
     source.connect(node);
@@ -1354,6 +1409,9 @@ function latestFinalMsgTs(events: NormalisedEvent[]): number | null {
     renameCall,
     dropCalls,
     toggleMute,
+    mics,
+    micId,
+    selectMic,
     pendingSend,
     cancelPendingSend,
     inputMode,

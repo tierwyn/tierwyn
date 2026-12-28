@@ -25674,6 +25674,13 @@ html[data-theme="light"] .modal-content.super-needs-you-dialog {
   text-overflow: ellipsis;
 }
 .voice-call-btn { flex-shrink: 0; }
+.voice-call-mic { position: relative; display: inline-flex; align-items: center; align-self: stretch; }
+.voice-call-mic select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.voice-call-mic:focus-within { border-color: var(--accent); }
+@media (max-width: 420px) {
+  .voice-call-bar-row:has(.voice-call-mic) { gap: 3px; }
+  .voice-call-bar-row:has(.voice-call-mic) .voice-call-btn { padding-inline: 4px; }
+}
 .voice-call-chip-hearing,
 .voice-call-chip-thinking,
 .voice-call-chip-speaking { color: var(--accent); }

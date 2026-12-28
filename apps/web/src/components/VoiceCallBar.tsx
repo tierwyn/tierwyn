@@ -15,6 +15,9 @@ interface Props {
   inputMode?: VoiceCallInputMode;
   holding?: boolean;
   onMute: () => void;
+  mics?: { id: string; label: string }[];
+  micId?: string;
+  onSelectMic?: (deviceId: string) => void;
   onHangup: () => void;
   onCancelSend?: () => void;
   onToggleInputMode?: () => void;
@@ -96,6 +99,28 @@ function MicIcon({ filled = false }: { filled?: boolean }) {
       <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" fill={filled ? 'currentColor' : 'none'} />
       <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
       <line x1="12" x2="12" y1="19" y2="22" />
+    </svg>
+  );
+}
+
+function SpeakerIcon() {
+  return (
+    <svg
+      className="voice-call-icon"
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+      <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+      <path d="M19 5a10 10 0 0 1 0 14" />
     </svg>
   );
 }
@@ -185,7 +210,7 @@ function CloseIcon() {
 export function VoiceCallBar({
   chip, level, muted, captions, error, agentElapsedSec, pendingSend,
   inputMode = 'auto', holding = false,
-  onMute, onHangup, onCancelSend, onToggleInputMode, onPttDown, onPttUp,
+  mics = [], micId = '', onSelectMic, onMute, onHangup, onCancelSend, onToggleInputMode, onPttDown, onPttUp,
   lockedSec = null, lockLimitSec = VOICE_CALL_DEFAULTS.lockRecordLimitSec, onPttLock, onPttSend, onPttCancel,
   stripOnly = false, defaultExpanded,
   awayTitle, onReturn, heldCount = 0,
@@ -384,6 +409,15 @@ export function VoiceCallBar({
             >
               {muted ? 'Unmute' : 'Mute'}
             </button>
+            {mics.length > 1 && (
+              // Icon only, to fit the row: the invisible select on top opens the native device list.
+              <span key="mic" className="voice-call-btn voice-call-mic" title="Audio device">
+                <SpeakerIcon />
+                <select value={micId} onChange={(e) => onSelectMic?.(e.target.value)} aria-label="Audio device">
+                  {mics.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                </select>
+              </span>
+            )}
             <button
               key="ptt-hangup"
               type="button"
