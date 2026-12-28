@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'fs';
+import { mkdtempSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { envPref } from '../config/env.js';
@@ -155,6 +155,43 @@ export function codeDiff(cwd: string, codeRef: string, mode: CodeDiffMode = 'res
   } catch {
     return null;
   }
+}
+
+/** File content at a snapshot, or null when absent there. */
+export function showAtRef(cwd: string, ref: string, path: string): string | null {
+  return tryGit(cwd, ['show', `${ref}:${path}`]);
+}
+
+export interface DiskChange { path: string; kind: 'created' | 'modified' | 'deleted'; additions?: number; deletions?: number }
+
+/** Files that differ between two snapshots (`to` omitted = current working tree, incl. untracked). */
+export function diskChangesBetween(cwd: string, from: string, to?: string): DiskChange[] {
+  if (!isGitRepo(cwd)) return [];
+  const ex = ['--', '.', ...AGENT_INTERNAL_EXCLUDES.map((d) => `:(exclude)${d}`)];
+  const out = new Map<string, DiskChange['kind']>();
+  const kinds: Record<string, DiskChange['kind']> = { A: 'created', D: 'deleted' };
+  for (const line of (tryGit(cwd, ['diff', '--name-status', from, ...(to ? [to] : []), ...ex]) ?? '').split('\n')) {
+    const [st, ...rest] = line.split('\t');
+    const path = rest[rest.length - 1];
+    if (st && path) out.set(path, kinds[st[0]] ?? 'modified');
+  }
+  if (!to) {
+    for (const path of (tryGit(cwd, ['ls-files', '--others', '--exclude-standard', ...ex]) ?? '').split('\n')) {
+      if (path) out.set(path, 'created');
+    }
+  }
+  const stats = new Map<string, [number, number]>();
+  for (const line of (tryGit(cwd, ['diff', '--numstat', from, ...(to ? [to] : []), ...ex]) ?? '').split('\n')) {
+    const [a, d, ...rest] = line.split('\t');
+    if (rest.length && a !== '-') stats.set(rest[rest.length - 1], [Number(a), Number(d)]);
+  }
+  return [...out].map(([path, kind]) => {
+    let st = stats.get(path);
+    if (!st && !to && kind === 'created') {
+      try { st = [readFileSync(join(cwd, path), 'utf8').split('\n').length, 0]; } catch { /* binary/unreadable */ }
+    }
+    return { path, kind, ...(st ? { additions: st[0], deletions: st[1] } : {}) };
+  });
 }
 
 export function isWorkingTreeClean(cwd: string): boolean {

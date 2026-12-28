@@ -2705,6 +2705,7 @@ const TurnBlock = memo(function TurnBlock({
                     </button>
                     {turnInfoOpen && (
                       <TurnInfoModal
+                        conversationId={conversationId}
                         turn={turn}
                         agentModel={currentLabelOrProfile || fallbackText}
                         elapsedMs={elapsedMs}

@@ -1,0 +1,20 @@
+import { it, expect } from 'vitest';
+import { execSync } from 'child_process';
+import { mkdtempSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { diskChangesBetween, snapshotCode } from './shadowOps.js';
+it('diffs snapshots', () => {
+  const d = mkdtempSync(join(tmpdir(), 'dc-'));
+  const g = (c: string) => execSync(c, { cwd: d, stdio: 'pipe' });
+  g('git init -q && git config user.email a@b && git config user.name a');
+  writeFileSync(join(d, 'a.txt'), '1'); g('git add -A && git commit -qm i');
+  writeFileSync(join(d, 'a.txt'), '2');
+  const r1 = snapshotCode(d, 'c', 'k1')!;
+  writeFileSync(join(d, 'b.txt'), 'x'); writeFileSync(join(d, 'a.txt'), '3');
+  const r2 = snapshotCode(d, 'c', 'k2')!;
+  expect(diskChangesBetween(d, r1, r2).map(({ path, kind }) => ({ path, kind })).sort((x, y) => x.path.localeCompare(y.path))).toEqual([{ path: 'a.txt', kind: 'modified' }, { path: 'b.txt', kind: 'created' }]);
+  expect(diskChangesBetween(d, r1, r2).find((f) => f.path === 'a.txt')).toMatchObject({ additions: 1, deletions: 1 });
+  writeFileSync(join(d, 'c.txt'), 'x');
+  expect(diskChangesBetween(d, r2).map((f) => f.path).sort()).toEqual(['b.txt', 'c.txt']);
+});

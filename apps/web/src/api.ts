@@ -622,6 +622,10 @@ export const api = {
     ),
   handoffs: (conversationId: string) =>
     getJson<{ handoffs: Handoff[] }>(`/conversations/${conversationId}/handoffs`).then((r) => r.handoffs),
+  diskChanges: (conversationId: string) =>
+    getJson<{ available: boolean; turns: { turnIndex?: number; eventId: string | null; from: string; to: string | null; files: { path: string; kind: 'created' | 'modified' | 'deleted'; additions?: number; deletions?: number }[] }[] }>(`/conversations/${conversationId}/disk-changes`),
+  diskFile: (conversationId: string, from: string, to: string | null, path: string) =>
+    getJson<{ before: string; after: string }>(`/conversations/${conversationId}/disk-file?${new URLSearchParams({ from, path, ...(to ? { to } : {}) })}`),
   checkpoints: (conversationId: string) =>
     getJson<CheckpointsResponse>(`/conversations/${conversationId}/checkpoints`).then((r) => r.checkpoints),
   getDraft: (conversationId: string) =>

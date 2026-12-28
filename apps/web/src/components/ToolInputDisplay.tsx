@@ -265,7 +265,7 @@ export function computeDiff(target: string, replacement: string): DiffResult {
       rawHunks.push({ type: 'removed', text: midOld[i] });
       removedCount++;
     }
-  } else if (midM * midN > 250_000) {
+  } else if (midM * midN > 25_000_000) {
     for (let i = 0; i < midM; i++) {
       rawHunks.push({ type: 'removed', text: midOld[i] });
       removedCount++;
@@ -275,14 +275,15 @@ export function computeDiff(target: string, replacement: string): DiffResult {
       addedCount++;
     }
   } else {
-    const dp: number[][] = Array.from({ length: midM + 1 }, () => Array(midN + 1).fill(0));
+    // Flat typed array: a ~3k-line file is ~10M cells (20 MB), not 10M boxed numbers.
+    const w = midN + 1;
+    const dpa = new Uint16Array((midM + 1) * w);
+    const dp = { at: (i: number, j: number) => dpa[i * w + j] };
     for (let i = 1; i <= midM; i++) {
       for (let j = 1; j <= midN; j++) {
-        if (midOld[i - 1] === midNew[j - 1]) {
-          dp[i][j] = dp[i - 1][j - 1] + 1;
-        } else {
-          dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
-        }
+        dpa[i * w + j] = midOld[i - 1] === midNew[j - 1]
+          ? dpa[(i - 1) * w + j - 1] + 1
+          : Math.max(dpa[(i - 1) * w + j], dpa[i * w + j - 1]);
       }
     }
 
@@ -295,7 +296,7 @@ export function computeDiff(target: string, replacement: string): DiffResult {
         midHunks.unshift({ type: 'unchanged', text: midOld[i - 1] });
         i--;
         j--;
-      } else if (j > 0 && (i === 0 || dp[i][j - 1] >= dp[i - 1][j])) {
+      } else if (j > 0 && (i === 0 || dp.at(i, j - 1) >= dp.at(i - 1, j))) {
         midHunks.unshift({ type: 'added', text: midNew[j - 1] });
         addedCount++;
         j--;
@@ -387,8 +388,8 @@ export function DiffViewer({
           )}
         </div>
         <span className="diff-stats-badge">
-          <span className="diff-stat-removed">-{removedCount}</span>
           <span className="diff-stat-added">+{addedCount}</span>
+          <span className="diff-stat-removed">-{removedCount}</span>
         </span>
       </div>
       <pre className="diff-pre">

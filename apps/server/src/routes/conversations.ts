@@ -1,5 +1,6 @@
 import type { Express } from 'express';
-import { existsSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
+import { resolve as resolvePath, relative, sep } from 'path';
 import os from 'os';
 import type { Database } from 'better-sqlite3';
 import type {
@@ -58,7 +59,7 @@ import { nativeTurnIndex, rewindConversationToEvent } from '../repositories/rewi
 import { snapshotCodeForCheckpoint, recordPreRestoreCheckpoint } from '../checkpointService.js';
 import { assertValidRemoteAgentProfile } from '../repositories/remoteAgents.js';
 import {
-  resolveConversationCwd, evaluateCodeRewindGate, deleteShadowRef, codeDiff,
+  resolveConversationCwd, evaluateCodeRewindGate, deleteShadowRef, codeDiff, diskChangesBetween, showAtRef,
 } from '../git/shadowCheckpoint.js';
 import { localShadowOpsFor } from '../git/shadowOps.js';
 import { checkpointOpsFor } from '../git/checkpointOps.js';
@@ -1220,6 +1221,62 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
     } catch (err) {
       sendAsyncRouteError(res, err);
     }
+  });
+
+  // Files that changed on disk between consecutive turn snapshots (any agent, incl. shell scripts).
+  // Shared checkout: may include other agents' edits. Local git only.
+  app.get('/conversations/:id/disk-changes', async (req, res) => {
+    try {
+      const db = resolved.getDb();
+      const cwd = remoteHostIdFor(db, { conversationId: req.params.id })
+        ? null
+        : resolveConversationCwd(db, req.params.id);
+      const cps = listCheckpoints(db, req.params.id).filter((c) => c.codeRef);
+      // Auto checkpoints are taken at the END of a turn: window i is what that turn changed
+      // (first one measured against its HEAD parent). The trailing window is unfinished work.
+      const windows = cps.map((c, i) => ({
+        turnIndex: c.turnIndex,
+        eventId: c.eventId as string | null,
+        from: i === 0 ? `${c.codeRef}^` : cps[i - 1].codeRef!,
+        to: c.codeRef as string | null,
+      }));
+      if (cps.length) {
+        windows.push({ turnIndex: undefined, eventId: null, from: cps[cps.length - 1].codeRef!, to: null });
+      }
+      const turns = cwd
+        ? windows.map((w) => ({ ...w, files: diskChangesBetween(cwd, w.from, w.to ?? undefined) }))
+            .filter((t) => t.files.length > 0)
+        : [];
+      res.json({ available: !!cwd, turns });
+    } catch (err) {
+      sendAsyncRouteError(res, err);
+    }
+  });
+
+  // Before/after text of one file across a disk-changes turn window (DiffViewer input).
+  app.get('/conversations/:id/disk-file', (req, res) => {
+    const db = resolved.getDb();
+    const { from, to, path: rel } = req.query as Record<string, string | undefined>;
+    const cwd = remoteHostIdFor(db, { conversationId: req.params.id })
+      ? null
+      : resolveConversationCwd(db, req.params.id);
+    const refs = new Set(listCheckpoints(db, req.params.id).map((c) => c.codeRef).filter(Boolean));
+    if (!cwd || !from || !rel || !refs.has(from.replace(/\^$/, '')) || (to && !refs.has(to))) {
+      res.status(400).json({ error: 'bad request' });
+      return;
+    }
+    const abs = resolvePath(cwd, rel);
+    if (abs !== resolvePath(cwd) && !abs.startsWith(resolvePath(cwd) + sep)) {
+      res.status(400).json({ error: 'bad path' });
+      return;
+    }
+    const MAX = 400_000;
+    const cap = (t: string | null) => (t ?? '').slice(0, MAX);
+    const before = showAtRef(cwd, from, relative(cwd, abs));
+    let after: string | null;
+    if (to) after = showAtRef(cwd, to, relative(cwd, abs));
+    else { try { after = readFileSync(abs, 'utf8'); } catch { after = null; } }
+    res.json({ before: cap(before), after: cap(after) });
   });
 
   app.get('/conversations/:id/checkpoints/:cid/code-diff', async (req, res) => {

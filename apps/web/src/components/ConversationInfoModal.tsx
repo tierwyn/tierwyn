@@ -4,6 +4,7 @@ import { Modal } from './Modal.js';
 import { DiffViewer } from './ToolInputDisplay.js';
 import { formatElapsedMs } from '@tierwyn/shared';
 import type { NormalisedEvent } from '@tierwyn/shared';
+import { api } from '../api.js';
 import { buildConversationInfo, formatCachedTokens } from '../conversationInfo.js';
 import {
   LinkifiedPath,
@@ -15,6 +16,7 @@ import {
 } from './TurnInfoModal.js';
 
 export interface ConversationInfoModalProps {
+  conversationId?: string;
   events: readonly NormalisedEvent[];
   conversationTitle?: string;
   agentModel?: string;
@@ -26,6 +28,7 @@ export interface ConversationInfoModalProps {
 }
 
 export function ConversationInfoModal({
+  conversationId,
   events,
   conversationTitle,
   agentModel,
@@ -40,6 +43,13 @@ export function ConversationInfoModal({
   const [expandedFileDiffs, setExpandedFileDiffs] = useState<Record<string, boolean>>({});
   const [copiedCmdIndex, setCopiedCmdIndex] = useState<number | null>(null);
   const [liveNow, setLiveNow] = useState(() => Date.now());
+  const [diskDiffs, setDiskDiffs] = useState<Record<string, { before: string; after: string } | 'open'>>({});
+  const [disk, setDisk] = useState<Awaited<ReturnType<typeof api.diskChanges>> | null>(null);
+
+  useEffect(() => {
+    if (!conversationId) return;
+    api.diskChanges(conversationId).then(setDisk).catch(() => setDisk(null));
+  }, [conversationId]);
 
   useEffect(() => {
     if (!isConversationActive) return;
@@ -55,6 +65,19 @@ export function ConversationInfoModal({
     }),
     [events, forceInterruptedPromptIds, isConversationActive, liveNow],
   );
+
+  // Disk-detected files not already listed as direct edits (direct paths may be absolute).
+  const diskTurns = useMemo(() => {
+    const direct = (rel: string) => info.uniqueFilePaths.some((p) => p === rel || p.endsWith(`/${rel}`));
+    return (disk?.available ? disk.turns : [])
+      .map((t) => ({ ...t, files: t.files.filter((f) => !direct(f.path)) }))
+      .filter((t) => t.files.length > 0);
+  }, [disk, info.uniqueFilePaths]);
+  const diskOnlyCount = useMemo(
+    () => new Set(diskTurns.flatMap((t) => t.files.map((f) => f.path))).size,
+    [diskTurns],
+  );
+  const totalFiles = info.uniqueFilePaths.length + diskOnlyCount;
 
   const cachedTokensHint = useMemo(
     () => formatCachedTokens(info.totalCacheReadTokens, info.totalCacheCreationTokens),
@@ -204,8 +227,8 @@ export function ConversationInfoModal({
               onClick={() => setActiveTab('files')}
             >
               <span className="turn-tab-label">Files</span>
-              <span className="turn-tab-count" title={`${info.uniqueFilePaths.length} unique file${info.uniqueFilePaths.length === 1 ? '' : 's'}`}>
-                {info.uniqueFilePaths.length}
+              <span className="turn-tab-count" title={`${totalFiles} unique file${totalFiles === 1 ? '' : 's'}`}>
+                {totalFiles}
               </span>
             </button>
           </div>
@@ -274,7 +297,7 @@ export function ConversationInfoModal({
 
             <div className="turn-overview-card">
               <span className="turn-stat-label">Files Modified</span>
-              <span className="turn-stat-value">{info.uniqueFilePaths.length}</span>
+              <span className="turn-stat-value">{totalFiles}</span>
               <span className="turn-stat-hint">
                 {info.totalFileChanges > 0 ? (
                   <>
@@ -367,6 +390,63 @@ export function ConversationInfoModal({
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {(activeTab === 'all' || activeTab === 'files') && diskTurns.length > 0 && (
+        <div className="turn-modal-section">
+          <div className="turn-modal-section-title">
+            <span>Changed on disk ({diskOnlyCount})</span>
+          </div>
+          <div className="turn-modal-empty-card">
+            Detected from turn snapshots (covers scripts and shell edits). Shared checkout: may include other agents&apos; changes.
+          </div>
+          <div className="turn-files-card-list">
+            {diskTurns.flatMap((t) => t.files.map((f) => (
+              <div key={`${t.turnIndex}-${f.path}`} className="turn-file-card">
+                <div className="turn-file-card-row">
+                  <span className="conv-file-turn-badge">{t.turnIndex != null ? `T${t.turnIndex}` : '·'}</span>
+                  <span className={`git-wt-badge git-wt-badge--${f.kind === 'created' ? 'new' : f.kind}`}>
+                    {f.kind === 'created' ? '+' : f.kind === 'deleted' ? 'D' : 'M'}
+                  </span>
+                  <LinkifiedPath
+                    path={f.path}
+                    onOpen={onOpenFile}
+                    title={`Click to open ${f.path}`}
+                    trailing={(
+                      <div className="turn-file-stats-col">
+                        {f.additions != null && <span className="diff-stat-added">+{f.additions}</span>}
+                        {f.deletions != null && <span className="diff-stat-removed">−{f.deletions}</span>}
+                        {conversationId && f.kind !== 'deleted' && (
+                      <button
+                        type="button"
+                        className="file-diff-toggle"
+                        onClick={() => {
+                          const k = `${t.from}-${f.path}`;
+                          if (diskDiffs[k]) {
+                            setDiskDiffs(({ [k]: _x, ...rest }) => rest);
+                            return;
+                          }
+                          setDiskDiffs((d) => ({ ...d, [k]: 'open' }));
+                          api.diskFile(conversationId, t.from, t.to, f.path)
+                            .then((pair) => setDiskDiffs((d) => (d[k] ? { ...d, [k]: pair } : d)))
+                            .catch(() => setDiskDiffs(({ [k]: _x, ...rest }) => rest));
+                        }}
+                      >
+                        {diskDiffs[`${t.from}-${f.path}`] ? 'diff ▴' : 'diff ▾'}
+                      </button>
+                        )}
+                      </div>
+                    )}
+                  />
+                </div>
+                {(() => {
+                  const d = diskDiffs[`${t.from}-${f.path}`];
+                  return d && d !== 'open' ? <DiffViewer target={d.before} replacement={d.after} foldUnchanged /> : null;
+                })()}
+              </div>
+            )))}
+          </div>
         </div>
       )}
 

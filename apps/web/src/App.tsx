@@ -5501,6 +5501,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
       )}
       {showConversationInfo && conversation && (
         <ConversationInfoModal
+          conversationId={conversation.id}
           events={events}
           conversationTitle={conversation.title || 'Untitled'}
           agentModel={selectedProfile?.label}
