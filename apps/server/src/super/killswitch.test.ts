@@ -33,7 +33,7 @@ import { registerProjectMutationRoutes } from '../routes/projects.js';
 import { computeNeedsYou } from './needsYou.js';
 import { superWakeAllowed } from './lifecycle.js';
 import * as lifecycle from './lifecycle.js';
-import { SuperSettlementTracker, deliverSuperNotify, type SuperDeliverDeps } from './settlement.js';
+import { SETTLE_DEBOUNCE_MS, SuperSettlementTracker, deliverSuperNotify, type SuperDeliverDeps } from './settlement.js';
 import { dispatchWorkRequest, type SuperDispatchDeps } from './dispatch.js';
 
 const PROFILE_ID = 'claude-code:sonnet-4.6';
@@ -151,6 +151,7 @@ describe('kill switch and disable end-to-end', () => {
       },
       poke: vi.fn(),
     };
+    let clock = NOW;
     tracker = new SuperSettlementTracker({
       getDb: () => db,
       probe: {
@@ -159,10 +160,13 @@ describe('kill switch and disable end-to-end', () => {
       },
       dispatch: dispatchDeps,
       deliver: deliverDeps,
-      now: () => NOW,
+      now: () => (clock += SETTLE_DEBOUNCE_MS + 1),
       debounceMs: 0,
       intervalMs: 60_000,
     });
+    // two sightings are needed to settle (interim-message guard)
+    const once = tracker.reconcile.bind(tracker);
+    tracker.reconcile = async () => { await once(); await once(); };
     const app = express();
     app.use(express.json());
     registerSuperAgentRoutes(app, {
@@ -241,7 +245,7 @@ describe('kill switch and disable end-to-end', () => {
 
     updateSuper(db, superId, { settings: { killSwitch: false } });
     await tracker.reconcile();
-    expect(getRequest(db, id)?.dispatchedAt).toBe(NOW);
+    expect(getRequest(db, id)?.dispatchedAt).toBeGreaterThanOrEqual(NOW);
     expect(prompts.some((p) => p.conversationId === target.id)).toBe(true);
   });
 

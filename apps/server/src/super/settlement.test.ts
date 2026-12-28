@@ -119,15 +119,19 @@ describe('settlement tracker', () => {
       },
       poke: vi.fn(),
     };
+    let clock = NOW;
     tracker = new SuperSettlementTracker({
       getDb: () => db,
       probe,
       dispatch: dispatchDeps,
       deliver: deliverDeps,
-      now: () => NOW,
+      now: () => (clock += SETTLE_DEBOUNCE_MS + 1),
       debounceMs: 0,
       intervalMs: 60_000,
     });
+    // two sightings are needed to settle (interim-message guard)
+    const once = tracker.reconcile.bind(tracker);
+    tracker.reconcile = async () => { await once(); await once(); };
   });
 
   afterEach(() => {
@@ -317,7 +321,7 @@ describe('settlement tracker', () => {
     expect(getRequest(db, id)?.dispatchedAt).toBeNull();
     live.delete(target.id);
     tracker.noteActivity(target.id);
-    await vi.waitFor(() => expect(getRequest(db, id)?.dispatchedAt).toBe(NOW));
+    await vi.waitFor(() => expect(getRequest(db, id)?.dispatchedAt).toBeGreaterThanOrEqual(NOW));
     expect(prompts.some((p) => p.conversationId === target.id && p.superRequest)).toBe(true);
   });
 

@@ -341,20 +341,26 @@ export class SuperSettlementTracker {
     };
   }
 
-  /** A plan step needs two settled sightings, then a verdict. */
-  private async judgeStep(db: Database, req: WorkRequestDto, now: number): Promise<void> {
+  /** True once the same settled activity has been seen for SETTLE_DEBOUNCE_MS (an interim message is followed by more activity). */
+  private stable(db: Database, req: WorkRequestDto, now: number): boolean {
     const sig = activitySignature(db, req);
     const first = this.seen.get(req.id);
     if (first?.sig !== sig) {
       this.seen.set(req.id, { sig, at: now });
       this.scheduleRecheck();
-      return;
+      return false;
     }
     if (now - first.at < SETTLE_DEBOUNCE_MS) {
       this.scheduleRecheck();
-      return;
+      return false;
     }
     this.seen.delete(req.id);
+    return true;
+  }
+
+  /** A plan step needs two settled sightings, then a verdict. */
+  private async judgeStep(db: Database, req: WorkRequestDto, now: number): Promise<void> {
+    if (!this.stable(db, req, now)) return;
     let verdict = stepVerdict(stepFacts(db, req));
     if (verdict === 'nudge') {
       if (await this.nudge(db, req, now)) return;
@@ -454,6 +460,7 @@ export class SuperSettlementTracker {
           }
           continue;
         }
+        if (!this.stable(db, fresh, now)) continue;
         const summary = fresh.targetConversationId
           ? resultSummaryFor(db, fresh.targetConversationId)
           : '';
