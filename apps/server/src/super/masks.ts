@@ -75,7 +75,7 @@ export function collectMaskedPaths(
       const link = ent.isSymbolicLink();
       const dir = !link && ent.isDirectory();
 
-      if ((dir || !isExampleMaskExempt(ent.name)) && matchesSuperMask(rel, allMasks)) {
+      if ((dir || !ignoreGit || !isExampleMaskExempt(ent.name)) && matchesSuperMask(rel, allMasks)) {
         if (dir) {
           maskedDirs.push(abs);
         } else {

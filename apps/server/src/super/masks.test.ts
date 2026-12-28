@@ -117,6 +117,14 @@ describe('collectMaskedPaths', () => {
     }
   });
 
+  it('default mode (Coordinator/Assistant) still masks .env.example under .env*', () => {
+    writeFileSync(join(root, '.env'), 'SECRET=1');
+    writeFileSync(join(root, '.env.example'), 'EXAMPLE=1');
+
+    const { maskedFiles } = collectMaskedPaths(root, ['.env*']);
+    expect(maskedFiles.sort()).toEqual([join(root, '.env'), join(root, '.env.example')].sort());
+  });
+
   it('never masks example, sample, or template files even under .env* or broad globs', () => {
     writeFileSync(join(root, '.env'), 'SECRET=1');
     writeFileSync(join(root, '.env.local'), 'SECRET=2');
