@@ -19,6 +19,7 @@ import {
 } from '../repositories/conversationTimers.js';
 import { createAutoResume, mayAutoResume } from './autoResume.js';
 import type { LimitCandidate, ProbeVerdict, UsageCardInput } from './usageLimitWatcher.js';
+import { createUsageCardProbe } from '../usageProbe.js';
 
 const A = 'claude-code:opus-4.8';
 const B = 'claude-code:haiku-4.5';
@@ -387,6 +388,15 @@ describe('options and continueOn', () => {
     expect(await t.auto.options(t.conv.id)).toEqual([]);
   });
 
+  it('a manual continue offers and delivers any model when the role has no fallbacks', async () => {
+    const t = setup({ role: [A] });
+    await t.limit(t.turn(A));
+    expect((await t.auto.options(t.conv.id)).map((o) => o.profileId)).toContain(X);
+    expect(await t.auto.continueOn(t.conv.id, X)).toMatchObject({ ok: true });
+    const [timer] = t.deliver();
+    expect(t.auto.checkDelivery(timer!, NOW + 1)).toBe('deliver');
+  });
+
   it('a limited entry succeeds, replaces a pending wait, with attempt 0', async () => {
     const t = setup({ role: [A, B], limited: ['claude-haiku-4-5'] });
     await t.limit(t.turn(A, { options: { restricted: true }, effort: 'low' }), NOW + 30 * MIN);
@@ -556,5 +566,16 @@ describe('adversarial review: read-only voice turn', () => {
     const plain = setup({ role: [A, B] });
     await plain.limit(voice(plain, 'q', { voiceCall: true }));
     expect(plain.pending()[0]!.prompt).not.toContain('read-only');
+  });
+});
+
+describe('usage card probe', () => {
+  it('shares one usage build between concurrent probes, then builds afresh', async () => {
+    const buildUsage = vi.fn(async () => ({ providers: [], builtins: [] }));
+    const probe = createUsageCardProbe({ buildUsage });
+    await Promise.all([probe('codex', 'a'), probe('pi', 'b'), probe('qwen', 'c')]);
+    expect(buildUsage).toHaveBeenCalledTimes(1);
+    await probe('codex', 'a');
+    expect(buildUsage).toHaveBeenCalledTimes(2);
   });
 });

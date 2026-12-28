@@ -103,6 +103,15 @@ function rotate(ids: readonly string[], currentId: string): string[] {
   return ordered.filter((id) => id !== currentId && !isBare(id));
 }
 
+/** The operator's own Continue with …: the fallbacks, or every enabled model when there are none. */
+function manualIds(a: Approved, currentId: string, view: AutoResumeDeps['remoteHostView']): string[] {
+  const listed = rotate(a.ids, currentId);
+  if (listed.length > 0) return listed;
+  // Project-aware, so a remote project also gets its host-only models.
+  const all = catalogue.listAllProfiles().filter((p) => profileEnabledForProject(p, a.project, view));
+  return rotate(all.map((p) => p.id), currentId);
+}
+
 function resumeText(label: string, readOnly: boolean): string {
   return `The previous turn stopped because ${label} reached its usage limit. Continue the task from `
     + 'where it stopped. Part of that turn may already have taken effect, so check the current state '
@@ -327,7 +336,7 @@ export function createAutoResume(deps: AutoResumeDeps) {
     const notice = latestNotice(db, conversationId, true);
     if (!notice) return undefined;
     const a = approved(db, conversationId, notice.profileId);
-    return a ? { notice, a, ids: rotate(a.ids, notice.profileId) } : undefined;
+    return a ? { notice, a, ids: manualIds(a, notice.profileId, deps.remoteHostView) } : undefined;
   }
 
   async function options(conversationId: string): Promise<ContinueOption[]> {
@@ -360,7 +369,7 @@ export function createAutoResume(deps: AutoResumeDeps) {
     if (deps.isBusy(conversationId)) return busy;
     const c = continuable(conversationId);
     if (!c) return stale;
-    if (!c.ids.includes(profileId)) return { ok: false, status: 400, error: 'profile is not on the fallback list' };
+    if (!c.ids.includes(profileId)) return { ok: false, status: 400, error: 'profile is not available' };
     // No usage probe: the operator may override a "limited" hint.
     const result = await selectStartProfile(selectionInput(deps, c.a, profileId));
     if (!result.ok) {
@@ -370,7 +379,7 @@ export function createAutoResume(deps: AutoResumeDeps) {
     if (deps.isBusy(conversationId)) return busy;
     const after = continuable(conversationId);
     if (!after) return stale;
-    if (!after.ids.includes(profileId)) return { ok: false, status: 400, error: 'profile is not on the fallback list' };
+    if (!after.ids.includes(profileId)) return { ok: false, status: 400, error: 'profile is not available' };
     const { notice } = after;
     const now = clock();
     const sameAgent = agentOf(profileId) === agentOf(notice.profileId);
@@ -402,9 +411,14 @@ export function createAutoResume(deps: AutoResumeDeps) {
     const a = approved(db, conversationId, profileId);
     if (!a) return 'refused';
     // attempt 0 is the operator's own Continue with …: the setting does not apply to it.
-    if (attempt > 0 && !settingAllows(deps.getSettings(), a)) return 'refused';
+    if (attempt === 0) {
+      const limited = latestNotice(db, conversationId, false)?.profileId ?? profileId;
+      // Whether the model is still enabled is the sweep's project-aware check.
+      return manualIds(a, limited, deps.remoteHostView).includes(profileId) ? 'deliver' : 'refused';
+    }
+    if (!settingAllows(deps.getSettings(), a)) return 'refused';
     if (a.ids.includes(profileId)) return 'deliver';
-    const waitingOnOwn = !a.edge && attempt > 0
+    const waitingOnOwn = !a.edge
       && lastSessionForConversation(db, conversationId)?.agentModelId === profileId;
     return waitingOnOwn ? 'deliver' : 'refused';
   }

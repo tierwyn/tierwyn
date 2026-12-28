@@ -1,14 +1,31 @@
 import type { Express, Response } from 'express';
 import type { Database } from 'better-sqlite3';
-import type { ContinueOptionsResponse, ContinueResponse } from '@tierwyn/shared';
+import type { ContinueOptionsResponse, ContinueResponse, ServerFrame } from '@tierwyn/shared';
 import { rejectBearer } from '../auth/rejectBearer.js';
 import { getConversation } from '../repositories/conversations.js';
+import { draftCanUndo, effectiveProcessing, getDraft, setDraftProfile } from '../repositories/drafts.js';
 import type { AutoResume } from '../schedules/autoResume.js';
 import { redactAll } from '../secrets/redactAll.js';
 
 interface Deps {
   getDb: () => Database;
   auto: Pick<AutoResume, 'options' | 'continueOn'>;
+  broadcast: (conversationId: string, frame: ServerFrame) => void;
+}
+
+/** Make the chosen model the conversation's pick, so every device's picker follows. */
+function savePick(deps: Deps, conversationId: string, profileId: string): void {
+  const db = deps.getDb();
+  const updatedAt = setDraftProfile(db, conversationId, profileId);
+  const row = getDraft(db, conversationId);
+  const processing = effectiveProcessing(row);
+  deps.broadcast(conversationId, {
+    type: 'draft_updated', conversationId, profileId, updatedAt, processing,
+    text: row?.text ?? '',
+    hasAttachments: (row?.attachments ?? '[]') !== '[]',
+    processingStartedAt: processing === 'idle' ? null : row?.processingStartedAt ?? null,
+    canUndo: draftCanUndo(row, processing),
+  });
 }
 
 function fail(res: Response, err: unknown): void {
@@ -39,6 +56,7 @@ export function registerContinueWithRoutes(app: Express, deps: Deps): void {
     try {
       const result = await deps.auto.continueOn(req.params.id, profileId);
       if (!result.ok) { res.status(result.status).json({ error: result.error }); return; }
+      savePick(deps, req.params.id, profileId);
       const body: ContinueResponse = { ok: true, timerId: result.timerId };
       res.status(202).json(body);
     } catch (err) { fail(res, err); }

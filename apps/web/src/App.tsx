@@ -1420,6 +1420,19 @@ function Shell({ onDeauthenticate }: ShellProps) {
     }
   }, [currentSessionId]);
 
+  // A turn can start server-side on another model (usage-limit resume), so re-read
+  // the "from" side of the handoff check once it has really started.
+  useEffect(() => {
+    const id = conversationRef.current?.id;
+    if (!currentSessionId || !id) return;
+    api.activeAgent(id).then((active) => {
+      const profileId = active.lastSession?.agentModelId;
+      if (!profileId || conversationRef.current?.id !== id) return;
+      setLastSessionProfileId(profileId);
+      setActiveAgentType(profileId.split(':')[0]);
+    }).catch(() => {});
+  }, [currentSessionId]);
+
   // Surface stop failures via alert. Synthetic results (sessionId='') arrive
   // when the user clicks Stop with nothing to stop; server replies carry a
   // sessionId and a reason. Both paths use the same UX.
@@ -4832,8 +4845,6 @@ function Shell({ onDeauthenticate }: ShellProps) {
             <ChildStatusContext.Provider value={conversationStatuses}>
             <OutputPane
               events={events}
-              isChildConversation={!!conversation?.parentConversationId}
-              onOpenUsageSettings={() => { setSettingsTab('compaction'); setShowSettings(true); }}
               activeConversationIds={activeConversationIds}
               helpersByToolUseId={helpersByToolUseId}
               onOpenHelper={(k, hq) => { setHelperFocus(k); setHelperHighlightQuery(hq); setShowHelpers(true); }}

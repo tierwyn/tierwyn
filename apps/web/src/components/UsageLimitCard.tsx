@@ -1,28 +1,29 @@
 import { useEffect, useState } from 'react';
-import type { ContinueOption, SpawnMarker } from '@tierwyn/shared';
+import type { AgentProfile, ContinueOption, SpawnMarker } from '@tierwyn/shared';
 import { api } from '../api.js';
 import { usageLimitCopy } from '../usageLimitCard.js';
-import { SelectDropdown, type SelectDropdownOption } from './SelectDropdown.js';
+import { ModelSelector } from './ModelSelector.js';
 
 interface Props {
   marker: SpawnMarker;
   /** Only the newest, unsuperseded notice offers "Continue with …". */
   active: boolean;
   conversationId?: string;
-  isChild: boolean;
-  onOpenSettings?: () => void;
   onOpenConversation?: (id: string) => void;
 }
 
-function optionLabel(o: ContinueOption): string {
-  const notes = [
-    o.unavailable ? `unavailable: ${o.unavailable}` : o.limited ? 'at its limit' : '',
-    o.dropsOptions ? 'Per-message options will not carry over.' : '',
-  ].filter(Boolean);
-  return [o.label, ...notes].join(' — ');
+/** The picker groups by agent, so it needs profile-shaped rows. Hints go in the label: they do not block. */
+function optionProfile(o: ContinueOption): AgentProfile {
+  const notes = [o.limited ? 'at its limit' : '', o.dropsOptions ? 'Per-message options will not carry over.' : ''];
+  return {
+    id: o.profileId, agentType: o.agentType, model: o.model,
+    label: [o.label, ...notes.filter(Boolean)].join(' — '),
+  } as AgentProfile;
 }
 
-export function UsageLimitCard({ marker, active, conversationId, isChild, onOpenSettings, onOpenConversation }: Props) {
+const NOTHING = 'Nothing to continue with: this notice may be out of date, or no other model is enabled.';
+
+export function UsageLimitCard({ marker, active, conversationId, onOpenConversation }: Props) {
   const [options, setOptions] = useState<ContinueOption[]>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -58,12 +59,9 @@ export function UsageLimitCard({ marker, active, conversationId, isChild, onOpen
     return () => window.removeEventListener('conversation-timers-changed', check);
   }, [conversationId, timerId]);
 
-  const menu: SelectDropdownOption[] = [
-    { value: '', label: 'Continue with …', disabled: true },
-    ...(options
-      ? options.map((o) => ({ value: o.profileId, label: optionLabel(o), disabled: !!o.unavailable }))
-      : [{ value: 'loading', label: 'Loading…', disabled: true }]),
-  ];
+  const unavailable = Object.fromEntries(
+    (options ?? []).flatMap((o) => (o.unavailable ? [[o.profileId, o.unavailable]] : [])),
+  );
 
   return (
     <div className="event-spawn-card spawn-stalled">
@@ -77,23 +75,24 @@ export function UsageLimitCard({ marker, active, conversationId, isChild, onOpen
         )}
         {notice && active && (
           <>
-            {options?.length === 0 && (
-              <div className="spawn-card-text">
-                {isChild ? 'This role has no fallback models.' : (
-                  <>
-                    No fallback models are set for this chat.{' '}
-                    <button type="button" className="spawn-card-link" onClick={onOpenSettings}>Open setting</button>
-                  </>
-                )}
-              </div>
-            )}
+            {options?.length === 0 && <div className="spawn-card-text">{NOTHING}</div>}
             {/* Stays mounted when the list is empty: reopening reloads it. */}
             <div style={{ marginTop: 6, maxWidth: 420 }}>
-              <SelectDropdown options={menu} value="" onChange={pick} onOpen={load} disabled={busy} />
+              <ModelSelector
+                profiles={(options ?? []).map(optionProfile)}
+                profilesLoaded={!!options || !!error}
+                emptyCopy={error ? 'Could not load models. Reopen to retry.' : NOTHING}
+                unavailable={unavailable}
+                selectedProfileId=""
+                placeholder="Continue with …"
+                onChange={pick}
+                onOpen={load}
+                disabled={busy}
+              />
             </div>
           </>
         )}
-        {error && <div className="spawn-card-text" role="alert">Could not continue: {error}</div>}
+        {error && <div className="spawn-card-text" role="alert">{error}</div>}
       </div>
     </div>
   );

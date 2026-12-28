@@ -127,9 +127,6 @@ interface Props {
   onOpenMemory?: (id: string) => void;
   /** Open another conversation (used by spawn breadcrumb markers). */
   onOpenConversation?: (conversationId: string) => void;
-  /** Usage-limit card: a spawned child has a role list, not the chat setting. */
-  isChildConversation?: boolean;
-  onOpenUsageSettings?: () => void;
   /** Pre-fill the input bar with the sub-agent's result text so the user
    *  can review/edit it before sending it to the parent agent. */
   onInjectText?: (text: string) => void;
@@ -366,8 +363,6 @@ function turnProfileId(turn: PromptTurn): string | undefined {
 
 export function OutputPane({
   events,
-  isChildConversation = false,
-  onOpenUsageSettings,
   agentStatus,
   liveSessionId,
   profileLabels,
@@ -1414,8 +1409,6 @@ export function OutputPane({
                 helpersByToolUseId={helpersByToolUseId}
                 onOpenHelper={onOpenHelper}
                 activeLimitMarker={activeLimitMarker}
-                isChildConversation={isChildConversation}
-                onOpenUsageSettings={onOpenUsageSettings}
               />
             );
           })}
@@ -1811,8 +1804,6 @@ interface TurnBlockProps {
   onOpenHelper?: (key: string, highlightQuery?: string) => void;
   /** Marker of the current usage-limit notice, if any. */
   activeLimitMarker?: SpawnMarker;
-  isChildConversation: boolean;
-  onOpenUsageSettings?: () => void;
 }
 
 function HelperLine({ run, onOpen, eventId }: { run: HelperRun; onOpen?: () => void; eventId?: string }) {
@@ -1896,7 +1887,6 @@ function turnPropsEqual(prev: TurnBlockProps, next: TurnBlockProps): boolean {
     prev.previousCumulativeMs === next.previousCumulativeMs &&
     prev.helpersByToolUseId === next.helpersByToolUseId &&
     prev.activeLimitMarker === next.activeLimitMarker &&
-    prev.isChildConversation === next.isChildConversation &&
     // Next/prev only re-renders the turn that lost --current and the one that gained it.
     !(
       prev.highlightCurrentDomId !== next.highlightCurrentDomId &&
@@ -1980,8 +1970,6 @@ const TurnBlock = memo(function TurnBlock({
   helpersByToolUseId,
   onOpenHelper,
   activeLimitMarker,
-  isChildConversation,
-  onOpenUsageSettings,
 }: TurnBlockProps) {
   const getChunkText = (m: MergedItem): string => {
     const eventKey = `event-${m.event.seq || m.event.ts}`;
@@ -2826,8 +2814,6 @@ const TurnBlock = memo(function TurnBlock({
                       marker={sm}
                       active={sm === activeLimitMarker}
                       conversationId={conversationId}
-                      isChild={isChildConversation}
-                      onOpenSettings={onOpenUsageSettings}
                       onOpenConversation={onOpenConversation}
                     />
                   );

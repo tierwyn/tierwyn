@@ -38,15 +38,17 @@ When a turn ends on a **confirmed** usage limit (quota-shaped text or an empty t
 - **When:** about a minute if a fallback can start now; otherwise at the reported reset time, within `usageAutoResumeMaxDeferMs`. A turn with per-message options only falls back to the same agent, so a restriction is never dropped automatically.
 - **Attempts:** capped by `usageAutoResumeMaxAttempts`. The count is stored on the timer rows, so it survives a restart, and only a turn that succeeds clears it. After giving up the allowance stays used until then.
 - **Coexistence:** only one non-operator timer may be pending. Operator timers are never cancelled or blocked.
-- **Checked again when it fires:** the chosen model must still be on the role or chat list, the role must exist, `usageAutoResume` must still allow it (not for a manual continue) and the conversation must not be archived. Otherwise nothing is sent and a notice is left. If a turn, prompt, stop or newer resume arrived in the meantime, the row is dropped without a notice.
+- **Checked again when it fires:** for an automatic resume, the chosen model must still be on the role or chat list, the role must exist and `usageAutoResume` must still allow it; a manual continue needs the model to still be offered (below) and enabled for the project (on a remote host, by the host's selection) and the conversation must not be archived. Otherwise nothing is sent and a notice is left. If a turn, prompt, stop or newer resume arrived in the meantime, the row is dropped without a notice.
 - **Read-only voice questions:** the resume text repeats the read-only instruction.
 
 ### Manual continue
 
-The newest usage-limit notice carries **Continue with …**, limited to the same approved list:
+The newest usage-limit notice carries **Continue with …**, limited to the role or chat fallbacks. With no fallbacks, it offers every enabled model:
 
 - `GET /conversations/:id/continue-options` → `{ options }` (label, agent, model, `limited`, `unavailable`, `dropsOptions`).
-- `POST /conversations/:id/continue` with `{ "profileId" }` → `202 { ok, timerId }`; `400` not on the list or cannot start, `409` busy or the notice is no longer current.
+- `POST /conversations/:id/continue` with `{ "profileId" }` → `202 { ok, timerId }`; `400` not available or cannot start, `409` busy or the notice is no longer current.
+
+A successful continue also saves the chosen model as the conversation's pick.
 
 Both are operator-only (cookie; a Bearer is refused). A manual continue ignores the attempt cap and may pick a model whose card reads `limited`. Per-message options do not carry over to a different agent.
 

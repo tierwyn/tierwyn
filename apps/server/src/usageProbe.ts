@@ -13,8 +13,12 @@ import {
 export function createUsageCardProbe(args: {
   buildUsage: () => Promise<{ providers: UsageProviderCard[]; builtins: AgentUsageAgentView[] }>;
 }): (agentType: string, model: string) => Promise<UsageCardInput> {
+  // Concurrent probes share one build: each can launch every agent CLI, and "Continue with …"
+  // probes all models at once.
+  let inFlight: ReturnType<typeof args.buildUsage> | undefined;
   return async (agentType, model) => {
-    const body = await args.buildUsage();
+    inFlight ??= args.buildUsage().finally(() => { inFlight = undefined; });
+    const body = await inFlight;
     return (
       findUsageProvider(body.providers, agentType, model) ??
       findBuiltinUsageCard(body.builtins, agentType, model) ?? {

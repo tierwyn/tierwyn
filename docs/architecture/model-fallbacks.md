@@ -21,7 +21,7 @@ One reference for every place Tierwyn can try another model when the first one c
 | Scheduled job (`spawn_child`) | Schedule editor | `fallbackProfileIds` (migration 11) | the job's model cannot start before the tick | [scheduled-jobs.md](scheduled-jobs.md) |
 | Main chat after a usage limit | Settings → Compaction → Main chat fallbacks | `chatFallbackProfileIds` | **Continue with …** or auto-resume after a confirmed limit | [conversation-timers.md](conversation-timers.md#usage-limit-auto-resume-auto-resume) |
 
-A spawned child uses its role's list for **Continue with …** and auto-resume (it never leaves the role's models).
+A spawned child uses its role's list for auto-resume (which never leaves the role's models). With no fallbacks, **Continue with …** offers every enabled model.
 
 ## Sidecar jobs
 
@@ -68,4 +68,4 @@ Both lists are evaluated by the same pre-start selector, in order. A model is sk
 
 ## Main chat and usage limits
 
-`chatFallbackProfileIds` feeds **Continue with …** on the newest usage-limit notice and the `auto-resume` timer. The attempt and deferral caps (`usageAutoResumeMaxAttempts`, `usageAutoResumeMaxDeferMs`) are in [conversation-timers.md](conversation-timers.md#usage-limit-auto-resume-auto-resume). A turn sent with per-message options only falls back to the same agent, so a restriction is never dropped automatically. Roster lock: a child never moves outside its role's list.
+`chatFallbackProfileIds` feeds **Continue with …** on the newest usage-limit notice and the `auto-resume` timer. The attempt and deferral caps (`usageAutoResumeMaxAttempts`, `usageAutoResumeMaxDeferMs`) are in [conversation-timers.md](conversation-timers.md#usage-limit-auto-resume-auto-resume). A turn sent with per-message options only falls back to the same agent, so a restriction is never dropped automatically. Roster lock: a child never moves outside its role's list on its own; only the operator's **Continue with …** can, when the role has no fallbacks.

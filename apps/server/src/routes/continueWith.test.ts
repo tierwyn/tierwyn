@@ -79,7 +79,8 @@ async function routes(busy = false) {
   });
   const app = express();
   app.use(express.json());
-  registerContinueWithRoutes(app, { getDb: () => db, auto });
+  const broadcast = vi.fn();
+  registerContinueWithRoutes(app, { getDb: () => db, auto, broadcast });
   const url = await serve(app);
   const post = (body: unknown, id = conversationId, headers: Record<string, string> = {}) =>
     fetch(`${url}/conversations/${id}/continue`, {
@@ -87,7 +88,7 @@ async function routes(busy = false) {
     });
   const get = (id = conversationId, headers: Record<string, string> = {}) =>
     fetch(`${url}/conversations/${id}/continue-options`, { headers });
-  return { db, conversationId, post, get };
+  return { db, conversationId, post, get, broadcast };
 }
 
 describe('continue-with routes', () => {
@@ -101,6 +102,9 @@ describe('continue-with routes', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]!.prompt).not.toContain('CLIENT-TEXT');
     expect(await res.json()).toEqual({ ok: true, timerId: rows[0]!.id });
+    expect(t.db.prepare('SELECT profile_id FROM draft_prompts WHERE conversation_id = ?').get(t.conversationId))
+      .toEqual({ profile_id: B });
+    expect(t.broadcast).toHaveBeenCalledWith(t.conversationId, expect.objectContaining({ type: 'draft_updated', profileId: B }));
   });
 
   it('refuses a Bearer on both routes', async () => {
@@ -124,7 +128,7 @@ describe('continue-with routes', () => {
   it('401 without a cookie when mounted behind requireAuth', async () => {
     const app = express();
     app.use(requireAuth({ disabled: false, configured: true, sessionSecret: 'x'.repeat(32), cookieSecure: false } as never));
-    registerContinueWithRoutes(app, { getDb: () => { throw new Error('unreached'); }, auto: {} as never });
+    registerContinueWithRoutes(app, { getDb: () => { throw new Error('unreached'); }, auto: {} as never, broadcast: () => {} });
     const url = await serve(app);
     expect((await fetch(`${url}/conversations/a/continue-options`)).status).toBe(401);
     expect((await fetch(`${url}/conversations/a/continue`, { method: 'POST' })).status).toBe(401);

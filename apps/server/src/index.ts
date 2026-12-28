@@ -1319,7 +1319,9 @@ registerBtwRoutes(app, {
 // Per-conversation prompt timers (cookie auth via requireAuth above). The sweep
 // that delivers them is wired into JobScheduler.sweepTimers, not here.
 registerConversationTimerRoutes(app, { getDb: () => db, remoteHosts: { view: viewRemoteHost } });
-registerContinueWithRoutes(app, { getDb: () => db, auto: autoResume });
+registerContinueWithRoutes(app, {
+  getDb: () => db, auto: autoResume, broadcast: (id, frame) => sessionHub.broadcast(id, frame),
+});
 registerGlobalTaskRoutes(app, globalTaskDeps);
 registerOperatorMemoryRoutes(app, memoryRouteDeps);
 

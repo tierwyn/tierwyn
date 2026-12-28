@@ -65,6 +65,12 @@ interface ModelSelectorProps {
   persistQuery?: boolean;
   /** Profile ids that cannot be selected on this host, mapped to a short reason. */
   unavailable?: Record<string, string>;
+  /** Fixed trigger text for an action picker that never holds a selection. */
+  placeholder?: string;
+  /** Replaces the default text when the list is empty. */
+  emptyCopy?: string;
+  /** Called each time the panel opens. */
+  onOpen?: () => void;
 }
 
 interface Group {
@@ -102,7 +108,7 @@ function applyHighlight(text: string, re: RegExp | null): React.ReactNode {
   return parts.length ? <>{parts}</> : text;
 }
 
-export function ModelSelector({ profiles, selectedProfileId, onChange, disabled, placement = 'top', allowEmpty = false, emptyOptionLabel, permissionMode, rosterProfileIds, profilesLoaded = true, persistQuery = false, unavailable }: ModelSelectorProps) {
+export function ModelSelector({ profiles, selectedProfileId, onChange, disabled, placement = 'top', allowEmpty = false, emptyOptionLabel, permissionMode, rosterProfileIds, profilesLoaded = true, persistQuery = false, unavailable, placeholder, onOpen, emptyCopy }: ModelSelectorProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState<string>(() => (persistQuery ? readStoredModelQuery() : ''));
   const [highlighted, setHighlighted] = useState(0);
@@ -131,7 +137,7 @@ export function ModelSelector({ profiles, selectedProfileId, onChange, disabled,
   // Model labels already start with the agent name (e.g. "Pi · glm-4.7",
   // "Antigravity · Gemini 3.5 Flash (Low)"), so the trigger just renders the
   // label as-is — prepending agentLabel() here would double-prefix it.
-  const triggerLabel = modelSelectorTriggerLabel(selectedProfile, profiles, allowEmpty, profilesLoaded, emptyOptionLabel);
+  const triggerLabel = placeholder ?? modelSelectorTriggerLabel(selectedProfile, profiles, allowEmpty, profilesLoaded, emptyOptionLabel);
 
   const parts = selectedProfile ? selectedProfile.label.split('·') : [];
   const agentPart = parts.length >= 2
@@ -191,6 +197,10 @@ export function ModelSelector({ profiles, selectedProfileId, onChange, disabled,
 
   // Reset highlight when query changes
   useEffect(() => { setHighlighted(0); }, [query]);
+
+  useEffect(() => {
+    if (open) onOpen?.();
+  }, [open]);
 
   // Auto-focus search and reset state when panel opens (desktop only)
   useEffect(() => {
@@ -327,7 +337,7 @@ export function ModelSelector({ profiles, selectedProfileId, onChange, disabled,
         <div className="ms-list">
           {filteredGroups.length === 0 && !showEmptyOption ? (
             <div className="ms-empty">
-              {modelSelectorEmptyCopy(profiles, profilesLoaded)}
+              {(profilesLoaded && profiles.length === 0 && emptyCopy) || modelSelectorEmptyCopy(profiles, profilesLoaded)}
             </div>
           ) : (
             <>
