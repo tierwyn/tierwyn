@@ -948,6 +948,37 @@ describe('PATCH /projects/:id custom sandbox (release 1a)', () => {
     expect((await request(app, 'POST', url, { network })).status).toBe(400);
     expect((await request(app, 'POST', '/projects/nope/sandbox/network/test', { network })).status).toBe(404);
   });
+
+  it('POST sandbox/network/test honours PROJECT_MODEL_HOSTS when agentType is provided', async () => {
+    const { app, project } = boot();
+    const url = `/projects/${project.id}/sandbox/network/test`;
+    const network = { public: false, private: false, localRules: [] };
+    const copilotApi = await request(app, 'POST', url, {
+      network,
+      host: 'api.github.com',
+      port: 443,
+      agentType: 'copilot',
+    });
+    expect(copilotApi.status).toBe(200);
+    expect(copilotApi.json.allow).toBe(true);
+    const githubWeb = await request(app, 'POST', url, {
+      network,
+      host: 'github.com',
+      port: 443,
+      agentType: 'copilot',
+    });
+    expect(githubWeb.status).toBe(200);
+    expect(githubWeb.json.allow).toBe(false);
+    const kimiZai = await request(app, 'POST', url, {
+      network,
+      host: 'api.z.ai',
+      port: 443,
+      agentType: 'kimi',
+      model: 'zai-coding-plan/glm-5.3',
+    });
+    expect(kimiZai.status).toBe(200);
+    expect(kimiZai.json.allow).toBe(true);
+  });
 });
 
 describe('Phase 2a: plugin opt-in confirmation and Custom in POST /projects', () => {

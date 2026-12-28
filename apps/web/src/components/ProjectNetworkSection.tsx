@@ -60,11 +60,12 @@ export function ProjectNetworkSection({
       {controlled && (
         <>
           <div className="modal-hint" style={{ marginTop: 4 }}>
-            With Internet off, only Claude Code, Codex, Pi, Antigravity and DeepSeek can run; they still reach their
-            model provider (if none is known, add it under Allowed sites), and hub plugin calls are blocked unless
-            allowed below. Provider-side web search is turned off for Claude Code and Codex, not covered for the
-            others. MCP servers on this computer are unreachable, and dev servers an agent starts cannot be opened
-            from your browser.
+            With Internet off, built-in model hosts are provided for Claude Code, Codex, Pi, Antigravity, DeepSeek,
+            Kiro, Kimi Code, Qwen Code, KiloCode, OpenCode and GitHub Copilot (other stdio agents such as Grok Build
+            or Hermes can still run when you add their provider under Allowed sites; OpenClaw is not supported under a
+            controlled network). Hub plugin calls are blocked unless allowed below. Provider-side web search is turned
+            off for Claude Code and Codex, not covered for the others. MCP servers on this computer are unreachable,
+            and dev servers an agent starts cannot be opened from your browser.
           </div>
           <Toggle label="Internet" on={net.public} disabled={disabled} onToggle={() => setNet({ public: !net.public })} />
           {net.public && (

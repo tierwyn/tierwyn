@@ -14,10 +14,15 @@ import {
   addsWholeLanRule,
   addsPluginBypass,
   COMMON_SECRET_MASKS,
+  PROJECT_MODEL_HOSTS,
+  PROVIDER_HOSTS,
+  PROJECT_CONTROLLED_NET_UNSUPPORTED,
+  providerHostForModel,
+  hostFromBaseUrlEnv,
   type SandboxDefaultRow,
   type SandboxResolveInput,
 } from './sandbox.js';
-import { checkMaskLimits } from './isolation.js';
+import { checkMaskLimits, ISOLATED_ADAPTERS, normaliseAllowHost } from './isolation.js';
 
 const rows = (...r: SandboxDefaultRow[]) => r;
 
@@ -544,5 +549,40 @@ describe('custom sandbox limits', () => {
     expect(COMMON_SECRET_MASKS).not.toContain('.env*');
     expect(COMMON_SECRET_MASKS.some((m) => m.includes('.env*'))).toBe(false);
     expect(checkMaskLimits(COMMON_SECRET_MASKS)).toBeNull();
+  });
+
+  it('PROJECT_MODEL_HOSTS is disjoint from ISOLATED_ADAPTERS, uses valid hosts, excludes github.com and openclaw', () => {
+    for (const [agent, spec] of Object.entries(PROJECT_MODEL_HOSTS)) {
+      expect(Object.hasOwn(ISOLATED_ADAPTERS, agent), `${agent} must not overlap ISOLATED_ADAPTERS`).toBe(false);
+      expect(spec.hosts.length, `${agent} hosts`).toBeGreaterThan(0);
+      for (const h of spec.hosts) {
+        expect(normaliseAllowHost(h), `${agent}: ${h}`).toBe(h);
+      }
+    }
+    expect(PROJECT_MODEL_HOSTS.copilot?.hosts).toContain('api.github.com');
+    expect(PROJECT_MODEL_HOSTS.copilot?.hosts).not.toContain('github.com');
+    expect(Object.hasOwn(PROJECT_MODEL_HOSTS, 'openclaw')).toBe(false);
+    expect(Object.hasOwn(PROJECT_MODEL_HOSTS, 'grok-build')).toBe(false);
+    expect(Object.hasOwn(PROJECT_MODEL_HOSTS, 'hermes')).toBe(false);
+    expect(PROJECT_CONTROLLED_NET_UNSUPPORTED.openclaw).toBeTruthy();
+    expect(Object.keys(ISOLATED_ADAPTERS).sort()).toEqual(['antigravity', 'claude-code', 'codex', 'deepseek', 'pi']);
+  });
+
+  it('providerHostForModel resolves slash and colon provider prefixes', () => {
+    expect(providerHostForModel('zai/glm-5.3')).toBe(PROVIDER_HOSTS.zai);
+    expect(providerHostForModel('zai:glm-5.3')).toBe('api.z.ai');
+    expect(providerHostForModel('zai-coding-plan/glm-5.3')).toBe('api.z.ai');
+    expect(providerHostForModel('ZAI-CODING-PLAN:glm-5.3-flash')).toBe('api.z.ai');
+    expect(providerHostForModel('glm-5.3')).toBeUndefined();
+    expect(providerHostForModel('unknown/model')).toBeUndefined();
+    expect(providerHostForModel(undefined)).toBeUndefined();
+  });
+
+  it('hostFromBaseUrlEnv accepts full URLs and plain hostnames and rejects junk', () => {
+    expect(hostFromBaseUrlEnv('https://gw.example.com/v1')).toBe('gw.example.com');
+    expect(hostFromBaseUrlEnv('auth.kimi.example.com')).toBe('auth.kimi.example.com');
+    expect(hostFromBaseUrlEnv('not a host')).toBeUndefined();
+    expect(hostFromBaseUrlEnv('')).toBeUndefined();
+    expect(hostFromBaseUrlEnv(undefined)).toBeUndefined();
   });
 });

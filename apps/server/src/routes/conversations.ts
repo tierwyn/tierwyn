@@ -45,7 +45,8 @@ import { buildChildEnv } from '../childEnv.js';
 import { annotateEffectivePaths, hubDataDir, hubTierwynRoot } from '../sandbox/customPaths.js';
 import { inspectProjectMasks } from '../super/masks.js';
 import { catalogue } from '../catalogue.js';
-import { describeSandboxAccess, networkEgress } from '../isolated/access.js';
+import { describeSandboxAccess } from '../isolated/access.js';
+import { projectNetworkEgress } from '../sandbox/projectLaunch.js';
 import { getIsolatedByConversationId } from '../repositories/isolated.js';
 import { renderConversationMarkdown, exportFilename } from '../conversationExport.js';
 import { getSession, lastSessionForConversation, setNativeSessionId } from '../repositories/sessions.js';
@@ -887,7 +888,7 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
         return {
           config: project.sandboxCustom,
           ...(controlled ? {
-            modelHosts: networkEgress(
+            modelHosts: projectNetworkEgress(
               project.sandboxCustom.network,
               agentType,
               last?.agentModelId ? catalogue.getProfile(last.agentModelId)?.model : undefined,

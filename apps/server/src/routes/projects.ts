@@ -27,6 +27,7 @@ import { listSupers } from '../repositories/super.js';
 import { getConversation, noteConversationsChanged } from '../repositories/conversations.js';
 import { inspectProjectMasks } from '../super/masks.js';
 import { hubOwnAddresses, testEgressTarget, validateRulesAgainstHost } from '../sandbox/netPolicy.js';
+import { projectNetworkEgress } from '../sandbox/projectLaunch.js';
 import { getRemoteHost, type RemoteHostRow } from '../repositories/remoteHosts.js';
 import { RpcError } from '../node/rpc.js';
 import { loadProjectRules, normaliseRules, renderedRules } from '../spawn/rules.js';
@@ -559,14 +560,22 @@ export function registerProjectMutationRoutes(
       res.status(400).json({ error: 'Custom sandbox is not supported on remote-host projects yet' });
       return;
     }
-    const body = (req.body ?? {}) as { network?: unknown; host?: unknown; port?: unknown };
+    const body = (req.body ?? {}) as { network?: unknown; host?: unknown; port?: unknown; agentType?: unknown; model?: unknown };
     const parsed = sanitiseProjectSandboxConfig({ networkMode: 'controlled', network: body.network });
     if (!parsed.ok) {
       res.status(400).json({ error: parsed.error, ...(parsed.index !== undefined ? { index: parsed.index } : {}) });
       return;
     }
     const { network } = parsed.value;
-    const result = await testEgressTarget(body, { network, modelHosts: network.allowHosts ?? [] }, opts?.lookup);
+    const agentType = typeof body.agentType === 'string' && body.agentType.trim() ? body.agentType.trim() : undefined;
+    const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : undefined;
+    const egress = projectNetworkEgress(
+      network,
+      agentType,
+      model,
+      agentType ? buildChildEnv(undefined, undefined, agentType) : undefined,
+    );
+    const result = await testEgressTarget(body, egress, opts?.lookup);
     if (!result) { res.status(400).json({ error: 'host and port required' }); return; }
     res.json(result);
   });

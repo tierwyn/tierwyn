@@ -1,4 +1,10 @@
-import { parseDest, sanitiseIsolation, type IsolationNetwork, type RuleError } from './isolation.js';
+import {
+  normaliseAllowHost,
+  parseDest,
+  sanitiseIsolation,
+  type IsolationNetwork,
+  type RuleError,
+} from './isolation.js';
 
 export type SandboxSetting = 'on' | 'off';
 
@@ -41,6 +47,96 @@ export const COMMON_SECRET_MASKS = [
   '.env', '.env.local', '.env.production', '.env.development.local', '.env.production.local',
   '*.pem', '*.key', '*.p12', '*.pfx', 'id_rsa', 'id_ed25519', 'secrets/',
 ] as const;
+
+export interface ProjectModelHostSpec {
+  hosts: readonly string[];
+  baseUrlEnv?: readonly string[];
+}
+
+/**
+ * Project-only controlled-network model hosts for stdio agents outside `ISOLATED_ADAPTERS`.
+ * Kept separate from `ISOLATED_ADAPTERS` so Assistants, Coordinator, and credential staging
+ * remain unchanged. Unlisted agents (e.g. Grok Build, Hermes) can still run under Internet Off
+ * when the operator adds their provider under Allowed sites.
+ */
+export const PROJECT_MODEL_HOSTS: Readonly<Record<string, ProjectModelHostSpec>> = {
+  kiro: {
+    hosts: [
+      'runtime.us-east-1.kiro.dev',
+      'management.us-east-1.kiro.dev',
+      'runtime.eu-central-1.kiro.dev',
+      'management.eu-central-1.kiro.dev',
+      'prod.us-east-1.auth.desktop.kiro.dev',
+      'q.us-east-1.amazonaws.com',
+      'q.eu-central-1.amazonaws.com',
+      'cli.kiro.dev',
+      'app.kiro.dev',
+      'oidc.us-east-1.amazonaws.com',
+    ],
+  },
+  kimi: {
+    hosts: ['api.kimi.com', 'api.kimi.ai', 'auth.kimi.com', 'auth.kimi.ai'],
+    baseUrlEnv: ['KIMI_CODE_BASE_URL', 'KIMI_CODE_OAUTH_HOST'],
+  },
+  qwen: {
+    hosts: ['api.qwen.ai', 'auth.qwen.ai', 'chat.qwen.ai'],
+    baseUrlEnv: ['OPENAI_BASE_URL'],
+  },
+  kilocode: {
+    hosts: ['api.kilo.ai', 'ai-gateway.kilo.ai'],
+    baseUrlEnv: ['KILO_API_URL', 'KILO_AI_GATEWAY_URL'],
+  },
+  opencode: {
+    hosts: ['opencode.ai', 'models.opencode.ai'],
+  },
+  copilot: {
+    // D7: api.github.com is required by Copilot CLI; github.com is intentionally excluded (blocks git push).
+    hosts: [
+      'api.githubcopilot.com',
+      'api.individual.githubcopilot.com',
+      'api.business.githubcopilot.com',
+      'api.enterprise.githubcopilot.com',
+      'api.github.com',
+    ],
+  },
+};
+
+/** Provider prefix of a model id ("zai/glm-…", "zai:glm-…") → API host. */
+export const PROVIDER_HOSTS: Readonly<Record<string, string>> = {
+  zai: 'api.z.ai',
+  'zai-coding-plan': 'api.z.ai',
+};
+
+/** Agents that cannot run under a controlled network (even with Internet on or Allowed sites). */
+export const PROJECT_CONTROLLED_NET_UNSUPPORTED: Readonly<Record<string, string>> = {
+  openclaw:
+    'OpenClaw relies on a local Gateway on this computer that is unreachable from a controlled-network session. Switch the project network mode to Host or pick another agent.',
+};
+
+/** Resolve a provider API host from a model id prefix (`provider/model` or `provider:model`). */
+export function providerHostForModel(model: string | undefined): string | undefined {
+  if (!model) return undefined;
+  const trimmed = model.trim();
+  if (!trimmed) return undefined;
+  const sep = trimmed.search(/[/:]/);
+  if (sep <= 0) return undefined;
+  const prefix = trimmed.slice(0, sep).toLowerCase();
+  if (Object.hasOwn(PROVIDER_HOSTS, prefix)) return PROVIDER_HOSTS[prefix];
+  return undefined;
+}
+
+/** Parse a hostname from an agent base-URL env var (accepts either a full URL or a plain hostname). */
+export function hostFromBaseUrlEnv(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  try {
+    const host = new URL(trimmed).hostname.toLowerCase();
+    return host || undefined;
+  } catch {
+    return normaliseAllowHost(trimmed) ?? undefined;
+  }
+}
 
 function pluginsBypassOff(c: ProjectSandboxConfig | null | undefined): boolean {
   return c?.networkMode === 'controlled' && !c.network.public && c.hubPlugins === true;
