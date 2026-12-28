@@ -11,7 +11,7 @@ This is not **`tierwyn node`** (a remote-host daemon). Node install and lifecycl
 | Who | Your login, e.g. `~/Projects/Tierwyn` | A Unix user that **only** runs Tierwyn (e.g. `tierhost`), clone at `~/tierwyn` |
 | Agents may edit the checkout | **Yes**: that is the job | **No** |
 | Units | `tierwyn-prod`, `tierwyn-prod-web` | `tierwyn-hub`, `tierwyn-hub-web` |
-| Env file | `~/.config/tierwyn/prod.env` or `/etc/tierwyn/prod.env`, or the clone `.env` | `~/.config/tierwyn/hub.env` with `TIERWYN_DEDICATED_HUB=1` |
+| Env file | `~/.config/tierwyn/prod.env` or `/etc/tierwyn/prod.env` | `~/.config/tierwyn/hub.env` with `TIERWYN_DEDICATED_HUB=1` |
 | Database | `./data/prod.db` (typical) | `$ROOT/data/hub.db` |
 | Sandbox default | off | **on** until you save Settings → Sandbox |
 | Project at/above the checkout | allowed | refused (`POST` / `PATCH /projects`, move) |
@@ -50,7 +50,7 @@ On a **fresh machine or VM**, as root create the user, then set up **as that use
 ```bash
 sudo useradd -m -s /bin/bash tierhost
 sudo loginctl enable-linger tierhost
-sudo -iu tierhost          # or: sudo machinectl shell tierhost@
+sudo machinectl shell tierhost@   # not sudo -iu / su: no user bus (package: systemd-container)
 curl -fsSL https://raw.githubusercontent.com/tierwyn/tierwyn/main/scripts/install.sh | bash
 # Step 3 · Configure → "Dedicated hub"
 tierwyn hub restart        # also: start | stop | logs | status
@@ -61,8 +61,8 @@ Clone lands in `~/tierwyn` (`TIERWYN_DIR` override). Units are rendered from the
 Non-interactive (`--yes`) still needs an operator password for hub/prod. Provide it in the environment for that process only (not written to `hub.env`):
 
 ```bash
-MODE=hub TIERWYN_OPERATOR_PASSWORD='…≥12 chars…' TIERWYN_COOKIE_SECURE=false \
-  curl -fsSL https://raw.githubusercontent.com/tierwyn/tierwyn/main/scripts/install.sh | bash -s -- --yes setup
+curl -fsSL https://raw.githubusercontent.com/tierwyn/tierwyn/main/scripts/install.sh \
+  | MODE=hub TIERWYN_OPERATOR_PASSWORD='…≥12 chars…' TIERWYN_COOKIE_SECURE=false bash -s -- --yes setup
 ```
 
 `TIERWYN_COOKIE_SECURE=false` is for direct HTTP (`:4173`). Behind TLS, omit it (default secure cookies).
@@ -75,7 +75,7 @@ tierwyn hub restart
 # UI: http://<host>:4173/  API: 127.0.0.1:8788  (put a TLS proxy in front for phones)
 ```
 
-Do **not** create a project whose folder is `~/tierwyn` (or `$HOME`). Install agent CLIs from Settings → Agents; Log in is the same control as on Remote Hosts for Codex, Claude Code, Copilot, and Grok Build (which also covers a cursor.com account).
+Do **not** create a project whose folder is `~/tierwyn` (or `$HOME`). Install agent CLIs from Settings → Agents; Log in is the same control as on Remote Hosts for Codex, Claude Code, Copilot, Grok Build (which also covers a cursor.com account), Kiro, Kimi and Antigravity.
 
 ## Commands
 

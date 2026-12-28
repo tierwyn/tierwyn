@@ -16,6 +16,7 @@ This document provides a comprehensive reference of all environment variables an
 | `TIERWYN_OUTBOUND_ALLOW` | `string` (comma-separated) | Unset | `apps/server/src/net/outboundUrl.ts` | Allowlist of private IPs, CIDRs, and internal hostnames the outbound SSRF guard may reach. See [deployment.md](../deploy/deployment.md) § Outbound network protection. |
 | `TIERWYN_MAX_SPAWN_DEPTH` | `integer` | `5` | `apps/server/src/spawn/config.ts` | Maximum allowable depth for recursive inter-agent spawn hierarchies. Values `< 1` fallback to `5`. |
 | `TIERWYN_AGENT_SELF_TIMERS` | `string` (`level0` \| `all` \| `off`) | `level0` | `apps/server/src/spawn/config.ts` | Who may create agent self-timers (`POST /conversations/:id/timers/agent`): `level0` = top-level conversations only, `all` = any conversation, `off` = endpoint disabled. |
+| `TIERWYN_CHECKPOINT_NS` | `string` (git ref prefix) | `refs/tierwyn/checkpoints` | `apps/server/src/git/shadowOps.ts` | Ref namespace new checkpoints are written under. The default and legacy namespaces are still read. |
 
 ---
 
@@ -39,6 +40,8 @@ This document provides a comprehensive reference of all environment variables an
 | `TIERWYN_SERVER_MODE` | `string` (`dist` \| `tsx`) | Auto-detected | `apps/server/src/routes/health.ts` | Explicitly overrides the server runtime mode reported in the `/health` endpoint probe. |
 | `TIERWYN_GIT_SHA` | `string` | Auto-detected | `apps/server/src/routes/health.ts` | Explicitly overrides the git revision commit SHA returned in the `/health` endpoint response. |
 | `TIERWYN_BUILT_AT` | `string` (ISO 8601) | Startup timestamp | `apps/server/src/routes/health.ts` | Explicitly overrides the build timestamp reported in the `/health` endpoint response. |
+| `TIERWYN_NODE_FRAME_LOG` | `string` (path) | Unset (off) | `apps/server/src/node/nodeHub.ts` | Debugging only: append hub ↔ node frames to this file (created 0600). Agent env sync and login frames are omitted, but the log can still hold conversation content. |
+| `TIERWYN_DSH_DEBUG` | `string` (any non-empty) | Unset (off) | `apps/server/src/adapters/deepseek/index.ts` | Debugging only: log DeepSeek JSON-RPC notifications (truncated) to stderr. They can hold conversation content. |
 
 ---
 
@@ -62,9 +65,32 @@ This document provides a comprehensive reference of all environment variables an
 |---|---|---|---|---|
 | `TIERWYN_COPILOT_TRANSPORT` | `string` (`jsonl`) | Unset (`acp`) | `apps/server/src/adapters/registerAll.ts` | `jsonl` reverts GitHub Copilot to the legacy bypass-only JSONL transport (`--allow-all` + static deny list, no permission cards). Any other value uses ACP (`copilot --acp`) with interactive permission cards. |
 | `TIERWYN_CLAUDE_CLI` | `string` (`path` \| `bundled`) | Unset (auto) | `apps/server/src/adapters/claude-code/executable.ts` | Which `claude` binary the Claude Code SDK runs. Unset: PATH `claude` only when its version is ≥ the SDK-bundled CLI, else the bundled one. `path` forces the PATH binary; `bundled` forces the bundled one. |
+| `DEEPSEEK_STEER` | `string` | On | `apps/server/src/adapters/deepseek/index.ts` | `0` / `false` / `off` / `no` disables mid-turn steering for DeepSeek sessions. |
 | `TIERWYN_NODE_DIR` | `string` (path) | `~/.config/tierwyn/node` | `apps/server/src/node/policy.ts`, `scripts/install.sh` | `tierwyn node` config directory (`node.json`, keys, policy). Also added as an extra hard-deny path for node-side file access. |
 | `TIERWYN_NODE_REENROLL` | `string` (any non-empty) | Unset | `scripts/install.sh` (installer only) | Hub-package node install: skip the "already enrolled" reuse check and enroll again even if `node.json` and the node unit exist. |
 | `TIERWYN_CHANNEL` | `string` (`stable` \| `edge`) | `stable` (or `~/.config/tierwyn/channel`) | `scripts/install.sh` (installer only) | Update channel override for `tierwyn update` / `tierwyn channel`: `stable` = newest `vX.Y.Z` tag (never downgrades), `edge` = `main`. When set during a fresh setup/clone, it is also persisted to `~/.config/tierwyn/channel`. |
+
+---
+
+## Installer (`scripts/install.sh`)
+
+Set these in the shell that runs the installer or `tierwyn` command, not in the server's env file.
+
+| Key | Default | Effect / Description |
+|---|---|---|
+| `TIERWYN_DIR` | `~/tierwyn` | Directory to clone into (node installs default to `~/tierwyn-node`). |
+| `TIERWYN_REPO` | `https://github.com/tierwyn/tierwyn.git` | Git repository to clone from. |
+| `TIERWYN_NODE_MAJOR` | `24` | Node.js major version the installer installs. |
+| `MODE` | `dev` | With `--yes`, the run mode: `hub`, `prod` or `dev`. |
+| `TIERWYN_OPERATOR_PASSWORD` | Unset | Required (12+ characters) for `--yes` with `hub` or `prod`. Never written to the env file. |
+| `TIERWYN_COOKIE_SECURE` | Prompted (`--yes`: `true`) | `true` for HTTPS behind a TLS proxy, `false` for direct HTTP. Sets `COOKIE_SECURE`. |
+| `TIERWYN_ENV_FILE` | Unset | Env file to read first, ahead of the standard locations. |
+| `TIERWYN_TUI` | `1` | `0` uses plain numbered prompts instead of interactive cards. |
+| `TIERWYN_KOKORO_PROFILE` | Detected | `cpu`, `cuda` or `rocm`; skips the Kokoro device prompt. |
+| `TIERWYN_HSA_OVERRIDE` | Detected | ROCm gfx version override for Kokoro. |
+| `TIERWYN_UPDATE_SETTLE_S` | `8` | Seconds to wait after restarting services before checking them. |
+
+See also `TIERWYN_CHANNEL` and `TIERWYN_NODE_REENROLL` above.
 
 ---
 

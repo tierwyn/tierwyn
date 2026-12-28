@@ -47,7 +47,7 @@ Agents: same rule in [AGENTS.md](../AGENTS.md) and [CLAUDE.md](../CLAUDE.md).
 - **[Scheduled Jobs](architecture/scheduled-jobs.md)**: tick prompt construction and operator edits
 - **[Schedule Packs](architecture/schedule-packs.md)**: reusable job templates
 - **[Agent Schedule Discoverability](architecture/agent-schedule-discoverability.md)**: how agents discover their schedules
-- **[Agent Adapters](architecture/agent-adapters.md)**: runtime architecture, execution models, MCP handling, and capabilities across all 16 adapters (15 agent CLIs + the Grok Bot desktop app)
+- **[Agent Adapters](architecture/agent-adapters.md)**: runtime architecture, execution models, MCP handling, and capabilities across all 15 adapters (14 agent CLIs + the Grok Bot desktop app)
 - **[Cross-Agent Spawning](architecture/cross-agent-spawn.md)**: delegation between different agent CLIs
 - **[Helpers](architecture/helpers.md)**: native CLI subagents (Claude Code `task_*`) vs Tierwyn spawn children
 - **[Agent Mesh](architecture/agent-mesh.md)**: subtree awareness and lateral peer messaging over live edges
@@ -76,7 +76,7 @@ Agents: same rule in [AGENTS.md](../AGENTS.md) and [CLAUDE.md](../CLAUDE.md).
 - **[Jev](architecture/jev.md)**: TypeSafe decision model: notification filter + conversation auto-tagging
 - **[Grok Bot inbound watcher](architecture/grok-bot-watcher.md)**: unsolicited Bot messages into pinned conversations
 - **[Dictation (STT/TTS)](architecture/dictation.md)**: Whisper dictation modes and TTS providers
-- **[Voice call](architecture/voice-call.md)**: hands-free Call button, front-tier Haiku session, NDJSON turns
+- **[Voice call](architecture/voice-call.md)**: hands-free Call button, front-tier voice model (Claude Haiku by default), NDJSON turns
 - **[Prompt Collection](architecture/prompt-collection.md)**: saved prompts library
 - **[Remote Hosts](architecture/remote-hosts.md)**: `tierwyn node` daemon, hub-package vs GitHub install, enrollment, Trust, `node.json`, Runs on, P3 streaming tunnel / remote edit / worktrees / checkpoints / self-update
 - **[Agent sandbox (bwrap)](architecture/sandbox.md)**: bubblewrap isolation for agent CLIs: settings precedence, capability fail-closed paths, monotonic spawn inheritance, timing

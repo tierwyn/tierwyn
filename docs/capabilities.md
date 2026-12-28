@@ -17,7 +17,7 @@ Operator-facing map of what Tierwyn does. **Not** an API reference and **not** a
 | **Projects & chats** | Tree of projects → conversations, live status, persistence in SQLite |
 | **Delegation** | Parent agents spawn children via templates + short-lived tokens |
 | **Schedules** | Project jobs (interval/cron/once) with multi-step plans |
-| **Voice** | Dictation (STT) in, TTS out (browser / Piper / Kokoro) |
+| **Voice** | Dictation (STT) in, TTS out (browser / Piper / Kokoro), voice calls |
 | **Safety** | Single-operator auth, optional permission modes + spawn approval |
 | **Notifications** | Opt-in OS / PWA alerts for completions and schedule events |
 | **Ops** | Same-machine prod deploy, reverse proxy, optional TTS sidecars |
@@ -43,9 +43,11 @@ Tierwyn is a **single-operator command centre**, not a multi-tenant hosted sandb
 | **Spawn children in tree** | Fold/unfold child conversations under parents | Sidebar fold controls | Spawn edges |
 | **Schedules tree** | Jobs and runs alongside chats | Sidebar → Schedules tab | [scheduled-jobs.md](architecture/scheduled-jobs.md) |
 | **Transcript / events** | Normalized stream: messages, tools, file changes, status | Main output pane | `packages/shared` events |
-| **Markdown rendering** | GFM markdown, code, mermaid, images | Output pane | `MarkdownBody`, `MermaidBlock` |
+| **Markdown rendering** | GFM markdown, code, mermaid, images, ABC music notation | Output pane | `MarkdownBody`, `MermaidBlock` |
 | **Tool collapsing** | Collapsible tool call / result blocks | Output pane | `EventItem`, `ToolInputDisplay` |
 | **Usage panel** | Tokens / cost / rate-limit style stats when available | Usage UI | `GET …/usage` |
+| **Agent usage** | Plan limits and quota per agent and provider, with insights | Header **Usage credits**; Settings → Usage | [agent-usage.md](architecture/agent-usage.md) |
+| **Subagent timeline** | Per-turn timeline of a conversation and its children | Conversation tooling | `GET /conversations/:id/subtree-timeline` |
 | **Drafts** | Unsent prompt text (and attachments) persisted per conversation | Input bar | draft routes on conversations |
 | **Login / session** | Cookie auth (argon2 + HMAC); optional `AUTH_DISABLED` for local dev only | Login screen | [SECURITY.md](../SECURITY.md), `auth/` |
 
@@ -74,15 +76,17 @@ Adapter set and install hints: `apps/server/src/discovery.ts`, `apps/server/src/
 | Capability | What it does | Where in UI | Deeper doc / code |
 |---|---|---|---|
 | **Prompt / stop** | Send user turns; stop in-flight generation | Input bar | WS `prompt` / `stop` frames |
-| **Steer (live inject)** | Mid-turn text into live process (capable adapters) | Send while running | Claude Code, Codex, Pi; see README steer table |
+| **Steer (live inject)** | Mid-turn text into live process (capable adapters) | Send while running | Claude Code, Codex, Pi, Hermes, DeepSeek, Grok Bot; [agent-adapters.md](architecture/agent-adapters.md#4-steering-and-stop-semantics) |
 | **Force steer** | Queue vs Interrupt & Send (soft cancel or hard stop + reinject) | Steer choice modal | `steerClass` / `forceMechanism` in `profiles.ts` |
 | **Queue** | Hold mid-turn messages until session ends, then follow-up | Same input path on non-steerable agents | Hermes, etc. (adapter-dependent) |
 | **Compaction / handoff** | Resume across context limits: summary, transcript, or ask | Settings → Compaction; handoff modals | [handoffs.md](architecture/handoffs.md) |
+| **Usage limits & fallbacks** | After a confirmed limit, **Continue with …** another model or let auto-resume schedule the next turn; spawn roles, schedules, compaction and sidecar jobs take ordered fallbacks | Usage-limit card in the transcript | [model-fallbacks.md](architecture/model-fallbacks.md) |
 | **Fork conversation** | Branch a conversation (first send always asks handoff mode) | Conversation actions | `POST …/fork`; [handoffs.md](architecture/handoffs.md#fork-at-event-transcript-branch) |
 | **Checkpoints** | Named restore points; code diff; restore conversation and/or files | Checkpoint list → Restore… | [checkpoints.md](architecture/checkpoints.md) |
 | **Excise turn** | Surgical remove of a turn (and related cleanup) | Conversation tooling | `…/excise-turn` |
 | **Handoff history / summaries** | View prior handoff summaries | Summary list / handoff modals | [handoffs.md](architecture/handoffs.md); summaries routes |
-| **Copy / export helpers** | Copy conversation content | Copy modal | Web UI |
+| **Copy / export helpers** | Copy, duplicate, export as Markdown or print a conversation | Command palette; Copy modal | Web UI |
+| **Git** | Stage, diff, commit, push, pull, branches, stash and worktrees | Conversation ⋯ → **Git working tree…** | [git-working-tree-panel.md](architecture/git-working-tree-panel.md) |
 | **Markdown file list** | Project markdown listing helpers | Markdown list modal | files + UI |
 | **Project files browser** | Browse a conversation or project root by directory and open files | Topbar folder button; palette → File browser | `FileBrowserModal`, `GET /files/list` |
 | **Image album** | Several images from one turn open as an album with prev/next and a filmstrip | Turn file previews → File modal | `FileModal` |
@@ -118,7 +122,11 @@ Agents write long tasks under `.tierwyn/delegates/` and post with `/spawn/raw` s
 | **Plugins** | Per-instance ESM plugins agents can call | Settings → Plugins | [plugins.md](architecture/plugins.md) |
 | **Sandbox** | Optional bwrap isolation per agent process | Settings → Sandbox; per conversation | [sandbox.md](architecture/sandbox.md) |
 | **Remote Hosts** | Run a project's agents on another machine via `tierwyn node` | Settings → Remote Hosts | [remote-hosts.md](architecture/remote-hosts.md) |
-| **Coordinator** | Optional agent(s) in an always-on network-isolated sandbox that delegate work across projects: they read granted projects and propose work-request cards you approve (opt-in auto-approve for operator-asked cards) | Sidebar → Coordinators; Settings → Coordinator; header **Needs you** | [super-agent.md](architecture/super-agent.md) |
+| **Coordinator** | Optional agent(s) in an always-on network-isolated sandbox that delegate work across projects: they read granted projects and propose work-request cards you approve, including ordered multi-step plans with notes (opt-in auto-approve for operator-asked cards); each has its own standing rules | Sidebar → Coordinators; Settings → Coordinator; header **Needs you** | [super-agent.md](architecture/super-agent.md) |
+| **Assistants** | Private agents, each in its own sealed folder; network limited to model hosts unless you allow Public, Local rules or Allowed sites; optional read-only access to chosen projects | Sidebar → Assistants; Settings → Assistants | [private-assistants.md](architecture/private-assistants.md) |
+| **Capability profiles** | Limit which plugins and usage data a conversation's agent can reach | Settings | [plugins.md](architecture/plugins.md) |
+| **Agent mesh** | Optional peer messaging between related agents | Settings | [agent-mesh.md](architecture/agent-mesh.md) |
+| **Jev** | Optional decision model: notification filter, auto-tagging and other checks | Settings | [jev.md](architecture/jev.md) |
 
 ---
 
@@ -127,6 +135,7 @@ Agents write long tasks under `.tierwyn/delegates/` and post with `/spawn/raw` s
 | Capability | What it does | Where in UI | Deeper doc / code |
 |---|---|---|---|
 | **Project schedules** | Interval, cron, or once jobs | Sidebar Schedules; Schedule browser | [scheduled-jobs.md](architecture/scheduled-jobs.md) |
+| **Schedule calendar** | Month view of upcoming fires | Command palette → Open schedule calendar | [scheduled-jobs.md](architecture/scheduled-jobs.md) |
 | **Plan steps** | Durable ordered work units | Edit steps in schedule UI | Steps API on `/schedules/:jobId/steps` |
 | **Prompt template** | Standing envelope for each tick | Edit schedule | `{{step.*}}` placeholders |
 | **Context for next run** | One-shot sticky note for next tick | Schedule UI | Consumed once |
@@ -152,12 +161,13 @@ Off by default. Cookie-auth only for subscribe. Bodies never include prompts or 
 
 ---
 
-## Voice: dictation (in) and TTS (out)
+## Voice: dictation, TTS and calls
 
 | Capability | What it does | Where in UI | Deeper doc / code |
 |---|---|---|---|
 | **Dictation / STT** | Mic → text into the composer (whisper-cli, or browser Web Speech) | Mic / dictation strip | `POST /transcribe`, Settings → Voice |
 | **Dictation modes** | Whisper **Fast** (raw) vs **Slow** (cleanup only, or one-shot **enhance with context**) | Fast/Slow strip; Slow modal after snap | [dictation.md](architecture/dictation.md) |
+| **Voice call** | Hands-free or push-to-talk conversation: a fast front model answers aloud and forwards instructions to the agent; up to three calls (one live, two held) | Call button; Settings → Voice | [voice-call.md](architecture/voice-call.md) |
 | **TTS providers** | Browser `speechSynthesis`, **Piper**, or **Kokoro** | Settings → Voice | [operator-sidecars.md](deploy/operator-sidecars.md) |
 | **TTS speak** | Speak assistant (or scoped) text | Speak icons / scope modals | `routes/tts.ts` |
 | **TTS park player** | Park/queue playback | Park bar | Web `ttsParkPlayer` |
@@ -205,6 +215,7 @@ Default posture is powerful (local bypass). Harden before LAN/VPN exposure.
 | **Prod stack** | API + Vite preview, user systemd units | `npm run deploy:prod:full` | [deployment.md](deploy/deployment.md) |
 | **Reverse proxy / TLS** | External hostname → preview + WebSocket | NPM / Caddy / nginx examples | `docs/deploy/*` |
 | **TTS sidecars** | Piper `:5000`, Kokoro `:8880` | systemd templates | [operator-sidecars.md](deploy/operator-sidecars.md) |
+| **Backups** | Back up the database now (optionally with audio recordings), download or delete backups | Settings | `routes/backups.ts` |
 | **Health** | Liveness endpoint | `GET /health` | `routes/health.ts` |
 
 ---

@@ -85,23 +85,23 @@ function parseServerAdapters() {
   if (!existsSync(adaptersDir)) return [];
   const entries = readdirSync(adaptersDir, { withFileTypes: true });
   return entries
-    .filter(e => e.isDirectory())
+    .filter(e => e.isDirectory() && e.name !== 'acp') // shared protocol helper, not an adapter
     .map(e => e.name)
     .sort();
 }
 
 /**
- * Adapter keys registered in apps/server/src/index.ts via registry.register(...).
+ * Adapter keys registered in apps/server/src/adapters/registerAll.ts via reg.register(...).
  * Each registration is also matched to the adapter class it constructs, so
  * config-only variants that reuse another adapter's package (e.g. 'kilocode'
  * reuses OpenCodeAdapter with a 'kilo' binary) can be called out as such.
  */
 function parseRegisteredAdapters() {
-  const indexPath = join(REPO_ROOT, 'apps/server/src/index.ts');
+  const indexPath = join(REPO_ROOT, 'apps/server/src/adapters/registerAll.ts');
   if (!existsSync(indexPath)) return [];
   const content = readFileSync(indexPath, 'utf8');
   const out = [];
-  for (const m of content.matchAll(/registry\.register\(\s*'([^']+)'/g)) {
+  for (const m of content.matchAll(/reg\.register\(\s*'([^']+)'/g)) {
     const after = content.slice(m.index, m.index + 250);
     const cls = after.match(/new\s+([A-Za-z0-9]+Adapter)/);
     out.push({ key: m[1], cls: cls ? cls[1] : null });
@@ -203,7 +203,7 @@ npm run build
       md += `\n`;
     } else if (ws.relPath === 'apps/server') {
       md += `#### Registered Agent Adapters\n\n`;
-      md += `Adapter keys are registered in \`apps/server/src/index.ts\` via \`registry.register(...)\`. Keys with a dedicated package directory live under \`apps/server/src/adapters/\`:\n\n`;
+      md += `Adapter keys are registered in \`apps/server/src/adapters/registerAll.ts\` via \`reg.register(...)\`. Keys with a dedicated package directory live under \`apps/server/src/adapters/\`:\n\n`;
       for (const ad of serverAdapters) {
         md += `- \`${ad}\` (\`apps/server/src/adapters/${ad}/\`)\n`;
       }
@@ -211,7 +211,7 @@ npm run build
       if (noDir.length) {
         md += `\nRegistered without a dedicated package directory — config-only variants that reuse another adapter's class:\n\n`;
         for (const r of noDir) {
-          md += `- \`${r.key}\` → \`${r.cls}\` (registered in \`apps/server/src/index.ts\`)\n`;
+          md += `- \`${r.key}\` → \`${r.cls}\` (registered in \`apps/server/src/adapters/registerAll.ts\`)\n`;
         }
       }
       md += `\n`;

@@ -107,6 +107,7 @@ Stored as `voice.call` in the existing `voice` settings row. No migration.
 | End-of-turn silence | 1400 ms (400–2000) |
 | Sensitivity | medium (onset 4.0 / 2.8 / 2.0 × noise floor) |
 | Barge-in | on (speech during TTS interrupts; off waits) |
+| Headphones mode | off (on: turns off echo cancellation and the raised onset during playback) |
 | Whisper model | `base` (`small` / `medium` if downloaded) |
 | Spoken language | `en` (`auto` allowed; other values must be a 2-letter code) |
 | Names you say often | empty (comma/newline list, ≤ 1000 chars, merged into Whisper `--prompt`) |
@@ -128,10 +129,10 @@ TTS voice and provider inherit Settings → Voice → Read aloud.
 - **Q** read-only forwarding uses a hidden adapter-only note (persisted prompt/steer text stays verbatim); the low-confidence confirm gate still applies, and misclassification is bounded by the read-only note plus the agent's own sandbox.
 - **B** side-question answers are delivered over the operator-global `btw_updated` WebSocket frame so a call can hear them from any chat. The on-screen BTW panel still refetches only for the open conversation. An unfinished `{ kind: 'btw' }` turn is dropped and stays pending until the answer is ready. The server drops any `{ kind: 'btw', btwId }` turn whose `btwId` is not owned by that call.
 - Assistant / Coordinator inbox conversations use the Claude Code session front only.
-- `getUserMedia` constraints request echoCancellation, noiseSuppression, and autoGainControl. While TTS plays, onset is raised ×1.8 and barge-in needs ≥ 400 ms of voiced audio. The noise floor cannot fall for 600 ms after TTS ends.
+- `getUserMedia` constraints request echoCancellation, noiseSuppression, and autoGainControl. While TTS plays, onset is raised ×1.8 and barge-in needs ≥ 400 ms of voiced audio (Headphones mode turns off echo cancellation and the ×1.8 boost). The noise floor cannot fall for 600 ms after TTS ends.
 
 ---
 
 ## Not in Phase 1
 
-Speculative 300 ms start, semantic hold, Headphones toggle, Direct-LLM streaming backends, and Silero VAD.
+Speculative 300 ms start, semantic hold, Direct-LLM streaming backends, and Silero VAD.

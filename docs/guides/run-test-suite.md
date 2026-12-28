@@ -18,7 +18,7 @@ npm run test --workspace=apps/server
 
 ### Run Frontend Client Tests
 
-To execute tests for React components, state hooks, and UI utilities:
+Web tests cover pure TypeScript modules only (node environment; no component or DOM tests):
 
 ```bash
 npm run test --workspace=apps/web

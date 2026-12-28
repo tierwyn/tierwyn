@@ -57,6 +57,9 @@ Node backend  ─►  requireAuth middleware  ─►  WS upgrade guard
 
 ## 3. Generate secrets and configure `.env`
 
+> [!IMPORTANT]
+> `.env` is read by `npm run dev`, not by the production units (they set `NODE_ENV=production`). Units rendered by `tierwyn setup` read `~/.config/tierwyn/prod.env`; hand-installed templates read `/etc/tierwyn/prod.env`. Put production secrets there.
+
 ### 3a. Hash the operator password
 
 Run from the **repo root** (argon2 is installed in the workspace):
@@ -71,7 +74,7 @@ Example output shape:
 $argon2id$v=19$m=65536,t=3,p=4$<salt>$<hash>
 ```
 
-Paste the full `$argon2id$...` string into `.env` as `OPERATOR_PASSWORD_HASH`.
+Paste the full `$argon2id$...` string into your env file as `OPERATOR_PASSWORD_HASH`.
 **Do not store the plaintext password anywhere.**
 
 ### 3b. Generate a random `SESSION_SECRET`
@@ -82,12 +85,12 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 openssl rand -base64 32
 ```
 
-Paste the output into `.env` as `SESSION_SECRET`.
+Paste the output into your env file as `SESSION_SECRET`.
 
 ### 3c. Set the remaining auth vars
 
 ```ini
-# .env (behind a TLS proxy: production settings)
+# prod.env (behind a TLS proxy: production settings)
 OPERATOR_PASSWORD_HASH=$argon2id$v=19$m=65536,t=3,p=4$...
 SESSION_SECRET=<your-random-secret>
 
@@ -97,7 +100,7 @@ SESSION_SECRET=<your-random-secret>
 ```
 
 > **WARNING: AUTH_DISABLED must be OFF**
-> If `AUTH_DISABLED=true` is set in `.env`, authentication is completely
+> If `AUTH_DISABLED=true` is set in your env file, authentication is completely
 > bypassed and anyone on the network can access the app without a password.
 > Only use it for local development on a machine that is not accessible from
 > any other device. Remove it or set it to `false` before exposing the app
@@ -272,7 +275,7 @@ Tierwyn enforces server-side session controls and revocation:
 
 Before making the app reachable from any device other than localhost:
 
-- [ ] `AUTH_DISABLED` is absent from `.env` or explicitly set to `false` (server enforces loopback-only bind if enabled).
+- [ ] `AUTH_DISABLED` is absent from the env file or explicitly set to `false` (server enforces loopback-only bind if enabled).
 - [ ] `OPERATOR_PASSWORD_HASH` is set to a real argon2 hash (not the example placeholder).
 - [ ] `SESSION_SECRET` is set to a random value (not the example placeholder).
 - [ ] `COOKIE_SECURE` is absent (defaults `true`) or explicitly `true`.

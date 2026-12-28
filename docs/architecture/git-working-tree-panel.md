@@ -9,7 +9,7 @@ Operator guide for reviewing a git working tree, staging paths, inspecting diffs
 | **Types** | `@tierwyn/shared` → `gitWorkingTree.ts` |
 | **Server ops** | [Git Server Operations](./git-server-ops.md): `/files/working-tree*`, `/files/git-*` route architecture and live-agent 409s |
 
-This panel focuses on staging, unstaging, and committing. Pull, branch management, stash, and worktree operations are available via separate routes; see [git-server-ops.md](./git-server-ops.md) for server-side behaviour.
+This panel focuses on staging, unstaging, and committing; branch and worktree management open from its dropdowns (below). See [git-server-ops.md](./git-server-ops.md) for server-side behaviour.
 Pushing committed changes to configured remotes (`origin`) is supported.
 
 ---
@@ -69,8 +69,6 @@ FileModal's diff is `git diff HEAD -- <file>`: **combined staged + unstaged vs H
 ---
 
 ## Additional features
-
-Pull, branches, stash, and worktree management are available via separate server routes documented in [git-server-ops.md](./git-server-ops.md).
 
 ### Managing branches and worktrees
 

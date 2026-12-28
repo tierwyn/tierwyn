@@ -36,7 +36,8 @@ Install a unit from the repo templates:
 
 ```bash
 mkdir -p ~/.config/systemd/user
-cp docs/deploy/systemd/tierwyn-*.service ~/.config/systemd/user/
+# edit paths in the prod units first (checkout, node/npm, env file), or use `tierwyn services`
+cp docs/deploy/systemd/tierwyn-prod.service docs/deploy/systemd/tierwyn-prod-web.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now tierwyn-prod.service tierwyn-prod-web.service
 # optional TTS:
@@ -187,7 +188,7 @@ Tierwyn API  ──HTTP──▶  127.0.0.1:8880  (tierwyn-kokoro.service → ~/
 
 The port only opens after the model has loaded and synthesised a warm-up sentence, so an open port means ready.
 Voices are the `hexgrad/Kokoro-82M` voice files for American/British English, Spanish, French, Hindi, Italian
-and Portuguese (`a b e f h i p` prefixes). Japanese and Chinese voices need extra G2P packages and are not listed.
+and Portuguese (`a b e f h i p` prefixes). Chinese voices are included. Japanese is best-effort: it needs cmake and g++ to build `pyopenjtalk`, and is skipped otherwise.
 
 ### Paths
 
@@ -258,7 +259,8 @@ echo '--remote-debugging-port=9333' >> ~/.config/grok-bot/electron-flags.conf
 
 cp docs/deploy/systemd/tierwyn-grokbot.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now tierwyn-grokbot.service
+# do not enable it: Tierwyn starts it on demand (Settings → Grok Bot → Auto-start)
+systemctl --user start tierwyn-grokbot.service
 curl -s http://127.0.0.1:9333/json/version   # expect Browser: GrokBot/…
 ```
 

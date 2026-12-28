@@ -42,6 +42,9 @@ COOKIE_SECURE=true
 TRUST_PROXY=loopback   # proxy on another host: loopback,<proxy-ip> (never a hop count)
 OPERATOR_PASSWORD_HASH=<argon2-hash>
 SESSION_SECRET=<random-32-byte-base64-secret>
+# every directory holding an agent CLI: user units do not inherit your shell PATH,
+# and launches fail with "spawn ... ENOENT" without it
+PATH=/home/YOU/.local/bin:/home/YOU/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
 ```
 
 > **Security Note:** Never set `AUTH_DISABLED=true` in production. Always keep `HOST=127.0.0.1` for the backend API.
@@ -52,7 +55,9 @@ After moving a provider key (`OPENAI_API_KEY`, `ZAI_API_KEY`, …) into **Settin
 
 ## 3. Install Systemd User Units
 
-Copy systemd unit templates to your user systemd directory:
+Recommended: run `tierwyn services`, which renders the units for your checkout, Node path and env file. The templates assume a checkout at `~/Projects/Tierwyn`, Node and npm in `~/.local/bin`, and `/etc/tierwyn/prod.env`; if you copy them by hand, edit those paths first.
+
+To install by hand:
 
 ```bash
 mkdir -p ~/.config/systemd/user

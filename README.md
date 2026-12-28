@@ -26,13 +26,14 @@ npx tierwyn   # clone + guided setup; details in Install below
 
 - **Delegation you can watch:** agents spawn other agents (any CLI, any model); results come back into the parent conversation.
 - **Scheduled jobs:** interval and cron runs, multi-step plans, pipelines.
-- **Voice in and out:** dictation and text-to-speech (browser, Piper or Kokoro).
+- **Voice in and out:** dictation, text-to-speech (browser, Piper or Kokoro) and hands-free voice calls.
 - **Server-side plugins:** web search/scrape, image, audio and more, callable by agents; credentials stay in the server vault.
 - **Checkpoints and handoffs:** restore transcript and files per turn; resume past context limits.
 - **Git without a terminal:** stage, diff, commit, branch, stash and worktrees from the UI.
 - **Safe mode:** spawn approval and per-tool permission prompts for agents that support them.
 - **Remote hosts:** run agents on your other machines through `tierwyn node`.
 - **Coordinator:** an optional, sandboxed agent that delegates work across your projects: it reads the ones you choose and starts work in them with your approval. See [super-agent.md](docs/architecture/super-agent.md).
+- **Assistants:** private agents in their own sealed folders, with network and project access you switch on. See [private-assistants.md](docs/architecture/private-assistants.md).
 - **From your phone:** installable PWA with push notifications.
 - Also: MCP servers, project memories, operator rules, a global task log, agent mesh messaging and a prompt collection.
 
@@ -140,6 +141,9 @@ node -e "import('argon2').then(a => a.hash('YOUR_PASSWORD')).then(console.log)"
 
 npm run dev
 ```
+
+> [!WARNING]
+> `npm run dev` serves the web UI on all interfaces (port 5173) and proxies to the API. With `AUTH_DISABLED=true`, anyone who can reach that port has full access. Use it only on a trusted or firewalled machine; otherwise set the password variables.
 
 | Service | URL |
 |---|---|

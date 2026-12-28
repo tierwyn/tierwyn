@@ -167,6 +167,7 @@ Hub-socket allowlist is built from that set (`hubPathAllowFor`): `/agent/help/` 
 | **Create** | Sidebar Assistants **+**, or Settings → Assistants. Cookie `POST /assistants`. Server assigns the space under `<dataDir>/isolated/<id>/` (0700, `git init`) and creates the single inbox conversation (`projects.assistant_conversation_id`) in the same transaction, returning `conversationId`. Defaults: enabled, both network switches off, profile `minimal`, 60-minute idle reset, no grants, no delegation template. Refused if the isolated sandbox is not ready. |
 | **Chat & context** | **One** inbox conversation per assistant (`POST /conversations` into an isolated project returns **409** `assistant_single_conversation`; inbox is exempt from idle retention archival). Context is self-managed via `decideInboxResume` (per-assistant `idleResetMinutes` + optional `compactAtTokens`). The composer model picker stays free: switching models inside the idle window carries context via summary (no handoff modal); after idle reset the turn starts fresh. `/btw` and rewind-forks create hidden archived side threads. Header chip **🔒 Private** opens the read-only **Sandbox access** modal; **Edit in Settings** jumps to Settings → Assistants. |
 | **Enable / Disable** | Per-assistant **Enable** toggle in Settings or row overflow. Disabling reaps live/parked sessions and rejects turns with `assistant_disabled`. |
+| **Stop sandbox** | Stops the current sandbox; the next message starts a fresh one. Asks for confirmation while a turn is live. Saving network settings already does this. `POST /assistants/:id/restart`. |
 | **Archive Keep** | Hides the assistant from the sidebar. Inbox conversation, folder, and memories stay. Default button. |
 | **Archive Wipe** | Same hide, plus deletes folder contents **and** every memory row for that project (pending suggestions included) in one transaction. Promoted rules / global presets stay (operator-owned). Restored assistant starts with empty memory if wiped. |
 | **Unarchive** | Restores the sidebar row and re-ensures the space. |
@@ -210,6 +211,7 @@ Shipped rows: **`claude-code`**, **`codex`**, **`pi`**, **`antigravity`**, **`de
 | `GET /assistants` | List + `sandboxReady` + global `{ killSwitch, allowBypassOnly }` |
 | `POST /assistants` | Create (`name`, isolation fields, optional `confirm`); creates the inbox conversation and returns `conversationId` |
 | `PATCH /assistants/:id` | Name / isolation (`enabled`, `idleResetMinutes`, `compactAtTokens`, network, masks) / default profile / template; security/disable changes reap parked sessions |
+| `POST /assistants/:id/restart` | `{ confirm? }`; stop the current sandbox (`confirm: true` required while a turn is live) |
 | `DELETE /assistants/:id` | Delete (`?force=1` while helpers run) |
 | `POST /assistants/:id/archive` | `{ wipe?: true }` |
 | `POST /assistants/:id/unarchive` | Restore |

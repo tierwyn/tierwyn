@@ -139,7 +139,7 @@ What happens when you press Enter while a turn is running (`steerClass()` in `pr
 
 | Class | Adapters | Behaviour |
 |---|---|---|
-| **live** | `claude-code`, `codex`, `pi`, `grok-bot`, `hermes` | Text is folded into the **running** turn. No Interrupt & Send needed. (`claude-code` and `hermes` also stay in `SOFT_CANCEL_ADAPTERS` for Force Steer / sourced-notify yield.) |
+| **live** | `claude-code`, `codex`, `pi`, `grok-bot`, `hermes`, `deepseek` | Text is folded into the **running** turn. No Interrupt & Send needed. (`claude-code` and `hermes` also stay in `SOFT_CANCEL_ADAPTERS` for Force Steer / sourced-notify yield.) |
 | **force / soft** | `grok-build`, `kiro`, `qwen`, `kimi`, `opencode`, `kilocode`, `antigravity`, `copilot` | Queue, or Interrupt & Send via `session/cancel`. The process survives. |
 | **force / hard** | `openclaw`, `kiro`* | Queue, or Interrupt & Send via kill + reinject |
 | **queue** | anything else with catalogue `steer: false` | Delivered after the turn ends |

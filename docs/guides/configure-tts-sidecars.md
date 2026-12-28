@@ -17,12 +17,18 @@ Tierwyn does not spawn or manage TTS processes directly. Speech synthesis sideca
 
 ## 2. Set Up Piper TTS Sidecar
 
+`tierwyn sidecars` → Piper does all of this. By hand:
+
 1. Create a dedicated directory and copy the Piper Flask wrapper:
    ```bash
    mkdir -p ~/tierwyn-piper
    cp docs/deploy/piper/server.py ~/tierwyn-piper/
    ```
-2. Install dependencies and download ONNX voice models to `~/tierwyn-piper/voices/`.
+2. Create the venv the unit runs, and put voice models (`.onnx` plus `.onnx.json`) in `~/piper-voices/`:
+   ```bash
+   python3 -m venv ~/piper-venv && ~/piper-venv/bin/pip install piper-tts flask
+   mkdir -p ~/piper-voices
+   ```
 3. Install and start the systemd user unit:
    ```bash
    cp docs/deploy/systemd/tierwyn-piper.service ~/.config/systemd/user/

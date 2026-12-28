@@ -17,7 +17,7 @@ Piper/Kokoro services.
   (`apps/server/src/auth/config.ts`). The login route refuses with this 503 body
   (`apps/server/src/auth/routes.ts`); protected routes answer 401 and the WebSocket upgrade
   is rejected, so no login can succeed until the secrets exist.
-- **Fix:** set both variables in the server's `.env` (see `.env.example`, referenced by the error
+- **Fix:** set both variables in the server's env file (`.env` for `npm run dev`; `~/.config/tierwyn/prod.env`, `hub.env` or `/etc/tierwyn/prod.env` for the systemd units; see `.env.example`, referenced by the error
   itself) and restart. `AUTH_DISABLED=true` bypasses auth entirely but is for local development
   only; never in production.
 
