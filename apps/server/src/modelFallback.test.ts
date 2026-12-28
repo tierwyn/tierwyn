@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { httpFailureKind } from './adapters/whisper.js';
 import {
   ModelCallError,
   RATE_LIMIT_COOLDOWN_MS,
@@ -29,6 +30,16 @@ describe('classifyModelError', () => {
     expect(classifyModelError(new Error('quota exceeded'))).toBe('rate_limit');
     expect(classifyModelError(new Error('usage limit'))).toBe('rate_limit');
     expect(classifyModelError(new Error('Weekly/Monthly Limit Exhausted'))).toBe('rate_limit');
+    expect(classifyModelError(new Error('Z.AI error 1113'))).toBe('rate_limit');
+    expect(classifyModelError(new Error('Insufficient balance or no resource package'))).toBe('rate_limit');
+    expect(classifyModelError(new Error('code 1308'))).toBe('rate_limit');
+    expect(classifyModelError(new Error('too many requests'))).toBe('rate_limit');
+    expect(classifyModelError(new Error('weekly limit reached'))).toBe('rate_limit');
+    expect(classifyModelError(new Error('5-hour limit reached'))).toBe('rate_limit');
+    expect(classifyModelError(new Error('Credit balance is too low'))).toBe('rate_limit');
+    expect(classifyModelError(new Error("You've hit your limit"))).toBe('rate_limit');
+    expect(classifyModelError(new Error("You've hit your session limit"))).toBe('rate_limit');
+    expect(classifyModelError(new Error('failed after 1113 ms'))).toBe('failed');
     expect(classifyModelError(new Error('401 unauthorized'))).toBe('auth');
     expect(classifyModelError(new Error('not logged in'))).toBe('auth');
     expect(classifyModelError(new Error('cleanup returned empty text'))).toBe('empty');
@@ -329,5 +340,37 @@ describe('runWithFallbacks', () => {
       { logTag: 't', attemptSecs: 10, totalSecs: 20 },
     );
     expect(order).toEqual(['A']);
+  });
+
+  it('usageLimited targets are moved to the end (non-blocking)', async () => {
+    const run = vi.fn(async (entry: { label: string }) => `from-${entry.label}`);
+    const result = await runWithFallbacks(
+      [
+        { label: 'A', usageLimited: true },
+        { label: 'B', usageLimited: false },
+      ],
+      run,
+      { logTag: 't', attemptSecs: 10, totalSecs: 20 },
+    );
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(result.entry.label).toBe('B');
+    expect(result.text).toBe('from-B');
+  });
+});
+
+describe('httpFailureKind', () => {
+  it('maps HTTP 400 Z.AI quota codes and balance messages to rate_limit', () => {
+    expect(httpFailureKind(400, '1113', 'Insufficient balance or no resource package')).toBe('rate_limit');
+    expect(httpFailureKind(400, '1308', 'Usage limit reached')).toBe('rate_limit');
+    expect(httpFailureKind(400, undefined, 'too many requests')).toBe('rate_limit');
+    expect(httpFailureKind(400, 'invalid_request', 'bad json')).toBe('bad_request');
+    expect(httpFailureKind(400, 'content_filter', 'blocked')).toBe('refusal');
+  });
+
+  it('avoids false positives on token counts, 401/404 billing text, and content_filter refusals', () => {
+    expect(httpFailureKind(400, 'context_length_exceeded', 'you requested 1308 tokens')).toBe('bad_request');
+    expect(httpFailureKind(401, undefined, 'Incorrect key, check your plan and billing')).toBe('auth');
+    expect(httpFailureKind(404, undefined, 'model not found; see billing page')).toBe('not_found');
+    expect(httpFailureKind(400, 'content_filter', 'quota exceeded in safety check')).toBe('refusal');
   });
 });

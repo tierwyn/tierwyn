@@ -158,6 +158,10 @@ export async function compact(
     /** When set, prepend a focus block instructing the summariser to bias towards
      *  information relevant to this question. Used by /btw question-aware mode. */
     focusQuestion?: string;
+    /** Resolve a profile id to the underlying model name for cooldown-key parity with sidecar.ts. */
+    resolveModel?: (profileId: string) => string;
+    /** Synchronous cache-only usage-limit check (never awaits a probe). Unknown/stale → false. */
+    isUsageLimited?: (agentType: string, model: string) => boolean;
     /** Profile override for the primary summariser call.
      *  Wins over settings.preferredProfileId. When it throws, the configured
      *  fallbackProfileIds are tried (NOT preferredProfileId — the override was
@@ -232,11 +236,20 @@ export async function compact(
 
   const primaryProfile = deps.profileOverride ?? settings.preferredProfileId;
   const seen = new Set<string>();
-  const entries: { id: string; label: string }[] = [];
+  const entries: { id: string; label: string; cooldownKey: string; usageLimited: boolean }[] = [];
   for (const id of [primaryProfile, ...settings.fallbackProfileIds]) {
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    entries.push({ id, label: id });
+    const sep = id.indexOf(':');
+    const agentType = sep > 0 ? id.slice(0, sep) : id;
+    const rawModel = sep > 0 ? id.slice(sep + 1) : '';
+    const model = deps.resolveModel?.(id) ?? rawModel;
+    entries.push({
+      id,
+      label: id,
+      cooldownKey: `agent|${agentType}|${model}|`,
+      usageLimited: deps.isUsageLimited ? deps.isUsageLimited(agentType, model) : false,
+    });
   }
   const result = await runWithFallbacks(entries, async (entry, budget) => {
     const timeoutMs = budget ? budget.timeoutSecs * 1000 : undefined;

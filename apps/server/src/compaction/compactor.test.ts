@@ -1,5 +1,6 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Database from 'better-sqlite3';
+import { resetModelCooldowns } from '../modelFallback.js';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
 import { seedCatalogue, seedDefaultSettings } from '../db/seed.js';
@@ -10,6 +11,10 @@ import { appendEvent, listEventsForConversation } from '../repositories/events.j
 import { getLatestSummary, listSummaries, insertSummary } from '../repositories/summaries.js';
 import { compact, buildResumePlan, buildPrimingPrompt, BTW_OBSERVER_RULES } from './compactor.js';
 import { getCompactionSettings, updateCompactionSettings } from '../repositories/settings.js';
+
+beforeEach(() => {
+  resetModelCooldowns();
+});
 
 // Force the LLM-summary path: append a transcript chunk large enough to exceed
 // outputTokenCap (default 4000), so buildResumePlan can't take the "transcript
