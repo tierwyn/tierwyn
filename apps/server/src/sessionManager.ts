@@ -168,7 +168,7 @@ import { resolveConversationCwd } from './git/shadowCheckpoint.js';
 import { collectParkedSessions } from './git/workingTreeContext.js';
 import { describeConversationIfFirst } from './conversationDescribe.js';
 import type { AgentAdapter, AgentProfile, AgentStatus, CommandDescriptor, EffortLevel, HandoffOverride, HandoffRequestedMode, NormalisedEvent, ServerFrame, StatusEvent, StopSessionResult, SteerSessionResult, QueuedMessage, SpawnMarker, SubagentNotifyMeta, PromptOptions, SpawnTemplate, VoiceCallFlag } from '@tierwyn/shared';
-import { agentSupportsPermissionMode, agentTakesBarePrompt, hostHasFeature, BARE_PROMPT_ADAPTERS, capabilityProfileFp, clampEffort, FALLBACK_CAPABILITY_PROFILE_ID, grokBotUsable, HARD_STOP_ADAPTERS, HOLD_OPEN_FOLLOWUP_ADAPTERS, interactionModeRequiresPermissionCapable, matchesQuotaShape, profileAcceptsImages, profileAllowsMemory, promptOptionsEqual, sanitisePromptOptions, stripCommandIncompatibleOptions, PromptOptionError, type GrokBotLifecycleStatus, selfTimerAllowed } from '@tierwyn/shared';
+import { agentSupportsPermissionMode, agentTakesBarePrompt, hostHasFeature, BARE_PROMPT_ADAPTERS, capabilityProfileFp, clampEffort, FALLBACK_CAPABILITY_PROFILE_ID, grokBotUsable, HARD_STOP_ADAPTERS, HOLD_OPEN_FOLLOWUP_ADAPTERS, LIVE_INJECT_ADAPTERS, interactionModeRequiresPermissionCapable, matchesQuotaShape, profileAcceptsImages, profileAllowsMemory, promptOptionsEqual, sanitisePromptOptions, stripCommandIncompatibleOptions, PromptOptionError, type GrokBotLifecycleStatus, selfTimerAllowed } from '@tierwyn/shared';
 
 import type { LimitCandidate } from './schedules/usageLimitWatcher.js';
 import type { ResolvedCapabilityProfile, ResolvedMcpServer } from '@tierwyn/shared';
@@ -3511,7 +3511,8 @@ export class SessionManager {
     }
 
     // intent:'auto' (default) — unchanged pre-Force-Steer behaviour.
-    const type = record.injectable ? 'steer' : 'queue';
+    // 'steer' only when the message really lands mid-turn, whoever sent it.
+    const type = record.injectable && LIVE_INJECT_ADAPTERS.has(record.agentType) ? 'steer' : 'queue';
     const queuedItem: QueuedMessage = {
       id: randomUUID(),
       type,
@@ -3531,7 +3532,7 @@ export class SessionManager {
     // adapter whose loop hasn't been authored) — fall through to the queue.
     // Reporting 'injected' when nothing consumed the message hides the steer
     // from the operator: it never reaches the adapter and never drains.
-    if (type === 'steer') {
+    if (record.injectable) {
       const resolvers = this.steerResolvers.get(sessionId);
       const res = resolvers?.shift();
       if (res) {

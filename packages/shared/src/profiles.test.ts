@@ -372,10 +372,10 @@ describe('grok-bot capability-set membership', () => {
 });
 
 describe('hermes capability-set membership', () => {
-  it('is live-inject and soft-cancel; composer stays Steer', () => {
-    expect(LIVE_INJECT_ADAPTERS.has('hermes')).toBe(true);
+  it('is soft-cancel only: the adapter cannot inject mid-turn', () => {
+    expect(LIVE_INJECT_ADAPTERS.has('hermes')).toBe(false);
     expect(SOFT_CANCEL_ADAPTERS.has('hermes')).toBe(true);
-    expect(steerClass('hermes', true)).toBe('live');
+    expect(steerClass('hermes', true)).toBe('force');
     expect(forceMechanism('hermes')).toBe('soft');
   });
 });

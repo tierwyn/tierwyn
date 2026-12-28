@@ -1014,6 +1014,27 @@ class SoftCancelFakeAdapter extends PausedFakeAdapter {
   }
 }
 
+describe('SessionManager steer label is truthful', () => {
+  // antigravity has a steer() method but cannot inject mid-turn.
+  it.each(['user', 'parent_message'] as const)('%s message to a non-live agent is a queue item, not a steer', async (source) => {
+    const { db, projectId, conversationId } = boot();
+    insertProfile(db, 'antigravity:test', 'antigravity', 'test');
+    db.prepare("UPDATE agent_models SET steer_flag = 1 WHERE id = 'antigravity:test'").run();
+    catalogue.load(db);
+    registry.register('antigravity', () => new SoftCancelFakeAdapter());
+    const queued: string[] = [];
+    const mgr = new SessionManager({
+      broadcast: (_cid, frame) => { if (frame.type === 'steer_queue') queued.push(...frame.queue.map((q) => q.type)); },
+    });
+    const sid = await mgr.handlePrompt({
+      projectId, conversationId, agent: 'antigravity', model: 'test', profileId: 'antigravity:test', text: 'hello',
+    });
+    await mgr.steerSession(sid, 'more', undefined, { source });
+    expect(queued).toEqual(['queue']);
+    await mgr.stopSession(sid);
+  });
+});
+
 describe('SessionManager Force Steer (intent)', () => {
   const STEER_PROFILE = {
     agent: 'claude-code' as const,

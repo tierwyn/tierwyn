@@ -22,8 +22,8 @@ describe('steerClass', () => {
     expect(steerClass('qwen', true)).toBe('force');
   });
 
-  it('maps hermes to live (live inject + soft cancel)', () => {
-    expect(steerClass('hermes', true)).toBe('live');
+  it('maps hermes to force (soft cancel only, no live inject)', () => {
+    expect(steerClass('hermes', true)).toBe('force');
     expect(forceMechanism('hermes')).toBe('soft');
   });
 
