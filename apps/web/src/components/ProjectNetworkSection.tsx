@@ -4,12 +4,21 @@ import { projectNetworkSummary } from '../sandboxControl.js';
 import { AllowedSitesEditor } from './AllowedSitesEditor.js';
 import { LocalRulesEditor } from './LocalRulesEditor.js';
 
-const WARN_STYLE = { color: 'var(--color-warning, var(--c-amber-500))', marginTop: 6, fontSize: '0.88em' };
+const WARN_STYLE = { color: 'var(--color-warning, var(--c-amber-500))', marginTop: 6, fontSize: '0.88em', lineHeight: 1.4 };
 
 function Toggle({ label, on, disabled, onToggle }: { label: string; on: boolean; disabled?: boolean; onToggle: () => void }) {
   return (
-    <div className="modal-field-row" style={{ marginTop: 8 }}>
-      <span className="modal-label">{label}</span>
+    <div
+      className="modal-field-row"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+        marginTop: 10,
+      }}
+    >
+      <span className="modal-label" style={{ margin: 0 }}>{label}</span>
       <button
         type="button"
         role="switch"
@@ -17,6 +26,7 @@ function Toggle({ label, on, disabled, onToggle }: { label: string; on: boolean;
         aria-label={label}
         disabled={disabled}
         className={`toggle-switch${on ? ' on' : ''}`}
+        style={{ flexShrink: 0 }}
         onClick={onToggle}
       >
         <span className="toggle-knob" />

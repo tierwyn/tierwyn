@@ -356,23 +356,27 @@ export function EditProjectModal({ project, remoteHost, onClose, onSaved, onOpen
                   Changing this moves the project folder to the new path. Not allowed while agents are working in this project.
                 </div>
               </div>
-              <div className="modal-field modal-field-row" style={{ marginTop: 12 }}>
-                <div>
-                  <span className="modal-label">Trust repository configuration</span>
-                  <span className="modal-hint" style={{ display: 'block', marginTop: 4 }}>
-                    Allows agents to execute repo-level config (.claude/settings.json hooks, .mcp.json, .cursor/mcp.json, OpenCode plugins). Leave disabled for untrusted repositories. When disabled, Grok Build is refused, and Claude Code ignores project CLAUDE.md, .mcp.json, and repo hooks.
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={trustRepoConfig}
-                  aria-label="Trust repository configuration"
-                  className={`toggle-switch${trustRepoConfig ? ' on' : ''}`}
-                  onClick={() => setTrustRepoConfig((v) => !v)}
+              <div className="modal-field" style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
+                <div
+                  className="modal-field-row"
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
                 >
-                  <span className="toggle-knob" />
-                </button>
+                  <span className="modal-label" style={{ margin: 0 }}>Trust repository configuration</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={trustRepoConfig}
+                    aria-label="Trust repository configuration"
+                    className={`toggle-switch${trustRepoConfig ? ' on' : ''}`}
+                    style={{ flexShrink: 0 }}
+                    onClick={() => setTrustRepoConfig((v) => !v)}
+                  >
+                    <span className="toggle-knob" />
+                  </button>
+                </div>
+                <span className="modal-hint" style={{ display: 'block', marginTop: 4 }}>
+                  Allows agents to execute repo-level config (.claude/settings.json hooks, .mcp.json, .cursor/mcp.json, OpenCode plugins). Leave disabled for untrusted repositories. When disabled, Grok Build is refused, and Claude Code ignores project CLAUDE.md, .mcp.json, and repo hooks.
+                </span>
               </div>
               <div className="modal-field" style={{ marginTop: 12 }}>
                 <span className="modal-label">Agent sandbox</span>
@@ -419,7 +423,8 @@ export function EditProjectModal({ project, remoteHost, onClose, onSaved, onOpen
                         {' '}
                         <button
                           type="button"
-                          className="btn btn-sm"
+                          className="modal-btn"
+                          style={{ padding: '2px 8px', fontSize: '0.85em' }}
                           disabled={saving}
                           onClick={() => editCustom({ ...sandboxCustom, networkMode: 'host' })}
                         >
@@ -542,7 +547,7 @@ export function EditProjectModal({ project, remoteHost, onClose, onSaved, onOpen
                   </div>
                 )}
               </div>
-              <div className="modal-field" style={{ marginTop: 12 }}>
+              <div className="modal-field" style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
                 <span className="modal-label">Agent history search</span>
                 <SelectDropdown<string>
                   options={SEARCH_OPTIONS}
@@ -556,8 +561,8 @@ export function EditProjectModal({ project, remoteHost, onClose, onSaved, onOpen
                   Lets agents search past conversations. &quot;All projects&quot; never applies while the agent is sandboxed or on a remote host — it is capped to this project. Takes effect on the agent's next search; the preamble updates next turn.
                 </div>
               </div>
-              <div className="modal-field" style={{ marginTop: 12 }}>
-                <label>Project custom paths</label>
+              <div className="modal-field" style={{ marginTop: 14 }}>
+                <span className="modal-label">Project custom paths</span>
                 <SandboxPathList
                   paths={sandboxPaths}
                   onChange={setSandboxPaths}

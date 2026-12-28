@@ -110,7 +110,8 @@ describe('SandboxAccessBody (C-3)', () => {
     );
     expect(html).toContain('Sandbox: Custom (project)');
     expect(html).toContain('Custom bubblewrap sandbox for project conversations.');
-    expect(html).toContain('.env, secrets/');
+    expect(html).toContain('>.env</code>');
+    expect(html).toContain('>secrets/</code>');
     expect(html).toContain('3 masked');
     expect(html).toContain('Tracked git files matched: prod.key');
   });

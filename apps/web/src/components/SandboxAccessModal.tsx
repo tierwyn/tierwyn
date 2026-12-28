@@ -19,7 +19,6 @@ import {
   type ConversationSandboxResponse,
 } from '../api.js';
 import { ACCESS_LABELS, assistantRows, coordinatorRow, needsDelegateConfirm } from '../projectAccess.js';
-import { projectNetworkSummary } from '../sandboxControl.js';
 import { DelegateConfirm, ProjectAccessTable } from './ProjectAccessTable.js';
 import { TrifectaConfirm } from './TrifectaConfirm.js';
 import { freshAssistant, withId } from '../assistantFresh.js';
@@ -346,7 +345,11 @@ export function SandboxAccessBody({
                     {' · Project masks: '}
                     {custom.config?.masks.length ? (
                       <>
-                        <span>{custom.config.masks.join(', ')}</span>
+                        <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 4, verticalAlign: 'middle' }}>
+                          {custom.config.masks.map((m) => (
+                            <code key={m} style={{ fontSize: 12, padding: '1px 6px', borderRadius: 4, border: '1px solid var(--border)', background: 'var(--surface-2)' }}>{m}</code>
+                          ))}
+                        </span>
                         <span className="pa-sandbox-muted">
                           {' · '}
                           {custom.countUnavailable
@@ -386,16 +389,58 @@ export function SandboxAccessBody({
         <div className="pa-sandbox-list">
           {sandboxOn && custom?.config?.networkMode === 'controlled' ? (
             <>
-              <div>{projectNetworkSummary(custom.config.network, custom.config.hubPlugins, custom.remoteHostName)}</div>
-              <div className="pa-sandbox-muted">
-                Always reachable: {custom.modelHosts?.join(', ') || '(none known for this agent)'}
+              <div>
+                Public internet:{' '}
+                {custom.config.network.public ? 'On (ports 80/443)' : 'Off'}
+              </div>
+              {!custom.config.network.public && (
+                <div>
+                  {custom.remoteHostName ? 'Hub plugins & MCP: ' : 'Hub plugins: '}
+                  {custom.config.hubPlugins ? (
+                    <span className="pa-sandbox-warn">Allowed (opt-in)</span>
+                  ) : (
+                    'Blocked'
+                  )}
+                </div>
+              )}
+              {(custom.config.network.allowHosts?.length ?? 0) > 0 && (
+                <div>
+                  Allowed sites:{' '}
+                  <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 4, verticalAlign: 'middle' }}>
+                    {custom.config.network.allowHosts!.map((h) => (
+                      <code key={h} style={{ fontSize: 12, padding: '1px 6px', borderRadius: 4, border: '1px solid var(--border)', background: 'var(--surface-2)' }}>{h}</code>
+                    ))}
+                  </span>
+                </div>
+              )}
+              <div>
+                Local network:{' '}
+                {custom.config.network.private
+                  ? `${custom.config.network.localRules.length} rule(s)`
+                  : 'Off'}
+              </div>
+              {custom.config.network.private && custom.config.network.localRules.map((r, i) => (
+                <div key={i} className="pa-sandbox-indent pa-sandbox-muted">
+                  • {r.label ? `${r.label}: ` : ''}
+                  <code style={{ fontSize: 12 }}>{r.dest}</code> ({r.ports})
+                </div>
+              ))}
+              <div>
+                Always reachable:{' '}
+                {custom.modelHosts?.length ? (
+                  <span className="pa-sandbox-muted">{custom.modelHosts.join(', ')}</span>
+                ) : (
+                  <span className="pa-sandbox-muted">(none known for this agent)</span>
+                )}
               </div>
               {custom.remoteHostName && (
                 <div className="pa-sandbox-muted">
                   Provider hosts set through environment variables on {custom.remoteHostName} are not listed here.
                 </div>
               )}
-              <div className="pa-sandbox-muted">Local rules cover HTTP and HTTPS clients only.</div>
+              <div className="pa-sandbox-muted">
+                Local rules cover HTTP and HTTPS clients only (no ICMP/ping).
+              </div>
             </>
           ) : (
             <div>Network: unrestricted (host network)</div>
