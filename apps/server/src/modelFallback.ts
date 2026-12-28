@@ -9,12 +9,15 @@ export class ModelCallError extends Error {
   }
 }
 
+export const QUOTA_ERROR_RE =
+  /rate.?limit|\b429\b|\b(?:code|error)\s*[:= ]\s*(?:1113|1308)\b|quota|usage limit|limit exhausted|insufficient balance|no resource package|too many requests|weekly limit|5-hour limit|credits? exhausted|credit balance is too low|hit your (?:session |weekly |5-hour )?limit/i;
+
 export function classifyModelError(err: unknown): ModelFailureKind {
   if (err instanceof ModelCallError) return err.kind;
   const msg = err instanceof Error ? err.message : String(err);
   if (/timed? ?out/i.test(msg)) return 'timeout';
-  if (/rate.?limit|\b429\b|\b1113\b|\b1308\b|quota|usage limit|limit exhausted|insufficient balance|no resource package|too many requests|weekly limit|5-hour limit|credits? exhausted|billing/i.test(msg)) return 'rate_limit';
   if (/\b40[13]\b|unauthori[sz]ed|not logged in/i.test(msg)) return 'auth';
+  if (QUOTA_ERROR_RE.test(msg)) return 'rate_limit';
   if (/empty text/i.test(msg)) return 'empty';
   if (/ENOENT/.test(msg)) return 'unavailable';
   if (err instanceof TypeError && /fetch failed/i.test(msg)) return 'network';

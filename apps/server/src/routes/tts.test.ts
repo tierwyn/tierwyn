@@ -936,7 +936,8 @@ describe('POST /tts/speak-record', () => {
       expect(clean).toHaveBeenCalledTimes(1);
       expect(done.mode).toBe('summarize');
       expect(done.spoken_text).toContain('SUMMARIZED:');
-      expect(done.spoken_text).toContain('Hello **world** long reply');
+      expect(done.spoken_text).toContain('Hello world long reply');
+      expect(done.spoken_text).not.toContain('**');
     } finally {
       unstub();
     }

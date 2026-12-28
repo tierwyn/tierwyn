@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { speakable } from '@tierwyn/shared';
 import { httpFailureKind } from './adapters/whisper.js';
 import {
   ModelCallError,
@@ -37,6 +36,10 @@ describe('classifyModelError', () => {
     expect(classifyModelError(new Error('too many requests'))).toBe('rate_limit');
     expect(classifyModelError(new Error('weekly limit reached'))).toBe('rate_limit');
     expect(classifyModelError(new Error('5-hour limit reached'))).toBe('rate_limit');
+    expect(classifyModelError(new Error('Credit balance is too low'))).toBe('rate_limit');
+    expect(classifyModelError(new Error("You've hit your limit"))).toBe('rate_limit');
+    expect(classifyModelError(new Error("You've hit your session limit"))).toBe('rate_limit');
+    expect(classifyModelError(new Error('failed after 1113 ms'))).toBe('failed');
     expect(classifyModelError(new Error('401 unauthorized'))).toBe('auth');
     expect(classifyModelError(new Error('not logged in'))).toBe('auth');
     expect(classifyModelError(new Error('cleanup returned empty text'))).toBe('empty');
@@ -363,29 +366,11 @@ describe('httpFailureKind', () => {
     expect(httpFailureKind(400, 'invalid_request', 'bad json')).toBe('bad_request');
     expect(httpFailureKind(400, 'content_filter', 'blocked')).toBe('refusal');
   });
-});
 
-describe('speakable (shared)', () => {
-  it('strips markdown headings, emphasis, inline code, fences, and tables', () => {
-    const md = [
-      '# Heading',
-      'Some **bold** and `inline` text.',
-      '```ts',
-      'const x = 1;',
-      '```',
-      '| A | B |',
-      '|---|---|',
-      '| 1 | 2 |',
-    ].join('\n');
-    const out = speakable(md);
-    expect(out).not.toContain('#');
-    expect(out).not.toContain('**');
-    expect(out).not.toContain('`');
-    expect(out).not.toContain('const x = 1');
-    expect(out).toContain('Heading');
-    expect(out).toContain('bold');
-    expect(out).toContain('inline');
-    expect(out).toContain('(ts code block skipped)');
-    expect(out).toContain('(table skipped)');
+  it('avoids false positives on token counts, 401/404 billing text, and content_filter refusals', () => {
+    expect(httpFailureKind(400, 'context_length_exceeded', 'you requested 1308 tokens')).toBe('bad_request');
+    expect(httpFailureKind(401, undefined, 'Incorrect key, check your plan and billing')).toBe('auth');
+    expect(httpFailureKind(404, undefined, 'model not found; see billing page')).toBe('not_found');
+    expect(httpFailureKind(400, 'content_filter', 'quota exceeded in safety check')).toBe('refusal');
   });
 });

@@ -22,7 +22,7 @@ import type {
 } from '@tierwyn/shared';
 import type { Database } from 'better-sqlite3';
 import { getVoiceSettings } from '../repositories/settings.js';
-import { ModelCallError, type ModelFailureKind } from '../modelFallback.js';
+import { ModelCallError, QUOTA_ERROR_RE, type ModelFailureKind } from '../modelFallback.js';
 
 export const WHISPER_MODELS: readonly WhisperModel[] = ['base', 'small', 'medium'] as const;
 
@@ -349,13 +349,11 @@ export function httpFailureKind(status: number, code?: string, msg?: string): Mo
   if (status === 429 || status === 402) return 'rate_limit';
   const codeStr = code != null ? String(code) : '';
   if (codeStr === '1113' || codeStr === '1308') return 'rate_limit';
-  if (msg && /rate.?limit|\b1113\b|\b1308\b|quota|usage limit|limit exhausted|insufficient balance|no resource package|too many requests|weekly limit|5-hour limit|credits? exhausted|billing/i.test(msg)) {
-    return 'rate_limit';
-  }
+  if (status === 400 && (code === 'content_filter' || code === 'content_policy_violation')) return 'refusal';
   if (status === 401 || status === 403) return 'auth';
   if (status === 404) return 'not_found';
   if (status >= 500 && status < 600) return 'server';
-  if (status === 400 && (code === 'content_filter' || code === 'content_policy_violation')) return 'refusal';
+  if (msg && QUOTA_ERROR_RE.test(msg)) return 'rate_limit';
   if (status >= 400 && status < 500) return 'bad_request';
   return 'failed';
 }
@@ -446,7 +444,7 @@ async function cleanGemini(cfg: LlmCleanupTransport, text: string, signal: Abort
   }
   if (lastStatus < 200 || lastStatus >= 300) {
     const msg = json?.error?.message ?? `HTTP ${lastStatus}`;
-    throw new ModelCallError(`Gemini ${msg}`, httpFailureKind(lastStatus, json?.error?.code), lastStatus);
+    throw new ModelCallError(`Gemini ${msg}`, httpFailureKind(lastStatus, json?.error?.code, msg), lastStatus);
   }
   const cand = json?.candidates?.[0];
   const parts = cand?.content?.parts ?? [];

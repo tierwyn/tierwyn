@@ -331,6 +331,12 @@ async function runSpeakRecordJob(
     }
 
     spokenText = speakable(spokenText);
+    if (!spokenText) {
+      console.warn('[tts] speak-record nothing speakable after stripping markdown');
+      failTtsRecordingJob(getDb(), jobId, 'nothing speakable after stripping markdown');
+      terminal = true;
+      return;
+    }
     const maxChars = ttsMaxChars(getDb());
     if (spokenText.length > maxChars) {
       spokenText = spokenText.slice(0, maxChars);

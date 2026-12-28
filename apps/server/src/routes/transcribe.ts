@@ -650,8 +650,10 @@ export function registerTranscribeRoutes(
   });
 
   // ── POST /transcribe/test ───────────────────────────────────────────────
-  // Body = partial VoiceCleanupSettings (merged with current). Runs the
-  // cleanup LLM against a fixed probe string and returns the latency + reply.
+  // Primary-only connection test for *unsaved* VoiceCleanupSettings (merged
+  // with current). Deliberately calls testCleanupConnection directly rather
+  // than sidecarCompleteDetailed so unsaved edits can be verified without
+  // touching the saved fallback route.
   app.post('/transcribe/test', async (req, res) => {
     const db = getDb();
     const current = getVoiceSettings(db);

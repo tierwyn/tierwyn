@@ -136,7 +136,7 @@ export function spokenFriendly(input: string): string {
   text = text.replace(/\s+([,.;:!?])/g, '$1');
   text = text.replace(/\s{2,}/g, ' ').trim();
 
-  // Drop sentence if nothing speakable (alphanumeric) remains
-  if (!/[A-Za-z0-9]/.test(text)) return '';
+  // Drop sentence if nothing speakable (letter or number in any script) remains
+  if (!/[\p{L}\p{N}]/u.test(text)) return '';
   return text;
 }

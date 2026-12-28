@@ -1282,13 +1282,10 @@ export function sidecarFallbackKey(
   return directTargetKey(p, t.directModel);
 }
 
-/** 2 × attemptSecs, capped at 150 for enhance and commit (240 when attemptSecs >= 120 for read_only). */
+/** 2 × attemptSecs, capped at 150 for enhance and commit. */
 export function sidecarTotalSecs(site: SidecarSite, attemptSecs: number): number {
   const doubled = attemptSecs * 2;
-  if (site === 'enhance' || site === 'commit') {
-    const cap = attemptSecs >= 120 ? 240 : 150;
-    return Math.min(cap, doubled);
-  }
+  if (site === 'enhance' || site === 'commit') return Math.min(150, doubled);
   return doubled;
 }
 
