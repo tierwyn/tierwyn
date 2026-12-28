@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Sandbox file masks (Custom projects and Assistants) are limited to 64 entries of up to 256 characters and 3 wildcards each.
 
+### Fixed
+- **Server crash when a sandboxed agent dropped a connection:** an agent on the sandbox network bridge (controlled-network projects, Assistants, Coordinators) that hung up mid-request could restart the whole server, ending every running agent and voice call.
+- **Voice calls no longer re-read replies you have already heard**, including after a new call, a server restart, or a turn that failed partway. Ask to hear a reply again and it still will.
+
 ## [0.3.1] - 2026-12-12
 
 ### Changed

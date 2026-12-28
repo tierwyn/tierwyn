@@ -121,6 +121,17 @@ function toConversation(r: Row): Conversation {
   };
 }
 
+/** Newest agent event a voice call has read aloud here (migration 15); null = none yet. */
+export function getVoiceHeardTs(db: Database, id: string): number | null {
+  const row = db.prepare('SELECT voice_heard_ts AS ts FROM conversations WHERE id = ?').get(id) as { ts: number | null } | undefined;
+  return row?.ts ?? null;
+}
+
+/** Forward-only: a late or out-of-order report never makes a heard reply unread. */
+export function advanceVoiceHeardTs(db: Database, id: string, ts: number): void {
+  db.prepare('UPDATE conversations SET voice_heard_ts = MAX(COALESCE(voice_heard_ts, 0), ?) WHERE id = ?').run(ts, id);
+}
+
 export const EFFORT_PREFERENCES: ReadonlySet<string> = new Set(['off', 'low', 'medium', 'high', 'xhigh', 'max']);
 
 /** Sticky per-conversation composer effort (migration 156). null clears. No

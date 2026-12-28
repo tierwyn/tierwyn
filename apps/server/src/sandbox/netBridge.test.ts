@@ -273,6 +273,51 @@ describe('startNetBridge Phase 3', () => {
     expect(bridge.turnBlocked()).toEqual([]);
   });
 
+  it.each(['refused', 'allowed'])('survives a client that drops a %s CONNECT before the reply', async (kind) => {
+    runRoot = mkdtempSync(join(tmpdir(), 'tierwyn-iso-drop-'));
+    tmpDirs.push(runRoot);
+    const { local, remote } = await connectedPair();
+    let looked!: () => void;
+    let release!: () => void;
+    const lookedUp = new Promise<void>((r) => { looked = r; });
+    const gate = new Promise<void>((r) => { release = r; });
+    bridge = await startNetBridge(
+      { sessionId: 'drop', runRoot, hubPort: 1, egress: { hosts: ['ok.test'] }, hubPathAllow: [] },
+      {
+        lookup: async () => {
+          looked();
+          await gate;
+          if (kind === 'refused') throw new Error('ENOTFOUND');
+          return '93.184.216.34';
+        },
+        connect: () => local,
+      },
+    );
+    const uncaught: Error[] = [];
+    const onUncaught = (e: Error) => { uncaught.push(e); };
+    // Vitest's own listeners would fail the run; swap them out to assert on the error instead.
+    const prior = process.listeners('uncaughtException');
+    process.removeAllListeners('uncaughtException');
+    process.on('uncaughtException', onUncaught);
+    try {
+      const c = createConnection(bridge.proxySock);
+      c.write('CONNECT ok.test:443 HTTP/1.1\r\nHost: ok.test\r\n\r\n');
+      await lookedUp;
+      c.destroy();
+      await new Promise((r) => c.once('close', r));
+      release();
+      await new Promise((r) => setTimeout(r, 100));
+      expect(uncaught).toEqual([]);
+      // The upstream side must not be left open once the client is gone.
+      if (kind === 'allowed') expect(local.destroyed).toBe(true);
+    } finally {
+      process.off('uncaughtException', onUncaught);
+      for (const l of prior) process.on('uncaughtException', l);
+      local.destroy();
+      remote.destroy();
+    }
+  });
+
   it('CONNECT to mapped hub address is 403 blocked_class (C-1)', async () => {
     runRoot = mkdtempSync(join(tmpdir(), 'tierwyn-iso-map-'));
     tmpDirs.push(runRoot);

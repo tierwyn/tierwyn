@@ -24,7 +24,8 @@ const here = dirname(fileURLToPath(import.meta.url));
  * 012 adds Coordinator plans: ordered steps, notes, card revision, outcome reporting.
  * 013 adds super_cards.auto_approved and super_cards.hold_reason (Jev note check).
  * 014 adds projects.sandbox_custom (nullable JSON for per-project custom sandbox rules).
- * The next new migration must be **15**.
+ * 015 adds conversations.voice_heard_ts (newest agent event a voice call has read aloud).
+ * The next new migration must be **16**.
  */
 export const migrations: Migration[] = [
   { version: 1, sql: readFileSync(join(here, '001_baseline.sql'), 'utf-8') },
@@ -41,4 +42,5 @@ export const migrations: Migration[] = [
   { version: 12, sql: readFileSync(join(here, '012_super_plans.sql'), 'utf-8') },
   { version: 13, sql: readFileSync(join(here, '013_super_note_check.sql'), 'utf-8') },
   { version: 14, sql: readFileSync(join(here, '014_project_custom_sandbox.sql'), 'utf-8') },
+  { version: 15, sql: readFileSync(join(here, '015_voice_heard_ts.sql'), 'utf-8') },
 ];

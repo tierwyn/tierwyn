@@ -1129,6 +1129,15 @@ export const api = {
       `/voice-call/${encodeURIComponent(callId)}/send`,
       { text, ...(readOnly ? { readOnly: true } : {}) },
     ),
+  /** Tell the server the browser read a reply aloud itself. Best-effort. */
+  voiceCallHeard: async (callId: string, ts: number): Promise<void> => {
+    await fetch(`${base}/voice-call/${encodeURIComponent(callId)}/heard`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ts }),
+    });
+  },
   endVoiceCall: async (callId: string): Promise<void> => {
     const r = await fetch(`${base}/voice-call/${encodeURIComponent(callId)}/end`, {
       method: 'POST',

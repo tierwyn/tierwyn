@@ -14,7 +14,7 @@ import { catalogue } from '../catalogue.js';
 import { registry } from '../registry.js';
 import { rejectBearer } from '../auth/rejectBearer.js';
 import { getVoiceSettings, listDirectLlmProfiles } from '../repositories/settings.js';
-import { getConversation } from '../repositories/conversations.js';
+import { advanceVoiceHeardTs, getConversation, getVoiceHeardTs } from '../repositories/conversations.js';
 import { getProject } from '../repositories/projects.js';
 import { listEventsForConversation } from '../repositories/events.js';
 import { transcribeBuffer } from './transcribe.js';
@@ -131,6 +131,8 @@ interface CallState {
   history: HistoryTurn[];
   exchangeCount: number;
   lastReportTs: number | null;
+  /** Newest event actually read aloud; mirrors conversations.voice_heard_ts so it outlives the call. */
+  heardTs: number | null;
   lastProgressTs: number;
   lastActivity: number;
   turnChain: Promise<void>;
@@ -479,6 +481,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         if (!keptIds.has(existing.callId)) await endCall(existing);
       }
       const callId = randomUUID();
+      const heardTs = getVoiceHeardTs(db, conversationId);
       const call: CallState = {
         callId,
         logId: callId,
@@ -486,7 +489,8 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         backend,
         history: [],
         exchangeCount: 0,
-        lastReportTs: null,
+        lastReportTs: heardTs,
+        heardTs,
         lastProgressTs: now(),
         lastActivity: now(),
         turnChain: Promise.resolve(),
@@ -511,6 +515,12 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
     startChain = queued.then(() => undefined, () => undefined);
     await queued;
   });
+
+  const markHeard = (call: CallState, ts: number): void => {
+    call.heardTs = Math.max(call.heardTs ?? 0, ts);
+    call.lastReportTs = Math.max(call.lastReportTs ?? 0, ts);
+    advanceVoiceHeardTs(deps.getDb(), call.conversationId, ts);
+  };
 
   const maybeMultipart = (req: Request, res: Response, next: NextFunction): void => {
     const ct = String(req.headers['content-type'] ?? '');
@@ -966,7 +976,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           }
         }
 
-        const brief = kind === 'hello' ? helloBrief(events, live?.status, now()) : null;
+        const brief = kind === 'hello' ? helloBrief(events, live?.status, now(), call.heardTs) : null;
         let digest: string;
         if (kind === 'btw') {
           digest = stripDigestTags(redactAll(clipTail(btwAnswer ?? '', 1200)));
@@ -1020,7 +1030,10 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             digestWindow,
             kind,
             now(),
-            earlierAfter != null ? { earlierAfter } : undefined,
+            {
+              ...(earlierAfter != null ? { earlierAfter } : {}),
+              ...(call.heardTs != null && body.replay !== true ? { heardTs: call.heardTs } : {}),
+            },
           );
         }
         const facts = factsPromise ? await factsPromise : '';
@@ -1139,6 +1152,15 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             ...ro,
           });
         };
+        // Marked on the first spoken sentence, not at the end: a turn that dies
+        // halfway (error, barge-in, restart) must not be read again.
+        const readsReply = kind === 'report' || brief === 'question' || brief === 'finished';
+        const say = (sentence: string): void => {
+          spoken += (spoken ? ' ' : '') + sentence;
+          writeNdjson(res, { t: 'say', text: sentence });
+          const newest = events[events.length - 1]?.ts;
+          if (readsReply && newest != null) markHeard(call, newest);
+        };
         const runFront = async (turnInput: FrontTurnInput) => {
           rawReading = undefined;
           readOnly = false;
@@ -1150,16 +1172,14 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           for await (const chunk of call.backend.streamReply(turnInput, ac.signal)) {
             if (ac.signal.aborted) return undefined;
             frontRaw += chunk;
-            const { decision, say, reading, readOnly: chunkRo, btw: chunkBtw } = parser.push(chunk);
+            const { decision, say: sentences, reading, readOnly: chunkRo, btw: chunkBtw } = parser.push(chunk);
             if (reading) rawReading = reading;
             if (chunkRo) readOnly = true;
             if (chunkBtw) isBtw = true;
             if (decision) emitDecision(decision);
             if (decision === 'wait' || decision === 'ignore' || suppressSay) continue;
-            for (const sentence of say) {
-              if (!sentence.trim()) continue;
-              spoken += (spoken ? ' ' : '') + sentence;
-              writeNdjson(res, { t: 'say', text: sentence });
+            for (const sentence of sentences) {
+              if (sentence.trim()) say(sentence);
             }
           }
           if (ac.signal.aborted) return undefined;
@@ -1216,9 +1236,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         emitDecision(mappedDecision, askOperator);
         if (!suppressSay) {
           for (const sentence of flushed.say) {
-            if (!sentence.trim()) continue;
-            spoken += (spoken ? ' ' : '') + sentence;
-            writeNdjson(res, { t: 'say', text: sentence });
+            if (sentence.trim()) say(sentence);
           }
         }
         // A model sometimes answers HELLO with a bare tag; silence sounds like a dead line.
@@ -1267,7 +1285,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         }
         if (kind === 'report' || kind === 'hello') {
           const last = events[events.length - 1];
-          call.lastReportTs = last?.ts ?? now();
+          call.lastReportTs = Math.max(call.lastReportTs ?? 0, last?.ts ?? now());
           call.lastProgressTs = Math.max(call.lastProgressTs, call.lastReportTs);
         }
         await rotateIfNeeded(call);
@@ -1311,6 +1329,17 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
     res.json(r.queued
       ? { forwarded: true, queued: true, note: "I'll pass it on when it finishes." }
       : { forwarded: true });
+  });
+
+  // The browser speaks short replies itself, without a turn; this records them as read.
+  app.post('/voice-call/:callId/heard', (req: Request, res: Response) => {
+    if (rejectBearer(req, res)) return;
+    const call = requireCall(req, res);
+    if (!call) return;
+    const ts = (req.body as { ts?: unknown } | undefined)?.ts;
+    if (typeof ts !== 'number' || !Number.isFinite(ts)) { res.status(400).json({ error: 'ts required' }); return; }
+    markHeard(call, Math.min(ts, now()));
+    res.status(204).end();
   });
 
   app.post('/voice-call/:callId/end', async (req: Request, res: Response) => {

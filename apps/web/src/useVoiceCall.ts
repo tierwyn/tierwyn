@@ -1081,6 +1081,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         void postTurn(line, { kind: 'report' });
         for (const btwId of row.btwIds) void postTurn(line, { kind: 'btw', btwId });
       } else if (row && (row.fact || row.replay)) {
+        // The held call was lost (e.g. a server restart): same pickup, so only unread news is spoken.
+        line.pickup = pickupFor(row);
         line.nameNext = true;
         for (const btwId of row.btwIds) line.pendingBtw.add(btwId);
         void postTurn(line, { kind: 'report' });
@@ -1294,7 +1296,10 @@ function latestFinalMsgTs(events: NormalisedEvent[]): number | null {
       if (edge === 'end' && opts.conversationId === callConversationId) {
         const direct = shortPlainProseFromEvents(opts.events);
         if (direct) {
-          if (viewedTs !== null) line.lastSpokenMsgTs = viewedTs;
+          if (viewedTs !== null) {
+            line.lastSpokenMsgTs = viewedTs;
+            void api.voiceCallHeard(line.callId, viewedTs).catch(() => {});
+          }
           speak(line, direct);
           return;
         }
@@ -1308,6 +1313,7 @@ function latestFinalMsgTs(events: NormalisedEvent[]): number | null {
         line.lastSpokenMsgTs = ts;
         const direct = shortPlainProseFromEvents(opts.events);
         if (direct) {
+          void api.voiceCallHeard(line.callId, ts).catch(() => {});
           speak(line, direct);
           return;
         }

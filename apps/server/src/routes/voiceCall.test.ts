@@ -1745,6 +1745,109 @@ describe('voice-call routes', () => {
     } finally { await close(); }
   });
 
+  describe('heard replies are not re-read', () => {
+    const T0 = 1_700_000_000_000;
+    const HEARD = 'last message was already read out to the operator';
+    let clock: number;
+    const add = (chunk: string, ts: number) => appendEvent(db, {
+      sessionId: 'sess-heard', type: 'message', payload: { chunk, final: true }, sender: 'agent', ts,
+    });
+    const done = (ts: number) => appendEvent(db, {
+      sessionId: 'sess-heard', type: 'status', payload: { status: 'done' }, sender: 'system', ts,
+    });
+    const utter = (base: string, callId: string) => {
+      const fd = new FormData();
+      fd.append('audio', new Blob([Buffer.from('RIFF')], { type: 'audio/wav' }), 'u.wav');
+      return fetch(`${base}/voice-call/${callId}/turn`, { method: 'POST', body: fd });
+    };
+    /** A fresh app has an empty call map, exactly like a restarted server. */
+    const withServer = async (
+      backend: ReturnType<typeof scriptedBackend>,
+      fn: (base: string, callId: string) => Promise<void>,
+    ) => {
+      const { base, close } = await listen(appWith(backend, { now: () => clock }));
+      try { await fn(base, (await startCall(base, { conversationId: cid })).callId); } finally { await close(); }
+    };
+
+    beforeEach(() => {
+      clock = T0;
+      createSession(db, { id: 'sess-heard', conversationId: cid });
+      add('The build passed.', T0 - 2_000);
+    });
+
+    it('after a restart: no brief, dropped pickup, and a labelled look-back', async () => {
+      await withServer(scriptedBackend(['N\nBuild passed.\n']), async (base, id) => {
+        await readNdjson(await turn(base, id, { kind: 'report' }));
+      });
+      done(T0 - 1_000); // the terminal status lands after the reply was read
+      const b = scriptedBackend(['N\nHi.\n']);
+      await withServer(b, async (base, id) => {
+        expect(await readNdjson(await turn(base, id, { kind: 'report', ifFresh: true }))).toEqual([{ t: 'dropped' }]);
+        await readNdjson(await turn(base, id));
+        expect(b.inputs[0]?.brief).toBeUndefined();
+        expect(b.inputs[0]?.digest).toBe('(none)');
+        await readNdjson(await utter(base, id));
+        expect(b.inputs[1]?.digest).toContain('The build passed.');
+        expect(b.inputs[1]?.digest).toContain(HEARD);
+      });
+    });
+
+    it('a turn that fails after speaking still counts as heard; one that fails before does not', async () => {
+      const silent = scriptedBackend(() => { throw new Error('boom'); });
+      await withServer(silent, async (base, id) => { await readNdjson(await turn(base, id, { kind: 'report' })); });
+      const b = scriptedBackend(['N\nBuild passed.\n']);
+      b.streamReply = async function* () { yield 'N\nBuild passed.\n'; yield 'x'; throw new Error('boom'); };
+      await withServer(b, async (base, id) => {
+        const lines = await readNdjson(await turn(base, id, { kind: 'report', ifFresh: true })) as Array<{ t: string }>;
+        expect(lines.map((l) => l.t)).toEqual(expect.arrayContaining(['say', 'error']));
+        expect(await readNdjson(await turn(base, id, { kind: 'report', ifFresh: true }))).toEqual([{ t: 'dropped' }]);
+      });
+    });
+
+    it('a reply the browser spoke itself is recorded via /heard and never moves backwards', async () => {
+      const heard = (base: string, id: string, ts: unknown) => post(`${base}/voice-call/${id}/heard`, { ts });
+      await withServer(scriptedBackend(['N\nHi.\n']), async (base, id) => {
+        expect((await heard(base, id, 'x')).status).toBe(400);
+        expect((await heard(base, id, T0 - 2_000)).status).toBe(204);
+        expect((await heard(base, id, 5)).status).toBe(204);
+        expect((await heard(base, 'gone', 5)).status).toBe(404);
+      });
+      await withServer(scriptedBackend(['N\nHi.\n']), async (base, id) => {
+        expect(await readNdjson(await turn(base, id, { kind: 'report', ifFresh: true }))).toEqual([{ t: 'dropped' }]);
+      });
+    });
+
+    it('a greeting that mentioned nothing leaves the reply unread', async () => {
+      clock = T0 + 60 * 60_000; // too old for a brief
+      await withServer(scriptedBackend(['N\nHi.\n']), async (base, id) => { await readNdjson(await turn(base, id)); });
+      const b = scriptedBackend(['N\nBuild passed.\n']);
+      await withServer(b, async (base, id) => {
+        await readNdjson(await utter(base, id));
+        expect(b.inputs[0]?.digest).toContain('The build passed.');
+        expect(b.inputs[0]?.digest).not.toContain(HEARD);
+      });
+    });
+
+    it('a new reply after the marker is read, and replay still re-reads', async () => {
+      await withServer(scriptedBackend(['N\nok\n']), async (base, id) => {
+        await readNdjson(await turn(base, id, { kind: 'report' }));
+      });
+      add('Deploy finished.', T0 + 1_000);
+      done(T0 + 1_100);
+      clock = T0 + 2_000;
+      const b = scriptedBackend(['N\nok\n']);
+      await withServer(b, async (base, id) => {
+        await readNdjson(await turn(base, id));
+        expect(b.inputs[0]?.brief).toBe('finished');
+        expect(b.inputs[0]?.digest).toContain('Deploy finished.');
+        expect(b.inputs[0]?.digest).not.toContain('The build passed.');
+        await readNdjson(await turn(base, id, { kind: 'report', replay: true }));
+        expect(b.inputs[1]?.digest).toContain('Deploy finished.');
+        expect(b.inputs[1]?.digest).not.toContain(HEARD);
+      });
+    });
+  });
+
   it('hello sends (none) digest and no brief when nothing is noteworthy', async () => {
     const sess = createSession(db, { id: 'sess-vc-hello-none', conversationId: cid });
     const t0 = 1_700_000_000_000;

@@ -24,11 +24,13 @@ const PROGRESS_FILES_MIN_COUNT = 3;
  * Pure rule picking at most one notable item for the call-start HELLO greeting.
  * Priority: pending approval → live running → recent unanswered question (≤30 min)
  * → recent finished turn with no operator reply (≤10 min) → null (plain greeting).
+ * A question or result at or before `heardTs` was already read aloud and is skipped.
  */
 export function helloBrief(
   events: TranscriptEvent[],
   liveStatus: string | undefined,
   now = Date.now(),
+  heardTs: number | null = null,
 ): HelloBrief {
   const unresolved = new Map<string, number>();
   let lastPromptIdx = -1;
@@ -38,6 +40,7 @@ export function helloBrief(
   let lastFinalMsgIdx = -1;
   let lastTerminalTs = 0;
   let lastTerminalIdx = -1;
+  let newsTs = 0;
 
   for (let i = 0; i < events.length; i++) {
     const e = events[i]!;
@@ -49,6 +52,9 @@ export function helloBrief(
       if (id) unresolved.set(id, e.ts);
     } else if (e.type === 'prompt') {
       lastPromptIdx = i;
+      newsTs = 0;
+    } else if (e.type === 'error') {
+      newsTs = e.ts;
     } else if (e.type === 'message' && e.sender !== 'system') {
       const chunk = String((e.payload as { chunk?: string }).chunk ?? '');
       currentMsg += chunk;
@@ -56,6 +62,7 @@ export function helloBrief(
         lastFinalMsg = currentMsg;
         lastFinalMsgTs = e.ts;
         lastFinalMsgIdx = i;
+        newsTs = e.ts;
         currentMsg = '';
       }
     } else if (e.type === 'status') {
@@ -76,6 +83,8 @@ export function helloBrief(
   }
   if (hasFreshPending) return 'approval';
   if (liveStatus === 'running') return 'running';
+  // The closing status lands after the reply, so judge by the reply; a turn with none is judged by its status.
+  if (heardTs != null && (newsTs || lastTerminalTs) <= heardTs) return null;
   if (
     lastFinalMsgIdx > lastPromptIdx
     && now - lastFinalMsgTs <= HELLO_QUESTION_MAX_AGE_MS
@@ -173,7 +182,7 @@ export function digestEvents(
   events: TranscriptEvent[],
   kind: DigestKind,
   now = Date.now(),
-  o?: { earlierAfter?: number },
+  o?: { earlierAfter?: number; heardTs?: number },
 ): string {
   const lines: string[] = [];
   let status = '';
@@ -237,6 +246,7 @@ export function digestEvents(
       if (p.taskId) helpers.set(p.taskId, String(p.status ?? ''));
     }
   }
+  const alreadyRead = !currentMsg && lastMessage.trim() !== '' && o?.heardTs != null && lastMessageTs <= o.heardTs;
   if (currentMsg) lastMessage = currentMsg;
   if (earlierRaw.length && earlierRaw[earlierRaw.length - 1] === lastMessage) {
     earlierRaw.pop();
@@ -268,6 +278,7 @@ export function digestEvents(
   if (lastPrompt.trim()) {
     lines.push(`last operator prompt: ${clip(redactAll(lastPrompt), PROMPT_CLIP)}`);
   }
+  if (alreadyRead) lines.push('last message was already read out to the operator');
   // Put metadata lines first, then reserve remaining budget for `last message`
   // so tool lists and prompts can never push the agent's reply out of the cap.
   const meta = stripDigestTags(redactAll(lines.join('\n')));

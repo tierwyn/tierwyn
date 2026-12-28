@@ -320,6 +320,9 @@ export async function startNetBridge(
   proxyServer.on('connect', (req, duplex, head) => {
     const clientSocket = duplex as net.Socket;
     track(clientSocket);
+    // Node drops its own error handler once 'connect' fires. Without this one, an agent
+    // that hangs up mid-tunnel (EPIPE / ECONNRESET) is an uncaught error that kills the hub.
+    clientSocket.on('error', () => clientSocket.destroy());
     const parsed = splitHostPort(req.url ?? '');
     const hostLc = parsed?.host.toLowerCase() ?? '';
     const port = parsed?.port ?? NaN;
@@ -352,7 +355,7 @@ export async function startNetBridge(
         reject(decision.reason, port);
         return;
       }
-      if (closed) return;
+      if (closed || clientSocket.destroyed) return;
       let remote: net.Socket;
       try {
         remote = connect(decision.ip, port);
@@ -361,6 +364,7 @@ export async function startNetBridge(
         return;
       }
       track(remote);
+      clientSocket.on('error', () => remote.destroy());
       const establish = () => {
         clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
         if (head.length) remote.write(head);
