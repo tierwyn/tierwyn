@@ -30,6 +30,8 @@ export function describeSkipReason(reason: ResolvedMcpSkipReason | string | unde
       return 'Command not found on the remote host';
     case 'cwd_outside_roots':
       return "Working directory is outside the remote host's allowed roots";
+    case 'sandbox_internet_off':
+      return "Blocked: Internet is off in this project's sandbox — enable 'Allow hub plugins and MCP' to allow hub MCP servers";
     default:
       return reason ? `Skipped: ${reason}` : 'Skipped';
   }

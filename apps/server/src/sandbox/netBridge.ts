@@ -46,6 +46,12 @@ export function isolatedBridgeRunRoot(): string {
   return join(os.tmpdir(), `tierwyn-iso-${process.getuid?.() ?? 'u'}`);
 }
 
+export function nodeBridgeRunRoot(hostId?: string): string {
+  const uid = process.getuid?.() ?? 'u';
+  const short = (hostId ?? 'local').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 8) || 'local';
+  return join(os.tmpdir(), `tierwyn-node-${uid}-${short}`);
+}
+
 export function superBridgeRunRoot(): string {
   return join(os.tmpdir(), `tierwyn-super-${process.getuid?.() ?? 'u'}`);
 }

@@ -132,6 +132,21 @@ function trimTrailingUndefined(args: unknown[]): unknown[] {
   return args.slice(0, end);
 }
 
+const HOST_LIKE = /^(?:[a-z0-9.-]+|[0-9a-f:]+)$/;
+const DENIED_CAP = 256;
+
+function sanitiseHostList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const item of raw) {
+    if (out.length >= DENIED_CAP) break;
+    if (typeof item !== 'string' || item.length === 0 || item.length > 253) continue;
+    if (!HOST_LIKE.test(item)) continue;
+    out.push(item);
+  }
+  return out;
+}
+
 export class RemoteAdapterProxy implements AgentAdapter {
   private readonly emitter = new EventEmitter();
   private sid = '';
@@ -139,6 +154,9 @@ export class RemoteAdapterProxy implements AgentAdapter {
   private unsub?: () => void;
   private lastCtx: { contextWindowPct?: number; contextWindowSize?: number } | undefined;
   private _nativeSessionId?: string;
+  private readonly netDenied = new Set<string>();
+  private readonly netBlocked = new Set<string>();
+  private sandboxMcpSkips: { id: string; reason: 'sandbox_internet_off' }[] = [];
   steer?: (text: string, attachments?: Attachment[]) => Promise<void>;
   interruptTurn?: () => void;
   getLiveContextWindowUsage?: () => { contextWindowPct?: number; contextWindowSize?: number };
@@ -212,6 +230,9 @@ export class RemoteAdapterProxy implements AgentAdapter {
       this.setMcpServersLive = async (servers) => {
         const bridged = this.bridgeMcpServers(servers as unknown as ResolvedMcpServer[] | undefined);
         const filtered = this.filterMcpServers(bridged);
+        if (this.conversationId && this.sandboxMcpSkips.length) {
+          recordHostMcpSkips(this.conversationId, this.sandboxMcpSkips);
+        }
         return await this.sessionCall('setMcpServersLive', [filtered]) as boolean;
       };
       return;
@@ -250,11 +271,29 @@ export class RemoteAdapterProxy implements AgentAdapter {
     }
   }
 
+  private hubMcpBlockedBySandbox(): boolean {
+    const net = this.opts.custom?.net;
+    return Boolean(net && !net.network.public && net.hubPlugins !== true);
+  }
+
   /** Hub-placed servers are rewritten to the node's tunnel listener with a per-session key. */
   private bridgeMcpServers(servers?: ResolvedMcpServer[]): ResolvedMcpServer[] | undefined {
+    this.sandboxMcpSkips = [];
     if (!servers || !servers.some((s) => s.placement === 'hub')) {
       revokeBridgeKeysForSession(this.sid);
       return servers;
+    }
+    if (this.hubMcpBlockedBySandbox()) {
+      revokeBridgeKeysForSession(this.sid);
+      const kept: ResolvedMcpServer[] = [];
+      for (const s of servers) {
+        if (s.placement === 'hub') {
+          this.sandboxMcpSkips.push({ id: s.id, reason: 'sandbox_internet_off' });
+        } else {
+          kept.push(s);
+        }
+      }
+      return kept;
     }
     return bridgeServers(servers, {
       conversationId: this.conversationId,
@@ -308,6 +347,22 @@ export class RemoteAdapterProxy implements AgentAdapter {
     }, timeoutMs);
   }
 
+  private assertCustomFeatures(): void {
+    if (!this.opts.custom) return;
+    const hello = this.link.hello();
+    if (!hostHasFeature(hello, 'sandbox_masks')) {
+      throw new RpcError('node_update_required', 'Update tierwyn node on this host to use Custom sandbox.');
+    }
+    if (this.opts.custom.net) {
+      if (!hostHasFeature(hello, 'sandbox_net')) {
+        throw new RpcError('node_update_required', 'Update tierwyn node on this host to use Controlled network.');
+      }
+      if (hello?.sandbox?.netAvailable !== true) {
+        throw new RpcError('sandbox_net_unavailable', 'Controlled network is unavailable on this remote host.');
+      }
+    }
+  }
+
   async start(config: SessionConfig): Promise<void> {
     this.sid = config.sessionId;
     this.conversationId = config.conversationId;
@@ -318,18 +373,14 @@ export class RemoteAdapterProxy implements AgentAdapter {
     if (this.opts.sandboxPaths?.length && !hostHasFeature(this.link.hello(), 'sandbox_paths')) {
       throw new RpcError('node_update_required', 'node_update_required');
     }
-    if (this.opts.custom && !hostHasFeature(this.link.hello(), 'sandbox_masks')) {
-      throw new RpcError('node_update_required', 'Update tierwyn node on this host to use Custom sandbox.');
-    }
+    this.assertCustomFeatures();
     this.unsub?.();
     this.unsub = this.link.subscribe(this.sid, (f) => this.onFrame(f));
     try {
       // Push per-agent vault env before the node spawns any child for this session.
       await this.opts.prepareEnv?.();
       // Re-check live hello after the await in case the node reconnected as an older build.
-      if (this.opts.custom && !hostHasFeature(this.link.hello(), 'sandbox_masks')) {
-        throw new RpcError('node_update_required', 'Update tierwyn node on this host to use Custom sandbox.');
-      }
+      this.assertCustomFeatures();
       await this.link.request('session.create', {
         sid: this.sid,
         agentType: this.agentType,
@@ -355,12 +406,10 @@ export class RemoteAdapterProxy implements AgentAdapter {
     this.link.setSteerSource(this.sid, getNextSteer);
     try {
       const r = await this.sessionCall('start', [wire]);
-      // Node-side stdio preflight skips (binary/cwd) — surfaced to the operator via /mcp.
-      recordHostMcpSkips(
-        config.conversationId,
-        (r as { mcpSkipped?: Array<{ id: string; reason: 'command_not_found_on_host' | 'cwd_outside_roots' }> } | undefined)
-          ?.mcpSkipped ?? [],
-      );
+      // Node-side stdio preflight skips (binary/cwd) + hub sandbox skips — surfaced via /mcp.
+      const nodeSkips = (r as { mcpSkipped?: Array<{ id: string; reason: 'command_not_found_on_host' | 'cwd_outside_roots' }> } | undefined)
+        ?.mcpSkipped ?? [];
+      recordHostMcpSkips(config.conversationId, [...this.sandboxMcpSkips, ...nodeSkips]);
     } catch (err) {
       revokeBridgeKeysForSession(this.sid);
       this.link.setSteerSource(this.sid, undefined);
@@ -423,11 +472,42 @@ export class RemoteAdapterProxy implements AgentAdapter {
     }
   }
 
+  turnDenied(): string[] {
+    return [...this.netDenied];
+  }
+
+  turnBlocked(): string[] {
+    return [...this.netBlocked];
+  }
+
+  resetTurnDenied(): void {
+    this.netDenied.clear();
+    this.netBlocked.clear();
+  }
+
+  /** No-op: the remote node owns the real bridge lifecycle. */
+  async close(): Promise<void> {}
+
+  private ingestNetReport(raw: unknown): void {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+    const report = raw as { denied?: unknown; blocked?: unknown };
+    for (const h of sanitiseHostList(report.denied)) {
+      if (this.netDenied.size < DENIED_CAP) this.netDenied.add(h);
+    }
+    for (const h of sanitiseHostList(report.blocked)) {
+      if (this.netBlocked.size < DENIED_CAP) this.netBlocked.add(h);
+    }
+  }
+
   private onFrame(f: Extract<NodeFrame, { sid: string }>): void {
     // ponytail: live list is hub-local only — do not forward adapter `'commands'`
-    if (f.t === 'ev') this.emitter.emit('event', f.ev);
-    else if (f.t === 'err') this.emitter.emit('error', new Error(f.message));
-    else if (f.t === 'end') {
+    if (f.t === 'ev') {
+      if (f.net) this.ingestNetReport(f.net);
+      this.emitter.emit('event', f.ev);
+    } else if (f.t === 'err') {
+      if (f.net) this.ingestNetReport(f.net);
+      this.emitter.emit('error', new Error(f.message));
+    } else if (f.t === 'end') {
       revokeBridgeKeysForSession(this.sid);
       this.emitter.emit('end');
       this.link.setSteerSource(this.sid, undefined);

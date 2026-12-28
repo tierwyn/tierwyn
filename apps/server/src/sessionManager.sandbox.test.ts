@@ -927,5 +927,137 @@ describe('sessionManager sandbox', () => {
       expect(listEventsForSession(db, sid).some((e) => e.type === 'error'
         && String((e.payload as { message?: string }).message).includes('Update tierwyn node'))).toBe(true);
     });
+
+    it('Phase 3b: remote controlled network forwards custom.net, skips hub bridge, sets providerWebOff, and emits blocked-host notice', async () => {
+      const db = setup();
+      const host = createPendingHost(db, 'vm-net', 'hash', Date.now() + 60_000);
+      db.prepare("UPDATE remote_hosts SET status = 'trusted' WHERE id = ?").run(host.id);
+      const project = createProject(db, { name: 'RemNet', rootPath: '/srv/app', remoteHostId: host.id });
+      updateProject(db, project.id, {
+        sandbox: 'custom',
+        sandboxCustom: {
+          networkMode: 'controlled',
+          network: { public: false, private: false, localRules: [] },
+          masks: ['.env'],
+        },
+      });
+      const conv = createConversation(db, { projectId: project.id, title: 'c' });
+      const seenFactory: AdapterFactoryOpts[] = [];
+      const seenStartConfigs: SessionConfig[] = [];
+      const prepareNetSpy = vi.fn(() => { throw new Error('hub bridge must not run for remote projects'); });
+      const emitter = new EventEmitter();
+      const fakeRemoteAdapter = {
+        start: async (cfg: SessionConfig) => { seenStartConfigs.push(cfg); },
+        sendPrompt: async () => {
+          emitter.emit('event', { type: 'status', sessionId: 's', seq: 1, ts: 1, payload: { status: 'done' } });
+          emitter.emit('end');
+        },
+        streamEvents: () => emitter,
+        stop: async () => {},
+        listSessions: async () => [],
+        loadSession: async () => {},
+        listModels: async () => [],
+        turnDenied: () => ['blocked.remote.example'],
+        turnBlocked: () => ['blocked.remote.example'],
+        resetTurnDenied: () => {},
+        close: async () => {},
+      };
+      registry.setRemoteFactory((_t, opts) => {
+        seenFactory.push(opts);
+        return fakeRemoteAdapter;
+      });
+      const hostView: RemoteHostView = {
+        id: host.id,
+        name: 'vm-net',
+        state: 'connected',
+        allowMcpSecrets: true,
+        allowAgentEnvSecrets: false,
+        createdAt: Date.now(),
+        hello: {
+          agents: { 'claude-code': { installed: true, methods: [] } },
+          models: { 'claude-code': [] },
+          features: ['sandbox', 'sandbox_masks', 'sandbox_net', 'trust_repo_config'],
+          sandbox: { policy: 'allow', available: true, netAvailable: true },
+        },
+      };
+      const sm = new SessionManager({
+        broadcast: () => {},
+        getDb: () => db,
+        remoteHosts: { view: () => hostView },
+        prepareProjectNet: prepareNetSpy as never,
+      } as never);
+
+      const sid = await sm.handlePrompt({
+        projectId: project.id, conversationId: conv.id, agent: 'claude-code',
+        model: 'claude-sonnet', profileId: 'claude-code:sonnet-4.6', text: 'hi',
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(prepareNetSpy).not.toHaveBeenCalled();
+      expect(seenFactory[0]?.sandboxCustom?.net).toMatchObject({
+        network: { public: false, private: false, localRules: [] },
+        projectId: project.id,
+        conversationId: conv.id,
+      });
+      expect(seenStartConfigs[0]?.providerWebOff).toBe(true);
+      const events = listEventsForSession(db, sid);
+      expect(events.some((e) => e.type === 'message'
+        && String((e.payload as { chunk?: string }).chunk).includes('`blocked.remote.example`'))).toBe(true);
+    });
+
+    it('Phase 3b: remote controlled network fails closed when node lacks sandbox_net or netAvailable', async () => {
+      const db = setup();
+      const host = createPendingHost(db, 'vm-3a', 'hash', Date.now() + 60_000);
+      db.prepare("UPDATE remote_hosts SET status = 'trusted' WHERE id = ?").run(host.id);
+      const project = createProject(db, { name: 'Rem3a', rootPath: '/srv/app', remoteHostId: host.id });
+      updateProject(db, project.id, {
+        sandbox: 'custom',
+        sandboxCustom: {
+          networkMode: 'controlled',
+          network: { public: false, private: false, localRules: [] },
+          masks: [],
+        },
+      });
+      const conv = createConversation(db, { projectId: project.id, title: 'c' });
+      const factorySpy = vi.fn(() => { throw new Error('should not be called'); });
+      registry.setRemoteFactory(factorySpy);
+      const hostView: RemoteHostView = {
+        id: host.id,
+        name: 'vm-3a',
+        state: 'connected',
+        allowMcpSecrets: true,
+        allowAgentEnvSecrets: false,
+        createdAt: Date.now(),
+        hello: {
+          agents: { 'claude-code': { installed: true, methods: [] } },
+          models: { 'claude-code': [] },
+          features: ['sandbox', 'sandbox_masks', 'trust_repo_config'],
+          sandbox: { policy: 'allow', available: true },
+        },
+      };
+      const sm = new SessionManager({
+        broadcast: () => {},
+        getDb: () => db,
+        remoteHosts: { view: () => hostView },
+      } as never);
+
+      const sid1 = await sm.handlePrompt({
+        projectId: project.id, conversationId: conv.id, agent: 'claude-code',
+        model: 'claude-sonnet', profileId: 'claude-code:sonnet-4.6', text: 'hi',
+      });
+      expect(factorySpy).not.toHaveBeenCalled();
+      expect(listEventsForSession(db, sid1).some((e) => e.type === 'error'
+        && String((e.payload as { message?: string }).message).includes('Update tierwyn node'))).toBe(true);
+
+      // Now advertise sandbox_net but netAvailable: false
+      hostView.hello.features = ['sandbox', 'sandbox_masks', 'sandbox_net', 'trust_repo_config'];
+      hostView.hello.sandbox = { policy: 'allow', available: true, netAvailable: false };
+      const sid2 = await sm.handlePrompt({
+        projectId: project.id, conversationId: conv.id, agent: 'claude-code',
+        model: 'claude-sonnet', profileId: 'claude-code:sonnet-4.6', text: 'hi',
+      });
+      expect(factorySpy).not.toHaveBeenCalled();
+      expect(listEventsForSession(db, sid2).some((e) => e.type === 'error'
+        && String((e.payload as { message?: string }).message).includes('Controlled network is unavailable'))).toBe(true);
+    });
   });
 });

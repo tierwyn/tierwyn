@@ -149,7 +149,8 @@ export type ResolvedMcpSkipReason =
   | 'hub_placement_unsupported'
   | 'hub_cwd_unresolvable'
   | 'command_not_found_on_host'
-  | 'cwd_outside_roots';
+  | 'cwd_outside_roots'
+  | 'sandbox_internet_off';
 
 /** Server-internal: secret values inline in memory only. Never serialise to clients or logs. */
 export interface ResolvedMcpServer {

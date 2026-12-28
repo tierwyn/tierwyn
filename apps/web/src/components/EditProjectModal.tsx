@@ -18,7 +18,12 @@ import {
 } from '@tierwyn/shared';
 import { api, previewProjectSandboxMasks, testProjectNetwork, type ProjectSandboxMaskPreview } from '../api.js';
 import { MAX_PROJECT_NAME_LENGTH, splitProjectEdit, moveErrorMessage, customConfigUnreadable, customDraft } from '../projectEdit.js';
-import { customSandboxDisabledReason, PROJECT_MASK_PLACEHOLDER, projectSandboxInheritLabel } from '../sandboxControl.js';
+import {
+  customNetworkDisabledReason,
+  customSandboxDisabledReason,
+  PROJECT_MASK_PLACEHOLDER,
+  projectSandboxInheritLabel,
+} from '../sandboxControl.js';
 import { ProjectNetworkSection } from './ProjectNetworkSection.js';
 import { TrifectaConfirm } from './TrifectaConfirm.js';
 import { ProjectAgentAccess } from './ProjectAgentAccess.js';
@@ -98,6 +103,7 @@ export function EditProjectModal({ project, remoteHost, onClose, onSaved, onOpen
   }, []);
 
   const customDisabledReason = customSandboxDisabledReason(project.remoteHostId, remoteHost?.hello);
+  const customNetDisabledReason = customNetworkDisabledReason(project.remoteHostId, remoteHost?.hello);
   const remoteHostOffline = Boolean(project.remoteHostId && remoteHost?.state !== 'connected');
 
   useEffect(() => {
@@ -405,17 +411,18 @@ export function EditProjectModal({ project, remoteHost, onClose, onSaved, onOpen
                     The saved custom rules could not be read, so sessions will not start. The settings below are defaults (no masks, host network) and are saved only if you change them.
                   </div>
                 )}
-                {sandbox === 'custom' && project.remoteHostId && (
+                {sandbox === 'custom' && customNetDisabledReason && (
                   <div className="modal-hint" style={{ marginTop: 8 }}>
-                    Network rules for remote hosts are not available yet.
+                    {customNetDisabledReason}.
                   </div>
                 )}
-                {sandbox === 'custom' && !project.remoteHostId && (
+                {sandbox === 'custom' && !customNetDisabledReason && (
                   <ProjectNetworkSection
                     config={sandboxCustom}
                     onChange={editCustom}
                     disabled={saving}
                     hasRwPaths={sandboxPaths.some((p) => p.mode === 'rw')}
+                    hostName={project.remoteHostId ? (remoteHost?.name ?? 'this remote host') : undefined}
                     onTest={(target) => testProjectNetwork(project.id, {
                       ...target,
                       // Half-typed rows would fail validation and hide the answer.
@@ -623,8 +630,10 @@ export function EditProjectModal({ project, remoteHost, onClose, onSaved, onOpen
         {confirming === 'plugins' && (
           <TrifectaConfirm
             phrase={PROJECT_PLUGINS_CONFIRM}
-            title="Allow hub plugin calls with Internet off?"
-            body="Plugins run on this computer with its normal network access. An agent in this project could use an enabled plugin (such as web scraping) to fetch pages or send out anything it can read, even with Internet off."
+            title={project.remoteHostId ? 'Allow hub plugins and MCP with Internet off?' : 'Allow hub plugin calls with Internet off?'}
+            body={project.remoteHostId
+              ? 'Plugins and hub MCP servers still run on the hub with its normal network access. An agent in this project could use an enabled plugin or hub MCP server (such as web scraping) to fetch pages or send out anything it can read, even with Internet off.'
+              : 'Plugins run on this computer with its normal network access. An agent in this project could use an enabled plugin (such as web scraping) to fetch pages or send out anything it can read, even with Internet off.'}
             busy={saving}
             onConfirm={(phrase) => {
               setAcceptedPluginsConfirm(phrase);

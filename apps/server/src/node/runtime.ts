@@ -31,6 +31,8 @@ import type {
   ResolvedMcpServer,
   SandboxMasksPreviewParams,
   SandboxMasksPreviewResult,
+  SandboxNetTestParams,
+  SandboxNetTestResult,
   SchedulePackFilesParams,
   SchedulePackFilesResult,
   SessionConfig,
@@ -46,6 +48,7 @@ import {
   NODE_FILE_CHUNK_BYTES,
   NODE_FILE_MAX_BYTES,
   PACK_SLUG_RE,
+  PROJECT_CONTROLLED_NET_UNSUPPORTED,
   sanitiseProjectSandboxConfig,
   SESSION_CALL_METHODS,
 } from '@tierwyn/shared';
@@ -66,7 +69,12 @@ import { applyNodeSandboxPolicy, pathUnderRoots, type NodeConfig } from './polic
 import { applyNodeSandboxPaths, nodeHardDenyPaths } from './sandboxPaths.js';
 import { type CustomPathCtx } from '../sandbox/customPaths.js';
 import { hasSandboxProfile } from '../sandbox/profiles.js';
-import { bwrapAvailable } from '../sandbox/bwrap.js';
+import { bwrapAvailable, type SandboxNetLaunch } from '../sandbox/bwrap.js';
+import { nodeBridgeRunRoot, type NetBridge, type startNetBridge } from '../sandbox/netBridge.js';
+import { isolatedSandboxReady } from '../sandbox/netLaunch.js';
+import { classifyIp, hubOwnAddresses, testEgressTarget } from '../sandbox/netPolicy.js';
+import { prepareProjectNet, projectNetworkEgress } from '../sandbox/projectLaunch.js';
+import { buildChildEnv } from '../childEnv.js';
 import { inspectProjectMasks } from '../super/masks.js';
 import { fsClone, fsMkdir } from './clone.js';
 import { fsMove } from './move.js';
@@ -76,7 +84,9 @@ import { gitCall } from './gitCall.js';
 import { fileURLToPath } from 'url';
 import { accessSync, constants as FS, existsSync, statSync, type Stats } from 'fs';
 import { lstat, open, realpath, rename, stat, unlink, type FileHandle } from 'fs/promises';
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
+import { promises as dns } from 'dns';
+import net from 'net';
 import { dirname, extname, isAbsolute, join, resolve, sep } from 'path';
 import { homedir } from 'os';
 import { O_NONBLOCK, O_RDONLY, X_OK } from 'node:constants';
@@ -100,6 +110,20 @@ export interface NodeRuntimeDeps {
     keyPath?: string;
   };
   sandboxAvailable?: () => boolean;
+  /** Controlled-network readiness probe (bwrap + --unshare-net + forwarder.mjs). */
+  sandboxNetAvailable?: () => boolean;
+  /** Node's local tunnel listen port (used as hubPort for the controlled-network bridge). */
+  listenPort?: number;
+  /** Hub URL from node.json; its private addresses are blocked alongside the node's own addresses. */
+  hubUrl?: string;
+  /** Host-specific unix socket folder for controlled-network bridges. */
+  bridgeRunRoot?: string;
+  /** Test seam for starting a controlled-network bridge. */
+  startBridge?: typeof startNetBridge;
+  /** Test seam for DNS lookup in sandbox.netTest. */
+  lookup?: (host: string) => Promise<string>;
+  /** Test seam for resolving hubUrl hostnames into blocked addresses. */
+  lookupAll?: (host: string) => Promise<string[]>;
   artifactsRoot?: string;
   /** Node config directory (`TIERWYN_NODE_DIR`); extra hard-deny when set. */
   nodeDir?: string;
@@ -184,6 +208,7 @@ interface Sess {
   dead: boolean;
   mcpSkipped?: McpPreflightSkip[];
   agentType: string;
+  bridge?: NetBridge;
 }
 
 type StartWire = SessionConfig & { hasSteerSource?: boolean };
@@ -245,7 +270,9 @@ function defaultSpawnUpdate(argv: string[]): void {
 export class NodeRuntime {
   private peer: RpcPeer | undefined;
   private readonly sessions = new Map<string, Sess>();
+  private readonly pendingSessions = new Map<string, { cancelled: boolean }>();
   private readonly tombstones = new Map<string, Sess>();
+  private lastHubAddrs?: { host: string; addrs: string[] };
   private readonly installs = new Set<string>();
   private readonly loginRunner: LoginRunner;
   private emitLoginEvent?: (ev: AgentsLoginEvent) => void;
@@ -339,6 +366,7 @@ export class NodeRuntime {
       'schedule.packFiles': async (p) => this.schedulePackFiles(p),
       'agentEnv.sync': async (p) => this.agentEnvSync(p),
       'sandbox.masksPreview': async (p) => this.sandboxMasksPreview(p),
+      'sandbox.netTest': (p) => this.sandboxNetTest(p),
     };
     for (const m of HUB_TO_NODE_METHODS) {
       if (!h[m]) h[m] = async () => { throw new RpcError('no_method', m); };
@@ -372,6 +400,7 @@ export class NodeRuntime {
       }
       return redactFrame(f, secrets);
     };
+    for (const pending of this.pendingSessions.values()) pending.cancelled = true;
     for (const s of this.sessions.values()) {
       if (s.grace) clearTimeout(s.grace);
       s.grace = setTimeout(() => { void this.dropSession(s.sid); }, this.graceMs);
@@ -381,6 +410,7 @@ export class NodeRuntime {
 
   detach(): void {
     this.peer = undefined;
+    for (const pending of this.pendingSessions.values()) pending.cancelled = true;
     for (const s of this.sessions.values()) {
       if (s.grace) clearTimeout(s.grace);
       s.grace = setTimeout(() => { void this.dropSession(s.sid); }, this.graceMs);
@@ -389,6 +419,23 @@ export class NodeRuntime {
 
   sessionIds(): string[] {
     return [...this.sessions.keys()];
+  }
+
+  /** Stop all live sessions, tombstones, and cancel in-flight creates (used on node shutdown). */
+  async closeAll(): Promise<void> {
+    for (const pending of this.pendingSessions.values()) pending.cancelled = true;
+    const all = [...this.sessions.values(), ...this.tombstones.values()];
+    this.sessions.clear();
+    this.tombstones.clear();
+    await Promise.all(all.map(async (sess) => {
+      sess.dead = true;
+      this.cleanupTemps(sess);
+      if (sess.grace) {
+        clearTimeout(sess.grace);
+        sess.grace = undefined;
+      }
+      await this.stopAdapter(sess);
+    }));
   }
 
   private async selfUpdate(): Promise<{ started: true; fromSha: string }> {
@@ -441,10 +488,10 @@ export class NodeRuntime {
       };
     };
     this.assertAgentAllowed(agentType);
-    if (this.sessions.size >= this.deps.policy.maxSessions) {
+    if (this.sessions.size + this.pendingSessions.size >= this.deps.policy.maxSessions) {
       throw new RpcError('max_sessions', 'max sessions reached');
     }
-    if (this.sessions.has(sid)) {
+    if (this.sessions.has(sid) || this.pendingSessions.has(sid)) {
       throw new RpcError('session_exists', sid);
     }
     if (this.tombstones.has(sid)) this.dropTombstone(sid);
@@ -457,12 +504,23 @@ export class NodeRuntime {
     if (sandbox && !hasSandboxProfile(agentType)) {
       throw new RpcError('sandbox_unsupported_agent', 'sandbox_unsupported_agent');
     }
-    let validatedCustom: { projectName: string; masks: string[] } | undefined;
+    let validatedCustom: ValidatedNodeCustomSandbox | undefined;
     if (factoryOpts?.custom !== undefined) {
       if (!sandbox) {
         throw new RpcError('sandbox_custom_invalid', 'custom sandbox requires sandbox to be enabled');
       }
       validatedCustom = validateNodeCustomSandbox(factoryOpts.custom);
+      if (validatedCustom.net) {
+        if (Object.hasOwn(PROJECT_CONTROLLED_NET_UNSUPPORTED, agentType)) {
+          throw new RpcError('sandbox_net_unavailable', `Custom sandbox cannot start: ${PROJECT_CONTROLLED_NET_UNSUPPORTED[agentType]}`);
+        }
+        const netReady = this.deps.sandboxNetAvailable
+          ? this.deps.sandboxNetAvailable()
+          : isolatedSandboxReady().ok;
+        if (!netReady) {
+          throw new RpcError('sandbox_net_unavailable', 'Controlled network is unavailable on this remote host.');
+        }
+      }
     }
     const home = this.deps.nativeHome ?? homedir();
     const roots = this.deps.policy.roots;
@@ -491,45 +549,122 @@ export class NodeRuntime {
       factoryOpts?.interactionMode === 'prompt'
         ? factoryOpts.interactionMode
         : undefined;
-    const adapter = this.deps.create(agentType, {
-      ...(interactionMode ? { interactionMode } : {}),
-      sandbox,
-      sandboxPaths,
-      sandboxRoots: roots,
-      sandboxDeny: extraDeny.length ? extraDeny : undefined,
-      ...(validatedCustom?.masks.length
-        ? { sandboxMasks: validatedCustom.masks, sandboxProjectName: validatedCustom.projectName }
-        : {}),
-    });
-    const sess: Sess = {
-      sid,
-      adapter,
-      seq: 0,
-      buffer: [],
-      bufferBytes: 0,
-      secrets: [],
-      temps: [],
-      paused: false,
-      dead: false,
-      agentType,
-    };
-    this.wire(sess);
-    this.sessions.set(sid, sess);
-    return { ok: true };
+
+    const pending = { cancelled: false };
+    this.pendingSessions.set(sid, pending);
+    let bridge: NetBridge | undefined;
+    let netLaunch: SandboxNetLaunch | undefined;
+    try {
+      if (validatedCustom?.net) {
+        const runRoot = this.deps.bridgeRunRoot ?? nodeBridgeRunRoot();
+        const bridgeSid = bridgeSessionKey(runRoot, sid);
+        const hubAddrs = await this.resolveBlockedAddrs(validatedCustom.net.network.private === true);
+        if (pending.cancelled) {
+          throw new RpcError('session_dropped', 'session dropped during create');
+        }
+        const netReadyFn = this.deps.sandboxNetAvailable
+          ? () => (this.deps.sandboxNetAvailable!() ? { ok: true } : { ok: false, reason: 'controlled network unavailable' })
+          : isolatedSandboxReady;
+        try {
+          const prepared = await prepareProjectNet(
+            {
+              network: validatedCustom.net.network,
+              ...(validatedCustom.net.hubPlugins ? { hubPlugins: true } : {}),
+              projectId: validatedCustom.net.projectId,
+              conversationId: validatedCustom.net.conversationId,
+              sessionId: bridgeSid,
+              agentType,
+              model: validatedCustom.net.model,
+              hubPort: this.deps.listenPort ?? 8788,
+              runRoot,
+              hubAddrs,
+              remote: true,
+            },
+            {
+              ready: netReadyFn,
+              ...(this.deps.startBridge ? { startBridge: this.deps.startBridge } : {}),
+            },
+          );
+          bridge = prepared.bridge;
+          netLaunch = prepared.net;
+        } catch (err) {
+          if (err instanceof RpcError) throw err;
+          throw new RpcError('sandbox_net_unavailable', err instanceof Error ? err.message : String(err));
+        }
+        if (pending.cancelled) {
+          await bridge.close().catch(() => { /* ignore */ });
+          throw new RpcError('session_dropped', 'session dropped during create');
+        }
+      }
+
+      let adapter: AgentAdapter;
+      try {
+        adapter = this.deps.create(agentType, {
+          ...(interactionMode ? { interactionMode } : {}),
+          sandbox,
+          sandboxPaths,
+          sandboxRoots: roots,
+          sandboxDeny: extraDeny.length ? extraDeny : undefined,
+          ...(validatedCustom?.masks.length
+            ? { sandboxMasks: validatedCustom.masks, sandboxProjectName: validatedCustom.projectName }
+            : {}),
+          ...(netLaunch ? { net: netLaunch } : {}),
+        });
+      } catch (err) {
+        await bridge?.close().catch(() => { /* ignore */ });
+        throw err;
+      }
+
+      const sess: Sess = {
+        sid,
+        adapter,
+        seq: 0,
+        buffer: [],
+        bufferBytes: 0,
+        secrets: [],
+        temps: [],
+        paused: false,
+        dead: false,
+        agentType,
+        ...(bridge ? { bridge } : {}),
+      };
+      this.wire(sess);
+      this.sessions.set(sid, sess);
+      return { ok: true };
+    } finally {
+      this.pendingSessions.delete(sid);
+    }
   }
 
   private wire(sess: Sess): void {
     const em = sess.adapter.streamEvents();
+    const snapshotNet = (): { denied: string[]; blocked: string[] } | undefined => {
+      if (!sess.bridge) return undefined;
+      const denied = sess.bridge.turnDenied();
+      const blocked = sess.bridge.turnBlocked();
+      return denied.length || blocked.length ? { denied, blocked } : undefined;
+    };
     em.on('event', (ev) => {
-      this.push(sess, { t: 'ev', sid: sess.sid, seq: ++sess.seq, ev });
+      const terminalStatus = ev.type === 'status' && (ev.payload.status === 'done' || ev.payload.status === 'error');
+      const netReport = (ev.type === 'error' || terminalStatus) ? snapshotNet() : undefined;
+      this.push(sess, {
+        t: 'ev',
+        sid: sess.sid,
+        seq: ++sess.seq,
+        ev,
+        ...(netReport ? { net: netReport } : {}),
+      });
+      if (terminalStatus) sess.bridge?.resetTurnDenied();
       this.maybeCtx(sess);
     });
     em.on('error', (err: Error) => {
+      const netReport = snapshotNet();
       this.push(sess, {
         t: 'err',
         sid: sess.sid,
         seq: ++sess.seq,
         message: err instanceof Error ? err.message : String(err),
+        ...(netReport ? { net: netReport } : {}),
       });
       this.maybeCtx(sess);
     });
@@ -572,7 +707,10 @@ export class NodeRuntime {
       if (method === 'start') {
         callArgs = [this.prepareStart(sess, callArgs[0] as StartWire)];
       } else if (method === 'sendPrompt' || method === 'steer') {
+        sess.bridge?.resetTurnDenied();
         callArgs = this.materialiseArgs(sess, callArgs);
+      } else if (method === 'runCommand') {
+        sess.bridge?.resetTurnDenied();
       } else if (method === 'setMcpServersLive') {
         const pre = preflightMcp(callArgs[0] as ResolvedMcpServer[] | undefined, this.deps.policy.roots);
         callArgs = [pre.kept];
@@ -695,6 +833,31 @@ export class NodeRuntime {
     } finally {
       try { await adapter.stop(); } catch { /* throwaway */ }
     }
+  }
+
+  private async sandboxNetTest(p: unknown): Promise<SandboxNetTestResult> {
+    const req = (p ?? {}) as Partial<SandboxNetTestParams>;
+    const parsed = sanitiseProjectSandboxConfig({ networkMode: 'controlled', network: req.network });
+    if (!parsed.ok) {
+      throw new RpcError('sandbox_custom_invalid', parsed.error);
+    }
+    const agentType = typeof req.agentType === 'string' && req.agentType.trim() ? req.agentType.trim() : undefined;
+    const model = typeof req.model === 'string' && req.model.trim() ? req.model.trim() : undefined;
+    const egress = projectNetworkEgress(
+      parsed.value.network,
+      agentType,
+      model,
+      agentType ? buildChildEnv(undefined, undefined, agentType) : undefined,
+    );
+    const hubAddrs = await this.resolveBlockedAddrs(parsed.value.network.private === true);
+    const result = await testEgressTarget(
+      { host: req.host, port: req.port },
+      egress,
+      this.deps.lookup,
+      hubAddrs,
+    );
+    if (!result) throw new RpcError('bad_request', 'host and port required');
+    return result;
   }
 
   private sandboxMasksPreview(p: unknown): SandboxMasksPreviewResult {
@@ -1073,9 +1236,50 @@ export class NodeRuntime {
 
   private async stopAdapter(sess: Sess): Promise<void> {
     try { await sess.adapter.stop(); } catch { /* ignore */ }
+    try { await sess.bridge?.close(); } catch { /* ignore */ }
+  }
+
+  private async resolveBlockedAddrs(requireResolved: boolean): Promise<Set<string>> {
+    const out = hubOwnAddresses();
+    const hubUrl = this.deps.hubUrl;
+    if (!hubUrl) return out;
+    let host: string;
+    try {
+      host = new URL(hubUrl).hostname.replace(/^\[|\]$/g, '');
+    } catch {
+      return out;
+    }
+    if (!host) return out;
+    const empty = new Set<string>();
+    const add = (addr: string) => {
+      if (classifyIp(addr, empty) === 'private') out.add(addr);
+    };
+    if (net.isIP(host)) {
+      add(host);
+      return out;
+    }
+    try {
+      const addrs = this.deps.lookupAll
+        ? await this.deps.lookupAll(host)
+        : (await dns.lookup(host, { all: true })).map((r) => r.address);
+      this.lastHubAddrs = { host, addrs };
+      for (const a of addrs) add(a);
+    } catch {
+      if (this.lastHubAddrs?.host === host) {
+        for (const a of this.lastHubAddrs.addrs) add(a);
+      } else if (requireResolved) {
+        throw new RpcError(
+          'sandbox_net_unavailable',
+          'Could not resolve hub address to protect it from Local network rules.',
+        );
+      }
+    }
+    return out;
   }
 
   private async dropSession(sid: string): Promise<void> {
+    const pending = this.pendingSessions.get(sid);
+    if (pending) pending.cancelled = true;
     const sess = this.sessions.get(sid) ?? this.tombstones.get(sid);
     if (!sess) return;
     this.release(sess, false);
@@ -1198,21 +1402,73 @@ function redactValue(value: unknown, secrets: string[]): unknown {
   return value;
 }
 
-function validateNodeCustomSandbox(raw: unknown): { projectName: string; masks: string[] } {
+type ValidatedNodeCustomSandbox = {
+  projectName: string;
+  masks: string[];
+  net?: NonNullable<NodeCustomSandbox['net']>;
+};
+
+function isSafePathId(v: unknown): v is string {
+  return typeof v === 'string' && v.length > 0 && v.length <= 200
+    && !v.includes('/') && !v.includes('\\') && !v.includes('\0') && !v.includes('..');
+}
+
+function bridgeSessionKey(runRoot: string, sid: string): string {
+  const maxBytes = 104;
+  const safe = /^[A-Za-z0-9_-]+$/.test(sid) ? sid : createHash('sha256').update(sid).digest('hex').slice(0, 16);
+  if (Buffer.byteLength(join(runRoot, safe, 'proxy.sock'), 'utf8') <= maxBytes) return safe;
+  const hashed = createHash('sha256').update(sid).digest('hex').slice(0, 16);
+  if (Buffer.byteLength(join(runRoot, hashed, 'proxy.sock'), 'utf8') <= maxBytes) return hashed;
+  throw new RpcError('sandbox_net_unavailable', 'Controlled network socket path exceeds Unix limit');
+}
+
+function validateNodeCustomSandbox(raw: unknown): ValidatedNodeCustomSandbox {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new RpcError('sandbox_custom_invalid', 'custom sandbox must be an object');
   }
   const c = raw as Record<string, unknown>;
-  if (c.net !== undefined) {
-    throw new RpcError('sandbox_net_unavailable', 'Controlled network is not available on this remote host yet');
-  }
   if (typeof c.projectName !== 'string' || !c.projectName.trim() || c.projectName.length > 200) {
     throw new RpcError('sandbox_custom_invalid', 'projectName must be a non-empty string');
   }
   if (!Array.isArray(c.masks) || c.masks.some((m) => typeof m !== 'string')) {
     throw new RpcError('sandbox_custom_invalid', 'masks must be an array of strings');
   }
-  const parsed = sanitiseProjectSandboxConfig({ networkMode: 'host', masks: c.masks });
+  let netCfg: NonNullable<NodeCustomSandbox['net']> | undefined;
+  let networkInput: unknown;
+  let hubPlugins: boolean | undefined;
+  if (c.net !== undefined) {
+    if (!c.net || typeof c.net !== 'object' || Array.isArray(c.net)) {
+      throw new RpcError('sandbox_custom_invalid', 'custom.net must be an object');
+    }
+    const n = c.net as Record<string, unknown>;
+    if (!isSafePathId(n.projectId)) {
+      throw new RpcError('sandbox_custom_invalid', 'custom.net.projectId is invalid');
+    }
+    if (!isSafePathId(n.conversationId)) {
+      throw new RpcError('sandbox_custom_invalid', 'custom.net.conversationId is invalid');
+    }
+    if (n.model !== undefined && (typeof n.model !== 'string' || n.model.length > 200)) {
+      throw new RpcError('sandbox_custom_invalid', 'custom.net.model must be a string');
+    }
+    if (n.hubPlugins !== undefined && typeof n.hubPlugins !== 'boolean') {
+      throw new RpcError('sandbox_custom_invalid', 'custom.net.hubPlugins must be a boolean');
+    }
+    networkInput = n.network;
+    hubPlugins = n.hubPlugins === true ? true : undefined;
+    netCfg = {
+      network: undefined as unknown as NonNullable<NodeCustomSandbox['net']>['network'],
+      ...(hubPlugins ? { hubPlugins: true as const } : {}),
+      projectId: n.projectId,
+      conversationId: n.conversationId,
+      ...(typeof n.model === 'string' && n.model.trim() ? { model: n.model.trim() } : {}),
+    };
+  }
+  const parsed = sanitiseProjectSandboxConfig({
+    networkMode: netCfg ? 'controlled' : 'host',
+    masks: c.masks,
+    ...(netCfg ? { network: networkInput } : {}),
+    ...(hubPlugins ? { hubPlugins: true } : {}),
+  });
   if (!parsed.ok) {
     throw new RpcError('sandbox_custom_invalid', parsed.error);
   }
@@ -1220,5 +1476,10 @@ function validateNodeCustomSandbox(raw: unknown): { projectName: string; masks: 
   if (over) {
     throw new RpcError('sandbox_custom_invalid', over.error);
   }
-  return { projectName: c.projectName.trim(), masks: parsed.value.masks };
+  if (netCfg) netCfg.network = parsed.value.network;
+  return {
+    projectName: c.projectName.trim(),
+    masks: parsed.value.masks,
+    ...(netCfg ? { net: netCfg } : {}),
+  };
 }

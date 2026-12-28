@@ -887,10 +887,20 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
             };
           }
           const scanRoot = conversation.workdirPath ?? project.rootPath;
+          const controlled = project.sandboxCustom.networkMode === 'controlled';
+          const lastModel = last?.agentModelId ? catalogue.getProfile(last.agentModelId)?.model : undefined;
           if (project.remoteHostId) {
+            const remoteNet = controlled
+              ? {
+                modelHosts: projectNetworkEgress(project.sandboxCustom.network, agentType, lastModel).modelHosts,
+              }
+              : {};
+            const remoteHostMeta = hostRow?.name ? { remoteHostName: hostRow.name } : {};
             if (project.sandboxCustom.masks.length === 0) {
               return {
                 config: project.sandboxCustom,
+                ...remoteNet,
+                ...remoteHostMeta,
                 maskedCount: 0,
                 maskedFilesCount: 0,
                 maskedDirsCount: 0,
@@ -911,6 +921,8 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
                 );
                 return {
                   config: project.sandboxCustom,
+                  ...remoteNet,
+                  ...remoteHostMeta,
                   maskedCount: preview.maskedCount,
                   maskedFilesCount: preview.maskedFilesCount,
                   maskedDirsCount: preview.maskedDirsCount,
@@ -923,6 +935,8 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
             }
             return {
               config: project.sandboxCustom,
+              ...remoteNet,
+              ...remoteHostMeta,
               maskedCount: 0,
               maskedFilesCount: 0,
               maskedDirsCount: 0,
@@ -931,14 +945,13 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
             };
           }
           const info = inspectProjectMasks(scanRoot, project.sandboxCustom.masks, { projectName: project.name });
-          const controlled = project.sandboxCustom.networkMode === 'controlled';
           return {
             config: project.sandboxCustom,
             ...(controlled ? {
               modelHosts: projectNetworkEgress(
                 project.sandboxCustom.network,
                 agentType,
-                last?.agentModelId ? catalogue.getProfile(last.agentModelId)?.model : undefined,
+                lastModel,
                 agentType ? buildChildEnv(undefined, undefined, agentType) : process.env,
               ).modelHosts,
             } : {}),

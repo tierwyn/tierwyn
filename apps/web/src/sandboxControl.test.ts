@@ -4,6 +4,7 @@ import {
   sandboxOriginLabel,
   sandboxEffectiveLabel,
   projectSandboxInheritLabel,
+  customNetworkDisabledReason,
   customSandboxDisabledReason,
   cellSetting,
   setCell,
@@ -241,6 +242,32 @@ describe('sandboxControlState', () => {
     expect(customSandboxDisabledReason('vm-1', { features: ['sandbox', 'sandbox_masks'] })).toBeNull();
     expect(customSandboxDisabledReason('vm-1', { features: ['sandbox'] })).toContain('Update tierwyn node');
     expect(customSandboxDisabledReason('vm-1', undefined)).toContain('Update tierwyn node');
+  });
+
+  it('customNetworkDisabledReason gates remote controlled network on sandbox_net and netAvailable', () => {
+    expect(customNetworkDisabledReason(undefined, undefined)).toBeNull();
+    expect(customNetworkDisabledReason('vm-1', {
+      features: ['sandbox', 'sandbox_masks', 'sandbox_net'],
+      sandbox: { policy: 'allow', available: true, netAvailable: true },
+    })).toBeNull();
+    expect(customNetworkDisabledReason('vm-1', {
+      features: ['sandbox', 'sandbox_masks'],
+      sandbox: { policy: 'allow', available: true },
+    })).toContain('Update tierwyn node');
+    expect(customNetworkDisabledReason('vm-1', {
+      features: ['sandbox', 'sandbox_masks', 'sandbox_net'],
+      sandbox: { policy: 'allow', available: true, netAvailable: false },
+    })).toContain('unavailable');
+  });
+
+  it('projectNetworkSummary replaces "this computer" with hostName and mentions MCP on remote hosts', () => {
+    const offNet = { public: false, private: false, localRules: [] };
+    const remoteOff = projectNetworkSummary(offNet, false, 'build-box');
+    expect(remoteOff).toContain('hub plugins & MCP blocked');
+    expect(remoteOff).toContain('build-box, the hub, and cloud metadata always blocked');
+    expect(remoteOff).not.toContain('this computer');
+    const remoteOptIn = projectNetworkSummary(offNet, true, 'build-box');
+    expect(remoteOptIn).toContain('hub plugins & MCP allowed (opt-in)');
   });
 });
 

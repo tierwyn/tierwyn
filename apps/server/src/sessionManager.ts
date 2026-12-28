@@ -61,7 +61,7 @@ import { buildSuperContext } from './super/context.js';
 import { decideInboxResume, resolveIsolatedResumeOverride, type InboxResumeDecision } from './super/resume.js';
 import { liveEdgeSetHash } from './mesh/edges.js';
 import { flushMeshMailbox } from './mesh/mailbox.js';
-import { globalTasksAllowed, ISOLATED_ADAPTERS, profileAvailableOnHost, superAgentAllowed, unionSandboxPaths, type IsolationNetwork, type RemoteHostView, type ResolvedSandbox, type SandboxPath, type SandboxSetting } from '@tierwyn/shared';
+import { globalTasksAllowed, ISOLATED_ADAPTERS, PROJECT_CONTROLLED_NET_UNSUPPORTED, profileAvailableOnHost, superAgentAllowed, unionSandboxPaths, type IsolationNetwork, type RemoteHostView, type ResolvedSandbox, type SandboxPath, type SandboxSetting } from '@tierwyn/shared';
 import { SandboxError, bwrapAvailable, type SuperSandboxLaunch } from './sandbox/bwrap.js';
 import { RpcError } from './node/rpc.js';
 import { prepareSuperLaunch } from './super/launch.js';
@@ -414,8 +414,8 @@ export interface SessionRecord {
   rulesHash?: string;
   /** Native CLI helper taskIds currently running in this session. */
   runningHelpers?: Set<string>;
-  /** Super Agent unix-socket bridge; closed in cleanup(). */
-  superBridge?: SuperBridge;
+  /** Super Agent / isolated / project-custom unix-socket bridge (or remote proxy view); closed in cleanup(). */
+  superBridge?: Pick<SuperBridge, 'turnDenied' | 'turnBlocked' | 'resetTurnDenied' | 'close'>;
   /** Grant+mask fingerprint at Super spawn; parked adoption requires equality. */
   superGrantFp?: string;
   /** Isolation JSON + grants + profile fingerprint; parked adoption requires equality. */
@@ -716,7 +716,13 @@ function liveAdapterOpts(
       if (!hostHasFeature(hello, 'sandbox_masks')) {
         customError = 'Update tierwyn node on this host to use Custom sandbox.';
       } else if (project.sandboxCustom.networkMode === 'controlled') {
-        customError = 'Controlled network is not available on remote-host projects yet.';
+        if (Object.hasOwn(PROJECT_CONTROLLED_NET_UNSUPPORTED, agentType)) {
+          customError = `Custom sandbox cannot start: ${PROJECT_CONTROLLED_NET_UNSUPPORTED[agentType]}`;
+        } else if (!hostHasFeature(hello, 'sandbox_net')) {
+          customError = 'Update tierwyn node on this host to use Controlled network.';
+        } else if (hello?.sandbox?.netAvailable !== true) {
+          customError = 'Controlled network is unavailable on this remote host.';
+        }
       }
     }
   } else if (
@@ -726,7 +732,7 @@ function liveAdapterOpts(
   ) {
     customError = 'Custom sandbox cannot start: Grok Bot cannot run under a controlled network.';
   }
-  const controlledNet = customActive && !customError && !project.remoteHostId && project.sandboxCustom?.networkMode === 'controlled'
+  const controlledNet = customActive && !customError && project.sandboxCustom?.networkMode === 'controlled'
     ? project.sandboxCustom.network
     : undefined;
   const controlledHubPlugins = controlledNet ? project.sandboxCustom?.hubPlugins === true : undefined;
@@ -737,7 +743,18 @@ function liveAdapterOpts(
     ? project.sandboxCustom.masks
     : undefined;
   const sandboxCustom = customActive && !customError && project.remoteHostId && project.sandboxCustom
-    ? { projectName: project.name, masks: project.sandboxCustom.masks }
+    ? {
+      projectName: project.name,
+      masks: project.sandboxCustom.masks,
+      ...(controlledNet ? {
+        net: {
+          network: controlledNet,
+          ...(controlledHubPlugins ? { hubPlugins: true as const } : {}),
+          projectId: project.id,
+          conversationId: '',
+        },
+      } : {}),
+    }
     : undefined;
   return {
     interactionMode,
@@ -768,8 +785,24 @@ function sessionCustomPaths(
   }));
 }
 
-function toFactoryOpts(o: ReturnType<typeof liveAdapterOpts>, conversationId: string): AdapterFactoryOpts {
+function toFactoryOpts(
+  o: ReturnType<typeof liveAdapterOpts>,
+  conversationId: string,
+  model?: string,
+): AdapterFactoryOpts {
   const dataDir = o.sandbox && !o.remoteHostId ? resolveHubDataDir() : undefined;
+  const sandboxCustom = o.sandboxCustom
+    ? {
+      ...o.sandboxCustom,
+      ...(o.sandboxCustom.net ? {
+        net: {
+          ...o.sandboxCustom.net,
+          conversationId,
+          ...(model ? { model } : {}),
+        },
+      } : {}),
+    }
+    : undefined;
   return {
     ...(dataDir ? { artifactsDir: join(dataDir, 'artifacts', conversationId) } : {}),
     interactionMode: o.interactionMode,
@@ -777,8 +810,18 @@ function toFactoryOpts(o: ReturnType<typeof liveAdapterOpts>, conversationId: st
     ...(o.remoteHostId ? { remoteHostId: o.remoteHostId } : {}),
     ...(o.sandboxPaths?.length ? { sandboxPaths: o.sandboxPaths } : {}),
     ...(o.sandboxMasks?.length ? { sandboxMasks: o.sandboxMasks, sandboxProjectName: o.sandboxProjectName } : {}),
-    ...(o.sandboxCustom ? { sandboxCustom: o.sandboxCustom } : {}),
+    ...(sandboxCustom ? { sandboxCustom } : {}),
   };
+}
+
+function isNetBridgeLike(
+  v: unknown,
+): v is Pick<SuperBridge, 'turnDenied' | 'turnBlocked' | 'resetTurnDenied' | 'close'> {
+  return typeof v === 'object' && v !== null
+    && typeof (v as Record<string, unknown>).turnDenied === 'function'
+    && typeof (v as Record<string, unknown>).turnBlocked === 'function'
+    && typeof (v as Record<string, unknown>).resetTurnDenied === 'function'
+    && typeof (v as Record<string, unknown>).close === 'function';
 }
 
 function formatTurnError(err: unknown): string {
@@ -1383,7 +1426,7 @@ export class SessionManager {
     opts: ReturnType<typeof liveAdapterOpts>,
     ids: { projectId: string; conversationId: string; sessionId: string; agentType: string; model: string | undefined },
   ): Promise<{ state?: Awaited<ReturnType<typeof prepareProjectNet>>; error?: string }> {
-    if (opts.customError || !opts.controlledNet) return { error: opts.customError };
+    if (opts.customError || !opts.controlledNet || opts.remoteHostId) return { error: opts.customError };
     try {
       const hubPort = parseInt(envPref('LISTEN_PORT') ?? process.env.PORT ?? '8787', 10);
       return {
@@ -1692,7 +1735,7 @@ export class SessionManager {
       adapter = registry.create(input.agent, isolatedState
         ? { interactionMode: adapterOpts.interactionMode, sandbox: true, isolated: isolatedState.launch }
         : {
-          ...toFactoryOpts(adapterOpts, input.conversationId),
+          ...toFactoryOpts(adapterOpts, input.conversationId, input.model),
           ...(netState ? { net: netState.net } : {}),
           ...(superState ? { sandbox: true, isolated: superState.launch, superSandbox: superState.launch } : {}),
         });
@@ -1748,8 +1791,10 @@ export class SessionManager {
         } : {}),
         ...(netState ? {
           superBridge: netState.bridge,
-          ...(adapterOpts.controlledNet?.public === false ? { providerWebOff: true } : {}),
-        } : {}),
+        } : (adapterOpts.remoteHostId && adapterOpts.controlledNet && isNetBridgeLike(adapter) ? {
+          superBridge: adapter,
+        } : {})),
+        ...(adapterOpts.controlledNet?.public === false ? { providerWebOff: true } : {}),
         rulesHash: !agentTakesBarePrompt(input.agent) && conv
           ? (sessionRules(db, conv, currentProject)?.hash ?? '')
           : '',
@@ -2846,7 +2891,7 @@ export class SessionManager {
       adapter = registry.create(input.agent, isolatedState
         ? { interactionMode: cmdAdapterOpts.interactionMode, sandbox: true, isolated: isolatedState.launch }
         : {
-          ...toFactoryOpts(cmdAdapterOpts, input.conversationId),
+          ...toFactoryOpts(cmdAdapterOpts, input.conversationId, input.model),
           ...(netState ? { net: netState.net } : {}),
           ...(superState ? { sandbox: true, isolated: superState.launch, superSandbox: superState.launch } : {}),
         });
@@ -2905,8 +2950,10 @@ export class SessionManager {
         } : {}),
         ...(netState ? {
           superBridge: netState.bridge,
-          ...(cmdAdapterOpts.controlledNet?.public === false ? { providerWebOff: true } : {}),
-        } : {}),
+        } : (cmdAdapterOpts.remoteHostId && cmdAdapterOpts.controlledNet && isNetBridgeLike(adapter) ? {
+          superBridge: adapter,
+        } : {})),
+        ...(cmdAdapterOpts.controlledNet?.public === false ? { providerWebOff: true } : {}),
         rulesHash: !agentTakesBarePrompt(input.agent) && conv
           ? (sessionRules(db, conv, currentProject)?.hash ?? '')
           : '',

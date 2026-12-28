@@ -301,6 +301,7 @@ export async function testEgressTarget(
   target: { host?: unknown; port?: unknown },
   egress: BridgeEgress,
   lookup: (host: string) => Promise<string> = async (h) => (await dns.lookup(h)).address,
+  hubAddrs: ReadonlySet<string> = hubOwnAddresses(),
 ): Promise<{ allow: boolean; ip?: string; rule?: unknown; reason?: string } | null> {
   const port = typeof target.port === 'number' ? target.port : Number(target.port);
   if (typeof target.host !== 'string' || !target.host.trim() || !Number.isInteger(port) || port < 1 || port > 65535) {
@@ -317,7 +318,7 @@ export async function testEgressTarget(
     return { allow: false, reason: 'dns' };
   }
   // N-C: always lookup → decide; never decide on the raw operator string.
-  const decision = decide(host, port, ip, egress, hubOwnAddresses());
+  const decision = decide(host, port, ip, egress, hubAddrs);
   if (decision.allow) {
     return { allow: true, ip: decision.ip, ...(decision.rule !== undefined ? { rule: decision.rule } : {}) };
   }

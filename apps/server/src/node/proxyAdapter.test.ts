@@ -3,11 +3,11 @@ import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AgentAdapter, Attachment, NodeAgentInfo, NodeHello, NormalisedEvent, SessionConfig } from '@tierwyn/shared';
+import { NODE_PROTOCOL, type AgentAdapter, type Attachment, type NodeAgentInfo, type NodeFrame, type NodeHello, type NormalisedEvent, type SessionConfig } from '@tierwyn/shared';
 import { memoryPair, RpcError, RpcPeer } from './rpc.js';
 import { NodeRuntime } from './runtime.js';
-import { linkFromPeer, RemoteAdapterProxy } from './proxyAdapter.js';
-import { BRIDGE_HEADER, lookupBridgeKey } from '../mcp/bridge.js';
+import { linkFromPeer, RemoteAdapterProxy, type NodeLink } from './proxyAdapter.js';
+import { BRIDGE_HEADER, hostMcpSkips, lookupBridgeKey } from '../mcp/bridge.js';
 import type { AdapterFactoryOpts } from '../registry.js';
 
 const dirs: string[] = [];
@@ -768,5 +768,143 @@ describe('RemoteAdapterProxy', () => {
     await expect(proxy.start(cfg(root))).rejects.toThrow('no vault');
     expect(creates).toEqual([]);
     expect(unsub).toBe(1);
+  });
+
+  it('Phase 3b: refuses controlled network when sandbox_net or netAvailable is missing, before session.create', async () => {
+    const customNet = {
+      projectName: 'Demo',
+      masks: ['.env'],
+      net: {
+        network: { public: false, private: false, localRules: [] },
+        projectId: 'p1',
+        conversationId: 'c1',
+      },
+    };
+    const root = tmp();
+    const makeLink = (helloObj: Partial<NodeHello>) => {
+      const req = vi.fn(async () => ({ ok: true }));
+      const link: NodeLink = {
+        hostId: 'h1',
+        hello: () => ({
+          protocol: NODE_PROTOCOL,
+          gitSha: 'a',
+          hostname: 'box',
+          os: 'linux',
+          arch: 'x64',
+          homedir: '/home/n',
+          roots: [root],
+          listenPort: 8788,
+          agents: { 'claude-code': { installed: true, methods: [] } },
+          models: {},
+          sessions: [],
+          ...helloObj,
+        }),
+        connected: () => true,
+        request: req as NodeLink['request'],
+        subscribe: () => () => {},
+        setSteerSource: () => {},
+      };
+      return { link, req };
+    };
+
+    // Missing sandbox_net → node_update_required
+    const l1 = makeLink({ features: ['sandbox', 'sandbox_masks'], sandbox: { policy: 'allow', available: true } });
+    const p1 = new RemoteAdapterProxy(l1.link, 'claude-code', {
+      interactionMode: 'bypass', allowMcpSecrets: true, sandbox: true, custom: customNet,
+    });
+    await expect(p1.start(cfg(root))).rejects.toMatchObject({ code: 'node_update_required' });
+    expect(l1.req).not.toHaveBeenCalled();
+
+    // Has sandbox_net but netAvailable: false → sandbox_net_unavailable
+    const l2 = makeLink({ features: ['sandbox', 'sandbox_masks', 'sandbox_net'], sandbox: { policy: 'allow', available: true, netAvailable: false } });
+    const p2 = new RemoteAdapterProxy(l2.link, 'claude-code', {
+      interactionMode: 'bypass', allowMcpSecrets: true, sandbox: true, custom: customNet,
+    });
+    await expect(p2.start(cfg(root))).rejects.toMatchObject({ code: 'sandbox_net_unavailable' });
+    expect(l2.req).not.toHaveBeenCalled();
+  });
+
+  it('Phase 3b: sanitises untrusted blocked-host reports on ev/err frames', () => {
+    let cb: ((f: Extract<NodeFrame, { sid: string }>) => void) | undefined;
+    const link: NodeLink = {
+      hostId: 'h1',
+      hello: () => ({
+        protocol: NODE_PROTOCOL, gitSha: 'a', hostname: 'box', os: 'linux', arch: 'x64',
+        homedir: '/home/n', roots: ['/'], listenPort: 8788,
+        agents: { 'claude-code': { installed: true, methods: [] } }, models: {}, sessions: [],
+        features: ['sandbox', 'sandbox_masks', 'sandbox_net'],
+        sandbox: { policy: 'allow', available: true, netAvailable: true },
+      }),
+      connected: () => true,
+      request: (async () => ({ ok: true })) as NodeLink['request'],
+      subscribe: (_sid, l) => { cb = l; return () => {}; },
+      setSteerSource: () => {},
+    };
+    const proxy = new RemoteAdapterProxy(link, 'claude-code', {
+      interactionMode: 'bypass', allowMcpSecrets: true, sandbox: true,
+    });
+    // Trigger subscribe via start
+    void proxy.start(cfg('/'));
+    const tooLong = 'a'.repeat(254);
+    cb?.({
+      t: 'ev',
+      sid: 's1',
+      seq: 1,
+      ev: { type: 'status', sessionId: 's1', seq: 1, ts: 1, payload: { status: 'done' } },
+      net: {
+        denied: ['good.example', 'BAD HOST!', '`inject`', tooLong, 123 as unknown as string],
+        blocked: ['api.evil.com', 'http://bad/path', '2001:db8::1'],
+      },
+    });
+    expect(proxy.turnDenied()).toEqual(['good.example']);
+    expect(proxy.turnBlocked()).toEqual(['api.evil.com', '2001:db8::1']);
+    proxy.resetTurnDenied();
+    expect(proxy.turnDenied()).toEqual([]);
+    expect(proxy.turnBlocked()).toEqual([]);
+  });
+
+  it('Phase 3b (D2): drops hub MCP servers with sandbox_internet_off unless hubPlugins or Internet is on', async () => {
+    const sentStarts: Array<{ mcpServers?: Array<{ id: string; placement?: string }> }> = [];
+    const link: NodeLink = {
+      hostId: 'h1',
+      hello: () => ({
+        protocol: NODE_PROTOCOL, gitSha: 'a', hostname: 'box', os: 'linux', arch: 'x64',
+        homedir: '/home/n', roots: ['/work'], listenPort: 8788,
+        agents: { 'claude-code': { installed: true, methods: [] } }, models: {}, sessions: [],
+        features: ['sandbox', 'sandbox_masks', 'sandbox_net'],
+        sandbox: { policy: 'allow', available: true, netAvailable: true },
+      }),
+      connected: () => true,
+      request: (async (m: string, p?: unknown) => {
+        if (m === 'session.call' && (p as { method?: string })?.method === 'start') {
+          sentStarts.push(((p as { args?: unknown[] }).args?.[0] ?? {}) as { mcpServers?: Array<{ id: string; placement?: string }> });
+        }
+        return { ok: true };
+      }) as NodeLink['request'],
+      subscribe: () => () => {},
+      setSteerSource: () => {},
+    };
+    const mcpServers = [
+      { id: 'hub-srv', transport: 'http' as const, url: 'http://127.0.0.1:9000', placement: 'hub' as const, args: [], env: {}, headers: {}, secretEnvKeys: [], secretHeaderKeys: [] },
+      { id: 'agent-srv', transport: 'stdio' as const, command: 'mcpd', args: [], env: {}, headers: {}, secretEnvKeys: [], secretHeaderKeys: [] },
+    ];
+
+    // Internet off + hubPlugins off → hub-srv dropped with sandbox_internet_off
+    const pOff = new RemoteAdapterProxy(link, 'claude-code', {
+      interactionMode: 'bypass', allowMcpSecrets: true, sandbox: true,
+      custom: { projectName: 'P', masks: [], net: { network: { public: false, private: false, localRules: [] }, projectId: 'p1', conversationId: 'c-d2-off' } },
+    });
+    await pOff.start({ ...cfg('/work'), conversationId: 'c-d2-off', mcpServers });
+    expect(sentStarts[0]?.mcpServers?.map((s) => s.id)).toEqual(['agent-srv']);
+    expect(hostMcpSkips('c-d2-off')).toEqual([{ id: 'hub-srv', reason: 'sandbox_internet_off' }]);
+
+    // Internet off + hubPlugins on → hub-srv kept (bridged)
+    const pOn = new RemoteAdapterProxy(link, 'claude-code', {
+      interactionMode: 'bypass', allowMcpSecrets: true, sandbox: true,
+      custom: { projectName: 'P', masks: [], net: { network: { public: false, private: false, localRules: [] }, hubPlugins: true, projectId: 'p1', conversationId: 'c-d2-on' } },
+    });
+    await pOn.start({ ...cfg('/work'), conversationId: 'c-d2-on', mcpServers });
+    expect(sentStarts[1]?.mcpServers?.map((s) => s.id)).toEqual(['hub-srv', 'agent-srv']);
+    expect(hostMcpSkips('c-d2-on')).toEqual([]);
   });
 });

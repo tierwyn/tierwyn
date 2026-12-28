@@ -111,16 +111,19 @@ export function sandboxOriginLabel(source: SandboxSource): string {
 export const PROJECT_MASK_PLACEHOLDER = '.env, .env.local, *.pem, *.key, secrets/';
 
 /** One-line effective policy for a controlled-network Custom project. */
-export function projectNetworkSummary(net: IsolationNetwork, hubPlugins?: boolean): string {
+export function projectNetworkSummary(net: IsolationNetwork, hubPlugins?: boolean, hostName?: string): string {
   const sites = net.allowHosts?.length ? net.allowHosts.join(', ') : 'none';
   const local = net.private
     ? net.localRules.filter((r) => r.dest.trim()).map((r) => `${r.dest}:${r.ports}`).join(', ') || 'no rules yet'
     : 'off';
   const pluginsPart = net.public
     ? ''
-    : (hubPlugins ? 'hub plugin calls allowed (opt-in) · ' : 'hub plugin calls blocked · ');
+    : hostName
+      ? (hubPlugins ? 'hub plugins & MCP allowed (opt-in) · ' : 'hub plugins & MCP blocked · ')
+      : (hubPlugins ? 'hub plugin calls allowed (opt-in) · ' : 'hub plugin calls blocked · ');
+  const blockedTarget = hostName ? `${hostName}, the hub, and cloud metadata` : 'this computer and cloud metadata';
   return `Effective: model provider · Internet ${net.public ? 'on (ports 80/443)' : 'off'} · `
-    + `${pluginsPart}Allowed sites: ${sites} · Local: ${local} · this computer and cloud metadata always blocked.`;
+    + `${pluginsPart}Allowed sites: ${sites} · Local: ${local} · ${blockedTarget} always blocked.`;
 }
 
 export function sandboxEffectiveLabel(on: boolean, source: SandboxSource, custom = false): string {
@@ -143,6 +146,21 @@ export function customSandboxDisabledReason(
   if (!remoteHostId) return null;
   if (!hostHasFeature(hostHello, 'sandbox_masks')) {
     return 'Update tierwyn node on this host to use Custom sandbox';
+  }
+  return null;
+}
+
+/** Non-null when Controlled network cannot be configured for this host. */
+export function customNetworkDisabledReason(
+  remoteHostId: string | undefined,
+  hostHello?: Partial<NodeHello>,
+): string | null {
+  if (!remoteHostId) return null;
+  if (!hostHasFeature(hostHello, 'sandbox_net')) {
+    return 'Update tierwyn node on this host to use Controlled network';
+  }
+  if (hostHello?.sandbox?.netAvailable !== true) {
+    return 'Network isolation is unavailable on this remote host';
   }
   return null;
 }

@@ -3,7 +3,7 @@ import { isAbsolute, resolve } from 'path';
 import type { Express } from 'express';
 import type { Database } from 'better-sqlite3';
 import type {
-  CreateProjectRequest, ProjectsResponse, NodeHello, SandboxMasksPreviewResult,
+  CreateProjectRequest, ProjectsResponse, NodeHello, SandboxMasksPreviewResult, SandboxNetTestResult,
   AgentStatus, FsMoveResult, MoveProjectErrorCode, MoveProjectRequest, MoveProjectResponse, Project,
 } from '@tierwyn/shared';
 import {
@@ -386,11 +386,6 @@ export function registerProjectMutationRoutes(
           res.status(400).json({ error: parsed.error, ...(parsed.index !== undefined ? { index: parsed.index } : {}) });
           return;
         }
-        const host = validateRulesAgainstHost(parsed.value.network.localRules, hubOwnAddresses());
-        if (!host.ok) {
-          res.status(400).json({ error: host.error, index: host.index });
-          return;
-        }
         sandboxCustom = parsed.value;
       }
     }
@@ -445,11 +440,14 @@ export function registerProjectMutationRoutes(
     const nextSandbox = sandboxProvided
       ? (body.sandbox as ProjectSandboxSetting | null)
       : (existing.sandbox ?? null);
-    if (existing.remoteHostId) {
-      if (sandboxCustom?.networkMode === 'controlled') {
-        res.status(400).json({ error: 'Controlled network is not available on remote-host projects yet' });
+    if (!existing.remoteHostId && sandboxCustom) {
+      const host = validateRulesAgainstHost(sandboxCustom.network.localRules, hubOwnAddresses());
+      if (!host.ok) {
+        res.status(400).json({ error: host.error, index: host.index });
         return;
       }
+    }
+    if (existing.remoteHostId) {
       const wantsCustom = (sandboxProvided && body.sandbox === 'custom')
         || (sandboxCustomProvided && sandboxCustom !== null);
       if (wantsCustom) {
@@ -461,6 +459,22 @@ export function registerProjectMutationRoutes(
             code: 'node_update_required',
           });
           return;
+        }
+        if (sandboxCustom?.networkMode === 'controlled') {
+          if (!hostHasFeature(hello, 'sandbox_net')) {
+            res.status(501).json({
+              error: 'Update tierwyn node on this host to use Controlled network',
+              code: 'node_update_required',
+            });
+            return;
+          }
+          if (hello?.sandbox?.netAvailable !== true) {
+            res.status(400).json({
+              error: 'Controlled network is unavailable on this remote host',
+              code: 'sandbox_net_unavailable',
+            });
+            return;
+          }
         }
       }
     }
@@ -606,10 +620,6 @@ export function registerProjectMutationRoutes(
   app.post('/projects/:id/sandbox/network/test', async (req, res) => {
     const existing = getProject(getDb(), req.params.id);
     if (!existing) { res.status(404).json({ error: 'no such project' }); return; }
-    if (existing.remoteHostId) {
-      res.status(400).json({ error: 'Custom sandbox is not supported on remote-host projects yet' });
-      return;
-    }
     const body = (req.body ?? {}) as { network?: unknown; host?: unknown; port?: unknown; agentType?: unknown; model?: unknown };
     const parsed = sanitiseProjectSandboxConfig({ networkMode: 'controlled', network: body.network });
     if (!parsed.ok) {
@@ -619,6 +629,58 @@ export function registerProjectMutationRoutes(
     const { network } = parsed.value;
     const agentType = typeof body.agentType === 'string' && body.agentType.trim() ? body.agentType.trim() : undefined;
     const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : undefined;
+    if (existing.remoteHostId) {
+      const port = typeof body.port === 'number' ? body.port : Number(body.port);
+      if (typeof body.host !== 'string' || !body.host.trim() || !Number.isInteger(port) || port < 1 || port > 65535) {
+        res.status(400).json({ error: 'host and port required' });
+        return;
+      }
+      const row = getRemoteHost(getDb(), existing.remoteHostId);
+      if (!row || row.status !== 'trusted' || !nodeHub || !nodeHub.isConnected(row.id) || nodeHub.view(row).state !== 'connected') {
+        res.status(409).json({ error: 'Remote host is not connected', code: 'host_disconnected' });
+        return;
+      }
+      const hello = nodeHub.view(row).hello;
+      if (!hostHasFeature(hello, 'sandbox_net')) {
+        res.status(501).json({ error: 'Update tierwyn node on this host to test network rules', code: 'node_update_required' });
+        return;
+      }
+      if (hello?.sandbox?.netAvailable !== true) {
+        res.status(400).json({ error: 'Controlled network is unavailable on this remote host', code: 'sandbox_net_unavailable' });
+        return;
+      }
+      try {
+        const result = await nodeHub.link(row.id).request<SandboxNetTestResult>(
+          'sandbox.netTest',
+          {
+            network,
+            host: body.host.trim(),
+            port,
+            ...(agentType ? { agentType } : {}),
+            ...(model ? { model } : {}),
+          },
+          15_000,
+        );
+        res.json(result);
+      } catch (e) {
+        if (e instanceof RpcError) {
+          if (e.code === 'no_method') {
+            res.status(501).json({ error: 'Update tierwyn node on this host to test network rules', code: 'node_update_required' });
+            return;
+          }
+          if (e.code === 'host_disconnected') {
+            res.status(409).json({ error: 'Remote host is not connected', code: 'host_disconnected' });
+            return;
+          }
+          if (e.code === 'sandbox_custom_invalid' || e.code === 'bad_request' || e.code === 'sandbox_net_unavailable') {
+            res.status(400).json({ error: e.message, code: e.code });
+            return;
+          }
+        }
+        res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+      }
+      return;
+    }
     const egress = projectNetworkEgress(
       network,
       agentType,

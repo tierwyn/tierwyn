@@ -386,10 +386,15 @@ export function SandboxAccessBody({
         <div className="pa-sandbox-list">
           {sandboxOn && custom?.config?.networkMode === 'controlled' ? (
             <>
-              <div>{projectNetworkSummary(custom.config.network, custom.config.hubPlugins)}</div>
+              <div>{projectNetworkSummary(custom.config.network, custom.config.hubPlugins, custom.remoteHostName)}</div>
               <div className="pa-sandbox-muted">
                 Always reachable: {custom.modelHosts?.join(', ') || '(none known for this agent)'}
               </div>
+              {custom.remoteHostName && (
+                <div className="pa-sandbox-muted">
+                  Provider hosts set through environment variables on {custom.remoteHostName} are not listed here.
+                </div>
+              )}
               <div className="pa-sandbox-muted">Local rules cover HTTP and HTTPS clients only.</div>
             </>
           ) : (

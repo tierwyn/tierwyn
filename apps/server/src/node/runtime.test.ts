@@ -1467,7 +1467,7 @@ describe('NodeRuntime sandbox policy', () => {
     expect(captured[0]?.sandboxProjectName).toBeUndefined();
   });
 
-  it('session.create validates custom masks, rejects bad custom / custom with sandbox off / custom.net', async () => {
+  it('session.create validates custom masks, rejects bad custom / custom with sandbox off / custom.net when net unavailable', async () => {
     const captured: AdapterFactoryOpts[] = [];
     const root = tmp('rh-sb-custom-');
     const runtime = new NodeRuntime({
@@ -1478,6 +1478,7 @@ describe('NodeRuntime sandbox policy', () => {
       has: () => true,
       policy: { roots: [root], allowedAgents: ['claude-code'], maxSessions: 8, sandbox: 'allow' },
       sandboxAvailable: () => true,
+      sandboxNetAvailable: () => false,
       nativeHome: root,
     });
     const [hubT, nodeT] = memoryPair();
@@ -1491,7 +1492,7 @@ describe('NodeRuntime sandbox policy', () => {
       factoryOpts: { sandbox: false, custom: { projectName: 'Demo', masks: ['.env'] } },
     })).rejects.toMatchObject({ code: 'sandbox_custom_invalid' });
 
-    // custom with net in 3a → sandbox_net_unavailable
+    // custom with net when sandboxNetAvailable is false → sandbox_net_unavailable
     await expect(hub.request('session.create', {
       sid: 's-net',
       agentType: 'claude-code',
@@ -2587,4 +2588,360 @@ describe('defaultSpawnLogin', () => {
     }
   });
 
+});
+
+describe('Phase 3b: remote controlled network on NodeRuntime', () => {
+  function fakeBridge(opts?: { denied?: string[]; blocked?: string[]; runDir?: string }) {
+    let denied = [...(opts?.denied ?? [])];
+    let blocked = [...(opts?.blocked ?? [])];
+    const close = vi.fn(async () => {});
+    const runDir = opts?.runDir ?? '/tmp/tierwyn-node-test/s1';
+    return {
+      bridge: {
+        proxySock: join(runDir, 'proxy.sock'),
+        hubSock: join(runDir, 'hub.sock'),
+        runDir,
+        turnDenied: () => [...denied],
+        turnBlocked: () => [...blocked],
+        resetTurnDenied: vi.fn(() => { denied = []; blocked = []; }),
+        close,
+      },
+      setBlocked: (d: string[], b: string[]) => { denied = [...d]; blocked = [...b]; },
+      close,
+    };
+  }
+
+  function netHarness(extra?: {
+    maxSessions?: number;
+    sandboxNetAvailable?: () => boolean;
+    startBridge?: NonNullable<ConstructorParameters<typeof NodeRuntime>[0]['startBridge']>;
+    create?: (type: string, opts?: AdapterFactoryOpts) => AgentAdapter;
+    bridgeRunRoot?: string;
+    hubUrl?: string;
+    lookup?: (host: string) => Promise<string>;
+    lookupAll?: (host: string) => Promise<string[]>;
+    graceMs?: number;
+  }) {
+    const root = tmp('rh-net-');
+    const created: FakeAdapter[] = [];
+    const seenOpts: Array<AdapterFactoryOpts | undefined> = [];
+    const runtime = new NodeRuntime({
+      create(type, opts) {
+        seenOpts.push(opts);
+        if (extra?.create) return extra.create(type, opts);
+        const a = new FakeAdapter();
+        created.push(a);
+        return a;
+      },
+      has: () => true,
+      policy: {
+        roots: [root],
+        allowedAgents: ['claude-code', 'codex', 'openclaw'],
+        maxSessions: extra?.maxSessions ?? 8,
+        sandbox: 'allow',
+      },
+      sandboxAvailable: () => true,
+      sandboxNetAvailable: extra?.sandboxNetAvailable ?? (() => true),
+      listenPort: 9123,
+      hubUrl: extra?.hubUrl ?? 'http://192.168.50.10:8788',
+      bridgeRunRoot: extra?.bridgeRunRoot ?? join(root, 'node-socks'),
+      startBridge: extra?.startBridge,
+      lookup: extra?.lookup,
+      lookupAll: extra?.lookupAll,
+      graceMs: extra?.graceMs ?? 50,
+    });
+    const [hubT, nodeT] = memoryPair();
+    const hub = new RpcPeer(hubT, {});
+    const frames: NodeFrame[] = [];
+    hub.on('frame', (f: NodeFrame) => frames.push(f));
+    const node = new RpcPeer(nodeT, runtime.handlers());
+    runtime.attach(node);
+    return { root, runtime, hub, created, seenOpts, frames };
+  }
+
+  const baseNet = {
+    projectName: 'Demo',
+    masks: ['.env'],
+    net: {
+      network: { public: false, private: false, localRules: [] },
+      projectId: 'proj-1',
+      conversationId: 'conv-1',
+      model: 'claude-sonnet-4-6',
+    },
+  };
+
+  it('starts bridge with separate socket folder, remote hub path rules, and passes net launch to adapter', async () => {
+    const fb = fakeBridge();
+    const bridgeCalls: Array<{ input: Parameters<NonNullable<ConstructorParameters<typeof NodeRuntime>[0]['startBridge']>>[0]; deps: unknown }> = [];
+    const { root, hub, seenOpts } = netHarness({
+      startBridge: async (input, deps) => {
+        bridgeCalls.push({ input, deps });
+        return fb.bridge;
+      },
+    });
+
+    await hub.request('session.create', {
+      sid: 's-net-1',
+      agentType: 'claude-code',
+      factoryOpts: { sandbox: true, custom: baseNet },
+    });
+
+    expect(bridgeCalls).toHaveLength(1);
+    expect(bridgeCalls[0]!.input.runRoot).toBe(join(root, 'node-socks'));
+    expect(bridgeCalls[0]!.input.hubPort).toBe(9123);
+    // Internet off + hubPlugins off: no /agent/mcp/ or /agent/artifacts/deliver
+    expect(bridgeCalls[0]!.input.hubPathAllow.some((r) => r.prefix === '/agent/mcp/')).toBe(false);
+    expect(bridgeCalls[0]!.input.hubPathAllow.some((r) => r.prefix === '/agent/artifacts/deliver')).toBe(false);
+    // Hub's private address from hubUrl is in hubAddrs
+    const deps = bridgeCalls[0]!.deps as { hubAddrs?: ReadonlySet<string> } | undefined;
+    expect(deps?.hubAddrs?.has('192.168.50.10')).toBe(true);
+    expect(seenOpts[0]?.net?.proxySock).toBe(fb.bridge.proxySock);
+    expect(seenOpts[0]?.net?.hubPort).toBe(9123);
+    expect(seenOpts[0]?.sandboxMasks).toEqual(['.env']);
+
+    // With hubPlugins: true, remote hub path allowlist includes /agent/mcp/ and /agent/artifacts/deliver
+    await hub.request('session.create', {
+      sid: 's-net-2',
+      agentType: 'claude-code',
+      factoryOpts: { sandbox: true, custom: { ...baseNet, net: { ...baseNet.net, hubPlugins: true } } },
+    });
+    expect(bridgeCalls[1]!.input.hubPathAllow.some((r) => r.prefix === '/agent/mcp/')).toBe(true);
+    expect(bridgeCalls[1]!.input.hubPathAllow.some((r) => r.prefix === '/agent/artifacts/deliver')).toBe(true);
+  });
+
+  it('closes bridge on stop, start failure, create failure, and end tombstone expiry', async () => {
+    const fb1 = fakeBridge();
+    const { root, hub, created } = netHarness({
+      startBridge: async () => fb1.bridge,
+      graceMs: 30,
+    });
+    await hub.request('session.create', { sid: 's-stop', agentType: 'claude-code', factoryOpts: { sandbox: true, custom: baseNet } });
+    await hub.request('session.call', { sid: 's-stop', method: 'stop', args: [] });
+    await until(() => fb1.close.mock.calls.length === 1);
+
+    // start failure
+    const fb2 = fakeBridge();
+    const h2 = netHarness({ startBridge: async () => fb2.bridge });
+    await h2.hub.request('session.create', { sid: 's-startfail', agentType: 'claude-code', factoryOpts: { sandbox: true, custom: baseNet } });
+    h2.created[0]!.startError = new Error('boom');
+    await expect(h2.hub.request('session.call', {
+      sid: 's-startfail', method: 'start', args: [{ sessionId: 's-startfail', conversationId: 'c', cwd: h2.root, model: 'm' }],
+    })).rejects.toThrow('boom');
+    await until(() => fb2.close.mock.calls.length === 1);
+
+    // create failure
+    const fb3 = fakeBridge();
+    const h3 = netHarness({
+      startBridge: async () => fb3.bridge,
+      create: () => { throw new Error('create exploded'); },
+    });
+    await expect(h3.hub.request('session.create', {
+      sid: 's-createfail', agentType: 'claude-code', factoryOpts: { sandbox: true, custom: baseNet },
+    })).rejects.toThrow('create exploded');
+    expect(fb3.close).toHaveBeenCalledTimes(1);
+
+    // end → tombstone expiry
+    const fb4 = fakeBridge();
+    const h4 = netHarness({ startBridge: async () => fb4.bridge, graceMs: 25 });
+    await h4.hub.request('session.create', { sid: 's-end', agentType: 'claude-code', factoryOpts: { sandbox: true, custom: baseNet } });
+    h4.created[0]!.emitter.emit('end');
+    await until(() => fb4.close.mock.calls.length === 1);
+    expect(root).toBeTruthy();
+    expect(created.length).toBeGreaterThan(0);
+  });
+
+  it('holds sid and maxSessions during async bridge wait, and closes bridge if dropped mid-wait', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const fb = fakeBridge();
+    const { hub, runtime } = netHarness({
+      maxSessions: 1,
+      startBridge: async () => { await gate; return fb.bridge; },
+    });
+
+    const p1 = hub.request('session.create', {
+      sid: 's-race', agentType: 'claude-code', factoryOpts: { sandbox: true, custom: baseNet },
+    });
+    // Wait a tick for p1 to enter the bridge await
+    await new Promise((r) => setTimeout(r, 10));
+    // Duplicate sid and maxSessions both fail while p1 is pending
+    await expect(hub.request('session.create', {
+      sid: 's-other', agentType: 'claude-code',
+    })).rejects.toMatchObject({ code: 'max_sessions' });
+
+    const p2 = netHarness({
+      maxSessions: 2,
+      startBridge: async () => { await gate; return fb.bridge; },
+    });
+    const rA = p2.hub.request('session.create', {
+      sid: 'dup-1', agentType: 'claude-code', factoryOpts: { sandbox: true, custom: baseNet },
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    await expect(p2.hub.request('session.create', {
+      sid: 'dup-1', agentType: 'claude-code', factoryOpts: { sandbox: true, custom: baseNet },
+    })).rejects.toMatchObject({ code: 'session_exists' });
+
+    // Cancel p1 via closeAll while bridge is still starting
+    const closePromise = runtime.closeAll();
+    release();
+    await expect(p1).rejects.toMatchObject({ code: 'session_dropped' });
+    await closePromise;
+    await expect(rA).resolves.toEqual({ ok: true });
+    expect(fb.close).toHaveBeenCalled();
+  });
+
+  it('attaches net denied/blocked reports on terminal status and error frames, and resets per turn', async () => {
+    const fb = fakeBridge({ denied: ['evil.example'], blocked: ['evil.example'] });
+    const { hub, created, frames } = netHarness({ startBridge: async () => fb.bridge });
+    await hub.request('session.create', {
+      sid: 's-rep', agentType: 'claude-code', factoryOpts: { sandbox: true, custom: baseNet },
+    });
+    created[0]!.emitter.emit('event', {
+      type: 'status', sessionId: 's-rep', seq: 1, ts: 1, payload: { status: 'done' },
+    });
+    await until(() => frames.some((f) => f.t === 'ev' && f.ev.type === 'status'));
+    const statusFrame = frames.find((f) => f.t === 'ev' && f.ev.type === 'status') as Extract<NodeFrame, { t: 'ev' }>;
+    expect(statusFrame.net).toEqual({ denied: ['evil.example'], blocked: ['evil.example'] });
+    expect(fb.bridge.resetTurnDenied).toHaveBeenCalledTimes(1);
+    expect(fb.bridge.turnBlocked()).toEqual([]);
+  });
+
+  it('sandbox.netTest evaluates on node and blocks hub private address', async () => {
+    const { hub } = netHarness({
+      hubUrl: 'http://hub.internal:8788',
+      lookupAll: async () => ['10.20.30.40'],
+      lookup: async (h) => (h === 'hub.internal' ? '10.20.30.40' : '10.20.30.55'),
+    });
+    const blocked = await hub.request<{ allow: boolean; reason?: string }>('sandbox.netTest', {
+      network: { public: false, private: true, localRules: [{ dest: '10.20.30.0/24', ports: '8788' }] },
+      host: 'hub.internal',
+      port: 8788,
+    });
+    expect(blocked.allow).toBe(false);
+    expect(blocked.reason).toBe('blocked_class');
+
+    const allowed = await hub.request<{ allow: boolean; ip?: string }>('sandbox.netTest', {
+      network: { public: false, private: true, localRules: [{ dest: '10.20.30.0/24', ports: '8788' }] },
+      host: 'peer.lan',
+      port: 8788,
+    });
+    expect(allowed.allow).toBe(true);
+    expect(allowed.ip).toBe('10.20.30.55');
+  });
+
+  it('M1: fails closed when hubUrl DNS lookup fails with Local network on and no cache; reuses cache once resolved', async () => {
+    let failDns = true;
+    const fb = fakeBridge();
+    const seenHubAddrs: Array<ReadonlySet<string> | undefined> = [];
+    const { hub } = netHarness({
+      hubUrl: 'http://hub.internal:8788',
+      lookupAll: async () => {
+        if (failDns) throw new Error('EAI_AGAIN');
+        return ['10.20.30.40'];
+      },
+      lookup: async () => '10.20.30.40',
+      startBridge: async (_input, deps) => {
+        seenHubAddrs.push(deps?.hubAddrs);
+        return fb.bridge;
+      },
+    });
+    const privateNet = {
+      ...baseNet,
+      net: { ...baseNet.net, network: { public: false, private: true, localRules: [{ dest: 'private', ports: '8788' }] } },
+    };
+
+    // No cached hub IP + Local network on → fail closed on both session.create and sandbox.netTest
+    await expect(hub.request('session.create', {
+      sid: 's-dns-fail', agentType: 'claude-code', factoryOpts: { sandbox: true, custom: privateNet },
+    })).rejects.toMatchObject({ code: 'sandbox_net_unavailable' });
+    await expect(hub.request('sandbox.netTest', {
+      network: privateNet.net.network, host: 'hub.internal', port: 8788,
+    })).rejects.toMatchObject({ code: 'sandbox_net_unavailable' });
+
+    // Local network off still succeeds when DNS fails (private addresses are refused anyway)
+    await expect(hub.request('session.create', {
+      sid: 's-dns-public-only', agentType: 'claude-code', factoryOpts: { sandbox: true, custom: baseNet },
+    })).resolves.toEqual({ ok: true });
+
+    // Once DNS succeeds, hub IP is cached and reused on subsequent DNS failure
+    failDns = false;
+    const blocked1 = await hub.request<{ allow: boolean; reason?: string }>('sandbox.netTest', {
+      network: privateNet.net.network, host: 'hub.internal', port: 8788,
+    });
+    expect(blocked1).toMatchObject({ allow: false, reason: 'blocked_class' });
+
+    failDns = true;
+    await expect(hub.request('session.create', {
+      sid: 's-dns-cached', agentType: 'claude-code', factoryOpts: { sandbox: true, custom: privateNet },
+    })).resolves.toEqual({ ok: true });
+    expect(seenHubAddrs.at(-1)?.has('10.20.30.40')).toBe(true);
+    const blocked2 = await hub.request<{ allow: boolean; reason?: string }>('sandbox.netTest', {
+      network: privateNet.net.network, host: 'hub.internal', port: 8788,
+    });
+    expect(blocked2).toMatchObject({ allow: false, reason: 'blocked_class' });
+  });
+
+  it('M2: disconnect and reconnect during async bridge wait cancels pending create, closes bridge, and frees maxSessions', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const fb1 = fakeBridge();
+    const fb2 = fakeBridge();
+    let bridgeCall = 0;
+    const { hub, runtime } = netHarness({
+      maxSessions: 1,
+      startBridge: async () => {
+        bridgeCall++;
+        if (bridgeCall === 1) {
+          await gate;
+          return fb1.bridge;
+        }
+        return fb2.bridge;
+      },
+    });
+
+    const p1 = hub.request('session.create', {
+      sid: 's-dc', agentType: 'claude-code', factoryOpts: { sandbox: true, custom: baseNet },
+    });
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Simulate disconnect + reconnect while p1 is still awaiting bridge startup
+    runtime.detach();
+    const [hubT2, nodeT2] = memoryPair();
+    const hub2 = new RpcPeer(hubT2, {});
+    runtime.attach(new RpcPeer(nodeT2, runtime.handlers()));
+
+    // Now bridge finishes — p1 must fail as dropped, close fb1, and free the maxSessions=1 slot
+    release();
+    await expect(p1).rejects.toMatchObject({ code: 'session_dropped' });
+    expect(fb1.close).toHaveBeenCalledTimes(1);
+    expect(runtime.sessionIds()).toEqual([]);
+
+    // Next create on the new connection succeeds (maxSessions slot was not leaked)
+    await expect(hub2.request('session.create', {
+      sid: 's-after-dc', agentType: 'claude-code', factoryOpts: { sandbox: true, custom: baseNet },
+    })).resolves.toEqual({ ok: true });
+  });
+
+  it('L1: hashes session ids containing dots or path separators so bridge dir never escapes runRoot', async () => {
+    const seenSessionIds: string[] = [];
+    const fb = fakeBridge();
+    const { hub } = netHarness({
+      startBridge: async (input) => {
+        seenSessionIds.push(input.sessionId);
+        return fb.bridge;
+      },
+    });
+    await hub.request('session.create', {
+      sid: '..', agentType: 'claude-code', factoryOpts: { sandbox: true, custom: baseNet },
+    });
+    await hub.request('session.create', {
+      sid: '../escape', agentType: 'claude-code', factoryOpts: { sandbox: true, custom: baseNet },
+    });
+    expect(seenSessionIds).toHaveLength(2);
+    for (const id of seenSessionIds) {
+      expect(id).toMatch(/^[0-9a-f]{16}$/);
+      expect(id).not.toContain('.');
+      expect(id).not.toContain('/');
+    }
+  });
 });

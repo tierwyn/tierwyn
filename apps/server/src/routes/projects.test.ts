@@ -903,14 +903,14 @@ describe('PATCH /projects/:id custom sandbox (release 1a)', () => {
     expect(prev.status).toBe(400);
   });
 
-  it('POST sandbox/network/test rejects remote-host projects', async () => {
+  it('POST sandbox/network/test returns 409 when remote host is disconnected', async () => {
     const { app, db } = boot();
     const host = trustedHost(db, 'net');
     const remote = createProject(db, { name: 'Rem', rootPath: '/work/rem', remoteHostId: host.id });
     const res = await request(app, 'POST', `/projects/${remote.id}/sandbox/network/test`, {
       network: { public: true, private: false, localRules: [] }, host: '8.8.8.8', port: 443,
     });
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(409);
   });
 
   it('POST sandbox/network/test is cookie-only: a Bearer token is refused', async () => {
@@ -1206,7 +1206,7 @@ describe('Phase 3a: remote-host custom file masks', () => {
     expect(rOk.status).toBe(200);
     expect(rOk.json.project.sandboxCustom.masks).toEqual(['.env', 'secrets/']);
 
-    // Controlled network still 400 on remote hosts in 3a
+    // Controlled network on a 3a-only node (no sandbox_net) → 501 node_update_required
     const rCtrl = await patch(app, `/projects/${proj.id}`, {
       sandbox: 'custom',
       sandboxCustom: {
@@ -1215,7 +1215,8 @@ describe('Phase 3a: remote-host custom file masks', () => {
         masks: ['.env'],
       },
     });
-    expect(rCtrl.status).toBe(400);
+    expect(rCtrl.status).toBe(501);
+    expect(rCtrl.json.code).toBe('node_update_required');
 
     // Outdated node without sandbox_masks → 501 when editing sandbox/sandboxCustom
     features = ['sandbox'];
@@ -1272,5 +1273,95 @@ describe('Phase 3a: remote-host custom file masks', () => {
     const rOff = await request(app, 'POST', `/projects/${proj.id}/sandbox/masks/preview`, { masks: ['.env'] });
     expect(rOff.status).toBe(409);
     expect(rOff.json.code).toBe('host_disconnected');
+  });
+
+  it('Phase 3b: PATCH allows remote controlled network when sandbox_net + netAvailable, skips hub-IP check, and POST network/test forwards to node', async () => {
+    let connected = true;
+    let features: string[] = ['sandbox', 'sandbox_masks', 'sandbox_net'];
+    let netAvailable = true;
+    const calls: Array<{ m: string; p: unknown }> = [];
+    const hub = {
+      isConnected: () => connected,
+      view: () => ({
+        state: connected ? 'connected' : 'disconnected',
+        hello: { features, sandbox: { policy: 'allow' as const, available: true, netAvailable } },
+      }),
+      link: () => ({
+        request: async (m: string, p?: unknown) => {
+          calls.push({ m, p });
+          return { allow: true, ip: '10.0.0.5', rule: 0 };
+        },
+      }),
+    };
+    const { app, db } = boot(hub);
+    const host = trustedHost(db, 'rem-net');
+    const proj = createProject(db, { name: 'RemNet', rootPath: '/work/remnet', remoteHostId: host.id });
+
+    // Capable remote host accepts controlled network (even with a hub own IP rule — node enforces its own at connect)
+    const rOk = await patch(app, `/projects/${proj.id}`, {
+      sandbox: 'custom',
+      sandboxCustom: {
+        networkMode: 'controlled',
+        network: { public: false, private: true, localRules: [{ dest: '10.0.0.5', ports: '8080' }] },
+        masks: ['.env'],
+      },
+    });
+    expect(rOk.status).toBe(200);
+    expect(rOk.json.project.sandboxCustom.networkMode).toBe('controlled');
+
+    // POST sandbox/network/test forwards to sandbox.netTest RPC
+    const tOk = await request(app, 'POST', `/projects/${proj.id}/sandbox/network/test`, {
+      network: { public: false, private: true, localRules: [{ dest: '10.0.0.5', ports: '8080' }] },
+      host: 'db.lan',
+      port: 8080,
+      agentType: 'claude-code',
+    });
+    expect(tOk.status).toBe(200);
+    expect(tOk.json).toEqual({ allow: true, ip: '10.0.0.5', rule: 0 });
+    expect(calls[0]).toEqual({
+      m: 'sandbox.netTest',
+      p: {
+        network: { public: false, private: true, localRules: [{ dest: '10.0.0.5', ports: '8080' }] },
+        host: 'db.lan',
+        port: 8080,
+        agentType: 'claude-code',
+      },
+    });
+
+    // netAvailable: false → 400 sandbox_net_unavailable on both PATCH and Test
+    netAvailable = false;
+    const rUnavail = await patch(app, `/projects/${proj.id}`, {
+      sandbox: 'custom',
+      sandboxCustom: {
+        networkMode: 'controlled',
+        network: { public: false, private: false, localRules: [] },
+        masks: [],
+      },
+    });
+    expect(rUnavail.status).toBe(400);
+    expect(rUnavail.json.code).toBe('sandbox_net_unavailable');
+    const tUnavail = await request(app, 'POST', `/projects/${proj.id}/sandbox/network/test`, {
+      network: { public: false, private: false, localRules: [] }, host: 'example.com', port: 443,
+    });
+    expect(tUnavail.status).toBe(400);
+    expect(tUnavail.json.code).toBe('sandbox_net_unavailable');
+
+    // Missing sandbox_net → 501 node_update_required on Test
+    netAvailable = true;
+    features = ['sandbox', 'sandbox_masks'];
+    const tOld = await request(app, 'POST', `/projects/${proj.id}/sandbox/network/test`, {
+      network: { public: false, private: false, localRules: [] }, host: 'example.com', port: 443,
+    });
+    expect(tOld.status).toBe(501);
+    expect(tOld.json.code).toBe('node_update_required');
+
+    // Offline → 409 host_disconnected on Test
+    features = ['sandbox', 'sandbox_masks', 'sandbox_net'];
+    connected = false;
+    const tOff = await request(app, 'POST', `/projects/${proj.id}/sandbox/network/test`, {
+      network: { public: false, private: false, localRules: [] }, host: 'example.com', port: 443,
+    });
+    expect(tOff.status).toBe(409);
+    expect(tOff.json.code).toBe('host_disconnected');
   });
 });

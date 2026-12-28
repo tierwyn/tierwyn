@@ -2477,6 +2477,8 @@ export interface ProjectSandboxCustomAccess {
   invalid?: true;
   /** Controlled network only: always-reachable hosts for the chat's last agent. */
   modelHosts?: string[];
+  /** Remote-host projects only: display name of the bound host. */
+  remoteHostName?: string;
 }
 
 export interface ProjectSandboxMaskPreview {

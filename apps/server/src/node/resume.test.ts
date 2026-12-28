@@ -218,4 +218,103 @@ describe('reconnect resume', () => {
     expect(got.filter((f) => f.t === 'ev').map((f) => f.seq)).toEqual([1, 2, 3, 4, 5]);
     expect(got.filter((f) => f.t === 'end')).toHaveLength(0);
   });
+
+  it('Phase 3b: blocked-host report on buffered terminal status survives reconnect without duplication', async () => {
+    const db = freshDb();
+    const hub = new NodeHub({
+      db: () => db,
+      onStatus: () => {},
+      isLiveSession: () => true,
+      pingMs: 60_000,
+      handshakeMs: 60_000,
+      hubGraceMs: 60_000,
+    });
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+    const host = seedHost(db, spkiB64(publicKey));
+    const root = tmp('rh-resume-net-');
+    const created: HoldAdapter[] = [];
+    const runtime = new NodeRuntime({
+      create(_type: string, _o?: AdapterFactoryOpts) {
+        const a = new HoldAdapter();
+        created.push(a);
+        return a;
+      },
+      has: () => true,
+      policy: { roots: [root], allowedAgents: ['claude-code'], maxSessions: 8, sandbox: 'allow' },
+      sandboxAvailable: () => true,
+      sandboxNetAvailable: () => true,
+      startBridge: async () => ({
+        proxySock: join(root, 'p.sock'),
+        hubSock: join(root, 'h.sock'),
+        runDir: root,
+        turnDenied: () => ['blocked.example'],
+        turnBlocked: () => ['blocked.example'],
+        resetTurnDenied: () => {},
+        close: async () => {},
+      }),
+      graceMs: 120_000,
+    });
+
+    const connect = async () => {
+      const pair = pairWithClose();
+      const frames: NodeFrame[] = [];
+      const peer = new RpcPeer(pair.nodeT, runtime.handlers());
+      peer.on('frame', (f: NodeFrame) => frames.push(f));
+      runtime.attach(peer);
+      hub.acceptTransport(pair.hubT);
+      await until(() => frames.some((f) => f.t === 'challenge'));
+      const nonce = (frames.find((f) => f.t === 'challenge') as Extract<NodeFrame, { t: 'challenge' }>).nonce;
+      peer.send({ t: 'auth', hostId: host.id, sig: signAuth(privateKey, nonce, host.id, HUB_ORIGIN) });
+      peer.send({
+        t: 'hello',
+        hello: hello({
+          roots: [root],
+          sessions: ['s-net'],
+          features: ['sandbox', 'sandbox_masks', 'sandbox_net'],
+          sandbox: { policy: 'allow', available: true, netAvailable: true },
+        }),
+      });
+      await until(() => hub.isConnected(host.id));
+      return pair;
+    };
+
+    const first = await connect();
+    const got: Array<Extract<NodeFrame, { sid: string }>> = [];
+    hub.link(host.id).subscribe('s-net', (f) => got.push(f));
+
+    await hub.link(host.id).request('session.create', {
+      sid: 's-net',
+      agentType: 'claude-code',
+      factoryOpts: {
+        sandbox: true,
+        custom: {
+          projectName: 'P',
+          masks: [],
+          net: { network: { public: false, private: false, localRules: [] }, projectId: 'p1', conversationId: 'c1' },
+        },
+      },
+    });
+    await hub.link(host.id).request('session.call', {
+      sid: 's-net',
+      method: 'start',
+      args: [{ sessionId: 's-net', conversationId: 'c1', cwd: root, model: 'm' } satisfies SessionConfig],
+    });
+    created[0]!.emitter.emit('event', { ...msg('1'), sessionId: 's-net' });
+    await until(() => got.filter((f) => f.t === 'ev').length === 1);
+
+    // Disconnect before terminal status with blocked-host report
+    runtime.detach();
+    first.hubT.close();
+    await until(() => !hub.isConnected(host.id));
+
+    created[0]!.emitter.emit('event', {
+      type: 'status', sessionId: 's-net', seq: 2, ts: 2, payload: { status: 'done' },
+    });
+
+    await connect();
+    await until(() => got.some((f) => f.t === 'ev' && f.ev.type === 'status'));
+    const statusFrames = got.filter((f): f is Extract<NodeFrame, { t: 'ev' }> => f.t === 'ev' && f.ev.type === 'status');
+    expect(statusFrames).toHaveLength(1);
+    expect(statusFrames[0]!.net).toEqual({ denied: ['blocked.example'], blocked: ['blocked.example'] });
+  });
 });

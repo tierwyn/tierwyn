@@ -1,5 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, realpathSync } from 'fs';
-import { fileURLToPath } from 'url';
+import { lstatSync, mkdirSync, realpathSync } from 'fs';
 import {
   bwrapAvailable,
   bwrapNetAvailable,
@@ -7,6 +6,7 @@ import {
   type IsolatedBwrapSpec,
   type IsolatedSandboxLaunch,
 } from './bwrap.js';
+import { isolatedForwarderPath, isolatedSandboxReady } from './netLaunch.js';
 import { wipeSpaceConfig } from './wipeSpace.js';
 import {
   isolatedBridgeRunRoot,
@@ -18,7 +18,7 @@ import {
 import { pathInside, resolveHubSensitiveRoots } from '../super/hubSensitive.js';
 import { collectMaskedPaths } from '../super/masks.js';
 
-export { wipeSpaceConfig };
+export { wipeSpaceConfig, isolatedForwarderPath, isolatedSandboxReady };
 
 export type { BridgeEgress, HubPathRule, NetBridge, IsolatedSandboxLaunch };
 
@@ -30,17 +30,6 @@ export class IsolatedError extends Error {
   ) {
     super(message ?? code);
   }
-}
-
-export function isolatedForwarderPath(): string {
-  return fileURLToPath(new URL('../super/forwarder.mjs', import.meta.url));
-}
-
-export function isolatedSandboxReady(): { ok: boolean; reason?: string } {
-  if (!bwrapAvailable()) return { ok: false, reason: 'bwrap missing' };
-  if (!bwrapNetAvailable()) return { ok: false, reason: 'bwrap --unshare-net unavailable' };
-  if (!existsSync(isolatedForwarderPath())) return { ok: false, reason: 'forwarder missing' };
-  return { ok: true };
 }
 
 export function collectRoProjects(

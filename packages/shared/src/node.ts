@@ -30,8 +30,8 @@ export type NodeFrame =
   | { t: 'req'; id: number; m: string; p?: unknown }
   | { t: 'res'; id: number; ok: true; r?: unknown }
   | { t: 'res'; id: number; ok: false; e: RpcErr }
-  | { t: 'ev'; sid: string; seq: number; ev: NormalisedEvent }
-  | { t: 'err'; sid: string; seq: number; message: string }
+  | { t: 'ev'; sid: string; seq: number; ev: NormalisedEvent; net?: { denied: string[]; blocked: string[] } }
+  | { t: 'err'; sid: string; seq: number; message: string; net?: { denied: string[]; blocked: string[] } }
   | { t: 'end'; sid: string; seq: number; reason?: string }
   | { t: 'ctx'; sid: string; contextWindowPct?: number; contextWindowSize?: number; nativeSessionId?: string }
   /** Node → hub: request head. Hub → node: response head. */
@@ -82,6 +82,7 @@ export const NODE_FEATURES = [
   'sandbox',
   'sandbox_paths',
   'sandbox_masks',
+  'sandbox_net',
   'schedule.packFiles',
   'agent_env',
   'agents.login',
@@ -114,7 +115,7 @@ export interface NodeHello {
   models: Record<string, string[]>;
   sessions: string[];
   features?: NodeFeature[];
-  sandbox?: { policy: NodeSandboxPolicy; available: boolean };
+  sandbox?: { policy: NodeSandboxPolicy; available: boolean; netAvailable?: boolean };
   sandboxPaths?: { allow: NodeSandboxPathsAllow };
 }
 
@@ -335,6 +336,7 @@ export const HUB_TO_NODE_METHODS = [
   'agents.login',
   'agents.loginStatus',
   'sandbox.masksPreview',
+  'sandbox.netTest',
 ] as const;
 
 export interface NodeCustomSandbox {
@@ -361,6 +363,21 @@ export interface SandboxMasksPreviewResult {
   maskedDirsCount: number;
   trackedMatches: string[];
   limitError?: string;
+}
+
+export interface SandboxNetTestParams {
+  network: ProjectSandboxConfig['network'];
+  host: string;
+  port: number;
+  agentType?: string;
+  model?: string;
+}
+
+export interface SandboxNetTestResult {
+  allow: boolean;
+  ip?: string;
+  rule?: unknown;
+  reason?: string;
 }
 
 /**

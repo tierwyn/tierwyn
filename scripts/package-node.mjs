@@ -24,6 +24,7 @@ const ENTRY = join(ROOT, 'apps/server/src/node/main.ts');
 const INSTALL_SH = join(ROOT, 'scripts/install.sh');
 const UNIT = join(ROOT, 'docs/deploy/systemd/tierwyn-node.service');
 const PROFILES = join(ROOT, 'apps/server/agent-profiles.json');
+const FORWARDER = join(ROOT, 'apps/server/src/super/forwarder.mjs');
 const ALLOWED_EXTERNALS = new Set(['bufferutil', 'utf-8-validate']);
 
 function gitShort() {
@@ -97,6 +98,7 @@ async function main() {
     mkdirSync(join(tree, 'scripts'), { recursive: true });
     mkdirSync(join(tree, 'docs/deploy/systemd'), { recursive: true });
     mkdirSync(join(tree, 'apps/server/dist/node'), { recursive: true });
+    mkdirSync(join(tree, 'apps/server/dist/super'), { recursive: true });
     mkdirSync(join(tree, 'bin'), { recursive: true });
 
     const mainJs = join(tree, 'apps/server/dist/node/main.js');
@@ -111,6 +113,7 @@ async function main() {
     copyFileSync(INSTALL_SH, join(tree, 'scripts/install.sh'));
     copyFileSync(UNIT, join(tree, 'docs/deploy/systemd/tierwyn-node.service'));
     copyFileSync(PROFILES, join(tree, 'apps/server/dist/agent-profiles.json'));
+    copyFileSync(FORWARDER, join(tree, 'apps/server/dist/super/forwarder.mjs'));
     writeJson(join(tree, 'package.json'), { name: 'tierwyn', private: true, type: 'module' });
     writeJson(join(tree, 'apps/server/package.json'), { name: '@tierwyn/server-node', private: true, type: 'module' });
     const shim = '#!/usr/bin/env bash\nexec bash "$(cd "$(dirname "$0")/.." && pwd)/scripts/install.sh" "$@"\n';
@@ -123,6 +126,7 @@ async function main() {
       join(tree, 'scripts/install.sh'),
       join(tree, 'docs/deploy/systemd/tierwyn-node.service'),
       join(tree, 'apps/server/dist/agent-profiles.json'),
+      join(tree, 'apps/server/dist/super/forwarder.mjs'),
       join(tree, 'bin/tierwyn'),
     ])}`;
     writeFileSync(join(tree, 'BUILD_ID'), `${buildId}\n`);

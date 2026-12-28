@@ -226,6 +226,25 @@ describe('GET /conversations/:id/sandbox (custom project masks)', () => {
       };
       expect(bOffline.custom?.config.masks).toEqual(['.env', 'secrets/']);
       expect(bOffline.custom?.countUnavailable).toBe(true);
+
+      // Phase 3b: remote controlled network returns network: 'controlled', modelHosts, and remoteHostName
+      updateProject(db, project.id, {
+        sandbox: 'custom',
+        sandboxCustom: {
+          networkMode: 'controlled',
+          network: { public: false, private: false, localRules: [], allowHosts: ['docs.example'] },
+          masks: [],
+        },
+      });
+      const rCtrl = await fetch(`http://127.0.0.1:${port}/conversations/${conv.id}/sandbox`);
+      expect(rCtrl.status).toBe(200);
+      const bCtrl = await rCtrl.json() as {
+        network?: string;
+        custom?: { modelHosts?: string[]; remoteHostName?: string };
+      };
+      expect(bCtrl.network).toBe('controlled');
+      expect(bCtrl.custom?.modelHosts).toContain('docs.example');
+      expect(bCtrl.custom?.remoteHostName).toBe(host.name);
     } finally {
       await new Promise<void>((r) => srv2.close(() => r()));
     }

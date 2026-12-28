@@ -6,9 +6,13 @@ import {
   type IsolationNetwork,
 } from '@tierwyn/shared';
 import { buildChildEnv } from '../childEnv.js';
-import { networkEgress, projectHubPathAllow } from '../isolated/access.js';
 import type { SandboxNetLaunch } from './bwrap.js';
-import { isolatedForwarderPath, isolatedSandboxReady } from './isolatedLaunch.js';
+import {
+  isolatedForwarderPath,
+  isolatedSandboxReady,
+  networkEgress,
+  projectHubPathAllow,
+} from './netLaunch.js';
 import { isolatedBridgeRunRoot, startNetBridge, type NetBridge } from './netBridge.js';
 
 export interface ProjectNetInput {
@@ -21,6 +25,12 @@ export interface ProjectNetInput {
   agentType: string;
   model: string | undefined;
   hubPort: number;
+  /** Override socket run root (nodes use a host-specific dir so hub sweeps cannot clobber them). */
+  runRoot?: string;
+  /** Override blocked host addresses (nodes include the hub's private addresses in addition to their own). */
+  hubAddrs?: ReadonlySet<string>;
+  /** True when running on a remote node (allows tunnel-specific artifact delivery and hub MCP when enabled). */
+  remote?: boolean;
 }
 
 /**
@@ -66,13 +76,21 @@ export async function prepareProjectNet(
       'Custom sandbox cannot start: with Internet off no model provider host is known for this agent. Add the provider under Allowed sites.',
     );
   }
-  const bridge = await (deps.startBridge ?? startNetBridge)({
-    sessionId: i.sessionId,
-    runRoot: isolatedBridgeRunRoot(),
-    hubPort: i.hubPort,
-    egress,
-    hubPathAllow: projectHubPathAllow(i.projectId, i.conversationId, i.network.public || i.hubPlugins === true),
-  });
+  const bridge = await (deps.startBridge ?? startNetBridge)(
+    {
+      sessionId: i.sessionId,
+      runRoot: i.runRoot ?? isolatedBridgeRunRoot(),
+      hubPort: i.hubPort,
+      egress,
+      hubPathAllow: projectHubPathAllow(
+        i.projectId,
+        i.conversationId,
+        i.network.public || i.hubPlugins === true,
+        i.remote ? { remote: true } : undefined,
+      ),
+    },
+    i.hubAddrs ? { hubAddrs: i.hubAddrs } : undefined,
+  );
   return {
     net: {
       proxySock: bridge.proxySock,

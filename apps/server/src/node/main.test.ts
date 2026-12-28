@@ -370,6 +370,7 @@ describe('buildHello', () => {
       'sandbox',
       'sandbox_paths',
       'sandbox_masks',
+      'sandbox_net',
       'schedule.packFiles',
       'agent_env',
       'agents.login',
@@ -384,7 +385,7 @@ describe('buildHello', () => {
     ]);
     expect(hello.features).toContain('agents.login');
     expect(hello.features).toContain('agents.login.claude');
-    expect(hello.sandbox).toEqual({ policy: 'allow', available: false });
+    expect(hello.sandbox).toEqual({ policy: 'allow', available: false, netAvailable: false });
     expect(hello.sandboxPaths).toEqual({ allow: 'ro' });
   });
 

@@ -22,6 +22,8 @@ import { hardenGitEnv } from './gitCall.js';
 import { AgentsCliError, defaultExec, dirValue, NODE_AGENT_TYPES, parseAgentList, resolveNodeUnit, runAgentsCommand, validateAgents, type Exec } from './agentsCli.js';
 import { probeInstalledVersion } from '../versions.js';
 import { bwrapAvailable } from '../sandbox/bwrap.js';
+import { nodeBridgeRunRoot, sweepStaleBridgeDirs } from '../sandbox/netBridge.js';
+import { isolatedSandboxReady } from '../sandbox/netLaunch.js';
 import { readBuildIdentity } from './buildIdentity.js';
 import { readProfiles } from '../profiles.js';
 import { packageFetch, PackageFetchError } from './packageFetch.js';
@@ -158,6 +160,7 @@ export async function buildHello(
   artifactsRoot?: string,
   versionDeadlineMs = 15_000,
   sandboxAvailable = false,
+  sandboxNetAvailable = false,
 ): Promise<NodeHello> {
   const agents: NodeHello['agents'] = {};
   const models: NodeHello['models'] = {};
@@ -230,7 +233,7 @@ export async function buildHello(
     models,
     sessions: [],
     features: [...NODE_FEATURES],
-    sandbox: { policy: config.sandbox, available: sandboxAvailable },
+    sandbox: { policy: config.sandbox, available: sandboxAvailable, netAvailable: sandboxNetAvailable },
     sandboxPaths: { allow: config.sandboxPaths?.allow ?? 'ro' },
     ...(artifactsRoot ? { artifactsRoot: realpathSync(artifactsRoot) } : {}),
   };
@@ -318,6 +321,9 @@ export async function runNode(dir?: string): Promise<void> {
   setAgentEnvSource((t) => agentEnvStore.slice(t));
   setCopilotTokenSource(() => agentEnvStore.slice('copilot').own[COPILOT_ENV_NAME]);
   const sandboxAvailable = bwrapAvailable();
+  const sandboxNetAvailable = sandboxAvailable && isolatedSandboxReady().ok;
+  const bridgeRunRoot = nodeBridgeRunRoot(config.hostId);
+  sweepStaleBridgeDirs(bridgeRunRoot);
   const artifactsRoot = join(nodeConfigDir(), 'artifacts');
   mkdirSync(artifactsRoot, { recursive: true, mode: 0o700 });
   let cachedHello: NodeHello | undefined;
@@ -329,13 +335,17 @@ export async function runNode(dir?: string): Promise<void> {
     nodeDir: d,
     agentEnv: agentEnvStore,
     artifactsRoot,
+    listenPort: config.listenPort,
+    hubUrl: config.hubUrl,
+    bridgeRunRoot,
     buildHello: async (): Promise<NodeHello> => {
-      const hello = await buildHello(config, localRegistry, artifactsRoot, 15_000, sandboxAvailable);
+      const hello = await buildHello(config, localRegistry, artifactsRoot, 15_000, sandboxAvailable, sandboxNetAvailable);
       hello.sessions = runtime.sessionIds();
       cachedHello = hello;
       return hello;
     },
     sandboxAvailable: () => sandboxAvailable,
+    sandboxNetAvailable: () => sandboxNetAvailable,
     repoRoot: resolve(dirname(fileURLToPath(import.meta.url)), '../../../..'),
   });
   const computeHello = async (): Promise<NodeHello> => {
@@ -345,7 +355,7 @@ export async function runNode(dir?: string): Promise<void> {
     // recompute against the newer snapshot (bounded, so we always terminate).
     for (let attempt = 1; ; attempt++) {
       const gen = agentEnvStore.revision;
-      const hello = await buildHello(config, localRegistry, artifactsRoot, 15_000, sandboxAvailable);
+      const hello = await buildHello(config, localRegistry, artifactsRoot, 15_000, sandboxAvailable, sandboxNetAvailable);
       if (agentEnvStore.revision === gen || attempt >= 3) {
         if (agentEnvStore.revision !== gen) console.warn('[node] hello kept racing agent env sync; caching latest');
         hello.sessions = runtime.sessionIds();
@@ -384,11 +394,7 @@ export async function runNode(dir?: string): Promise<void> {
     const shutdown = () => {
       tunnel.close();
       client.stop();
-      const stop = runtime.handlers()['session.call'];
-      const stops = runtime.sessionIds().map((sid) =>
-        stop ? stop({ sid, method: 'stop', args: [] }).catch(() => undefined) : Promise.resolve(),
-      );
-      void Promise.all(stops).finally(() => resolve());
+      void runtime.closeAll().finally(() => resolve());
     };
     process.once('SIGTERM', shutdown);
     process.once('SIGINT', shutdown);
