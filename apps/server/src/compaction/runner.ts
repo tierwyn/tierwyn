@@ -27,7 +27,7 @@ export const ONESHOT_PROMPT_MAX_BYTES = 120_000;
 // ponytail: `none` is flag-enforced on these (claude `--tools ''`,
 // pi `--no-tools`, copilot `--available-tools ''`). cursor only
 // fails *after* a tool is invoked, so it stays on the session path.
-const ONESHOT_NONE_ADAPTERS = new Set(['claude-code', 'pi', 'copilot']);
+const ONESHOT_NONE_ADAPTERS = new Set(['claude-code', 'pi', 'copilot', 'deepseek']);
 const TEXT_ONLY_SESSION_ADAPTERS = new Set(['claude-code']);
 
 /** Isolated chats: tool-free summariser, no cwd (never the space or the hub checkout). */
@@ -80,6 +80,7 @@ export function makeAdapterRunner(deps: {
     const emitter = adapter.streamEvents();
 
     let summary = '';
+    let lastErrorMessage = '';
     return new Promise<string>((resolve, reject) => {
       let settled = false;
       const settle = (run: () => void) => {
@@ -96,8 +97,11 @@ export function makeAdapterRunner(deps: {
 
       emitter.on('event', (e: NormalisedEvent) => {
         if (e.type === 'message') summary += String(e.payload.chunk ?? '');
+        else if (e.type === 'error' && typeof e.payload.message === 'string') lastErrorMessage = e.payload.message;
         else if (e.type === 'status' && e.payload.status === 'done') settle(() => resolve(summary));
-        else if (e.type === 'status' && e.payload.status === 'error') settle(() => reject(new Error('summariser reported error')));
+        else if (e.type === 'status' && e.payload.status === 'error') {
+          settle(() => reject(new Error(lastErrorMessage || 'summariser reported error')));
+        }
       });
       emitter.on('error', (err: Error) => settle(() => reject(err)));
       emitter.once('end', () => settle(() => resolve(summary)));

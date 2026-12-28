@@ -748,6 +748,11 @@ export async function sidecarCompleteDetailed(
   const targets = resolveTargets(db, site, route, {
     override, isolated, cwd: callOpts.cwd, probeAdapters: fallbacksConfigured,
   });
+  for (const t of targets) {
+    if (t.fallbackIndex > 0 && t.problem) {
+      console.warn(`[${logTag}] skipping fallback ${t.label}: ${t.problem}`);
+    }
+  }
   const usable = usableTargets(targets);
   const hasUsableFallback = usable.some((t) => t.fallbackIndex > 0);
 

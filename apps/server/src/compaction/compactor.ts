@@ -232,11 +232,14 @@ export async function compact(
 
   const primaryProfile = deps.profileOverride ?? settings.preferredProfileId;
   const seen = new Set<string>();
-  const entries: { id: string; label: string }[] = [];
+  const entries: { id: string; label: string; cooldownKey: string }[] = [];
   for (const id of [primaryProfile, ...settings.fallbackProfileIds]) {
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    entries.push({ id, label: id });
+    const sep = id.indexOf(':');
+    const agentType = sep > 0 ? id.slice(0, sep) : id;
+    const model = sep > 0 ? id.slice(sep + 1) : '';
+    entries.push({ id, label: id, cooldownKey: `agent|${agentType}|${model}|` });
   }
   const result = await runWithFallbacks(entries, async (entry, budget) => {
     const timeoutMs = budget ? budget.timeoutSecs * 1000 : undefined;

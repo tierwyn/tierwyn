@@ -30,6 +30,7 @@ import {
   DEFAULT_SIDECAR_MAX_INPUT_CHARS,
   DEFAULT_SIDECAR_TIMEOUTS,
   isSidecarAgentBackend,
+  speakable,
 } from '@tierwyn/shared';
 import { sidecarBudget, sidecarComplete, sidecarSiteReady } from '../sidecar.js';
 import { safeFetch } from '../net/outboundUrl.js';
@@ -228,6 +229,7 @@ type SummarizeInput = {
   lang?: string;
   guidance?: string;
   targetMinutes?: number;
+  shouldContinue?: () => boolean;
 };
 
 type DiffExplainInput = {
@@ -238,6 +240,7 @@ type DiffExplainInput = {
   diffSource?: 'working-tree' | 'commit';
   sha?: string;
   truncated?: boolean;
+  shouldContinue?: () => boolean;
 };
 
 /** Ephemeral (saveRecordings off) rows + WAVs reaped 10 min after completion. */
@@ -297,6 +300,7 @@ async function runSpeakRecordJob(
           lang: opts.lang,
           guidance: opts.guidance,
           targetMinutes: opts.targetMinutes,
+          shouldContinue: () => !controller.signal.aborted,
         });
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
@@ -315,6 +319,7 @@ async function runSpeakRecordJob(
           diffSource: opts.diffSource,
           sha: opts.sha,
           truncated: opts.truncated,
+          shouldContinue: () => !controller.signal.aborted,
         });
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
@@ -325,6 +330,7 @@ async function runSpeakRecordJob(
       }
     }
 
+    spokenText = speakable(spokenText);
     const maxChars = ttsMaxChars(getDb());
     if (spokenText.length > maxChars) {
       spokenText = spokenText.slice(0, maxChars);
@@ -437,6 +443,7 @@ async function runTtsSummarize(
   const out = await sidecarComplete(getDb(), 'tts', userText, {
     ...(input.kind === 'code' ? { subMode: 'code' as const } : {}),
     timeoutSecs,
+    ...(input.shouldContinue ? { shouldContinue: input.shouldContinue } : {}),
   });
   const spoken = typeof out === 'string' ? out.trim() : '';
   if (!spoken) throw new Error('summarize returned empty text');
@@ -511,6 +518,7 @@ async function runTtsDiffExplain(
   const out = await sidecarComplete(getDb(), 'tts', userText, {
     subMode: 'diff' as const,
     timeoutSecs,
+    ...(input.shouldContinue ? { shouldContinue: input.shouldContinue } : {}),
   });
   const spoken = typeof out === 'string' ? out.trim() : '';
   if (!spoken) throw new Error('diff explanation returned empty text');

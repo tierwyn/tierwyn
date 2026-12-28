@@ -345,8 +345,13 @@ export async function ensureModel(
 
 // ── Optional LLM cleanup ────────────────────────────────────────────────────
 
-function httpFailureKind(status: number, code: string | undefined): ModelFailureKind {
+export function httpFailureKind(status: number, code?: string, msg?: string): ModelFailureKind {
   if (status === 429 || status === 402) return 'rate_limit';
+  const codeStr = code != null ? String(code) : '';
+  if (codeStr === '1113' || codeStr === '1308') return 'rate_limit';
+  if (msg && /rate.?limit|\b1113\b|\b1308\b|quota|usage limit|limit exhausted|insufficient balance|no resource package|too many requests|weekly limit|5-hour limit|credits? exhausted|billing/i.test(msg)) {
+    return 'rate_limit';
+  }
   if (status === 401 || status === 403) return 'auth';
   if (status === 404) return 'not_found';
   if (status >= 500 && status < 600) return 'server';
@@ -387,7 +392,7 @@ async function cleanOpenAICompatible(cfg: LlmCleanupTransport, text: string, sig
     | null;
   if (!resp.ok) {
     const msg = json?.error?.message ?? `HTTP ${resp.status}`;
-    throw new ModelCallError(`cleanup ${msg}`, httpFailureKind(resp.status, json?.error?.code), resp.status);
+    throw new ModelCallError(`cleanup ${msg}`, httpFailureKind(resp.status, json?.error?.code, msg), resp.status);
   }
   const choice = json?.choices?.[0];
   const out = choice?.message?.content?.trim();

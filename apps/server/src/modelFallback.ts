@@ -13,7 +13,7 @@ export function classifyModelError(err: unknown): ModelFailureKind {
   if (err instanceof ModelCallError) return err.kind;
   const msg = err instanceof Error ? err.message : String(err);
   if (/timed? ?out/i.test(msg)) return 'timeout';
-  if (/rate.?limit|\b429\b|quota|usage limit|limit exhausted/i.test(msg)) return 'rate_limit';
+  if (/rate.?limit|\b429\b|\b1113\b|\b1308\b|quota|usage limit|limit exhausted|insufficient balance|no resource package|too many requests|weekly limit|5-hour limit|credits? exhausted|billing/i.test(msg)) return 'rate_limit';
   if (/\b40[13]\b|unauthori[sz]ed|not logged in/i.test(msg)) return 'auth';
   if (/empty text/i.test(msg)) return 'empty';
   if (/ENOENT/.test(msg)) return 'unavailable';
@@ -94,7 +94,7 @@ function isCooling(key: string | undefined, now: number): boolean {
   return true;
 }
 
-export async function runWithFallbacks<E extends { label: string; fallbackIndex?: number; cooldownKey?: string }>(
+export async function runWithFallbacks<E extends { label: string; fallbackIndex?: number; cooldownKey?: string; usageLimited?: boolean }>(
   entries: readonly E[],
   run: (entry: E, budget: AttemptBudget | undefined) => Promise<string>,
   opts: {
@@ -132,13 +132,14 @@ export async function runWithFallbacks<E extends { label: string; fallbackIndex?
   const warm: E[] = [];
   const cooled: E[] = [];
   for (const e of entries) {
-    if (isCooling(e.cooldownKey, startedAt)) cooled.push(e);
+    if (isCooling(e.cooldownKey, startedAt) || e.usageLimited) cooled.push(e);
     else warm.push(e);
   }
   const ordered = cooled.length > 0 && warm.length > 0 ? [...warm, ...cooled] : entries;
   if (ordered !== entries) {
     for (const e of cooled) {
-      console.warn(`[${opts.logTag}] ${e.label} cooling down, trying it last`);
+      const reason = isCooling(e.cooldownKey, startedAt) ? 'cooling down' : 'usage card limited';
+      console.warn(`[${opts.logTag}] ${e.label} ${reason}, trying it last`);
     }
   }
 
