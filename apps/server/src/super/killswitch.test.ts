@@ -30,7 +30,7 @@ import { issueSpawnToken, peekSpawnToken, SUPER_CAPABILITIES } from '../spawn/to
 import { registerSuperRoutes } from '../routes/super.js';
 import { registerSuperAgentRoutes } from '../routes/superAgent.js';
 import { registerProjectMutationRoutes } from '../routes/projects.js';
-import { computeNeedsYou } from './needsYou.js';
+import { computeNeedsYou } from '../needsYou/compute.js';
 import { superWakeAllowed } from './lifecycle.js';
 import * as lifecycle from './lifecycle.js';
 import { SETTLE_DEBOUNCE_MS, SuperSettlementTracker, deliverSuperNotify, type SuperDeliverDeps } from './settlement.js';
@@ -319,8 +319,11 @@ describe('kill switch and disable end-to-end', () => {
     await tracker.reconcile();
     expect(getRequest(db, openId)?.status).toBe('settled');
     expect(getRequest(db, openId)?.notifiedAt).toBeNull();
-    const needs = computeNeedsYou(db, superId, NOW, () => false);
-    expect(needs.counts.settled_while_disabled).toBe(1);
+    // Coordinator kinds appear once the Coordinator is re-enabled.
+    expect(computeNeedsYou(db, NOW).filter((i) => i.kind === 'settled_while_disabled')).toHaveLength(0);
+    updateSuper(db, superId, { enabled: true });
+    const needs = computeNeedsYou(db, NOW);
+    expect(needs.filter((i) => i.kind === 'settled_while_disabled')).toHaveLength(1);
   });
 
   it('re-enable with a host opt-in now off lists it in droppedGrants', async () => {

@@ -752,4 +752,12 @@ describe('baseline schema', () => {
       ]);
     });
   });
+
+  describe('016 handoffs.error', () => {
+    it('adds nullable TEXT error column to handoffs', () => {
+      const db = fresh();
+      const info = db.prepare('PRAGMA table_info(handoffs)').all() as { name: string; type: string; notnull: number; dflt_value: string | null }[];
+      expect(info.find((c) => c.name === 'error')).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null });
+    });
+  });
 });

@@ -288,6 +288,8 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
   };
 
   const calls = new Map<string, CallState>();
+  /** Ids this process retired. Any other unknown id is from before a restart, and the browser may reopen it. */
+  const retired = new Set<string>();
   let startChain: Promise<void> = Promise.resolve();
 
   function isLive(call: CallState): boolean {
@@ -346,6 +348,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
   }
 
   async function endCall(call: CallState): Promise<void> {
+    retired.add(call.callId);
     if (calls.get(call.callId) === call) calls.delete(call.callId);
     if (call.idleTimer) clearTimeout(call.idleTimer);
     call.pendingBtw.clear();
@@ -357,7 +360,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
     const callId = String(req.params.callId ?? '');
     const call = calls.get(callId);
     if (!call) {
-      res.status(404).json({ error: 'no active call' });
+      res.status(404).json({ error: 'no active call', ...(retired.has(callId) ? {} : { code: 'call_lost' }) });
       return undefined;
     }
     return call;
@@ -438,6 +441,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
       if (hit) {
         if (req.aborted || res.destroyed) return;
         calls.delete(hit.callId);
+        retired.add(hit.callId);
         hit.callId = randomUUID();
         calls.set(hit.callId, hit);
         hit.pendingConfirm = null;

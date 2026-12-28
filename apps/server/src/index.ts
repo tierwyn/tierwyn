@@ -44,7 +44,9 @@ import { registerWorkOutcomeRoute } from './routes/workOutcome.js';
 import type { PlanEffect } from './super/plan.js';
 import { sweepStaleBridgeDirs, superBridgeRunRoot } from './super/bridge.js';
 import { isolatedBridgeRunRoot } from './sandbox/netBridge.js';
-import { createSuperUpdateScheduler, shouldPokeSuper } from './super/needsYou.js';
+import { createNeedsYouScheduler, shouldPokeNeedsYou } from './needsYou/updates.js';
+import type { NeedsYouProbe } from './needsYou/compute.js';
+import { registerNeedsYouRoutes } from './routes/needsYou.js';
 import { registerProjectBrowseRoutes } from './routes/projectBrowse.js';
 import { registerRulePresetRoutes } from './routes/rulePresets.js';
 import { registerSearchRoutes } from './routes/search.js';
@@ -356,8 +358,12 @@ function fanOpenClients(payload: object): void {
       }
     }
   }
-  if (shouldPokeSuper(payload)) superUpdates?.poke();
+  if (shouldPokeNeedsYou(payload)) superUpdates?.poke();
 }
+
+sessionHub.setOnBroadcastAll((frame) => {
+  if (shouldPokeNeedsYou(frame)) superUpdates?.poke();
+});
 
 setTimersChangedListener((conversationIds) => {
   fanOpenClients({ type: 'timers_changed', conversationIds });
@@ -387,7 +393,7 @@ function consumePendingHandoff(convId: string): void {
 // mid-run status events can emit schedule_updated without a DB lookup.
 let jobScheduler: JobScheduler;
 let nodeHub: NodeHub;
-let superUpdates: ReturnType<typeof createSuperUpdateScheduler> | undefined;
+let superUpdates: ReturnType<typeof createNeedsYouScheduler> | undefined;
 let superTracker: SuperSettlementTracker | undefined;
 // Per-conversation status frame counter: lets a held terminal frame notice a newer status.
 const statusGen = new Map<string, number>();
@@ -561,6 +567,7 @@ const usageWatcher = createUsageLimitWatcher({
   probeCard: probeUsageCard,
   onLimited: autoResume.onLimited,
   onRecovered: (id) => closeAutoResumeEpisode(db, id),
+  onDrained: () => superUpdates?.poke(),
   // The push is not gated by usageAutoResume: the operator always hears about a
   // suspected limit. [S2-5] bespoke tierwyn:usage:<id> tag + [usage-watcher]
   // identity, never the completion push shape.
@@ -874,6 +881,7 @@ const globalTaskDeps = {
   getDb: () => db,
   isLive: (id: string) => sessionManager.hasLiveSession(id),
   broadcastAll: (f: ServerFrame) => sessionHub.broadcastAll(f),
+  onSettingsChanged: () => superUpdates?.poke(),
 };
 registerAgentGlobalTaskRoutes(app, globalTaskDeps);
 
@@ -961,10 +969,19 @@ const superLifecycle = {
   broadcastAll: (frame: ServerFrame) => fanOpenClients(frame),
 };
 
-superUpdates = createSuperUpdateScheduler({
+const needsYouProbe: NeedsYouProbe = {
+  inFlight: () => sessionManager.inFlightSessions().map((s) => ({
+    sessionId: s.id,
+    conversationId: s.conversationId,
+    lastStatus: s.lastStatus,
+  })),
+  usagePending: (id) => usageWatcher.isPending(id),
+};
+
+superUpdates = createNeedsYouScheduler({
   getDb: () => db,
   broadcastAll: (frame) => fanOpenClients(frame),
-  isLiveSession: (id) => sessionManager.getSession(id) !== undefined,
+  probe: needsYouProbe,
 });
 
 superTracker = new SuperSettlementTracker({
@@ -987,11 +1004,16 @@ const { pushHost, applyLoginEvent } = registerRemoteHostRoutes(app, {
   reapParkedForHost: (id) => sessionManager.reapParkedSessionsByHost(id),
   onSuperExposureChanged: () => onSuperExposureChanged(db, superLifecycle),
 });
+registerNeedsYouRoutes(app, {
+  getDb: () => db,
+  probe: needsYouProbe,
+  poke: () => superUpdates?.poke(),
+});
 registerSuperRoutes(app, {
   getDb: () => db,
   dataDir,
   ...superLifecycle,
-  isLiveSession: (id) => sessionManager.getSession(id) !== undefined,
+  needsYouProbe,
   catalogue,
   remoteHostView: viewRemoteHost,
   usage: agentUsageDeps,
@@ -1229,6 +1251,7 @@ const conversationRouteDeps: ConversationRouteDeps = {
     };
     fanOpenClients(updateFrame);
   },
+  onViewedChanged: () => superUpdates?.poke(),
 };
 registerConversationBulkRoutes(app, conversationRouteDeps);
 registerConversationMutationRoutes(app, conversationRouteDeps);
@@ -2066,7 +2089,7 @@ socketServer.on('connection', (ws: WebSocket) => {
       // the subscribe on open). Marking viewed here drops the sticky 'error'
       // or 'done' from the sidebar dot once the user has seen it. Idempotent;
       // wrapped so a DB hiccup doesn't kill the subscribe itself.
-      try { markConversationViewed(db, frame.conversationId); } catch { /* non-fatal */ }
+      try { markConversationViewed(db, frame.conversationId); superUpdates?.poke(); } catch { /* non-fatal */ }
       try {
         const active = sessionManager.activeSessions().find((s) => s.conversationId === frame.conversationId);
         if (active) {
@@ -2290,6 +2313,7 @@ function shutdown() {
   if ((shutdown as unknown as { _fired?: boolean })._fired) return;
   (shutdown as unknown as { _fired?: boolean })._fired = true;
   stopDiscovery();
+  superUpdates?.stop();
   superTracker?.stop();
   disposeCatalogueLogin();
   pluginHost.deactivateAll();

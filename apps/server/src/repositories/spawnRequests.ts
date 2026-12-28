@@ -161,12 +161,14 @@ export function expirePendingForSession(db: Database, sessionId: string): SpawnR
   return rows.map(toRow);
 }
 
+export const SPAWN_REQUEST_TTL_MS = 24 * 60 * 60_000;
+
 /** Flip all pending rows older than ttlMs to 'expired'. Returns the expired rows.
  *  Lazy sweep — called at list/approve time; no janitor cron. Default TTL is 24h:
  *  the operator's spec is that pending requests "sit there until I approve it" —
  *  they must NOT expire when the spawning agent's session ends (see sessionManager
  *  cleanup) and should only fall to the janitor after a full day unattended. */
-export function expireStale(db: Database, ttlMs = 24 * 60 * 60_000): SpawnRequestRow[] {
+export function expireStale(db: Database, ttlMs = SPAWN_REQUEST_TTL_MS): SpawnRequestRow[] {
   const cutoff = Date.now() - ttlMs;
   const rows = db.prepare(
     "SELECT * FROM spawn_requests WHERE status = 'pending' AND created_at < ?"

@@ -1375,6 +1375,8 @@ export interface ResumePlan {
   /** Image attachments from prior user prompts in the handoff window. Omitted for
    *  native resume (prior context lives in the adapter session) and fresh starts. */
   primingAttachments?: { base64: string; mediaType: string; name?: string }[];
+  /** Set when summarisation failed or returned empty and fell back to transcript/fresh. */
+  summaryError?: string;
 }
 
 export interface SpawnTemplateRole {
@@ -1508,6 +1510,8 @@ export interface Handoff {
   summary_id: string | null;
   /** Full priming block injected before the operator's message on handoff. */
   priming_context: string | null;
+  /** Redacted error message when the handoff summariser failed and fell back. */
+  error: string | null;
   created_at: number;
 }
 

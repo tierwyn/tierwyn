@@ -7,6 +7,9 @@ import type {
 } from '@tierwyn/shared';
 import { PENDING_TIMER_PREVIEW_CHARS } from '@tierwyn/shared';
 
+/** Stored in conversation_timers.error when newer activity replaced an auto-resume timer (not a real failure). */
+export const SUPERSEDED_TIMER_ERROR = 'superseded by newer activity';
+
 
 interface Row {
   id: string;
@@ -326,7 +329,10 @@ export function claimDueTimers(db: Database, now: number): ConversationTimerWith
 
 /** Post-claim failure note (profile gone, handlePrompt threw). Never un-fires. */
 export function setTimerError(db: Database, id: string, error: string): void {
-  db.prepare('UPDATE conversation_timers SET error = ? WHERE id = ?').run(error, id);
+  const row = db.prepare(
+    'UPDATE conversation_timers SET error = ? WHERE id = ? RETURNING conversation_id',
+  ).get(error, id) as { conversation_id: string } | undefined;
+  noteTimersChanged(row?.conversation_id);
 }
 
 /** Agent Activity → Timed tab. Explicit columns: never the attachments blob

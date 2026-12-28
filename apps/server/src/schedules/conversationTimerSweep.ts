@@ -8,7 +8,7 @@ import { getConversation } from '../repositories/conversations.js';
 import { getProject } from '../repositories/projects.js';
 import { lastSessionForConversation } from '../repositories/sessions.js';
 import { getCompactionSettings } from '../repositories/settings.js';
-import { claimDueTimers, setTimerError } from '../repositories/conversationTimers.js';
+import { claimDueTimers, setTimerError, SUPERSEDED_TIMER_ERROR } from '../repositories/conversationTimers.js';
 import { getEdgeByChild } from '../repositories/spawnEdges.js';
 import { profileEnabledForProject } from '../profileEnabled.js';
 import { redactAll } from '../secrets/redactAll.js';
@@ -175,7 +175,7 @@ export function createConversationTimerSweep(
           const verdict = deps.checkAutoResume?.(timer, now) ?? 'deliver';
           if (verdict === 'deliver') return false;
           // Newer activity is not a failure: no notice, no push.
-          if (verdict === 'superseded') setTimerError(db, timer.id, 'superseded by newer activity');
+          if (verdict === 'superseded') setTimerError(db, timer.id, SUPERSEDED_TIMER_ERROR);
           else fail('auto-resume is no longer allowed');
           return true;
         };

@@ -421,4 +421,33 @@ describe('watcher action hook', () => {
     expect(await w.drainLayer2(3)).toHaveLength(2);
     expect(onLimited).toHaveBeenCalledTimes(12);
   });
+
+  it('S7: calls onDrained after clearing probing when candidates were drained (including headroom), and skips when empty', async () => {
+    const convId = seedConversationOn('claude-code', 'test-model', 99);
+    const headroomCard = {
+      id: 'c', label: 'C', installed: true, ok: true,
+      groups: [{ id: 'd', label: 'd', fiveHourPct: 10 }],
+    };
+    let pendingInsideCallback: boolean | undefined;
+    const onDrained = vi.fn(() => {
+      pendingInsideCallback = w.isPending(convId);
+    });
+    const w = createUsageLimitWatcher({
+      getDb: () => db,
+      probeCard: async () => headroomCard,
+      onDrained,
+      log: () => {},
+    });
+
+    // Empty drain -> onDrained not called
+    await w.drainLayer2(1);
+    expect(onDrained).not.toHaveBeenCalled();
+
+    // Armed headroom drain -> onDrained called once, after isPending is false
+    w.arm({ conversationId: convId, sessionId: `s-${convId}`, at: 1, reason: 'error_text' });
+    expect(w.isPending(convId)).toBe(true);
+    await w.drainLayer2(2);
+    expect(onDrained).toHaveBeenCalledTimes(1);
+    expect(pendingInsideCallback).toBe(false);
+  });
 });

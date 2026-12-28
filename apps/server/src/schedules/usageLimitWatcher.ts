@@ -141,6 +141,8 @@ export interface UsageLimitWatcherDeps {
   onLimited?: (c: LimitCandidate, verdict: Extract<ProbeVerdict, { kind: 'limited' }>) => Promise<string>;
   /** The probe showed headroom: any auto-resume episode is over. */
   onRecovered?: (conversationId: string) => void;
+  /** Fires after drainLayer2 finishes probing one or more candidates and clears probing state. */
+  onDrained?: () => void;
 }
 
 export interface UsageLimitWatcher {
@@ -211,18 +213,24 @@ export function createUsageLimitWatcher(deps: UsageLimitWatcherDeps): UsageLimit
     async drainLayer2(now: number): Promise<Layer2Action[]> {
       if (draining) return [];
       draining = true;
+      let hadCandidates = false;
       try {
-        return await drain(now);
+        const res = await drain(now, () => { hadCandidates = true; });
+        return res;
       } finally {
         probing.clear();
         draining = false;
+        if (hadCandidates) {
+          try { deps.onDrained?.(); } catch { /* non-fatal */ }
+        }
       }
     },
   };
 
-  async function drain(now: number): Promise<Layer2Action[]> {
+  async function drain(now: number, markHadCandidates: () => void): Promise<Layer2Action[]> {
     // The rest stays armed for the next tick.
     const candidates = [...armed.values()].slice(0, AUTO_RESUME_SWEEP_CAP);
+    if (candidates.length > 0) markHadCandidates();
     for (const c of candidates) {
       armed.delete(c.conversationId);
       probing.add(c.conversationId);

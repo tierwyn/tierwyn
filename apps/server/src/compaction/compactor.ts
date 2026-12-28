@@ -428,6 +428,7 @@ export async function buildResumePlan(
   // so we can tell inherent LLM cost from a residual hang. Remove once confirmed.
   const t0 = Date.now();
   let summary = '';
+  let summaryError: string | undefined;
   try {
     summary = await compact(db, conversationId, deps.runner, {
       estimate: deps.estimate,
@@ -441,24 +442,32 @@ export async function buildResumePlan(
     console.log(`[compaction] summarised in ${((Date.now() - t0) / 1000).toFixed(1)}s ` +
       `(${summary.length} chars)`);
   } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
     console.warn(
       `[compaction] summariser failed for ${conversationId}, falling back to transcript:`,
-      err instanceof Error ? err.message : err,
+      msg,
     );
+    if (deps.shouldContinue?.() !== false) {
+      summaryError = msg || 'The summary failed';
+    }
   }
   if (!summary.trim()) {
+    if (!summaryError && deps.shouldContinue?.() !== false) {
+      summaryError = 'The summary was empty';
+    }
     const events = eventsForPriming(db, conversationId, { excludeSessionId: deps.excludeId, inflightId: deps.inflightId });
     const transcript = buildTranscript(events, {
       maxTokens: settings.maxTranscriptHandoffTokens,
       compactToolIo: true,
     });
     if (transcript) {
-      return resumeWithPriming('transcript', transcript, db, conversationId, {
+      const plan = resumeWithPriming('transcript', transcript, db, conversationId, {
         excludeSessionId: deps.excludeId,
         inflightId: deps.inflightId,
       }, deps.priming);
+      return summaryError ? { ...plan, summaryError } : plan;
     }
-    return { mode: 'fresh' };
+    return summaryError ? { mode: 'fresh', summaryError } : { mode: 'fresh' };
   }
   return resumeWithPriming('compacted', summary, db, conversationId, {
     excludeSessionId: deps.excludeId,

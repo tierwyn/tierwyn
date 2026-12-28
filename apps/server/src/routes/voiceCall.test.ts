@@ -551,6 +551,10 @@ describe('voice-call routes', () => {
       expect(firstBackend.closed).toBe(true);
       const stale = await fetch(`${base}/voice-call/${a.callId}/end`, { method: 'POST' });
       expect(stale.status).toBe(404);
+      // Ended on purpose, so the browser hangs up; an id from before a restart is one it may reopen.
+      expect(await stale.json()).toEqual({ error: 'no active call' });
+      const unknown = await fetch(`${base}/voice-call/from-before-restart/end`, { method: 'POST' });
+      expect(await unknown.json()).toEqual({ error: 'no active call', code: 'call_lost' });
     } finally {
       await close();
     }

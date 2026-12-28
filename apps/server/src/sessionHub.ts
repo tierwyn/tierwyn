@@ -12,6 +12,11 @@ export class SessionHub {
   // regardless of which conversation they're viewing). A socket may be in
   // allSockets AND in one or more byConversation sets; drop() removes it from both.
   private allSockets = new Set<Sendable>();
+  private onBroadcastAllFn?: (frame: ServerFrame) => void;
+
+  setOnBroadcastAll(fn?: (frame: ServerFrame) => void): void {
+    this.onBroadcastAllFn = fn;
+  }
 
   subscribe(conversationId: string, socket: Sendable): void {
     let set = this.byConversation.get(conversationId);
@@ -51,6 +56,7 @@ export class SessionHub {
    *  conversation (if any) it has subscribed to. */
   broadcastAll(frame: ServerFrame): void {
     for (const socket of this.allSockets) socket.send(frame);
+    this.onBroadcastAllFn?.(frame);
   }
 }
 

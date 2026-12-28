@@ -79,6 +79,7 @@ export interface ConversationRouteDeps {
   broadcast?: (conversationId: string, frame: ServerFrame) => void;
   broadcastAll?: (frame: ServerFrame) => void;
   notifyConversationUpdated?: (conversationId: string) => void;
+  onViewedChanged?: () => void;
   dataDir?: string;
 }
 
@@ -1131,16 +1132,19 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
     } else {
       markConversationsViewed(resolved.getDb());
     }
+    resolved.onViewedChanged?.();
     res.json({ ok: true });
   });
 
   app.post('/conversations/:id/mark-read', (req, res) => {
     markConversationViewed(resolved.getDb(), req.params.id);
+    resolved.onViewedChanged?.();
     res.json({ ok: true });
   });
 
   app.post('/conversations/:id/mark-unread', (req, res) => {
     markConversationUnread(resolved.getDb(), req.params.id);
+    resolved.onViewedChanged?.();
     res.json({ ok: true });
   });
 

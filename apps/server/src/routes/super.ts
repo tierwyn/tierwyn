@@ -26,10 +26,10 @@ import { SuperError } from '../super/errors.js';
 import { normaliseRules } from '../spawn/rules.js';
 import {
   computeNeedsYou,
-  dismissNeedsYouItem,
-  isDismissableNeedsYouKind,
-  isNeedsYouKind,
-} from '../super/needsYou.js';
+  EMPTY_NEEDS_YOU_PROBE,
+  needsYouForSuper,
+  type NeedsYouProbe,
+} from '../needsYou/compute.js';
 import {
   deleteSuper,
   onSuperExposureChanged,
@@ -65,7 +65,7 @@ import {
 export interface SuperRouteDeps extends SuperLifecycleDeps, Partial<SuperCardDeps> {
   getDb: () => Database;
   dataDir: string;
-  isLiveSession?: (sessionId: string) => boolean;
+  needsYouProbe?: NeedsYouProbe;
   catalogue?: { getProfile(id: string): AgentProfile | undefined };
   dispatchWorkRequest?: (db: Database, requestId: string, now: number) => Promise<DispatchResult>;
   poke?: (changed?: SuperUpdatedFrame['changed']) => void;
@@ -220,13 +220,13 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
     try {
       const db = deps.getDb();
       const now = Date.now();
-      const isLive = deps.isLiveSession ?? (() => false);
+      const allNeedsYou = computeNeedsYou(db, now, deps.needsYouProbe ?? EMPTY_NEEDS_YOU_PROBE);
       const agents: SuperAgentListItem[] = listSupers(db).map((s) => ({
         ...s,
         grantCount: listGrants(db, s.id).length,
         readCount: grantedProjects(db, s.id).length,
         delegateCount: grantedProjects(db, s.id, 'request').length,
-        needsYou: computeNeedsYou(db, s.id, now, isLive).items.length,
+        needsYou: needsYouForSuper(allNeedsYou, s.id),
         live: s.conversationId
           ? Boolean(deps.sessionManager.inFlightSessionForConversation(s.conversationId))
           : false,
@@ -327,12 +327,12 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
         deps.poke?.();
         if (disabledIds) {
           const now = Date.now();
-          const isLive = deps.isLiveSession ?? (() => false);
+          const allNeedsYou = computeNeedsYou(db, now, deps.needsYouProbe ?? EMPTY_NEEDS_YOU_PROBE);
           for (const superId of disabledIds) {
             deps.broadcastAll({
               type: 'super_updated',
               superId,
-              needsYou: computeNeedsYou(db, superId, now, isLive).items.length,
+              needsYou: needsYouForSuper(allNeedsYou, superId),
             });
           }
         }
@@ -347,40 +347,6 @@ export function registerSuperRoutes(app: Express, deps: SuperRouteDeps): void {
     try {
       const superAgent = requireSuper(deps.getDb(), req);
       res.json({ super: superAgent, sandboxReady: superSandboxReady() });
-    } catch (e) {
-      if (!sendErr(res, e)) throw e;
-    }
-  });
-
-  app.get('/super/needs-you', (req, res) => {
-    try {
-      const db = deps.getDb();
-      const row = requireSuper(db, req);
-      res.json(computeNeedsYou(db, row.id, Date.now(), deps.isLiveSession ?? (() => false)));
-    } catch (e) {
-      if (!sendErr(res, e)) throw e;
-    }
-  });
-
-  app.post('/super/needs-you/dismiss', (req, res) => {
-    try {
-      const db = deps.getDb();
-      requireSuper(db, req);
-      const body = (req.body ?? {}) as { kind?: unknown; refId?: unknown };
-      const kind = typeof body.kind === 'string' ? body.kind.trim() : '';
-      const refId = typeof body.refId === 'string' ? body.refId.trim() : '';
-      if (!kind || !refId) {
-        res.status(400).json({ error: 'kind and refId required' });
-        return;
-      }
-      if (!isNeedsYouKind(kind)) throw new SuperError('not_found');
-      if (!isDismissableNeedsYouKind(kind)) {
-        res.status(400).json({ error: 'kind is not dismissable', code: 'not_dismissable' });
-        return;
-      }
-      dismissNeedsYouItem(db, kind, refId, Date.now());
-      deps.poke?.();
-      res.json({ ok: true });
     } catch (e) {
       if (!sendErr(res, e)) throw e;
     }

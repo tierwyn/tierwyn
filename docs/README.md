@@ -81,6 +81,7 @@ Agents: same rule in [AGENTS.md](../AGENTS.md) and [CLAUDE.md](../CLAUDE.md).
 - **[Remote Hosts](architecture/remote-hosts.md)**: `tierwyn node` daemon, hub-package vs GitHub install, enrollment, Trust, `node.json`, Runs on, P3 streaming tunnel / remote edit / worktrees / checkpoints / self-update
 - **[Agent sandbox (bwrap)](architecture/sandbox.md)**: bubblewrap isolation for agent CLIs: settings precedence, capability fail-closed paths, monotonic spawn inheritance, timing
 - **[Coordinator](architecture/super-agent.md)**: delegate work across projects: grants, host opt-in, masks, cards, limits, settlement, CONNECT and hub path allowlists
+- **[Unified Needs You Inbox](architecture/needs-you.md)**: single operator bell and modal across regular projects, Coordinators, and Assistants (`GET /needs-you`, `needs_you_updated`)
 - **[Assistants](architecture/private-assistants.md)**: isolated projects (`kind='isolated'`): sealed folder, dummy home, Public/Local network, opt-in read-only grants, capability profile; vs Coordinator vs project chat
 - **[Small Server Modules](architecture/server-modules.md)**: auth, shell, files, net, tts, secrets, and notifications utility modules: architecture, who calls them, and security boundaries
 

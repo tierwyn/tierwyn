@@ -147,4 +147,9 @@ describe('protocol frames', () => {
     expect(frame.needsYou).toBe(3);
     expect(frame.changed?.cardIds).toEqual(['c1']);
   });
+
+  it('accepts needs_you_updated frame', () => {
+    const frame: ServerFrame = { type: 'needs_you_updated' };
+    expect(frame.type).toBe('needs_you_updated');
+  });
 });

@@ -41,6 +41,7 @@ export * from './search.js';
 export * from './subtreeTime.js';
 export * from './isolation.js';
 export * from './super.js';
+export * from './needsYou.js';
 export * from './voiceSentences.js';
 export * from './voiceCallName.js';
 

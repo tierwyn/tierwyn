@@ -18,6 +18,7 @@ import {
 import { appendEvent, listEventsForConversation, listEventsForSession, listOrphanShellToolCalls } from './repositories/events.js';
 import { getLatestSummary } from './repositories/summaries.js';
 import { insertHandoff } from './repositories/handoffs.js';
+import { redactAll } from './secrets/redactAll.js';
 import { touchConversation, getConversation, spawnPolicyDepth, isPolicyRoot, clearConversationPendingHandoffMode } from './repositories/conversations.js';
 import { getEdgeByChild, consumeFollowupSlot, resolveSpawnEdge } from './repositories/spawnEdges.js';
 import { cancelPendingNonOperatorTimers } from './repositories/conversationTimers.js';
@@ -1059,7 +1060,7 @@ export function recordHandoff(
     toProfileId: string;
     handoffOverride: HandoffOverride | undefined;
     handoffMode: string;
-    plan: { mode: string; primingPrompt?: string };
+    plan: { mode: string; primingPrompt?: string; summaryError?: string };
   },
 ): void {
   if (opts.plan.mode === 'native') return;
@@ -1067,7 +1068,7 @@ export function recordHandoff(
   const lastGlobal = lastSessionForConversation(db, opts.conversationId, { excludeId: opts.sessionId });
   if (!lastGlobal) return;
   if (!lastGlobal.agentModelId) return;
-  if (!opts.handoffOverride && lastGlobal.agentModelId === opts.toProfileId) return;
+  if (!opts.handoffOverride && !opts.plan.summaryError && lastGlobal.agentModelId === opts.toProfileId) return;
 
   // Anchor = last event before this turn's prompt (same session is excluded).
   const events = listEventsForConversation(db, opts.conversationId)
@@ -1092,6 +1093,7 @@ export function recordHandoff(
     anchor_event_id: anchorEventId,
     summary_id: summaryId,
     priming_context: opts.plan.primingPrompt ?? null,
+    error: opts.plan.summaryError ? redactAll(opts.plan.summaryError).slice(0, 500) : null,
   });
 }
 
@@ -4226,15 +4228,19 @@ export class SessionManager {
   // ponytail: single source of truth — spawn.ts:261 duplicates this locally; keep in sync.
   private static readonly TERMINAL = new Set<AgentStatus>(['idle', 'done', 'error']);
 
+  /** All non-aborted sessions that are genuinely mid-turn (not parked). */
+  inFlightSessions(): SessionRecord[] {
+    return this.activeSessions().filter((s) =>
+      !s.lastStatus || !SessionManager.TERMINAL.has(s.lastStatus));
+  }
+
   /** A session that is genuinely mid-turn (not a parked hold-open subprocess).
    *  lastStatus undefined = started but no status yet → treat as in-flight.
    *  NB: do NOT change activeSessions()/activeSessionForConversation() globally —
    *  notifyParentSubagentResult and native-availability rely on parked sessions
    *  staying visible. This predicate is for the rewind gate only. */
   inFlightSessionForConversation(conversationId: string): SessionRecord | undefined {
-    return this.activeSessions().find((s) =>
-      s.conversationId === conversationId &&
-      (!s.lastStatus || !SessionManager.TERMINAL.has(s.lastStatus)));
+    return this.inFlightSessions().find((s) => s.conversationId === conversationId);
   }
 
   /** True when the conversation still has undelivered steers or a mid-turn agent.

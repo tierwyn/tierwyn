@@ -4,6 +4,7 @@ import { VOICE_CALL_DEFAULTS, VOICE_CALL_ONSET_RATIO, voiceCallName } from '@tie
 import { api, ApiError } from './api.js';
 import { micToReopen, switchMic } from './voiceCall/micSwitch.js';
 import { createVad, type Vad, type VadEvent, type VadOnset } from './voiceCall/vad.js';
+import { SERVER_LOST, sendWithReconnect } from './voiceCall/reconnect.js';
 import { SampleRing } from './voiceCall/ringBuffer.js';
 import { sliceAndEncodeWav } from './voiceCall/wav.js';
 import { createTtsQueue, type TtsQueue } from './voiceCall/ttsQueue.js';
@@ -410,10 +411,25 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     return true;
   };
 
+  /** The server restarted and forgot this call: open it again under a new id. */
+  const reopenLine = async (line: CallLine) => {
+    const keep = [lineRef.current, ...heldRef.current]
+      .filter((c) => c != null && c.conversationId !== line.conversationId)
+      .map((c) => c!.callId);
+    const started = await api.startVoiceCall(line.conversationId, { keep });
+    if (line.ended) {
+      void api.endVoiceCall(started.callId).catch(() => {});
+      return;
+    }
+    line.callId = started.callId;
+    updateHeld(heldRef.current.map((r) => (
+      r.conversationId === line.conversationId ? { ...r, callId: started.callId } : r
+    )));
+  };
+
   const postTurn = async (line: CallLine, init: PostTurnInit) => {
     if (line.ended) return;
-    const callId = line.callId;
-    if (!callId) return;
+    if (!line.callId) return;
     const attached = () => lineRef.current === line;
     const kind: VoiceTurnKind = 'audio' in init ? 'utterance' : init.kind;
     const { action, token } = line.turnQueue.offer(kind, attached() && Boolean(ttsRef.current?.playing) && line.speaking > 0);
@@ -460,7 +476,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         ? Boolean(line.guardNext)
         : false;
     try {
-      let res: Response;
+      let send: () => Promise<Response>;
       if ('audio' in init) {
         const fd = new FormData();
         fd.append('audio', init.audio, 'utterance.wav');
@@ -474,27 +490,38 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
         if (line.sendWindow.pending) fd.append('pendingSend', '1');
         if (guard) fd.append('guard', '1');
         if (init.mic) fd.append('mic', init.mic);
-        res = await api.voiceCallTurn(callId, fd, ac.signal);
+        send = () => api.voiceCallTurn(line.callId, fd, ac.signal);
       } else if (init.kind === 'flush') {
         sentFlush = true;
         sentPrefix = init.prefix;
-        res = await api.voiceCallTurn(callId, {
+        send = () => api.voiceCallTurn(line.callId, {
           kind: 'flush',
           prefix: init.prefix,
           ...(line.sendWindow.pending ? { pendingSend: true } : {}),
           ...(guard ? { guard: true } : {}),
         }, ac.signal);
       } else if (init.kind === 'btw') {
-        res = await api.voiceCallTurn(callId, { kind: 'btw', btwId: init.btwId }, ac.signal);
+        send = () => api.voiceCallTurn(line.callId, { kind: 'btw', btwId: init.btwId }, ac.signal);
       } else if (init.kind === 'report') {
         const pickup = line.pickup;
         line.pickup = null;
         nameNext = line.nameNext;
         line.nameNext = false;
-        res = await api.voiceCallTurn(callId, pickup ? { kind: 'report', ...pickup } : { kind: 'report' }, ac.signal);
+        send = () => api.voiceCallTurn(line.callId, pickup ? { kind: 'report', ...pickup } : { kind: 'report' }, ac.signal);
       } else {
-        res = await api.voiceCallTurn(callId, { kind: init.kind }, ac.signal);
+        send = () => api.voiceCallTurn(line.callId, { kind: init.kind }, ac.signal);
       }
+      let lost = false;
+      const res = await sendWithReconnect({
+        send: () => { watchdog.touch(); return send(); },
+        reopen: () => reopenLine(line),
+        onLost: () => {
+          lost = true;
+          if (attached()) setError(SERVER_LOST);
+        },
+        signal: ac.signal,
+      });
+      if (lost && attached()) setError(null);
       if (line.ended) return;
       if (res.status === 404) {
         if (attached()) hangupRef.current({ skipEnd: true });
@@ -611,7 +638,8 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       void said;
     } catch (err) {
       if ((err as { name?: string }).name === 'AbortError') return;
-      if (attached()) setError(err instanceof Error ? err.message : String(err));
+      // The reply broke off midway: part of it may have been acted on, so do not send it again.
+      if (attached()) setError(err instanceof TypeError ? 'Connection lost during the reply. Please say that again.' : err instanceof Error ? err.message : String(err));
     } finally {
       watchdog.stop();
       if (watchdog.stalled && attached()) setError('No reply from the voice assistant. Please say that again.');

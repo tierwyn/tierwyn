@@ -307,7 +307,7 @@ Threat model: [SECURITY.md § Coordinator](../../SECURITY.md#coordinator).
 
 ## Sidebar and multi-Coordinator UI
 
-- **Coordinators group:** a collapsible **Coordinators** group at the top of the sidebar (`apps/web/src/components/SuperAgentsGroup.tsx`, pure helpers in `apps/web/src/superAgentsGroup.ts`) lists one row per Coordinator, opening its inbox conversation. Rows show a status dot (live / waiting / error / idle), a **Needs you** pill with the item count, and **Killed** / **Disabled** badges.
+- **Coordinators group:** a collapsible **Coordinators** group at the top of the sidebar (`apps/web/src/components/SuperAgentsGroup.tsx`, pure helpers in `apps/web/src/superAgentsGroup.ts`) lists one row per Coordinator, opening its inbox conversation. Rows show a status dot (live / waiting / error / idle), a **Needs you** pill counting that Coordinator's own items, and **Killed** / **Disabled** badges.
 - **Row overflow menu:** Settings…, Rename…, Enable / Disable, Kill switch on / off, Delete….
 - **`+` New Coordinator:** modal with a name and a `ModelSelector`; (`POST /super/agents`, created disabled), then applies the project access chosen in the dialog and, with **Enable now** ticked, enables it.
 - **Settings switcher:** Settings → Coordinator has a **Coordinator** select (when more than one Coordinator exists) in the identity card header to edit that Coordinator's settings, grants, masks, and limits.
@@ -409,11 +409,9 @@ Re-enable requires a valid `profileId` of an eligible agent and drops grants for
 
 ## Needs you
 
-`GET /super/needs-you` (cookie) aggregates operator attention items: pending cards, stuck requests, waiting interactions on granted projects, errored children, stale global tasks, and settlements that arrived while Coordinator was disabled.
+Coordinator items (`pending_card`, `paused_plan`, `stuck_request`, `settled_while_disabled`, and any alerts on a Coordinator's own inbox chat) are surfaced in the global **Needs you** inbox alongside regular projects and Assistants via `GET /needs-you` and `POST /needs-you/dismiss`. Coordinator kinds appear only while that Coordinator is enabled, so results stored while disabled appear once re-enabled. See [Unified Needs You Inbox](needs-you.md).
 
-`POST /super/needs-you/dismiss` `{ kind, refId }` (cookie) clears an `errored_child`, `stale_task`, or `stuck_request` row. Closing the modal is not a dismiss. The same child reappears if it errors again after dismiss (`resolved_at > dismissed_at`). Conversation deletion is not required — dismiss works even if Open would 404.
-
-The header **Needs you** chip and Settings panel subscribe to WebSocket **`super_updated`** (operator-global; carries `superId`, optional `needsYou` counts, and `changed` hints).
+The Coordinators sidebar group and Settings panel subscribe to WebSocket **`super_updated`** (operator-global; carries `superId`, the Coordinator's own `needsYou` count, and optional `changed` hints); the header bell subscribes to **`needs_you_updated`**.
 
 ---
 
@@ -491,9 +489,9 @@ Cookies are stripped on forwarded hub requests.
 | `PATCH /super/cards/:id` | `{ revision, sharedNotes?, requestIds? }` on a pending card (reorder / remove steps) |
 | `POST /super/cards/:id/resume` | `{ action: "continue" \| "retry", revision }` on a paused plan |
 | `POST /super/cards/:id/stop` | `{ revision }`; cancel steps not yet started |
-| `POST /super/work-requests/:id/ack` | Acknowledge Needs you item |
-| `GET /super/needs-you` | Needs you payload |
-| `POST /super/needs-you/dismiss` | Dismiss `errored_child` / `stale_task` / `stuck_request` |
+| `POST /super/work-requests/:id/ack` | Acknowledge stored Coordinator result in Needs you |
+
+Global Needs you routes (`GET /needs-you`, `POST /needs-you/dismiss`) are documented in [needs-you.md](needs-you.md).
 
 ---
 
@@ -515,11 +513,11 @@ Migrations **003** (`super_agents`, `super_grants`, `remote_hosts.super_access`)
 | Cards + dispatch | `apps/server/src/super/cards.ts`, `dispatch.ts`, `validate.ts`, `resolveProfile.ts` |
 | Plans + Jev note check | `apps/server/src/super/plan.ts`, `noteCheck.ts` |
 | Settlement | `apps/server/src/super/settlement.ts` |
-| Needs you | `apps/server/src/super/needsYou.ts` |
-| Shared types | `packages/shared/src/super.ts` |
+| Needs you | `apps/server/src/needsYou/compute.ts`, `apps/server/src/needsYou/updates.ts`, `apps/server/src/routes/needsYou.ts` |
+| Shared types | `packages/shared/src/super.ts`, `packages/shared/src/needsYou.ts` |
 | Settings UI | `apps/web/src/components/SuperAgentSettings.tsx` |
 | Sidebar group | `apps/web/src/components/SuperAgentsGroup.tsx`, `apps/web/src/superAgentsGroup.ts` |
-| Needs you modal | `apps/web/src/components/SuperNeedsYouModal.tsx` |
+| Needs you modal | `apps/web/src/components/NeedsYouModal.tsx` |
 
 ---
 

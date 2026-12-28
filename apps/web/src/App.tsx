@@ -48,10 +48,9 @@ import { BtwListModal } from './components/BtwListModal.js';
 import { SpawnApprovalModal } from './components/SpawnApprovalModal.js';
 import { AgentActivityModal } from './components/AgentActivityModal.js';
 import { GlobalTasksModal } from './components/GlobalTasksModal.js';
-import { SuperNeedsYouModal } from './components/SuperNeedsYouModal.js';
+import { NeedsYouModal } from './components/NeedsYouModal.js';
 import { SuperCardsPanel } from './components/SuperCardsPanel.js';
-import { needsYouBadgeCount, needsYouChipLabel } from './superNeedsYou.js';
-import { waitingConversations } from './waitingConversations.js';
+import { needsYouBadgeCount, needsYouLabel } from './needsYou.js';
 import { MemoriesModal } from './components/MemoriesModal.js';
 import { memoryBadgeCount } from './memories.js';
 import type { MemoryCounts, MemoryDto, VoiceCallFlag } from '@tierwyn/shared';
@@ -83,7 +82,7 @@ import { isRemoteAgentsProject, resolveConversationProfile } from './remoteAgent
 import { filterChatProfilesForHost, remoteProfileAvailability } from './remoteProfileAvailability.js';
 import { applyGrokBotStatus, grokBotEnabledFromProfiles, isGrokBotChat, statusBanner } from './grokBotStatus.js';
 import { filterProfilesForProjectChats } from './grokBotProjectChats.js';
-import { getAssistants, getSuperExposure, getSuperNeedsYou, listSuperAgents } from './api.js';
+import { getAssistants, getNeedsYou, getSuperExposure, listSuperAgents } from './api.js';
 import { SandboxAccessModal } from './components/SandboxAccessModal.js';
 import { SandboxInfoBar } from './components/SandboxInfoBar.js';
 import { exposureBadge, type ExposureBadge } from './superExposure.js';
@@ -454,7 +453,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
         setSpawnRequests(reqs);
         const anyModalOpen = showSettings || showUsage || showAddSubagentModal
           || !!summaryModal || btwListOpen || !!btwOpenFile || spawnApprovalOpen
-          || showAgentActivity || showAgentUsage || showGlobalTasks || showSuperNeedsYou;
+          || showAgentActivity || showAgentUsage || showGlobalTasks || showNeedsYou;
         if (prevCount === 0 && reqs.length > 0 && !anyModalOpen) {
           setSpawnApprovalOpen(true);
         }
@@ -570,6 +569,9 @@ function Shell({ onDeauthenticate }: ShellProps) {
     onSuperUpdated: (frame: SuperUpdatedFrame) => {
       onSuperUpdatedHandlerRef.current(frame);
     },
+    onNeedsYouUpdated: () => {
+      onNeedsYouUpdatedHandlerRef.current();
+    },
     onCatalogueUpdated: () => setCatalogueVersion((v) => v + 1),
   });
   const [selection, setSelection] = useState<MainSelection | null>(null);
@@ -672,10 +674,9 @@ function Shell({ onDeauthenticate }: ShellProps) {
   superAgentsRef.current = superAgents;
   const [superGlobal, setSuperGlobal] = useState<SuperGlobalSettings>(SUPER_GLOBAL_DEFAULTS);
   const [superSandboxReady, setSuperSandboxReady] = useState<{ ok: boolean; reason?: string }>({ ok: false });
-  const [superNeedsYouBySuper, setSuperNeedsYouBySuper] = useState<Record<string, NeedsYouItem[]>>({});
+  const [needsYou, setNeedsYou] = useState<NeedsYouItem[]>([]);
   const [superCardsRefreshKey, setSuperCardsRefreshKey] = useState(0);
-  const [showSuperNeedsYou, setShowSuperNeedsYou] = useState(false);
-  const [showWaitingMenu, setShowWaitingMenu] = useState(false);
+  const [showNeedsYou, setShowNeedsYou] = useState(false);
   const [settingsSuperId, setSettingsSuperId] = useState<string | null>(null);
   const [assistants, setAssistants] = useState<AssistantDto[]>([]);
   const assistantsRef = useRef<AssistantDto[]>([]);
@@ -684,25 +685,11 @@ function Shell({ onDeauthenticate }: ShellProps) {
   const [settingsAssistantId, setSettingsAssistantId] = useState<string | null>(null);
   const [showSandboxAccess, setShowSandboxAccess] = useState(false);
   const onSuperUpdatedHandlerRef = useRef<(frame: SuperUpdatedFrame) => void>(() => {});
+  const onNeedsYouUpdatedHandlerRef = useRef<() => void>(() => {});
   const superRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const superEnabled = useMemo(() => superAgents.some((a) => a.enabled), [superAgents]);
+  const needsYouRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const superProjectIds = useMemo(() => new Set(superAgents.map((a) => a.projectId)), [superAgents]);
   const assistantProjectIds = useMemo(() => new Set(assistants.map((a) => a.id)), [assistants]);
-  const superNeedsYouSections = useMemo(
-    () =>
-      superAgents
-        .filter((a) => a.enabled)
-        .map((a) => ({
-          superId: a.id,
-          superName: a.name,
-          items: superNeedsYouBySuper[a.id] ?? [],
-        })),
-    [superAgents, superNeedsYouBySuper],
-  );
-  const totalSuperNeedsYou = useMemo(
-    () => superNeedsYouSections.reduce((sum, s) => sum + s.items.length, 0),
-    [superNeedsYouSections],
-  );
 
   // Fetch global task settings + counts when connected / on reconnect. When the
   // feature is disabled the header icon is hidden and the counts route 403s,
@@ -731,10 +718,6 @@ function Shell({ onDeauthenticate }: ShellProps) {
   useEffect(() => {
     if (!globalTasksEnabled) setShowGlobalTasks(false);
   }, [globalTasksEnabled]);
-
-  useEffect(() => {
-    if (!superEnabled) setShowSuperNeedsYou(false);
-  }, [superEnabled]);
 
   // Stable so GlobalTasksSettings' load effect does not refetch per App render.
   const handleGlobalTasksSettingsChanged = useCallback((updated: GlobalTasksSettings) => {
@@ -2658,6 +2641,37 @@ function Shell({ onDeauthenticate }: ShellProps) {
     return () => ac.abort();
   }, [refreshAssistants]);
 
+  const refreshNeedsYou = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const dto = await getNeedsYou(signal);
+      if (signal?.aborted) return;
+      if (Array.isArray(dto.items)) setNeedsYou(dto.items);
+    } catch {
+      // Keep the last list on network error so it does not look like an empty inbox.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (connState !== 'connected') return;
+    const ac = new AbortController();
+    void refreshNeedsYou(ac.signal);
+    return () => ac.abort();
+  }, [connState, refreshNeedsYou]);
+
+  useEffect(() => {
+    onNeedsYouUpdatedHandlerRef.current = () => {
+      if (needsYouRefreshTimerRef.current) clearTimeout(needsYouRefreshTimerRef.current);
+      needsYouRefreshTimerRef.current = setTimeout(() => {
+        needsYouRefreshTimerRef.current = null;
+        void refreshNeedsYou();
+      }, 150);
+    };
+  }, [refreshNeedsYou]);
+
+  useEffect(() => () => {
+    if (needsYouRefreshTimerRef.current) clearTimeout(needsYouRefreshTimerRef.current);
+  }, []);
+
   const refreshSuper = useCallback(async (signal?: AbortSignal) => {
     try {
       const listRes = await listSuperAgents(signal);
@@ -2669,34 +2683,18 @@ function Shell({ onDeauthenticate }: ShellProps) {
 
       const enabledAgents = agents.filter((a) => a.enabled);
       if (enabledAgents.length === 0) {
-        setSuperNeedsYouBySuper({});
         setSuperBadgeByProject(new Map());
         return;
       }
 
-      const [needsResults, exposureResults] = await Promise.all([
-        Promise.all(
-          enabledAgents.map((a) =>
-            getSuperNeedsYou(a.id, signal)
-              .then((ny) => [a.id, ny.items] as const)
-              .catch(() => [a.id, [] as NeedsYouItem[]] as const),
-          ),
+      const exposureResults = await Promise.all(
+        enabledAgents.map((a) =>
+          getSuperExposure(a.id, signal)
+            .then((exp) => exp.rows)
+            .catch(() => []),
         ),
-        Promise.all(
-          enabledAgents.map((a) =>
-            getSuperExposure(a.id, signal)
-              .then((exp) => exp.rows)
-              .catch(() => []),
-          ),
-        ),
-      ]);
+      );
       if (signal?.aborted) return;
-
-      const nextNeeds: Record<string, NeedsYouItem[]> = {};
-      for (const [sid, items] of needsResults) {
-        nextNeeds[sid] = items;
-      }
-      setSuperNeedsYouBySuper(nextNeeds);
 
       const rank: Record<ExposureBadge, number> = { none: 0, blocked: 1, observe: 2, request: 3 };
       const nextBadges = new Map<string, ExposureBadge>();
@@ -4104,22 +4102,19 @@ function Shell({ onDeauthenticate }: ShellProps) {
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
             </svg>
           </button>
-          {superEnabled && (() => {
-            const chipName = superNeedsYouSections.length === 1
-              ? superNeedsYouSections[0].superName
-              : 'Coordinators';
-            const label = needsYouChipLabel(chipName, totalSuperNeedsYou);
-            const badge = needsYouBadgeCount(totalSuperNeedsYou);
+          {needsYou.length > 0 && (() => {
+            const label = needsYouLabel(needsYou.length);
+            const badge = needsYouBadgeCount(needsYou.length);
             if (!label || !badge) return null;
             return (
               <button
                 type="button"
-                className={`theme-toggle gt-header-btn super-needs-you-chip${showSuperNeedsYou ? ' active' : ''}`}
-                onClick={() => setShowSuperNeedsYou((v) => !v)}
+                className={`theme-toggle gt-header-btn needs-you-chip${showNeedsYou ? ' active' : ''}`}
+                onClick={() => setShowNeedsYou((v) => !v)}
                 title={label}
                 aria-label={label}
                 aria-haspopup="dialog"
-                aria-expanded={showSuperNeedsYou}
+                aria-expanded={showNeedsYou}
               >
                 <svg
                   width="14"
@@ -4136,54 +4131,11 @@ function Shell({ onDeauthenticate }: ShellProps) {
                   <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
                   <path d="M13.73 21a2 2 0 0 1-3.46 0" />
                 </svg>
-                <span className="super-needs-you-chip-text">{label}</span>
-                <span className="gt-badge super-needs-you-badge" aria-hidden="true">
+                <span className="needs-you-chip-text">{label}</span>
+                <span className="gt-badge needs-you-badge" aria-hidden="true">
                   {badge}
                 </span>
               </button>
-            );
-          })()}
-          {(() => {
-            const waiting = waitingConversations(directoryRef.current, conversationStatuses, wsObservedConversationIds);
-            void directoryVersion; // ponytail: re-derive when the sidebar directory changes
-            if (waiting.length === 0) return null;
-            const label = waiting.length === 1
-              ? `${waiting[0].title} · needs you`
-              : `${waiting.length} chats need you`;
-            const jump = (cid: string) => { setShowWaitingMenu(false); void selectConversationById(cid); };
-            return (
-              <span style={{ position: 'relative', display: 'inline-flex' }}>
-                <button
-                  type="button"
-                  className={`theme-toggle gt-header-btn super-needs-you-chip waiting-needs-you-chip${showWaitingMenu ? ' active' : ''}`}
-                  onClick={() => (waiting.length === 1 ? jump(waiting[0].id) : setShowWaitingMenu((v) => !v))}
-                  title={waiting.length === 1 ? `${waiting[0].projectName} · ${waiting[0].title} is waiting on you` : label}
-                  aria-label={label}
-                  aria-haspopup={waiting.length > 1 ? 'menu' : undefined}
-                  aria-expanded={waiting.length > 1 ? showWaitingMenu : undefined}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'block', flexShrink: 0 }} aria-hidden="true">
-                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                  </svg>
-                  <span className="super-needs-you-chip-text">{label}</span>
-                  <span className="gt-badge super-needs-you-badge" aria-hidden="true">
-                    {needsYouBadgeCount(waiting.length)}
-                  </span>
-                </button>
-                {showWaitingMenu && waiting.length > 1 && (
-                  <>
-                    <div className="dropdown-backdrop" onClick={() => setShowWaitingMenu(false)} />
-                    <div className="session-actions-dropdown" role="menu" style={{ minWidth: 240 }}>
-                      {waiting.map((w) => (
-                        <button key={w.id} type="button" role="menuitem" className="dropdown-item" onClick={() => jump(w.id)}>
-                          <span style={{ color: 'var(--amber)' }} aria-hidden="true">●</span>
-                          <span>{w.title}<span style={{ color: 'var(--text-3)' }}> · {w.projectName}</span></span>
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                )}
-              </span>
             );
           })()}
           {globalTasksEnabled && (
@@ -5184,19 +5136,29 @@ function Shell({ onDeauthenticate }: ShellProps) {
           onOpenSpawnApprovals={() => { setShowAgentActivity(false); setSpawnApprovalOpen(true); }}
         />
       )}
-      {showSuperNeedsYou && superEnabled && (
-        <SuperNeedsYouModal
-          sections={superNeedsYouSections}
+      {showNeedsYou && (
+        <NeedsYouModal
+          items={needsYou}
           projects={directoryRef.current.projects}
           profiles={profiles}
           onRefresh={() => {
+            void refreshNeedsYou();
             void refreshSuper();
             setSuperCardsRefreshKey((k) => k + 1);
           }}
-          onClose={() => setShowSuperNeedsYou(false)}
+          onClose={() => setShowNeedsYou(false)}
           onJump={(cid) => {
             void selectConversationById(cid);
-            setShowSuperNeedsYou(false);
+            setShowNeedsYou(false);
+          }}
+          onReviewSpawns={() => {
+            setShowNeedsYou(false);
+            setSpawnApprovalOpen(true);
+          }}
+          onOpenJob={(projectId, jobId) => {
+            const proj = directoryRef.current.projects.find((p) => p.id === projectId);
+            setShowNeedsYou(false);
+            if (proj) onSelectScheduleJob(proj, jobId);
           }}
         />
       )}

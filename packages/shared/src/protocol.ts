@@ -489,6 +489,11 @@ export interface SuperUpdatedFrame {
   deleted?: true;
 }
 
+/** Operator-global: the Needs you list changed; refetch GET /needs-you. */
+export interface NeedsYouUpdatedFrame {
+  type: 'needs_you_updated';
+}
+
 export type ServerFrame =
   | EventFrame | HeartbeatFrame | SessionStartedFrame | SessionEndedFrame | ActiveSessionsFrame
   | ConversationUpdatedFrame | StopResultFrame | SteerResultFrame | SteerQueuedFrame | SteerQueueFrame
@@ -501,6 +506,7 @@ export type ServerFrame =
   | CommandsUpdatedFrame
   | MemoryUpdatedFrame
   | SuperUpdatedFrame
+  | NeedsYouUpdatedFrame
   | ConversationsChangedFrame
   | TimersChangedFrame;
 

@@ -859,5 +859,44 @@ describe('observer framing (BTW)', () => {
     expect(plan).toEqual({ mode: 'fresh' });
     expect(runner).not.toHaveBeenCalled();
   });
+
+  it('sets summaryError when summariser throws, and falls back to transcript', async () => {
+    const { db, conversationId } = boot();
+    forceSummaryPath(db);
+    const plan = await buildResumePlan(db, conversationId, {
+      runner: vi.fn(async () => { throw new Error('quota exceeded'); }),
+      isNativeAvailable: async () => false,
+      agentId: 'grok-build',
+    });
+    expect(plan.mode).toBe('transcript');
+    expect(plan.summaryError).toContain('rate limited or out of quota');
+  });
+
+  it('sets summaryError when summariser returns empty string without throwing', async () => {
+    const { db, conversationId } = boot();
+    forceSummaryPath(db);
+    // When compact() gets blank from all profiles it throws; if runner returns empty and compact throws,
+    // summaryError is populated either way. Also check explicit empty fallback.
+    const plan = await buildResumePlan(db, conversationId, {
+      runner: vi.fn(async () => '   '),
+      isNativeAvailable: async () => false,
+      agentId: 'grok-build',
+    });
+    expect(plan.mode).toBe('transcript');
+    expect(plan.summaryError).toBeTruthy();
+  });
+
+  it('leaves summaryError unset when shouldContinue() returns false (operator Stop)', async () => {
+    const { db, conversationId } = boot();
+    forceSummaryPath(db);
+    const plan = await buildResumePlan(db, conversationId, {
+      runner: vi.fn(async () => { throw new Error('aborted'); }),
+      isNativeAvailable: async () => false,
+      agentId: 'grok-build',
+      shouldContinue: () => false,
+    });
+    expect(plan.mode).toBe('transcript');
+    expect(plan.summaryError).toBeUndefined();
+  });
 });
 

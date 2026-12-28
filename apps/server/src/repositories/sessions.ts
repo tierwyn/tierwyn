@@ -238,6 +238,7 @@ export function closeStaleSessions(db: Database): void {
               WHERE  e2.session_id = e.session_id
                 AND  e2.type       = 'status'
                 AND  json_extract(e2.payload, '$.status') IN ('done', 'error', 'idle')
+                AND  (e2.ts > e.ts OR (e2.ts = e.ts AND e2.seq > e.seq))
               )
      GROUP BY e.session_id`
   ).all();

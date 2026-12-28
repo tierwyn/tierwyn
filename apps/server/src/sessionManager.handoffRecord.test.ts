@@ -13,6 +13,7 @@ import { createSession } from './repositories/sessions.js';
 import { appendEvent } from './repositories/events.js';
 import { listHandoffs } from './repositories/handoffs.js';
 import { SessionManager, recordHandoff } from './sessionManager.js';
+import { setExtraRedactor } from './secrets/redactAll.js';
 import type { AgentAdapter, SessionConfig } from '@tierwyn/shared';
 
 const PROFILE = 'claude-code:opus-4.8';
@@ -56,11 +57,52 @@ describe('recordHandoff', () => {
     expect(listHandoffs(db, conversationId)).toHaveLength(0);
   });
 
+  it('S4: same profile without override STILL records when plan.summaryError is set', () => {
+    const { db, conversationId } = boot();
+    seedPrior(db, conversationId);
+    recordHandoff(db, {
+      ...base(conversationId),
+      handoffOverride: undefined,
+      plan: { mode: 'transcript', primingPrompt: 'ctx', summaryError: 'summariser failed' },
+    });
+    const rows = listHandoffs(db, conversationId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      from_profile_id: PROFILE,
+      to_profile_id: PROFILE,
+      resolved_mode: 'transcript',
+      error: 'summariser failed',
+    });
+  });
+
   it('native plan records nothing, even with an override', () => {
     const { db, conversationId } = boot();
     seedPrior(db, conversationId);
     recordHandoff(db, { ...base(conversationId), handoffOverride: 'summary', plan: { mode: 'native' } });
     expect(listHandoffs(db, conversationId)).toHaveLength(0);
+  });
+
+  it('stores redacted summaryError on handoff row and truncates to 500 chars', () => {
+    const { db, conversationId } = boot();
+    seedPrior(db, conversationId);
+    const secret = 'SUPER-SECRET-TOKEN-12345';
+    setExtraRedactor((t) => t.replaceAll(secret, '[REDACTED]'));
+    try {
+      const longMsg = `boom ${secret} ` + 'x'.repeat(600);
+      recordHandoff(db, {
+        ...base(conversationId),
+        handoffOverride: 'summary',
+        plan: { mode: 'transcript', primingPrompt: 'ctx', summaryError: longMsg },
+      });
+      const rows = listHandoffs(db, conversationId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].error).toBeTruthy();
+      expect(rows[0].error).not.toContain(secret);
+      expect(rows[0].error).toContain('[REDACTED]');
+      expect(rows[0].error!.length).toBeLessThanOrEqual(500);
+    } finally {
+      setExtraRedactor(undefined);
+    }
   });
 });
 

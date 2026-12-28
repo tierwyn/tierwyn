@@ -28,7 +28,7 @@ import { registerSuperAgentRoutes, type SuperAgentRouteDeps } from './superAgent
 import { createPendingHost, updateRemoteHost } from '../repositories/remoteHosts.js';
 import type { AgentProfile, RemoteHostView } from '@tierwyn/shared';
 import { setSuperEnabled } from '../super/lifecycle.js';
-import { computeNeedsYou } from '../super/needsYou.js';
+import { computeNeedsYou } from '../needsYou/compute.js';
 import { issueSpawnToken, SUPER_CAPABILITIES } from '../spawn/tokens.js';
 import type { WorkRequestDraft } from '@tierwyn/shared';
 
@@ -420,14 +420,14 @@ describe('cookie card review', () => {
     });
     transitionRequest(getDb(), settledCard.requests[0]!.id, ['proposed'], 'settled', { settledAt: Date.now() });
 
-    const dto = computeNeedsYou(getDb(), superId, Date.now(), () => false);
-    expect(dto.counts.pending_card).toBeGreaterThanOrEqual(1);
-    expect(dto.counts.stuck_request).toBe(1);
-    expect(dto.counts.settled_while_disabled).toBe(1);
+    const items = computeNeedsYou(getDb(), Date.now());
+    expect(items.filter((i) => i.kind === 'pending_card').length).toBeGreaterThanOrEqual(1);
+    expect(items.filter((i) => i.kind === 'stuck_request')).toHaveLength(1);
+    expect(items.filter((i) => i.kind === 'settled_while_disabled')).toHaveLength(1);
 
     const ack = await json('POST', `/super/work-requests/${settledCard.requests[0]!.id}/ack`, { deliver: false });
     expect(ack.status).toBe(200);
-    const after = computeNeedsYou(getDb(), superId, Date.now(), () => false);
-    expect(after.counts.settled_while_disabled).toBe(0);
+    const after = computeNeedsYou(getDb(), Date.now());
+    expect(after.filter((i) => i.kind === 'settled_while_disabled')).toHaveLength(0);
   });
 });

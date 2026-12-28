@@ -2312,24 +2312,15 @@ export function revokeAllSuperGrants(superId?: string): Promise<{ ok: boolean }>
   return postJson<{ ok: boolean }>(`/super/grants/revoke-all${superIdQuery(superId)}`, {});
 }
 
-export function getSuperNeedsYou(
-  superIdOrSignal?: string | AbortSignal,
-  signal?: AbortSignal,
-): Promise<NeedsYouDto> {
-  const superId = typeof superIdOrSignal === 'string' ? superIdOrSignal : undefined;
-  const sig = typeof superIdOrSignal === 'string' ? signal : superIdOrSignal;
-  return getJson<NeedsYouDto>(`/super/needs-you${superIdQuery(superId)}`, sig);
+export function getNeedsYou(signal?: AbortSignal): Promise<NeedsYouDto> {
+  return getJson<NeedsYouDto>('/needs-you', signal);
 }
 
 export function dismissNeedsYou(
   kind: NeedsYouKind,
   refId: string,
-  superId?: string,
 ): Promise<{ ok: boolean }> {
-  return postJson<{ ok: boolean }>(
-    `/super/needs-you/dismiss${superIdQuery(superId)}`,
-    { kind, refId },
-  );
+  return postJson<{ ok: boolean }>('/needs-you/dismiss', { kind, refId });
 }
 
 export function listSuperCards(

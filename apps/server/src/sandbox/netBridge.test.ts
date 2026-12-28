@@ -318,6 +318,46 @@ describe('startNetBridge Phase 3', () => {
     }
   });
 
+  it('survives an upstream error after the tunnel has already ended', async () => {
+    runRoot = mkdtempSync(join(tmpdir(), 'tierwyn-iso-late-'));
+    tmpDirs.push(runRoot);
+    const { local, remote } = await connectedPair();
+    // Unsent agent data keeps a real upstream socket alive past the site's close; the failed write then errors.
+    local.allowHalfOpen = true;
+    bridge = await startNetBridge(
+      { sessionId: 'late', runRoot, hubPort: 1, egress: { hosts: ['ok.test'] }, hubPathAllow: [] },
+      { lookup: async () => '93.184.216.34', connect: () => local },
+    );
+    const uncaught: Error[] = [];
+    const onUncaught = (e: Error) => { uncaught.push(e); };
+    const prior = process.listeners('uncaughtException');
+    process.removeAllListeners('uncaughtException');
+    process.on('uncaughtException', onUncaught);
+    // allowHalfOpen: the agent keeps its side open after the upstream has finished.
+    const c = createConnection({ path: bridge.proxySock, allowHalfOpen: true });
+    let got = '';
+    try {
+      c.on('data', (d) => { got += String(d); });
+      c.on('error', () => {});
+      c.write('CONNECT ok.test:443 HTTP/1.1\r\nHost: ok.test\r\n\r\n');
+      await new Promise((r) => c.once('data', r));
+      const ended = new Promise((r) => c.once('end', r));
+      remote.end();
+      await ended;
+      local.destroy(new Error('read ECONNRESET'));
+      await new Promise((r) => setTimeout(r, 100));
+      expect(uncaught).toEqual([]);
+      // An HTTP error must never be written into an established tunnel.
+      expect(got).not.toContain('502');
+    } finally {
+      process.off('uncaughtException', onUncaught);
+      for (const l of prior) process.on('uncaughtException', l);
+      c.destroy();
+      local.destroy();
+      remote.destroy();
+    }
+  });
+
   it('CONNECT to mapped hub address is 403 blocked_class (C-1)', async () => {
     runRoot = mkdtempSync(join(tmpdir(), 'tierwyn-iso-map-'));
     tmpDirs.push(runRoot);

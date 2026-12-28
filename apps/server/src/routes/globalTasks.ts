@@ -19,6 +19,7 @@ export interface GlobalTaskRouteDeps {
   now?: () => number;
   isLive: (conversationId: string) => boolean;
   broadcastAll: (frame: ServerFrame) => void;
+  onSettingsChanged?: () => void;
 }
 
 type Guarded = { token: string; entry: NonNullable<ReturnType<typeof peekSpawnToken>>; conv: Conversation; db: Database };
@@ -277,6 +278,8 @@ export function registerGlobalTaskRoutes(app: Express, deps: GlobalTaskRouteDeps
     if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
       res.status(400).json({ error: 'JSON object body required' }); return;
     }
-    res.json(updateGlobalTasksSettings(deps.getDb(), req.body));
+    const updated = updateGlobalTasksSettings(deps.getDb(), req.body);
+    deps.onSettingsChanged?.();
+    res.json(updated);
   });
 }

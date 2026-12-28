@@ -189,11 +189,12 @@ interface UseWsOptions {
   /** Memory saved, superseded, flagged or reviewed (operator-global). */
   onMemoryUpdated?: (frame: MemoryUpdatedFrame) => void;
   onSuperUpdated?: (frame: SuperUpdatedFrame) => void;
+  onNeedsYouUpdated?: () => void;
   /** Operator-global: conversation rows created, deleted or moved. */
   onConversationsChanged?: (frame: ConversationsChangedFrame) => void;
 }
 
-export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtwUpdated, onSpawnRequestUpdated, onCheckpointsUpdated, onDraftUpdated, onGitCommitDraftUpdated, onScheduleUpdated, onConversationMeta, onConversationUpdated, onGrokBotStatus, onRemoteHostStatus, onGlobalTaskUpdated, onCatalogueUpdated, onMemoryUpdated, onSuperUpdated, onConversationsChanged }: UseWsOptions): UseWsResult {
+export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtwUpdated, onSpawnRequestUpdated, onCheckpointsUpdated, onDraftUpdated, onGitCommitDraftUpdated, onScheduleUpdated, onConversationMeta, onConversationUpdated, onGrokBotStatus, onRemoteHostStatus, onGlobalTaskUpdated, onCatalogueUpdated, onMemoryUpdated, onSuperUpdated, onNeedsYouUpdated, onConversationsChanged }: UseWsOptions): UseWsResult {
   const [connState, setConnState] = useState<ConnState>('connecting');
   const [profiles, setProfiles] = useState<AgentProfile[]>([]);
   const [profilesLoaded, setProfilesLoaded] = useState(false);
@@ -440,6 +441,8 @@ export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtw
   useEffect(() => { onMemoryUpdatedRef.current = onMemoryUpdated; }, [onMemoryUpdated]);
   const onSuperUpdatedRef = useRef(onSuperUpdated);
   useEffect(() => { onSuperUpdatedRef.current = onSuperUpdated; }, [onSuperUpdated]);
+  const onNeedsYouUpdatedRef = useRef(onNeedsYouUpdated);
+  useEffect(() => { onNeedsYouUpdatedRef.current = onNeedsYouUpdated; }, [onNeedsYouUpdated]);
   const onConversationsChangedRef = useRef(onConversationsChanged);
   useEffect(() => { onConversationsChangedRef.current = onConversationsChanged; }, [onConversationsChanged]);
 
@@ -747,6 +750,8 @@ export function useWs({ enabled, onUnauthorized, onExternalSessionStarted, onBtw
           onMemoryUpdatedRef.current?.(frame);
         } else if (frame.type === 'super_updated') {
           onSuperUpdatedRef.current?.(frame);
+        } else if (frame.type === 'needs_you_updated') {
+          onNeedsYouUpdatedRef.current?.();
         } else if (frame.type === 'conversations_changed') {
           if (frame.deletedIds?.length) {
             const gone = new Set(frame.deletedIds);

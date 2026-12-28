@@ -333,3 +333,43 @@ describe('applyLiveAdapterContextUsage', () => {
     expect(usage.contextWindowPct).toBe(12);
   });
 });
+
+describe('closeStaleSessions (S5)', () => {
+  it('closes a held-open session interrupted during turn 2 after an earlier done status', async () => {
+    const Database = (await import('better-sqlite3')).default;
+    const { runMigrations } = await import('../db/migrate.js');
+    const { migrations } = await import('../db/migrations/index.js');
+    const { createProject } = await import('./projects.js');
+    const { createConversation } = await import('./conversations.js');
+    const { createSession, closeStaleSessions } = await import('./sessions.js');
+    const { appendEvent, listEventsForSession } = await import('./events.js');
+
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    runMigrations(db, migrations);
+    db.prepare(`INSERT INTO agents (id, type, label, created_at) VALUES ('claude-code', 'claude-code', 'Claude Code', 1)`).run();
+    const p = createProject(db, { name: 'P', rootPath: '/tmp/p' });
+    const c = createConversation(db, { projectId: p.id, title: 'C' });
+    createSession(db, { id: 'held-1', conversationId: c.id, agentId: 'claude-code' });
+
+    // Turn 1: running -> done
+    appendEvent(db, { sessionId: 'held-1', type: 'status', payload: { status: 'running' }, sender: 'agent', ts: 100, seq: 1 });
+    appendEvent(db, { sessionId: 'held-1', type: 'status', payload: { status: 'done' }, sender: 'agent', ts: 200, seq: 2 });
+    // Turn 2: running -> server dies before terminal status
+    appendEvent(db, { sessionId: 'held-1', type: 'status', payload: { status: 'running' }, sender: 'agent', ts: 300, seq: 3 });
+
+    closeStaleSessions(db);
+
+    const events = listEventsForSession(db, 'held-1');
+    const last = events[events.length - 1];
+    expect(last?.type).toBe('status');
+    expect(last?.payload).toMatchObject({ status: 'error', message: 'Session interrupted by server restart' });
+
+    // A cleanly finished session is untouched
+    createSession(db, { id: 'clean-1', conversationId: c.id, agentId: 'claude-code' });
+    appendEvent(db, { sessionId: 'clean-1', type: 'status', payload: { status: 'running' }, sender: 'agent', ts: 400, seq: 1 });
+    appendEvent(db, { sessionId: 'clean-1', type: 'status', payload: { status: 'done' }, sender: 'agent', ts: 500, seq: 2 });
+    closeStaleSessions(db);
+    expect(listEventsForSession(db, 'clean-1')).toHaveLength(2);
+  });
+});

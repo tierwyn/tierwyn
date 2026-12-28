@@ -365,14 +365,18 @@ export async function startNetBridge(
       }
       track(remote);
       clientSocket.on('error', () => remote.destroy());
+      let established = false;
       const establish = () => {
+        established = true;
         clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
         if (head.length) remote.write(head);
         clientSocket.pipe(remote);
         remote.pipe(clientSocket);
       };
       remote.on('error', () => {
-        if (!clientSocket.destroyed) denyConnect(clientSocket, 502, JSON.stringify({ error: 'upstream' }));
+        // Past this point the client is mid-tunnel: an HTTP reply would corrupt its stream.
+        if (established) clientSocket.destroy();
+        else if (!clientSocket.destroyed) denyConnect(clientSocket, 502, JSON.stringify({ error: 'upstream' }));
       });
       if (!remote.connecting && remote.readyState === 'open') {
         establish();
