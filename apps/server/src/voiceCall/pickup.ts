@@ -3,6 +3,7 @@ import { pendingApprovals } from './facts.js';
 
 function isNews(e: TranscriptEvent): boolean {
   if (e.type === 'error') return true;
+  if (e.sender === 'system') return false;
   return e.type === 'message' && (e.payload as { final?: boolean }).final !== false;
 }
 

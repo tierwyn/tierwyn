@@ -414,6 +414,19 @@ export function EditProjectModal({ project, remoteHost, onClose, onSaved, onOpen
                 {sandbox === 'custom' && customNetDisabledReason && (
                   <div className="modal-hint" style={{ marginTop: 8 }}>
                     {customNetDisabledReason}.
+                    {sandboxCustom.networkMode === 'controlled' && (
+                      <>
+                        {' '}
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={saving}
+                          onClick={() => editCustom({ ...sandboxCustom, networkMode: 'host' })}
+                        >
+                          Turn off controlled network
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
                 {sandbox === 'custom' && !customNetDisabledReason && (
