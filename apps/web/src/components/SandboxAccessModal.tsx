@@ -19,6 +19,7 @@ import {
   type ConversationSandboxResponse,
 } from '../api.js';
 import { ACCESS_LABELS, assistantRows, coordinatorRow, needsDelegateConfirm } from '../projectAccess.js';
+import { projectNetworkSummary } from '../sandboxControl.js';
 import { DelegateConfirm, ProjectAccessTable } from './ProjectAccessTable.js';
 import { TrifectaConfirm } from './TrifectaConfirm.js';
 import { freshAssistant, withId } from '../assistantFresh.js';
@@ -378,7 +379,17 @@ export function SandboxAccessBody({
       <div className="pa-sandbox-section">
         <div className="pa-sandbox-heading">Network</div>
         <div className="pa-sandbox-list">
-          <div>Network: unrestricted (host network)</div>
+          {sandboxOn && custom?.config?.networkMode === 'controlled' ? (
+            <>
+              <div>{projectNetworkSummary(custom.config.network)}</div>
+              <div className="pa-sandbox-muted">
+                Always reachable: {custom.modelHosts?.join(', ') || '(none known for this agent)'}
+              </div>
+              <div className="pa-sandbox-muted">Local rules cover HTTP and HTTPS clients only.</div>
+            </>
+          ) : (
+            <div>Network: unrestricted (host network)</div>
+          )}
         </div>
       </div>
     </div>

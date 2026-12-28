@@ -754,6 +754,8 @@ export interface UpdateProjectRequest {
   sandboxCustom?: ProjectSandboxConfig | null;
   /** null clears to inherit global. */
   agentSearchScope?: AgentSearchScopeSetting | null;
+  /** `PROJECT_WHOLE_LAN_CONFIRM`, required when the patch newly allows the whole LAN or a /16 or wider range. */
+  confirm?: string;
 }
 
 export interface MoveProjectRequest { rootPath: string; dryRun?: boolean }

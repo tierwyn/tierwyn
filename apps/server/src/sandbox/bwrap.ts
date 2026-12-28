@@ -53,10 +53,31 @@ function isolatedSpace(spec: IsolatedBwrapSpec): string {
   return v;
 }
 
-export const SUPER_CHILD_ENV: Readonly<Record<string, string>> = {
+const PROXY_ENV = {
   HTTPS_PROXY: 'http://127.0.0.1:3128',
   HTTP_PROXY: 'http://127.0.0.1:3128',
   NO_PROXY: '127.0.0.1,localhost',
+};
+
+/** Custom projects keep the real home, so curl (lowercase) and Node need telling too. */
+const PROJECT_NET_ENV: Readonly<Record<string, string>> = {
+  ...PROXY_ENV,
+  https_proxy: PROXY_ENV.HTTPS_PROXY,
+  http_proxy: PROXY_ENV.HTTP_PROXY,
+  no_proxy: PROXY_ENV.NO_PROXY,
+  NODE_USE_ENV_PROXY: '1',
+};
+
+/** Controlled network on the normal (non-isolated) sandbox: no netns egress, only these sockets. */
+export interface SandboxNetLaunch {
+  proxySock: string;
+  hubSock: string;
+  hubPort: number;
+  forwarderPath: string;
+}
+
+export const SUPER_CHILD_ENV: Readonly<Record<string, string>> = {
+  ...PROXY_ENV,
   DISABLE_TELEMETRY: '1',
   DISABLE_ERROR_REPORTING: '1',
   DISABLE_AUTOUPDATER: '1',
@@ -121,6 +142,8 @@ export interface BwrapInput {
   isolated?: IsolatedBwrapSpec;
   /** Super alias for `isolated`. */
   superSandbox?: IsolatedBwrapSpec;
+  /** Controlled network for the normal shape; ignored when `isolated` is set. */
+  net?: Pick<SandboxNetLaunch, 'proxySock' | 'hubSock'>;
 }
 
 export const HOME_DENY: readonly string[] = [
@@ -597,7 +620,7 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
   const boundSources: string[] = [];
 
   argv.push('--die-with-parent', '--unshare-pid');
-  if (superSpec) argv.push('--unshare-net', '--unshare-ipc');
+  if (superSpec || i.net) argv.push('--unshare-net', '--unshare-ipc');
   argv.push('--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp');
   if (exists(TEMP_ATTACHMENTS_DIR)) pushRo(argv, boundSources, TEMP_ATTACHMENTS_DIR);
 
@@ -751,6 +774,12 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
     argv.push('--ro-bind', '/dev/null', join(cwd, '.env'));
   }
 
+  const bindSocks = (s: { proxySock: string; hubSock: string }) => {
+    argv.push('--bind', normAbs(s.proxySock), SUPER_SANDBOX_PROXY_SOCK);
+    argv.push('--bind', normAbs(s.hubSock), SUPER_SANDBOX_HUB_SOCK);
+  };
+  if (!superSpec && i.net) bindSocks(i.net);
+
   // Project-custom mask overlays inside cwd (after customPaths and .git binds, before remount-ro).
   if (!superSpec && (i.maskedFiles?.length || i.maskedDirs?.length)) {
     const cwdReal = tryRealpath(cwd, realpath) ?? cwd;
@@ -834,8 +863,7 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
         }
       }
     }
-    argv.push('--bind', normAbs(superSpec.proxySock), SUPER_SANDBOX_PROXY_SOCK);
-    argv.push('--bind', normAbs(superSpec.hubSock), SUPER_SANDBOX_HUB_SOCK);
+    bindSocks(superSpec);
   }
 
   // ponytail: --flag=/path argv forms are not handled in Phase A.
@@ -1092,6 +1120,8 @@ export type SandboxSpawnExtras = {
   masks?: readonly string[];
   /** Project name for mask limit error messages. */
   projectName?: string;
+  /** Controlled network (Custom project). */
+  net?: SandboxNetLaunch;
   isolated?: IsolatedSandboxLaunch;
   /** Super alias for `isolated`. */
   superSandbox?: IsolatedSandboxLaunch;
@@ -1121,6 +1151,8 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
     }
 
     const isolated = extras?.isolated ?? extras?.superSandbox;
+    const net = isolated ? undefined : extras?.net;
+    const forwarded = isolated ?? net;
 
     let gitCommonDir: string | undefined;
     let gitDir: string | undefined;
@@ -1160,10 +1192,10 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
     const extraRo = [
       ...binaryExtraRo(cmd, home),
       ...(extras?.extraRo ?? []),
-      ...(isolated
+      ...(forwarded
         ? [
             ...binaryExtraRo(process.execPath, home),
-            isolated.forwarderPath,
+            forwarded.forwarderPath,
             process.execPath,
           ]
         : []),
@@ -1177,6 +1209,8 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
         { preserveSession: isolated.preserveSession || spawned },
       );
       spawned = true;
+    }
+    if (forwarded) {
       try {
         extraRo.push(realpathSync(process.execPath));
       } catch { /* ignore */ }
@@ -1184,14 +1218,14 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
 
     let spawnCmd = cmd;
     let spawnArgs = args;
-    if (isolated) {
+    if (forwarded) {
       spawnCmd = process.execPath;
       spawnArgs = [
-        isolated.forwarderPath,
+        forwarded.forwarderPath,
         '--proxy-sock', SUPER_SANDBOX_PROXY_SOCK,
         '--hub-sock', SUPER_SANDBOX_HUB_SOCK,
         '--proxy-port', '3128',
-        '--hub-port', String(isolated.hubPort),
+        '--hub-port', String(forwarded.hubPort),
         '--',
         cmd,
         ...args,
@@ -1254,6 +1288,7 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
       ...(maskedFiles?.length ? { maskedFiles } : {}),
       ...(maskedDirs?.length ? { maskedDirs } : {}),
       ...(isolated ? { isolated: isolated.spec } : {}),
+      ...(net ? { net } : {}),
     });
 
     const opts = applySpawnPwd(rawOpts) ?? rawOpts ?? {};
@@ -1277,6 +1312,7 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
         ...adapterEnv,
       };
     }
+    if (net) env = { ...(env ?? process.env), ...PROJECT_NET_ENV };
     return wrapSandboxChild(spawn('bwrap', bwrapArgv, env ? { ...opts, env } : opts));
   }) as SpawnLike;
 }

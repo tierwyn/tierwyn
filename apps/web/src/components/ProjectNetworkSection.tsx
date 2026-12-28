@@ -1,0 +1,99 @@
+import type { ProjectSandboxConfig, IsolationNetwork } from '@tierwyn/shared';
+import type { AssistantNetworkTestResult } from '../api.js';
+import { projectNetworkSummary } from '../sandboxControl.js';
+import { AllowedSitesEditor } from './AllowedSitesEditor.js';
+import { LocalRulesEditor } from './LocalRulesEditor.js';
+
+const WARN_STYLE = { color: 'var(--color-warning, var(--c-amber-500))', marginTop: 6, fontSize: '0.88em' };
+
+function Toggle({ label, on, disabled, onToggle }: { label: string; on: boolean; disabled?: boolean; onToggle: () => void }) {
+  return (
+    <div className="modal-field-row" style={{ marginTop: 8 }}>
+      <span className="modal-label">{label}</span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        aria-label={label}
+        disabled={disabled}
+        className={`toggle-switch${on ? ' on' : ''}`}
+        onClick={onToggle}
+      >
+        <span className="toggle-knob" />
+      </button>
+    </div>
+  );
+}
+
+/** Network part of the Custom sandbox editor. Edits a draft; the modal's Save stores it. */
+export function ProjectNetworkSection({
+  config,
+  onChange,
+  disabled,
+  hasRwPaths,
+  onTest,
+}: {
+  config: ProjectSandboxConfig;
+  onChange: (next: ProjectSandboxConfig) => void;
+  disabled?: boolean;
+  hasRwPaths?: boolean;
+  onTest: (target: { host: string; port: number }) => Promise<AssistantNetworkTestResult>;
+}) {
+  const controlled = config.networkMode === 'controlled';
+  const net = config.network;
+  const setNet = (patch: Partial<IsolationNetwork>) => onChange({ ...config, network: { ...net, ...patch } });
+
+  return (
+    <div style={{ marginTop: 10 }}>
+      <Toggle
+        label="Control network access"
+        on={controlled}
+        disabled={disabled}
+        onToggle={() => onChange({ ...config, networkMode: controlled ? 'host' : 'controlled' })}
+      />
+      {!controlled && (
+        <div style={WARN_STYLE}>Warning: agents have this computer's full network access.</div>
+      )}
+      {hasRwPaths && (
+        <div style={WARN_STYLE}>Warning: read-write custom paths let agents change files outside the project.</div>
+      )}
+      {controlled && (
+        <>
+          <div className="modal-hint" style={{ marginTop: 4 }}>
+            With Internet off, only Claude Code, Codex, Pi, Antigravity and DeepSeek can run; they still reach their
+            model provider (if none is known, add it under Allowed sites), and all hub plugin
+            calls are blocked. Provider-side web search is turned off for Claude Code and Codex, not covered for the
+            others. MCP servers on this computer are unreachable, and dev servers an agent starts cannot be opened
+            from your browser.
+          </div>
+          <Toggle label="Internet" on={net.public} disabled={disabled} onToggle={() => setNet({ public: !net.public })} />
+          {net.public && (
+            <div style={WARN_STYLE}>Warning: anything the agent can read could be sent to any public site.</div>
+          )}
+          <AllowedSitesEditor
+            sites={net.allowHosts ?? []}
+            disabled={disabled}
+            onChange={async (allowHosts) => { setNet({ allowHosts }); return true; }}
+          />
+          <Toggle label="Local network" on={net.private} disabled={disabled} onToggle={() => setNet({ private: !net.private })} />
+          {net.private && (
+            <>
+              <div className="modal-hint">
+                HTTP and HTTPS style clients only: database and other raw TCP tools (psql, ssh) will not connect.
+                Use <code>private</code> as the destination to allow the whole local network.
+              </div>
+              <LocalRulesEditor
+                live
+                rules={net.localRules}
+                disabled={disabled}
+                onChange={(localRules) => setNet({ localRules })}
+                onTest={onTest}
+              />
+            </>
+          )}
+          <div className="modal-hint" style={{ marginTop: 8 }}>{projectNetworkSummary(net)}</div>
+        </>
+      )}
+    </div>
+  );
+}

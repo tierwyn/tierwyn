@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { buildProjectEditPatch, splitProjectEdit, moveErrorMessage } from './projectEdit.js';
+import { buildProjectEditPatch, splitProjectEdit, moveErrorMessage, customConfigUnreadable, customDraft } from './projectEdit.js';
+import { defaultProjectSandboxConfig } from '@tierwyn/shared';
 
 const current = { name: 'Demo', rootPath: '/home/user/Projects/Demo' };
 
@@ -239,5 +240,23 @@ describe('moveErrorMessage', () => {
     expect(moveErrorMessage('move_state_unknown', 'server details')).toBe('server details');
     expect(moveErrorMessage(undefined, 'server details')).toBe('server details');
     expect(moveErrorMessage('bad_path', 'server details')).toBe('server details');
+  });
+});
+
+describe('unreadable custom config', () => {
+  const broken = { sandbox: 'custom' as const };
+
+  it('is flagged and only overwritten after an edit', () => {
+    const cfg = defaultProjectSandboxConfig();
+    expect(customConfigUnreadable(broken)).toBe(true);
+    expect(customConfigUnreadable({ ...broken, sandboxCustom: cfg })).toBe(false);
+    expect(customDraft(broken, 'custom', cfg, false)).toBeUndefined();
+    expect(customDraft(broken, 'custom', cfg, true)).toBe(cfg);
+    expect(customDraft({ sandbox: null }, 'custom', cfg, false)).toBe(cfg);
+    const current = { name: 'a', rootPath: '/a', ...broken };
+    const res = buildProjectEditPatch(current, {
+      ...current, name: 'b', sandboxCustom: customDraft(current, 'custom', cfg, false),
+    });
+    expect(res).toEqual({ ok: true, patch: { name: 'b' } });
   });
 });

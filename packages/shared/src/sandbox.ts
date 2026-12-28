@@ -1,4 +1,4 @@
-import { sanitiseIsolation, type IsolationNetwork, type RuleError } from './isolation.js';
+import { parseDest, sanitiseIsolation, type IsolationNetwork, type RuleError } from './isolation.js';
 
 export type SandboxSetting = 'on' | 'off';
 
@@ -25,6 +25,30 @@ export function defaultProjectSandboxConfig(): ProjectSandboxConfig {
     network: { public: false, private: false, localRules: [] },
     masks: [],
   };
+}
+
+/** Typed to newly allow a broad LAN Local rule (`private`, or a /16 or wider range) on a Custom project. */
+export const PROJECT_WHOLE_LAN_CONFIRM = 'allow whole local network';
+
+function isBroadLanDest(dest: string): boolean {
+  const parsed = parseDest(dest);
+  if (parsed?.kind === 'private') return true;
+  return parsed?.kind === 'cidr' && Number(parsed.cidr.split('/')[1]) <= 16;
+}
+
+/** True when `next` turns on a broad LAN rule (destination and ports) that `prev` did not already have on. */
+export function addsWholeLanRule(
+  next: ProjectSandboxConfig | null | undefined,
+  prev: ProjectSandboxConfig | null | undefined,
+): boolean {
+  const active = (c: ProjectSandboxConfig | null | undefined): string[] =>
+    c?.networkMode === 'controlled' && c.network.private
+      ? c.network.localRules
+          .filter((r) => isBroadLanDest(r.dest))
+          .map((r) => `${r.dest.trim().toLowerCase()} ${r.ports}`)
+      : [];
+  const had = new Set(active(prev));
+  return active(next).some((rule) => !had.has(rule));
 }
 
 export function isProjectSandboxSetting(v: unknown): v is ProjectSandboxSetting {

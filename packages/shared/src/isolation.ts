@@ -152,8 +152,24 @@ export const ISOLATION_DEFAULTS: IsolationSettings = {
 
 export const MAX_LOCAL_RULES = 32;
 export const MAX_ALLOW_HOSTS = 32;
+/** Mask limits: every entry walked is tested against every mask, on the event loop. */
+export const MAX_MASKS = 64;
+export const MAX_MASK_LENGTH = 256;
+/** `*` groups per mask; each one multiplies regex backtracking. */
+export const MAX_MASK_WILDCARDS = 3;
 
-export type RuleError = 'rule_blocked_dest' | 'rule_bad_dest' | 'rule_bad_ports' | 'too_many_rules' | 'local_needs_rule' | 'site_bad_host' | 'too_many_sites';
+export type MaskLimitError = 'too_many_masks' | 'mask_too_long' | 'mask_too_complex';
+
+export function checkMaskLimits(masks: readonly string[]): { error: MaskLimitError; index?: number } | null {
+  if (new Set(masks).size > MAX_MASKS) return { error: 'too_many_masks' };
+  for (let i = 0; i < masks.length; i++) {
+    if (masks[i]!.length > MAX_MASK_LENGTH) return { error: 'mask_too_long', index: i };
+    if ((masks[i]!.match(/\*+/g)?.length ?? 0) > MAX_MASK_WILDCARDS) return { error: 'mask_too_complex', index: i };
+  }
+  return null;
+}
+
+export type RuleError = 'rule_blocked_dest' | 'rule_bad_dest' | 'rule_bad_ports' | 'too_many_rules' | 'local_needs_rule' | 'site_bad_host' | 'too_many_sites' | MaskLimitError;
 
 const PRIVATE_V4: Array<[string, number]> = [
   ['10.0.0.0', 8],
@@ -398,6 +414,8 @@ export function sanitiseIsolation(raw: unknown): { ok: true; value: IsolationSet
   }
   if (Array.isArray(o.masks)) {
     value.masks = o.masks.filter((m): m is string => typeof m === 'string').map((m) => m.trim()).filter(Boolean);
+    const over = checkMaskLimits(value.masks);
+    if (over) return { ok: false, ...over };
   }
   if (typeof o.defaultProfileId === 'string' || o.defaultProfileId === null) {
     value.defaultProfileId = o.defaultProfileId;

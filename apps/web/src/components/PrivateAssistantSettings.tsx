@@ -32,6 +32,7 @@ import {
   type AssistantAdapterSupported,
   type AssistantAdapterUnsupported,
   type AssistantUsage,
+  testAssistantNetwork,
 } from '../api.js';
 import { summariseReach } from '../assistantSummary.js';
 import { assistantRows } from '../projectAccess.js';
@@ -954,7 +955,7 @@ export function PrivateAssistantSettings({
           {selected.isolation.network.private && (
             <LocalRulesEditor
               key={selected.id}
-              assistantId={selected.id}
+              onTest={(target) => testAssistantNetwork(selected.id, target)}
               rules={selected.isolation.network.localRules}
               disabled={busy}
               onChange={(localRules) => {

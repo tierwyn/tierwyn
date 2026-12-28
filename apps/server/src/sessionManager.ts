@@ -61,11 +61,12 @@ import { buildSuperContext } from './super/context.js';
 import { decideInboxResume, resolveIsolatedResumeOverride, type InboxResumeDecision } from './super/resume.js';
 import { liveEdgeSetHash } from './mesh/edges.js';
 import { flushMeshMailbox } from './mesh/mailbox.js';
-import { globalTasksAllowed, ISOLATED_ADAPTERS, profileAvailableOnHost, superAgentAllowed, unionSandboxPaths, type RemoteHostView, type ResolvedSandbox, type SandboxPath, type SandboxSetting } from '@tierwyn/shared';
+import { globalTasksAllowed, ISOLATED_ADAPTERS, profileAvailableOnHost, superAgentAllowed, unionSandboxPaths, type IsolationNetwork, type RemoteHostView, type ResolvedSandbox, type SandboxPath, type SandboxSetting } from '@tierwyn/shared';
 import { SandboxError, bwrapAvailable, type SuperSandboxLaunch } from './sandbox/bwrap.js';
 import { prepareSuperLaunch } from './super/launch.js';
 import { IsolatedError } from './sandbox/isolatedLaunch.js';
 import { prepareAssistantLaunch, isolatedErrorMessage } from './isolated/launch.js';
+import { prepareProjectNet } from './sandbox/projectLaunch.js';
 import { describeSandboxAccess, isolationFingerprint, templateIsolatable, buildIsolatedStub } from './isolated/access.js';
 import type { SuperBridge } from './super/bridge.js';
 import { dbPathFromEnv } from './config/env.js';
@@ -404,6 +405,8 @@ export interface SessionRecord {
   /** When true, ignore native CLI MCP configs. */
   disableNativeMcp?: boolean;
   superLockdown?: boolean;
+  /** Provider web tools off (Custom sandbox, Internet off). */
+  providerWebOff?: boolean;
   /** Specific native CLI MCP server names to disable. */
   disabledNativeMcp?: string[];
   /** Hash of operator rules injected at spawn / last adoption (D6 hold-open). */
@@ -628,6 +631,8 @@ interface Deps {
   dataDir?: string;
   /** Test seam for Super sandbox launch. */
   prepareSuperLaunch?: typeof prepareSuperLaunch;
+  /** Test seam for the Custom-project network bridge. */
+  prepareProjectNet?: typeof prepareProjectNet;
   /** Test seam for Private Assistant sandbox launch. */
   prepareAssistantLaunch?: typeof prepareAssistantLaunch;
   /** Super settlement: turn end (done/error) and session end are activity. */
@@ -673,6 +678,8 @@ function liveAdapterOpts(
   sandboxMasks?: string[];
   sandboxProjectName?: string;
   projectSandboxFp: string;
+  /** Set when this Custom project runs with controlled network. */
+  controlledNet?: IsolationNetwork;
   customError?: string;
   pathNotice?: string;
 } {
@@ -701,10 +708,17 @@ function liveAdapterOpts(
       customError = 'Custom sandbox is not supported on remote-host projects yet.';
     } else if (!project.sandboxCustom) {
       customError = 'Project custom sandbox configuration is missing or invalid. Re-save the project sandbox settings.';
-    } else if (project.sandboxCustom.networkMode === 'controlled') {
-      customError = 'Controlled network mode is not supported in this build.';
     }
+  } else if (
+    // grok-bot is never sandboxed, so it can't honour controlled network.
+    agentType === 'grok-bot' && conv?.sandbox !== 'off' && project.sandbox === 'custom'
+    && project.sandboxCustom?.networkMode === 'controlled'
+  ) {
+    customError = 'Custom sandbox cannot start: Grok Bot cannot run under a controlled network.';
   }
+  const controlledNet = customActive && !customError && project.sandboxCustom?.networkMode === 'controlled'
+    ? project.sandboxCustom.network
+    : undefined;
   const projectSandboxFp = customActive
     ? (project.sandboxCustom ? JSON.stringify(project.sandboxCustom) : 'invalid')
     : '';
@@ -719,6 +733,7 @@ function liveAdapterOpts(
     ...(sandboxPaths?.length ? { sandboxPaths } : {}),
     ...(sandboxMasks?.length ? { sandboxMasks, sandboxProjectName: project.name } : {}),
     projectSandboxFp,
+    ...(controlledNet ? { controlledNet } : {}),
     ...(customError ? { customError } : {}),
     ...(pathNotice ? { pathNotice } : {}),
   };
@@ -1292,6 +1307,22 @@ export class SessionManager {
     return false;
   }
 
+  /** Controlled network for a Custom project; `error` means refuse the turn. */
+  private async prepareControlledNet(
+    opts: ReturnType<typeof liveAdapterOpts>,
+    ids: { projectId: string; conversationId: string; sessionId: string; agentType: string; model: string | undefined },
+  ): Promise<{ state?: Awaited<ReturnType<typeof prepareProjectNet>>; error?: string }> {
+    if (opts.customError || !opts.controlledNet) return { error: opts.customError };
+    try {
+      const hubPort = parseInt(envPref('LISTEN_PORT') ?? process.env.PORT ?? '8787', 10);
+      return {
+        state: await (this.deps.prepareProjectNet ?? prepareProjectNet)({ ...ids, network: opts.controlledNet, hubPort }),
+      };
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
   async handlePrompt(input: PromptInput): Promise<string> {
     const db = getDb();
     if (input.superRequest && input.source && input.source !== 'user') {
@@ -1552,8 +1583,13 @@ export class SessionManager {
       return;
     }
     const sealedLaunch = superState ?? isolatedState;
-    if (!sealedLaunch && adapterOpts.customError) {
-      superLaunchFailed = new Error(adapterOpts.customError);
+    const projectNet = sealedLaunch ? {} : await this.prepareControlledNet(adapterOpts, {
+      projectId: currentProject.id, conversationId: input.conversationId, sessionId,
+      agentType: input.agent, model: input.model,
+    });
+    const netState = projectNet.state;
+    if (projectNet.error) {
+      superLaunchFailed = new Error(projectNet.error);
       if (!getConversation(db, input.conversationId)) return;
       createSession(db, {
         id: sessionId,
@@ -1564,7 +1600,7 @@ export class SessionManager {
       this.persistAndBroadcast(input.conversationId, {
         type: 'error', sessionId, seq: 0, ts: Date.now(), sender: 'system',
         agentProfileId: input.profileId,
-        payload: { message: adapterOpts.customError },
+        payload: { message: projectNet.error },
       });
       this.persistAndBroadcast(input.conversationId, {
         type: 'status', sessionId, seq: 0, ts: Date.now(), sender: 'system',
@@ -1574,67 +1610,78 @@ export class SessionManager {
       return;
     }
     sandboxOn = sealedLaunch ? true : adapterOpts.sandbox;
-    adapter = registry.create(input.agent, isolatedState
-      ? { interactionMode: adapterOpts.interactionMode, sandbox: true, isolated: isolatedState.launch }
-      : {
-        ...toFactoryOpts(adapterOpts, input.conversationId),
-        ...(superState ? { sandbox: true, isolated: superState.launch, superSandbox: superState.launch } : {}),
+    const effectiveEffort = clampEffort(input.agent, input.effort);
+    // Nothing owns the bridge until the record holds it: close it if anything before that throws.
+    try {
+      adapter = registry.create(input.agent, isolatedState
+        ? { interactionMode: adapterOpts.interactionMode, sandbox: true, isolated: isolatedState.launch }
+        : {
+          ...toFactoryOpts(adapterOpts, input.conversationId),
+          ...(netState ? { net: netState.net } : {}),
+          ...(superState ? { sandbox: true, isolated: superState.launch, superSandbox: superState.launch } : {}),
+        });
+
+      createSession(db, {
+        id: sessionId,
+        conversationId: input.conversationId,
+        agentId: input.agent,
+        agentModelId: input.profileId,
       });
 
-    createSession(db, {
-      id: sessionId,
-      conversationId: input.conversationId,
-      agentId: input.agent,
-      agentModelId: input.profileId,
-    });
-
-    const initialTemplate = conv?.templateName ? getTemplate(db, conv.templateName) : undefined;
-    const effectiveEffort = clampEffort(input.agent, input.effort);
-    const isolatedLockdown = !!(isolatedState && currentProject.isolation?.network.public !== true
-      && ISOLATED_ADAPTERS[input.agent]?.providerToolsOff);
-    record = {
-      id: sessionId, conversationId: input.conversationId, agentType: input.agent,
-      model: input.model, profileId: input.profileId, adapter, startedAt: this.now(),
-      interactionMode: effectiveMode,
-      sandbox: sealedLaunch ? true : adapterOpts.sandbox,
-      projectSandboxFp: sealedLaunch ? '' : adapterOpts.projectSandboxFp,
-      abortController: new AbortController(), started: false,
-      steerQueue: [],
-      injectable: profile.steer === true && typeof adapter.steer === 'function',
-      steerOrigin: {
-        projectId: input.projectId, conversationId: input.conversationId,
-        agent: input.agent, model: input.model, profileId: input.profileId,
-        cwd,
-        interactionMode: input.interactionMode,
-      },
-      lastActivityAt: this.now(),
-      attachmentTempFiles: [],
-      ...(effectiveEffort ? { effort: effectiveEffort } : {}),
-      ...(promptOptions ? { appliedOptions: promptOptions } : {}),
-      templateName: conv?.templateName ?? null,
-      templateHash: getTemplateHash(initialTemplate),
-      tokenKind: entitlementKindTag(tokenEntitlement(db, conv, input.agent, catalogue.getProfile(input.profileId))),
-      ...mcpRecordFields(resolveMcpForConversation(db, input.conversationId, input.agent, input.profileId, promptOptions)),
-      ...(superState ? {
-        disableNativeMcp: true,
-        superLockdown: true,
-        mcpServers: undefined,
-        mcpHash: '',
-        superBridge: superState.bridge,
-        superGrantFp: superState.grantFp,
-      } : {}),
-      ...(isolatedState ? {
-        disableNativeMcp: true,
-        superLockdown: isolatedLockdown,
-        mcpServers: undefined,
-        mcpHash: '',
-        superBridge: isolatedState.bridge,
-        isolationFp: isolatedState.isolationFp,
-      } : {}),
-      rulesHash: !agentTakesBarePrompt(input.agent) && conv
-        ? (sessionRules(db, conv, currentProject)?.hash ?? '')
-        : '',
-    };
+      const initialTemplate = conv?.templateName ? getTemplate(db, conv.templateName) : undefined;
+      const isolatedLockdown = !!(isolatedState && currentProject.isolation?.network.public !== true
+        && ISOLATED_ADAPTERS[input.agent]?.providerToolsOff);
+      record = {
+        id: sessionId, conversationId: input.conversationId, agentType: input.agent,
+        model: input.model, profileId: input.profileId, adapter, startedAt: this.now(),
+        interactionMode: effectiveMode,
+        sandbox: sealedLaunch ? true : adapterOpts.sandbox,
+        projectSandboxFp: sealedLaunch ? '' : adapterOpts.projectSandboxFp,
+        abortController: new AbortController(), started: false,
+        steerQueue: [],
+        injectable: profile.steer === true && typeof adapter.steer === 'function',
+        steerOrigin: {
+          projectId: input.projectId, conversationId: input.conversationId,
+          agent: input.agent, model: input.model, profileId: input.profileId,
+          cwd,
+          interactionMode: input.interactionMode,
+        },
+        lastActivityAt: this.now(),
+        attachmentTempFiles: [],
+        ...(effectiveEffort ? { effort: effectiveEffort } : {}),
+        ...(promptOptions ? { appliedOptions: promptOptions } : {}),
+        templateName: conv?.templateName ?? null,
+        templateHash: getTemplateHash(initialTemplate),
+        tokenKind: entitlementKindTag(tokenEntitlement(db, conv, input.agent, catalogue.getProfile(input.profileId))),
+        ...mcpRecordFields(resolveMcpForConversation(db, input.conversationId, input.agent, input.profileId, promptOptions)),
+        ...(superState ? {
+          disableNativeMcp: true,
+          superLockdown: true,
+          mcpServers: undefined,
+          mcpHash: '',
+          superBridge: superState.bridge,
+          superGrantFp: superState.grantFp,
+        } : {}),
+        ...(isolatedState ? {
+          disableNativeMcp: true,
+          superLockdown: isolatedLockdown,
+          mcpServers: undefined,
+          mcpHash: '',
+          superBridge: isolatedState.bridge,
+          isolationFp: isolatedState.isolationFp,
+        } : {}),
+        ...(netState ? {
+          superBridge: netState.bridge,
+          ...(adapterOpts.controlledNet?.public === false ? { providerWebOff: true } : {}),
+        } : {}),
+        rulesHash: !agentTakesBarePrompt(input.agent) && conv
+          ? (sessionRules(db, conv, currentProject)?.hash ?? '')
+          : '',
+      };
+    } catch (e) {
+      await netState?.bridge.close();
+      throw e;
+    }
     this.sessions.set(sessionId, record);
     this.consumeOrphanToken(input.conversationId);
 
@@ -2164,6 +2211,7 @@ export class SessionManager {
         ...(record.mcpServers?.length ? { mcpServers: record.mcpServers } : {}),
         ...(record.disableNativeMcp ? { disableNativeMcp: true } : {}),
         ...(record.superLockdown ? { superLockdown: true } : {}),
+        ...(record.providerWebOff ? { providerWebOff: true } : {}),
         ...(record.disabledNativeMcp?.length ? { disabledNativeMcp: record.disabledNativeMcp } : {}),
       });
       record.started = true;
@@ -2686,8 +2734,13 @@ export class SessionManager {
       return;
     }
     const sealedLaunch = superState ?? isolatedState;
-    if (!sealedLaunch && cmdAdapterOpts.customError) {
-      superLaunchFailed = new Error(cmdAdapterOpts.customError);
+    const projectNet = sealedLaunch ? {} : await this.prepareControlledNet(cmdAdapterOpts, {
+      projectId: currentProject.id, conversationId: input.conversationId, sessionId,
+      agentType: input.agent, model: input.model,
+    });
+    const netState = projectNet.state;
+    if (projectNet.error) {
+      superLaunchFailed = new Error(projectNet.error);
       if (!getConversation(db, input.conversationId)) return;
       createSession(db, {
         id: sessionId,
@@ -2698,7 +2751,7 @@ export class SessionManager {
       this.persistAndBroadcast(input.conversationId, {
         type: 'error', sessionId, seq: 0, ts: Date.now(), sender: 'system',
         agentProfileId: input.profileId,
-        payload: { message: cmdAdapterOpts.customError },
+        payload: { message: projectNet.error },
       });
       this.persistAndBroadcast(input.conversationId, {
         type: 'status', sessionId, seq: 0, ts: Date.now(), sender: 'system',
@@ -2708,70 +2761,81 @@ export class SessionManager {
       return;
     }
     cmdSandboxOn = sealedLaunch ? true : cmdAdapterOpts.sandbox;
-    adapter = registry.create(input.agent, isolatedState
-      ? { interactionMode: cmdAdapterOpts.interactionMode, sandbox: true, isolated: isolatedState.launch }
-      : {
-        ...toFactoryOpts(cmdAdapterOpts, input.conversationId),
-        ...(superState ? { sandbox: true, isolated: superState.launch, superSandbox: superState.launch } : {}),
+    const commandEffort = clampEffort(input.agent, input.effort);
+    // Nothing owns the bridge until the record holds it: close it if anything before that throws.
+    try {
+      adapter = registry.create(input.agent, isolatedState
+        ? { interactionMode: cmdAdapterOpts.interactionMode, sandbox: true, isolated: isolatedState.launch }
+        : {
+          ...toFactoryOpts(cmdAdapterOpts, input.conversationId),
+          ...(netState ? { net: netState.net } : {}),
+          ...(superState ? { sandbox: true, isolated: superState.launch, superSandbox: superState.launch } : {}),
+        });
+
+      createSession(db, {
+        id: sessionId,
+        conversationId: input.conversationId,
+        agentId: input.agent,
+        agentModelId: input.profileId,
       });
 
-    createSession(db, {
-      id: sessionId,
-      conversationId: input.conversationId,
-      agentId: input.agent,
-      agentModelId: input.profileId,
-    });
-
-    const initialTemplate = conv?.templateName ? getTemplate(db, conv.templateName) : undefined;
-    const commandEffort = clampEffort(input.agent, input.effort);
-    const isolatedLockdown = !!(isolatedState && currentProject.isolation?.network.public !== true
-      && ISOLATED_ADAPTERS[input.agent]?.providerToolsOff);
-    record = {
-      id: sessionId, conversationId: input.conversationId, agentType: input.agent,
-      model: input.model, profileId: input.profileId, adapter, startedAt: this.now(),
-      interactionMode: effectiveMode,
-      sandbox: sealedLaunch ? true : cmdAdapterOpts.sandbox,
-      projectSandboxFp: sealedLaunch ? '' : cmdAdapterOpts.projectSandboxFp,
-      abortController: new AbortController(), started: false,
-      steerQueue: [],
-      // Injectable adapters (pi, grok-build, hermes) need getNextSteer + injectable
-      // so mid-turn Queue items drain after the command turn. Without this, those
-      // adapters never enter a steer loop and never emit 'end' — queue sticks forever.
-      injectable: profile.steer === true && typeof adapter.steer === 'function',
-      steerOrigin: {
-        projectId: input.projectId, conversationId: input.conversationId,
-        agent: input.agent, model: input.model, profileId: input.profileId,
-        cwd,
-        interactionMode: input.interactionMode,
-      },
-      lastActivityAt: this.now(),
-      attachmentTempFiles: [],
-      ...(commandEffort ? { effort: commandEffort } : {}),
-      ...(promptOptions ? { appliedOptions: promptOptions } : {}),
-      templateName: conv?.templateName ?? null,
-      templateHash: getTemplateHash(initialTemplate),
-      tokenKind: entitlementKindTag(tokenEntitlement(db, conv, input.agent, catalogue.getProfile(input.profileId))),
-      ...mcpRecordFields(resolveMcpForConversation(db, input.conversationId, input.agent, input.profileId, promptOptions)),
-      ...(superState ? {
-        disableNativeMcp: true,
-        superLockdown: true,
-        mcpServers: undefined,
-        mcpHash: '',
-        superBridge: superState.bridge,
-        superGrantFp: superState.grantFp,
-      } : {}),
-      ...(isolatedState ? {
-        disableNativeMcp: true,
-        superLockdown: isolatedLockdown,
-        mcpServers: undefined,
-        mcpHash: '',
-        superBridge: isolatedState.bridge,
-        isolationFp: isolatedState.isolationFp,
-      } : {}),
-      rulesHash: !agentTakesBarePrompt(input.agent) && conv
-        ? (sessionRules(db, conv, currentProject)?.hash ?? '')
-        : '',
-    };
+      const initialTemplate = conv?.templateName ? getTemplate(db, conv.templateName) : undefined;
+      const isolatedLockdown = !!(isolatedState && currentProject.isolation?.network.public !== true
+        && ISOLATED_ADAPTERS[input.agent]?.providerToolsOff);
+      record = {
+        id: sessionId, conversationId: input.conversationId, agentType: input.agent,
+        model: input.model, profileId: input.profileId, adapter, startedAt: this.now(),
+        interactionMode: effectiveMode,
+        sandbox: sealedLaunch ? true : cmdAdapterOpts.sandbox,
+        projectSandboxFp: sealedLaunch ? '' : cmdAdapterOpts.projectSandboxFp,
+        abortController: new AbortController(), started: false,
+        steerQueue: [],
+        // Injectable adapters (pi, grok-build, hermes) need getNextSteer + injectable
+        // so mid-turn Queue items drain after the command turn. Without this, those
+        // adapters never enter a steer loop and never emit 'end' — queue sticks forever.
+        injectable: profile.steer === true && typeof adapter.steer === 'function',
+        steerOrigin: {
+          projectId: input.projectId, conversationId: input.conversationId,
+          agent: input.agent, model: input.model, profileId: input.profileId,
+          cwd,
+          interactionMode: input.interactionMode,
+        },
+        lastActivityAt: this.now(),
+        attachmentTempFiles: [],
+        ...(commandEffort ? { effort: commandEffort } : {}),
+        ...(promptOptions ? { appliedOptions: promptOptions } : {}),
+        templateName: conv?.templateName ?? null,
+        templateHash: getTemplateHash(initialTemplate),
+        tokenKind: entitlementKindTag(tokenEntitlement(db, conv, input.agent, catalogue.getProfile(input.profileId))),
+        ...mcpRecordFields(resolveMcpForConversation(db, input.conversationId, input.agent, input.profileId, promptOptions)),
+        ...(superState ? {
+          disableNativeMcp: true,
+          superLockdown: true,
+          mcpServers: undefined,
+          mcpHash: '',
+          superBridge: superState.bridge,
+          superGrantFp: superState.grantFp,
+        } : {}),
+        ...(isolatedState ? {
+          disableNativeMcp: true,
+          superLockdown: isolatedLockdown,
+          mcpServers: undefined,
+          mcpHash: '',
+          superBridge: isolatedState.bridge,
+          isolationFp: isolatedState.isolationFp,
+        } : {}),
+        ...(netState ? {
+          superBridge: netState.bridge,
+          ...(cmdAdapterOpts.controlledNet?.public === false ? { providerWebOff: true } : {}),
+        } : {}),
+        rulesHash: !agentTakesBarePrompt(input.agent) && conv
+          ? (sessionRules(db, conv, currentProject)?.hash ?? '')
+          : '',
+      };
+    } catch (e) {
+      await netState?.bridge.close();
+      throw e;
+    }
     this.sessions.set(sessionId, record);
     this.consumeOrphanToken(input.conversationId);
 
@@ -3038,6 +3102,7 @@ export class SessionManager {
         ...(record.mcpServers?.length ? { mcpServers: record.mcpServers } : {}),
         ...(record.disableNativeMcp ? { disableNativeMcp: true } : {}),
         ...(record.superLockdown ? { superLockdown: true } : {}),
+        ...(record.providerWebOff ? { providerWebOff: true } : {}),
         ...(record.disabledNativeMcp?.length ? { disabledNativeMcp: record.disabledNativeMcp } : {}),
       });
       record.started = true;

@@ -331,7 +331,7 @@ function normaliseRel(relPath: string): string {
 }
 
 function globToRe(pat: string): RegExp {
-  const escaped = pat.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*');
+  const escaped = pat.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*+/g, '[^/]*');
   return new RegExp(`^${escaped}$`);
 }
 

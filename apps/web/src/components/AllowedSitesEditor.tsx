@@ -11,8 +11,8 @@ export function AllowedSitesEditor({ sites, onChange, disabled }: AllowedSitesEd
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  const add = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const add = async () => {
+    if (disabled || !draft.trim()) return;
     const host = normaliseAllowHost(draft);
     if (!host) {
       setError('Enter just the site name, like openrouter.ai (no https:// or path).');
@@ -30,8 +30,8 @@ export function AllowedSitesEditor({ sites, onChange, disabled }: AllowedSitesEd
     <div className="pa-local-rules">
       <strong>Allowed sites</strong>
       <div className="modal-hint">
-        Reachable on port 443 even with Public internet off, for example another model provider. Anything this
-        Assistant can read could be sent to these sites.
+        Reachable on port 443 even with Public internet off, for example another model provider. Anything the
+        agent can read could be sent to these sites.
       </div>
       {sites.length > 0 && (
         <div className="pa-rule-list">
@@ -52,7 +52,8 @@ export function AllowedSitesEditor({ sites, onChange, disabled }: AllowedSitesEd
           ))}
         </div>
       )}
-      <form className="pa-site-row" onSubmit={(e) => void add(e)}>
+      {/* No <form>: this sits inside other forms, so Enter must never submit them. */}
+      <div className="pa-site-row">
         <input
           type="text"
           className="modal-input"
@@ -61,11 +62,16 @@ export function AllowedSitesEditor({ sites, onChange, disabled }: AllowedSitesEd
           value={draft}
           disabled={disabled}
           onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            void add();
+          }}
         />
-        <button type="submit" className="modal-btn" disabled={disabled || !draft.trim()}>
+        <button type="button" className="modal-btn" disabled={disabled || !draft.trim()} onClick={() => void add()}>
           Add
         </button>
-      </form>
+      </div>
       {error && <div className="modal-hint" role="alert">{error}</div>}
     </div>
   );

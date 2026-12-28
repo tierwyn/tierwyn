@@ -11,6 +11,7 @@ import {
   monotonicChildSandbox,
   sanitiseProjectSandboxConfig,
   defaultProjectSandboxConfig,
+  addsWholeLanRule,
   type SandboxDefaultRow,
   type SandboxResolveInput,
 } from './sandbox.js';
@@ -438,5 +439,42 @@ describe('project custom sandbox', () => {
       network: { public: false, private: false, localRules: [], allowHosts: ['http://bad'] },
       masks: [],
     })).toMatchObject({ ok: false, error: 'site_bad_host', index: 0 });
+  });
+});
+
+describe('custom sandbox limits', () => {
+  const cfg = (masks: string[]) => sanitiseProjectSandboxConfig({ networkMode: 'host', masks });
+
+  it('rejects too many, too long, or too wildcard-heavy masks', () => {
+    expect(cfg(Array.from({ length: 64 }, (_, i) => `m${i}`)).ok).toBe(true);
+    expect(cfg(Array.from({ length: 65 }, (_, i) => `m${i}`)).ok).toBe(false);
+    expect(cfg(['a'.repeat(256)]).ok).toBe(true);
+    expect(cfg(['a'.repeat(257)]).ok).toBe(false);
+    expect(cfg(['*a*b*c']).ok).toBe(true);
+    expect(cfg(['*a*b*c*d']).ok).toBe(false);
+  });
+
+  it('addsWholeLanRule fires only for a newly allowed whole LAN', () => {
+    const lan = {
+      networkMode: 'controlled' as const,
+      network: { public: false, private: true, localRules: [{ dest: 'private' as const, ports: '443' }] },
+      masks: [],
+    };
+    expect(addsWholeLanRule(lan, undefined)).toBe(true);
+    expect(addsWholeLanRule(lan, lan)).toBe(false);
+    expect(addsWholeLanRule({ ...lan, networkMode: 'host' }, undefined)).toBe(false);
+    const typed = { ...lan, network: { ...lan.network, localRules: [{ dest: ' Private' as 'private', ports: '443' }] } };
+    expect(addsWholeLanRule(typed, undefined)).toBe(true);
+
+    const rule = (dest: string) => ({ ...lan, network: { ...lan.network, localRules: [{ dest, ports: '443' }] } });
+    for (const dest of ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7']) {
+      expect(addsWholeLanRule(rule(dest), undefined), dest).toBe(true);
+    }
+    for (const dest of ['192.168.1.0/24', '10.0.0.0/17', '192.168.1.5', 'nas.lan']) {
+      expect(addsWholeLanRule(rule(dest), undefined), dest).toBe(false);
+    }
+    // Confirming one broad range does not cover another.
+    expect(addsWholeLanRule(rule('10.0.0.0/8'), rule('192.168.0.0/16'))).toBe(true);
+    expect(addsWholeLanRule(rule('10.0.0.0/8'), rule('10.0.0.0/8'))).toBe(false);
   });
 });

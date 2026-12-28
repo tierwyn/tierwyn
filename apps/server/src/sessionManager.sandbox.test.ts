@@ -1,3 +1,4 @@
+import { updateGeneralSettings } from './repositories/settings.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Database from 'better-sqlite3';
 import { runMigrations } from './db/migrate.js';
@@ -616,7 +617,7 @@ describe('sessionManager sandbox', () => {
       });
       expect(listEventsForSession(db, s2).some((e) => e.type === 'error' && String((e.payload as { message?: string }).message).includes('missing or invalid'))).toBe(true);
 
-      // Case 2: controlled networkMode rejected in 1a
+      // Case 2: controlled networkMode whose bridge cannot be prepared
       const pCtrl = createProject(db, { name: 'Ctrl', rootPath: '/tmp/ctrl' });
       db.prepare('UPDATE projects SET sandbox = ?, sandbox_custom = ? WHERE id = ?').run(
         'custom',
@@ -624,11 +625,16 @@ describe('sessionManager sandbox', () => {
         pCtrl.id,
       );
       const cCtrl = createConversation(db, { projectId: pCtrl.id, title: 'c' });
-      const s3 = await sm.handlePrompt({
+      const smCtrl = new SessionManager({
+        broadcast: () => {},
+        getDb: () => db,
+        prepareProjectNet: async () => { throw new Error('controlled network unavailable'); },
+      } as never);
+      const s3 = await smCtrl.handlePrompt({
         projectId: pCtrl.id, conversationId: cCtrl.id, agent: 'claude-code',
         model: 'claude-sonnet', profileId: 'claude-code:sonnet-4.6', text: 'hi',
       });
-      expect(listEventsForSession(db, s3).some((e) => e.type === 'error' && String((e.payload as { message?: string }).message).includes('Controlled network'))).toBe(true);
+      expect(listEventsForSession(db, s3).some((e) => e.type === 'error' && String((e.payload as { message?: string }).message).includes('controlled network unavailable'))).toBe(true);
 
       // Case 3: remote-host project with custom sandbox
       const host = createPendingHost(db, 'vm', 'hash', Date.now() + 60_000);
@@ -668,6 +674,83 @@ describe('sessionManager sandbox', () => {
       expect(listEventsForSession(db, s4).some((e) => e.type === 'error' && String((e.payload as { message?: string }).message).includes('remote-host'))).toBe(true);
 
       expect(factorySpy).not.toHaveBeenCalled();
+    });
+
+    it('controlled network: net reaches the factory, providerWebOff reaches start, bridge closes (prompt + command)', async () => {
+      const db = setup();
+      const project = createProject(db, { name: 'Net', rootPath: '/tmp/net' });
+      updateProject(db, project.id, {
+        sandbox: 'custom',
+        sandboxCustom: {
+          networkMode: 'controlled',
+          network: { public: false, private: false, localRules: [] },
+          masks: [],
+        },
+      });
+      const conv = createConversation(db, { projectId: project.id, title: 'c' });
+      const captured: AdapterFactoryOpts[] = [];
+      const configs: Array<{ providerWebOff?: boolean }> = [];
+      let failStart = false;
+      class NetAdapter implements AgentAdapter {
+        private emitter = new EventEmitter();
+        streamEvents() { return this.emitter; }
+        async start(config: { providerWebOff?: boolean }) {
+          configs.push(config);
+          if (failStart) throw new Error('boom');
+        }
+        async sendPrompt() { this.finish(); }
+        async runCommand() { this.finish(); }
+        private finish() {
+          this.emitter.emit('event', { type: 'status', payload: { status: 'done' }, sessionId: '', seq: 1, ts: Date.now() });
+          this.emitter.emit('end');
+        }
+        async stop() {}
+        async listSessions() { return []; }
+        async loadSession() {}
+        async listModels() { return []; }
+      }
+      registry.register('claude-code', (opts) => { if (opts) captured.push(opts); return new NetAdapter(); });
+      const net = { proxySock: '/r/p.sock', hubSock: '/r/h.sock', hubPort: 8787, forwarderPath: '/f.mjs' };
+      const close = vi.fn(async () => {});
+      const sm = new SessionManager({
+        broadcast: () => {},
+        getDb: () => db,
+        prepareProjectNet: async () => ({ net, bridge: { close } }),
+      } as never);
+      const base = {
+        projectId: project.id, conversationId: conv.id, agent: 'claude-code',
+        model: 'claude-sonnet', profileId: 'claude-code:sonnet-4.6',
+      };
+      await sm.handlePrompt({ ...base, text: 'hi' });
+      await sm.handleCommand({ ...base, name: 'help' });
+      await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(2));
+      expect(captured.map((o) => o.net)).toEqual([net, net]);
+      expect(configs.map((c) => c.providerWebOff)).toEqual([true, true]);
+
+      failStart = true;
+      await sm.handlePrompt({ ...base, text: 'again' });
+      await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(3));
+    });
+
+    it('refuses Grok Bot under a controlled network', async () => {
+      const db = setup();
+      updateGeneralSettings(db, { grokBotInProjectChats: true });
+      const project = createProject(db, { name: 'Grok', rootPath: '/tmp/grok' });
+      updateProject(db, project.id, {
+        sandbox: 'custom',
+        sandboxCustom: { networkMode: 'controlled', network: { public: true, private: false, localRules: [] }, masks: [] },
+      });
+      const conv = createConversation(db, { projectId: project.id, title: 'c' });
+      const factory = vi.fn(() => { throw new Error('factory should not be called'); });
+      registry.register('grok-bot', factory);
+      const sm = new SessionManager({ broadcast: () => {}, getDb: () => db } as never);
+      const sid = await sm.handlePrompt({
+        projectId: project.id, conversationId: conv.id, agent: 'grok-bot',
+        model: 'default', profileId: 'grok-bot:default', text: 'hi',
+      });
+      expect(listEventsForSession(db, sid).some((e) => e.type === 'error'
+        && String((e.payload as { message?: string }).message).includes('Grok Bot cannot run'))).toBe(true);
+      expect(factory).not.toHaveBeenCalled();
     });
 
     it('does not adopt a parked session when project custom sandbox config changes', async () => {

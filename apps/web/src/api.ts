@@ -111,6 +111,7 @@ import type {
   IsolationSettings,
   LocalRule,
   PrivateAssistantsGlobal,
+  IsolationNetwork,
 } from '@tierwyn/shared';
 import type { ScheduleCalendarResponse } from './scheduleCalendar.js';
 import { modelResourcePath } from './cataloguePaths.js';
@@ -2472,6 +2473,8 @@ export interface ProjectSandboxCustomAccess {
   trackedMatches: string[];
   limitError?: string;
   invalid?: true;
+  /** Controlled network only: always-reachable hosts for the chat's last agent. */
+  modelHosts?: string[];
 }
 
 export interface ProjectSandboxMaskPreview {
@@ -2491,8 +2494,18 @@ export interface ConversationSandboxResponse {
     wanted?: boolean;
   };
   paths?: EffectivePath[];
-  network?: 'host';
+  network?: 'host' | 'controlled';
   custom?: ProjectSandboxCustomAccess;
+}
+
+export function testProjectNetwork(
+  projectId: string,
+  body: { network: IsolationNetwork; host: string; port: number },
+): Promise<AssistantNetworkTestResult> {
+  return postJson<AssistantNetworkTestResult>(
+    `/projects/${encodeURIComponent(projectId)}/sandbox/network/test`,
+    body,
+  );
 }
 
 export function previewProjectSandboxMasks(

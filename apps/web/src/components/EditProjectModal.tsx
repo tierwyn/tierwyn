@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
+  addsWholeLanRule,
   defaultProjectSandboxConfig,
+  PROJECT_WHOLE_LAN_CONFIRM,
   type AgentSearchScopeSetting,
   type Project,
   type ProjectSandboxConfig,
@@ -9,9 +11,11 @@ import {
   type SandboxSettings,
   type UpdateProjectRequest,
 } from '@tierwyn/shared';
-import { api, previewProjectSandboxMasks, type ProjectSandboxMaskPreview } from '../api.js';
-import { MAX_PROJECT_NAME_LENGTH, splitProjectEdit, moveErrorMessage } from '../projectEdit.js';
+import { api, previewProjectSandboxMasks, testProjectNetwork, type ProjectSandboxMaskPreview } from '../api.js';
+import { MAX_PROJECT_NAME_LENGTH, splitProjectEdit, moveErrorMessage, customConfigUnreadable, customDraft } from '../projectEdit.js';
 import { PROJECT_MASK_PLACEHOLDER, projectSandboxInheritLabel } from '../sandboxControl.js';
+import { ProjectNetworkSection } from './ProjectNetworkSection.js';
+import { TrifectaConfirm } from './TrifectaConfirm.js';
 import { ProjectAgentAccess } from './ProjectAgentAccess.js';
 import { SandboxPathList } from './SandboxPathList.js';
 import { SelectDropdown, type SelectDropdownOption } from './SelectDropdown.js';
@@ -44,6 +48,11 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
   const [sandboxCustom, setSandboxCustom] = useState<ProjectSandboxConfig>(
     () => project.sandboxCustom ?? defaultProjectSandboxConfig(),
   );
+  const [customEdited, setCustomEdited] = useState(false);
+  const editCustom: typeof setSandboxCustom = (next) => {
+    setCustomEdited(true);
+    setSandboxCustom(next);
+  };
   const [newMask, setNewMask] = useState('');
   const [maskPreview, setMaskPreview] = useState<ProjectSandboxMaskPreview | null>(null);
   const [sandboxSettings, setSandboxSettings] = useState<SandboxSettings | null>(null);
@@ -51,17 +60,18 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
   const [globalSearchScope, setGlobalSearchScope] = useState<AgentSearchScopeSetting | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [confirmLan, setConfirmLan] = useState(false);
   const [confirmMove, setConfirmMove] = useState<ConfirmMoveState | null>(null);
   const [repointOffer, setRepointOffer] = useState<RepointOfferState | null>(null);
   const [repairWarning, setRepairWarning] = useState<string | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !confirmLan) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, confirmLan]);
 
   useEffect(() => {
     let cancelled = false;
@@ -94,17 +104,21 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
     const trimmed = newMask.trim();
     if (!trimmed) return;
     if (!sandboxCustom.masks.includes(trimmed)) {
-      setSandboxCustom((prev) => ({ ...prev, masks: [...prev.masks, trimmed] }));
+      editCustom((prev) => ({ ...prev, masks: [...prev.masks, trimmed] }));
     }
     setNewMask('');
   };
 
   const handleRemoveMask = (mask: string) => {
-    setSandboxCustom((prev) => ({ ...prev, masks: prev.masks.filter((m) => m !== mask) }));
+    editCustom((prev) => ({ ...prev, masks: prev.masks.filter((m) => m !== mask) }));
   };
 
-  const submit = async (e: FormEvent) => {
+  const submit = (e: FormEvent) => {
     e.preventDefault();
+    void save();
+  };
+
+  const save = async (confirm?: string) => {
     setError(null);
     setRepointOffer(null);
     setRepairWarning(null);
@@ -115,11 +129,16 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
       trustRepoConfig,
       sandbox,
       sandboxPaths,
-      sandboxCustom: sandbox === 'custom' ? sandboxCustom : undefined,
+      sandboxCustom: customDraft(project, sandbox, sandboxCustom, customEdited),
       agentSearchScope,
     });
     if (!result.ok) { setError(result.error); return; }
     if (!result.patch && !result.newRootPath) { onClose(); return; }
+    if (result.patch?.sandboxCustom && addsWholeLanRule(result.patch.sandboxCustom, project.sandboxCustom)) {
+      if (!confirm) { setConfirmLan(true); return; }
+      result.patch.confirm = confirm;
+    }
+    setConfirmLan(false);
 
     setSaving(true);
     try {
@@ -223,7 +242,7 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
       label: 'Custom',
       ...(project.remoteHostId
         ? { disabled: true, description: 'Not supported on remote-host projects yet' }
-        : { description: 'Hide secret files inside the project checkout' }),
+        : { description: 'Hide secret files and control network access' }),
     },
   ];
   const SEARCH_LABEL: Record<AgentSearchScopeSetting, string> = {
@@ -343,6 +362,27 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
                   <div className="modal-hint" style={{ marginTop: 4 }}>
                     Saved custom sandbox rules are kept and will resume if you switch back to Custom.
                   </div>
+                )}
+                {sandbox === 'custom' && customConfigUnreadable(project) && (
+                  <div className="warning" role="alert" style={{ color: 'var(--color-warning, var(--c-amber-500))', marginTop: 6, fontSize: '0.88em' }}>
+                    The saved custom rules could not be read, so sessions will not start. The settings below are defaults (no masks, host network) and are saved only if you change them.
+                  </div>
+                )}
+                {sandbox === 'custom' && !project.remoteHostId && (
+                  <ProjectNetworkSection
+                    config={sandboxCustom}
+                    onChange={editCustom}
+                    disabled={saving}
+                    hasRwPaths={sandboxPaths.some((p) => p.mode === 'rw')}
+                    onTest={(target) => testProjectNetwork(project.id, {
+                      ...target,
+                      // Half-typed rows would fail validation and hide the answer.
+                      network: {
+                        ...sandboxCustom.network,
+                        localRules: sandboxCustom.network.localRules.filter((r) => r.dest.trim()),
+                      },
+                    })}
+                  />
                 )}
                 {sandbox === 'custom' && !project.remoteHostId && (
                   <div className="super-agent-masks-block" style={{ marginTop: 10 }}>
@@ -503,6 +543,16 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
             </>
           )}
         </div>
+        {confirmLan && (
+          <TrifectaConfirm
+            phrase={PROJECT_WHOLE_LAN_CONFIRM}
+            title="Allow broad local network access?"
+            body="Agents in this project will be able to reach every HTTP service in that range (your whole network or a large part of it) on the listed ports, and a prompt-injected session could too."
+            busy={saving}
+            onConfirm={(phrase) => void save(phrase)}
+            onCancel={() => setConfirmLan(false)}
+          />
+        )}
       </form>
     </div>
   );

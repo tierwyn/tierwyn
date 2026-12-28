@@ -4,7 +4,6 @@ import type { Database } from 'better-sqlite3';
 import {
   FALLBACK_CAPABILITY_PROFILE_ID,
   ISOLATION_DEFAULTS,
-  sanitiseIsolation,
   type AssistantGrantDto,
   type IsolationSettings,
   type Project,
@@ -14,7 +13,7 @@ import { hubOwnAddresses, validateRulesAgainstHost } from '../sandbox/netPolicy.
 import { ensureSpace, removeSpaceAndHome } from '../isolated/space.js';
 import { getCapabilityProfile } from './capabilityProfiles.js';
 import { createConversation } from './conversations.js';
-import { getProject, isolationFromCell } from './projects.js';
+import { getProject, isolationFromCell, sanitiseIsolationKeepingMasks } from './projects.js';
 
 export class AssistantError extends Error {
   name = 'AssistantError';
@@ -45,8 +44,10 @@ export function isolatedThreadHomeDir(
   return join(dataDir, 'isolated-home', projectId, 'threads', conversationId, agentType);
 }
 
-export function parseIsolationWrite(raw: unknown): IsolationSettings {
-  const sanitised = sanitiseIsolation(raw);
+export function parseIsolationWrite(raw: unknown, storedMasks: readonly string[] = []): IsolationSettings {
+  // Mask limits apply to new masks only, so an Assistant already over them can still be edited.
+  const stored = new Set(storedMasks);
+  const sanitised = sanitiseIsolationKeepingMasks(raw, (masks) => masks.every((m) => stored.has(m)));
   if (!sanitised.ok) {
     throw new AssistantError(sanitised.error, sanitised.error, sanitised.index !== undefined ? { index: sanitised.index } : undefined);
   }

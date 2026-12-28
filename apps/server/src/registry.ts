@@ -1,5 +1,5 @@
 import type { AgentAdapter, SandboxPath } from '@tierwyn/shared';
-import type { IsolatedSandboxLaunch } from './sandbox/bwrap.js';
+import type { IsolatedSandboxLaunch, SandboxNetLaunch } from './sandbox/bwrap.js';
 
 export type AdapterFactoryOpts = {
   interactionMode?: 'bypass' | 'questions' | 'prompt';
@@ -11,6 +11,8 @@ export type AdapterFactoryOpts = {
   sandboxMasks?: string[];
   /** Project name for custom-sandbox mask error messages. */
   sandboxProjectName?: string;
+  /** Controlled network for a hub-local Custom project. */
+  net?: SandboxNetLaunch;
   /** Node-injected policy roots re-checked at spawn. Hub must not set this. */
   sandboxRoots?: string[];
   /** Node-injected extra hard-deny paths. Hub must not set this. */

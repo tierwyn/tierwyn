@@ -70,11 +70,27 @@ function toProject(r: Row): Project {
   };
 }
 
+/** `sanitiseIsolation`, except an over-limit mask list is kept when `keep` accepts it. */
+export function sanitiseIsolationKeepingMasks(
+  raw: unknown,
+  keep: (masks: string[]) => boolean,
+): ReturnType<typeof sanitiseIsolation> {
+  const sanitised = sanitiseIsolation(raw);
+  if (sanitised.ok || !sanitised.error.includes('mask')) return sanitised;
+  const row = raw as { masks: unknown[] };
+  const masks = row.masks.filter((m): m is string => typeof m === 'string').map((m) => m.trim()).filter(Boolean);
+  if (!keep(masks)) return sanitised;
+  const rest = sanitiseIsolation({ ...row, masks: [] });
+  if (rest.ok) rest.value.masks = masks;
+  return rest;
+}
+
 export function isolationFromCell(raw: string | null | undefined): IsolationSettings {
   if (!raw) return { ...ISOLATION_DEFAULTS };
   try {
     const parsed = JSON.parse(raw) as unknown;
-    const sanitised = sanitiseIsolation(parsed);
+    // A stored row over the mask limits keeps its masks: dropping them would expose what they hide.
+    const sanitised = sanitiseIsolationKeepingMasks(parsed, () => true);
     const archived = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       && (parsed as { archived?: unknown }).archived === true;
     const base = sanitised.ok ? sanitised.value : { ...ISOLATION_DEFAULTS };

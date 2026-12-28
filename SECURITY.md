@@ -595,7 +595,8 @@ Normal hub projects can enable **Custom** sandbox mode (`projects.sandbox = 'cus
   - Skipped build/dependency trees (`node_modules`, `dist`, `build`, `target`, `.venv*`) are not descended during the mask walk.
   - Hub-side features that read project files outside bwrap (such as prompt Enhance in project mode) do not apply bwrap masks.
   - Example files (`*.example`, `*.sample`, `*.template`) and `.git/` are intentionally exempt from project masks.
-  - Network remains on the host namespace until controlled network mode ships in a later slice.
+  - Network remains on the host namespace unless controlled network is turned on.
+- **Controlled network:** `--unshare-net` plus an HTTP/CONNECT proxy and a hub-path allowlist scoped to the project and conversation. The hub's own addresses are always blocked, a new whole-LAN or /16-or-wider rule needs a typed confirmation (several narrower ranges can still add up to the same reach), and a session that cannot be enforced does not start. Internet on still permits exfiltration over 80/443; Internet off limits the agent's own egress to model hosts and Allowed sites, which remain a channel, and blocks every hub plugin call, because plugins run on the hub with its network. The package and cache folders bound into the sandbox (`~/.npm`, `~/.cache`, agent config folders) are shared with unsandboxed processes, and a Unix socket inside one of them stays reachable.
 
 ---
 

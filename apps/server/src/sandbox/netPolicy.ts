@@ -1,3 +1,4 @@
+import { promises as dns } from 'dns';
 import net from 'net';
 import os from 'os';
 import {
@@ -293,4 +294,32 @@ export function validateRulesAgainstHost(
     }
   }
   return { ok: true };
+}
+
+/** "Would the sandbox let me reach this?" for the settings Test buttons. Null = bad input. */
+export async function testEgressTarget(
+  target: { host?: unknown; port?: unknown },
+  egress: BridgeEgress,
+  lookup: (host: string) => Promise<string> = async (h) => (await dns.lookup(h)).address,
+): Promise<{ allow: boolean; ip?: string; rule?: unknown; reason?: string } | null> {
+  const port = typeof target.port === 'number' ? target.port : Number(target.port);
+  if (typeof target.host !== 'string' || !target.host.trim() || !Number.isInteger(port) || port < 1 || port > 65535) {
+    return null;
+  }
+  const host = target.host.trim();
+  // Same answer the sandbox would give, including names it refuses without looking up.
+  const early = refuseBeforeLookup(host, egress);
+  if (early) return { allow: false, reason: early };
+  let ip: string;
+  try {
+    ip = await lookup(host);
+  } catch {
+    return { allow: false, reason: 'dns' };
+  }
+  // N-C: always lookup → decide; never decide on the raw operator string.
+  const decision = decide(host, port, ip, egress, hubOwnAddresses());
+  if (decision.allow) {
+    return { allow: true, ip: decision.ip, ...(decision.rule !== undefined ? { rule: decision.rule } : {}) };
+  }
+  return { allow: false, reason: decision.reason, ip };
 }

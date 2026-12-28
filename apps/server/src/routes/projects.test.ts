@@ -15,6 +15,8 @@ import { createPendingHost, setRemoteHostStatus } from '../repositories/remoteHo
 import { ensureRemoteAgentsProject, REMOTE_AGENTS_PROJECT_ID } from '../db/seed.js';
 import { registerProjectMutationRoutes } from './projects.js';
 import { RpcError } from '../node/rpc.js';
+import { requireAuth } from '../auth/middleware.js';
+import { issueSpawnToken, peekSpawnToken, SUPER_CAPABILITIES } from '../spawn/tokens.js';
 import type { fsClone } from '../node/clone.js';
 
 type StatPath = { exists: boolean; isDir: boolean; isGitRepo: boolean; underRoots: boolean };
@@ -818,13 +820,13 @@ describe('PATCH /projects/:id custom sandbox (release 1a)', () => {
     expect(row.sandbox_custom).toBe('{bad-json');
   });
 
-  it('rejects controlled networkMode, null sandboxCustom on custom, and remote-host custom with 400', async () => {
+  it('rejects bad controlled network, null sandboxCustom on custom, and remote-host custom with 400', async () => {
     const { app, db, project } = boot();
     const rCtrl = await patch(app, `/projects/${project.id}`, {
       sandbox: 'custom',
       sandboxCustom: {
         networkMode: 'controlled',
-        network: { public: false, private: false, localRules: [] },
+        network: { public: false, private: true, localRules: [] },
         masks: [],
       },
     });
@@ -866,5 +868,84 @@ describe('PATCH /projects/:id custom sandbox (release 1a)', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('accepts controlled network and asks for the phrase only when newly allowing the whole LAN', async () => {
+    const { app, db, project } = boot();
+    const sandboxCustom = {
+      networkMode: 'controlled',
+      network: { public: false, private: true, localRules: [{ dest: 'private', ports: '443' }] },
+      masks: [],
+    };
+    const first = await patch(app, `/projects/${project.id}`, { sandbox: 'custom', sandboxCustom });
+    expect(first.status).toBe(400);
+    expect(first.json.code).toBe('confirm_required');
+    const ok = await patch(app, `/projects/${project.id}`, {
+      sandbox: 'custom', sandboxCustom, confirm: 'allow whole local network',
+    });
+    expect(ok.status).toBe(200);
+    expect(getProject(db, project.id)?.sandboxCustom?.networkMode).toBe('controlled');
+    expect((await patch(app, `/projects/${project.id}`, { sandboxCustom })).status).toBe(200);
+    const broad = { ...sandboxCustom, network: { ...sandboxCustom.network, localRules: [{ dest: '10.0.0.0/8', ports: '443' }] } };
+    expect((await patch(app, `/projects/${project.id}`, { sandboxCustom: broad })).json.code).toBe('confirm_required');
+  });
+
+  it('rejects over-limit masks on PATCH and preview', async () => {
+    const { app, project } = boot();
+    const masks = Array.from({ length: 65 }, (_, i) => `m${i}`);
+    const res = await patch(app, `/projects/${project.id}`, {
+      sandbox: 'custom',
+      sandboxCustom: { networkMode: 'host', network: { public: false, private: false, localRules: [] }, masks },
+    });
+    expect(res.status).toBe(400);
+    const prev = await request(app, 'POST', `/projects/${project.id}/sandbox/masks/preview`, { masks });
+    expect(prev.status).toBe(400);
+  });
+
+  it('POST sandbox/network/test rejects remote-host projects', async () => {
+    const { app, db } = boot();
+    const host = trustedHost(db, 'net');
+    const remote = createProject(db, { name: 'Rem', rootPath: '/work/rem', remoteHostId: host.id });
+    const res = await request(app, 'POST', `/projects/${remote.id}/sandbox/network/test`, {
+      network: { public: true, private: false, localRules: [] }, host: '8.8.8.8', port: 443,
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it('POST sandbox/network/test is cookie-only: a Bearer token is refused', async () => {
+    const app = express();
+    app.use(express.json());
+    app.use(requireAuth({
+      disabled: false,
+      configured: true,
+      sessionSecret: 'unit-test-session-secret-value-32bytes',
+      passwordHash: 'not-used',
+      cookieSecure: false,
+    }));
+    registerProjectMutationRoutes(app, () => { throw new Error('unreachable'); });
+    const server = app.listen(0);
+    try {
+      const { port } = server.address() as { port: number };
+      const res = await fetch(`http://127.0.0.1:${port}/projects/p/sandbox/network/test`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${issueSpawnToken('c', 's', SUPER_CAPABILITIES)}` },
+      });
+      expect(res.status).toBe(401);
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
+
+  it('POST sandbox/network/test evaluates the unsaved draft', async () => {
+    const { app, project } = boot();
+    const url = `/projects/${project.id}/sandbox/network/test`;
+    const network = { public: false, private: false, localRules: [] };
+    const denied = await request(app, 'POST', url, { network, host: '8.8.8.8', port: 443 });
+    expect(denied.status).toBe(200);
+    expect(denied.json.allow).toBe(false);
+    const open = await request(app, 'POST', url, { network: { ...network, public: true }, host: '8.8.8.8', port: 443 });
+    expect(open.json.allow).toBe(true);
+    expect((await request(app, 'POST', url, { network })).status).toBe(400);
+    expect((await request(app, 'POST', '/projects/nope/sandbox/network/test', { network })).status).toBe(404);
   });
 });

@@ -507,6 +507,27 @@ describe('archive wipe', () => {
   });
 });
 
+describe('PATCH an Assistant already over the mask limits', () => {
+  it('allows other edits and removals, but no new masks', async () => {
+    const { body: asst } = await createAssistant('Research');
+    const masks = Array.from({ length: 70 }, (_, i) => `m${i}`);
+    const row = getDb().prepare('SELECT isolation FROM projects WHERE id = ?').get(asst.id) as { isolation: string };
+    getDb().prepare('UPDATE projects SET isolation = ? WHERE id = ?')
+      .run(JSON.stringify({ ...JSON.parse(row.isolation), masks }), asst.id);
+    const send = async (body: unknown) => (await fetch(`${base}/assistants/${asst.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })).status;
+    expect(await send({ enabled: false })).toBe(200);
+    expect(await send({ isolation: { network: { public: false } } })).toBe(200);
+    expect(await send({ isolation: { masks: masks.slice(1) } })).toBe(200);
+    expect(await send({ isolation: { masks: [...masks.slice(2), 'new'] } })).toBe(400);
+    const after = getDb().prepare('SELECT isolation FROM projects WHERE id = ?').get(asst.id) as { isolation: string };
+    expect(JSON.parse(after.isolation).masks).toHaveLength(69);
+  });
+});
+
 describe('cookie-only', () => {
   it('Bearer-only requests to /assistants are 401 when requireAuth is on', async () => {
     const app = express();

@@ -39,6 +39,7 @@ const sb = (type: string, opts?: AdapterFactoryOpts, extraRo?: string[]) =>
         artifactsDir: opts?.artifactsDir,
         masks: opts?.sandboxMasks,
         projectName: opts?.sandboxProjectName,
+        net: opts?.net,
         isolated: isolatedOf(opts),
       }), sandboxed: true as const }
     : { spawn: withPwdSpawn(nodeSpawn) };

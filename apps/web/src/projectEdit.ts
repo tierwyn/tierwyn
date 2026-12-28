@@ -11,6 +11,24 @@ function customKey(cfg: ProjectSandboxConfig | null | undefined): string {
   return JSON.stringify(cfg ?? null);
 }
 
+/** A Custom project whose stored rules the server could not read. */
+export function customConfigUnreadable(
+  project: { sandbox?: ProjectSandboxSetting | null; sandboxCustom?: ProjectSandboxConfig | null; remoteHostId?: string | null },
+): boolean {
+  return project.sandbox === 'custom' && !project.sandboxCustom && !project.remoteHostId;
+}
+
+/** The custom rules to save, if any. An unreadable config is only replaced once the operator edits it. */
+export function customDraft(
+  project: Parameters<typeof customConfigUnreadable>[0],
+  sandbox: ProjectSandboxSetting | null,
+  config: ProjectSandboxConfig,
+  edited: boolean,
+): ProjectSandboxConfig | undefined {
+  if (sandbox !== 'custom') return undefined;
+  return customConfigUnreadable(project) && !edited ? undefined : config;
+}
+
 export function buildProjectEditPatch(
   current: { name: string; rootPath: string; trustRepoConfig?: boolean; sandbox?: ProjectSandboxSetting | null; sandboxPaths?: SandboxPath[] | null; sandboxCustom?: ProjectSandboxConfig | null; agentSearchScope?: AgentSearchScopeSetting | null },
   draft: { name: string; rootPath: string; trustRepoConfig?: boolean; sandbox?: ProjectSandboxSetting | null; sandboxPaths?: SandboxPath[] | null; sandboxCustom?: ProjectSandboxConfig | null; agentSearchScope?: AgentSearchScopeSetting | null },

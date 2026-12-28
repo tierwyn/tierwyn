@@ -41,10 +41,11 @@ import { getRemoteHost, remoteHostIdFor } from '../repositories/remoteHosts.js';
 import { getSandboxSettings } from '../repositories/sandboxSettings.js';
 import { sandboxCapability } from '../sandbox/capability.js';
 import { dbPathFromEnv } from '../config/env.js';
+import { buildChildEnv } from '../childEnv.js';
 import { annotateEffectivePaths, hubDataDir, hubTierwynRoot } from '../sandbox/customPaths.js';
 import { inspectProjectMasks } from '../super/masks.js';
 import { catalogue } from '../catalogue.js';
-import { describeSandboxAccess } from '../isolated/access.js';
+import { describeSandboxAccess, networkEgress } from '../isolated/access.js';
 import { getIsolatedByConversationId } from '../repositories/isolated.js';
 import { renderConversationMarkdown, exportFilename } from '../conversationExport.js';
 import { getSession, lastSessionForConversation, setNativeSessionId } from '../repositories/sessions.js';
@@ -881,8 +882,18 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
         }
         const scanRoot = conversation.workdirPath ?? project.rootPath;
         const info = inspectProjectMasks(scanRoot, project.sandboxCustom.masks, { projectName: project.name });
+        const last = lastSessionForConversation(db, conversation.id);
+        const controlled = project.sandboxCustom.networkMode === 'controlled';
         return {
           config: project.sandboxCustom,
+          ...(controlled ? {
+            modelHosts: networkEgress(
+              project.sandboxCustom.network,
+              agentType,
+              last?.agentModelId ? catalogue.getProfile(last.agentModelId)?.model : undefined,
+              agentType ? buildChildEnv(undefined, undefined, agentType) : process.env,
+            ).modelHosts,
+          } : {}),
           maskedCount: info.maskedCount,
           maskedFilesCount: info.maskedFiles.length,
           maskedDirsCount: info.maskedDirs.length,
@@ -895,7 +906,9 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
       resolved: resolvedSandbox,
       chain: sandboxChain(input),
       paths,
-      ...(isolated ? { isolated } : { network: 'host' as const }),
+      ...(isolated ? { isolated } : {
+        network: custom?.config?.networkMode === 'controlled' ? 'controlled' as const : 'host' as const,
+      }),
       ...(custom ? { custom } : {}),
     });
   });

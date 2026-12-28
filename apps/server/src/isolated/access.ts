@@ -94,6 +94,18 @@ export function assistantEgress(
   model: string | undefined,
   childEnv?: NodeJS.ProcessEnv,
 ): BridgeEgress {
+  const network: IsolationNetwork = project.isolation?.network
+    ?? { public: false, private: false, localRules: [] };
+  return networkEgress(network, agentType, model, childEnv);
+}
+
+/** The agent's model hosts plus the operator's allowed sites, under `network`. */
+export function networkEgress(
+  network: IsolationNetwork,
+  agentType: string,
+  model: string | undefined,
+  childEnv?: NodeJS.ProcessEnv,
+): { network: IsolationNetwork; modelHosts: string[] } {
   const spec = ISOLATED_ADAPTERS[agentType];
   const hosts = new Set<string>(spec?.egressHosts ?? []);
   if (spec?.baseUrlEnv) {
@@ -103,8 +115,6 @@ export function assistantEgress(
   if (spec?.egressFromModel) {
     for (const h of piModelHosts(model)) hosts.add(h);
   }
-  const network: IsolationNetwork = project.isolation?.network
-    ?? { public: false, private: false, localRules: [] };
   // Operator-listed sites get the model-host treatment: public address, port 443, even with Public off.
   for (const h of network.allowHosts ?? []) hosts.add(h);
   return { network, modelHosts: [...hosts] };
@@ -134,6 +144,27 @@ export function hubPathAllowFor(
     rules.push({ prefix: '/spawn/', methods: ['GET', 'POST'] });
   }
   return rules;
+}
+
+/** Hub routes an agent in a controlled-network Custom project may call. Bearer checks still apply. */
+export function projectHubPathAllow(projectId: string, conversationId: string, internet: boolean): HubPathRule[] {
+  return [
+    { prefix: '/agent/help/', methods: ['GET'] },
+    { prefix: '/agent/schedule-help', methods: ['GET'], exact: true },
+    { prefix: '/agent/mesh/peers', methods: ['GET'], exact: true },
+    { prefix: '/agent/search', methods: ['GET'], exact: true },
+    { prefix: '/agent/usage', methods: ['GET'] },
+    // Plugins run on the hub, so with Internet off a call would be a way around it. Listing and help stay.
+    { prefix: '/agent/plugins', methods: internet ? ['GET', 'POST'] : ['GET'] },
+    { prefix: '/agent/memory', methods: ['GET', 'POST'] },
+    { prefix: '/agent/conversations/', methods: ['GET'] },
+    { prefix: '/spawn', methods: ['GET', 'POST'] },
+    { prefix: `/projects/${projectId}/schedules/agent`, methods: ['POST'], exact: true },
+    { prefix: `/conversations/${conversationId}/timers/agent`, methods: ['POST'], exact: true },
+    { prefix: '/tasks/agent', methods: ['GET', 'POST', 'PATCH'] },
+    { prefix: `/conversations/${conversationId}/tasks/agent`, methods: ['GET', 'POST', 'PATCH'] },
+    { prefix: '/agent/work-requests/', methods: ['POST'] },
+  ];
 }
 
 export interface SandboxAccess {

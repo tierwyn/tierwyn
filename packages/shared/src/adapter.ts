@@ -32,6 +32,8 @@ export interface SessionConfig {
   disableNativeMcp?: boolean;
   /** Super Agent session: adapter must switch off provider-side tools; codex also fail-closes on native MCP. */
   superLockdown?: boolean;
+  /** Turn off the provider's own server-side web tools (Custom sandbox with Internet off). */
+  providerWebOff?: boolean;
   /** Specific native CLI MCP server names to disable. */
   disabledNativeMcp?: string[];
   /** Whether the workspace configuration (e.g. repo .claude, .cursor, opencode plugins) is trusted. */

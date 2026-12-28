@@ -2103,3 +2103,45 @@ describe('project custom file masks', () => {
     }
   });
 });
+
+describe('project controlled network', () => {
+  const net = { proxySock: '/run/n/proxy.sock', hubSock: '/run/n/hub.sock', hubPort: 8787, forwarderPath: '/opt/fwd.mjs' };
+
+  it('adds netns + socket binds before masks, keeps the real home, and changes nothing without net', () => {
+    const envFile = `${CWD}/.env`;
+    const exists = fixturePaths();
+    exists.add(envFile);
+    const input = { exists: (p: string) => exists.has(p), maskedFiles: [envFile] };
+    const plain = buildBwrapArgv(baseInput(input));
+    expect(plain).not.toContain('--unshare-net');
+    const argv = buildBwrapArgv(baseInput({ ...input, net }));
+    expect(argv).toContain('--unshare-net');
+    expect(argv).toContain('--unshare-ipc');
+    const sockIdx = argv.indexOf(net.hubSock);
+    expect(sockIdx).toBeGreaterThan(-1);
+    expect(argv.indexOf(net.proxySock)).toBeGreaterThan(-1);
+    const maskIdx = argv.findIndex((v, i) => v === '/dev/null' && argv[i + 1] === envFile);
+    expect(maskIdx).toBeGreaterThan(sockIdx);
+    expect(argv.indexOf('--remount-ro')).toBeGreaterThan(maskIdx);
+    // every non-network argument survives
+    for (const a of plain) expect(argv).toContain(a);
+  });
+
+  it('sandboxSpawnFor wraps the command in the forwarder and sets the proxy env', () => {
+    mockSpawnSync.mockReturnValue({ status: 0, error: undefined });
+    mockSpawn.mockReset();
+    mockSpawn.mockReturnValue({ pid: 1, kill: vi.fn() });
+    const dir = mkdtempSync(join(tmpdir(), 'sb-proj-net-'));
+    try {
+      sandboxSpawnFor('claude-code', { net })('claude', [], { cwd: dir });
+      const [, argv, opts] = mockSpawn.mock.calls[0] as [string, string[], { env: Record<string, string> }];
+      expect(argv).toContain('--unshare-net');
+      expect(argv).toContain(net.forwarderPath);
+      expect(opts.env.HTTPS_PROXY).toBeTruthy();
+      expect(opts.env.https_proxy).toBe(opts.env.HTTPS_PROXY);
+      expect(opts.env.NODE_USE_ENV_PROXY).toBe('1');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

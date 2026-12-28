@@ -7,6 +7,9 @@ import type {
   AgentStatus, FsMoveResult, MoveProjectErrorCode, MoveProjectRequest, MoveProjectResponse, Project,
 } from '@tierwyn/shared';
 import {
+  addsWholeLanRule,
+  checkMaskLimits,
+  PROJECT_WHOLE_LAN_CONFIRM,
   defaultProjectSandboxConfig,
   isCloneUrlAllowed,
   isProjectSandboxSetting,
@@ -21,6 +24,7 @@ import { createProject, getProject, listProjects, updateProject, moveProjectRoot
 import { listSupers } from '../repositories/super.js';
 import { getConversation, noteConversationsChanged } from '../repositories/conversations.js';
 import { inspectProjectMasks } from '../super/masks.js';
+import { hubOwnAddresses, testEgressTarget, validateRulesAgainstHost } from '../sandbox/netPolicy.js';
 import { getRemoteHost, type RemoteHostRow } from '../repositories/remoteHosts.js';
 import { RpcError } from '../node/rpc.js';
 import { loadProjectRules, normaliseRules, renderedRules } from '../spawn/rules.js';
@@ -97,6 +101,7 @@ export function registerProjectMutationRoutes(
     localMove?: typeof fsMove;
     moveRoot?: typeof moveProjectRoot;
     hubRoots?: () => string[];
+    lookup?: (host: string) => Promise<string>;
   },
 ): void {
   app.get('/projects', (_req, res) => {
@@ -297,7 +302,7 @@ export function registerProjectMutationRoutes(
     const body = (req.body ?? {}) as {
       name?: unknown; rootPath?: unknown; rules?: unknown; rulePresetIds?: unknown; remoteHostId?: unknown;
       trustRepoConfig?: unknown; sandbox?: unknown; sandboxPaths?: unknown; sandboxCustom?: unknown;
-      agentSearchScope?: unknown;
+      agentSearchScope?: unknown; confirm?: unknown;
     };
     if (Object.prototype.hasOwnProperty.call(body, 'remoteHostId')) {
       res.status(400).json({ error: 'remoteHostId is set at create only' });
@@ -358,8 +363,9 @@ export function registerProjectMutationRoutes(
           res.status(400).json({ error: parsed.error, ...(parsed.index !== undefined ? { index: parsed.index } : {}) });
           return;
         }
-        if (parsed.value.networkMode === 'controlled') {
-          res.status(400).json({ error: 'Controlled network mode is not supported yet' });
+        const host = validateRulesAgainstHost(parsed.value.network.localRules, hubOwnAddresses());
+        if (!host.ok) {
+          res.status(400).json({ error: host.error, index: host.index });
           return;
         }
         sandboxCustom = parsed.value;
@@ -431,6 +437,14 @@ export function registerProjectMutationRoutes(
         writeSandboxCustom = true;
       }
     }
+    if (writeSandboxCustom && addsWholeLanRule(sandboxCustom, existing.sandboxCustom)
+      && body.confirm !== PROJECT_WHOLE_LAN_CONFIRM) {
+      res.status(400).json({
+        error: `type "${PROJECT_WHOLE_LAN_CONFIRM}" to allow the whole local network or a /16 or wider range`,
+        code: 'confirm_required',
+      });
+      return;
+    }
     if (pathProvided && existing.remoteHostId) {
       res.status(409).json({ error: 'rootPath of a remote-host project cannot change in P1' });
       return;
@@ -498,6 +512,8 @@ export function registerProjectMutationRoutes(
       return;
     }
     const masks = [...new Set(raw.map((m) => m.trim()).filter(Boolean))];
+    const over = checkMaskLimits(masks);
+    if (over) { res.status(400).json(over); return; }
     const info = inspectProjectMasks(existing.rootPath, masks, { projectName: existing.name });
     res.json({
       maskedCount: info.maskedCount,
@@ -506,6 +522,26 @@ export function registerProjectMutationRoutes(
       trackedMatches: info.trackedMatches,
       ...(info.limitError ? { limitError: info.limitError } : {}),
     });
+  });
+
+  // Takes the unsaved `network` draft from the editor; nothing is stored.
+  app.post('/projects/:id/sandbox/network/test', async (req, res) => {
+    const existing = getProject(getDb(), req.params.id);
+    if (!existing) { res.status(404).json({ error: 'no such project' }); return; }
+    if (existing.remoteHostId) {
+      res.status(400).json({ error: 'Custom sandbox is not supported on remote-host projects yet' });
+      return;
+    }
+    const body = (req.body ?? {}) as { network?: unknown; host?: unknown; port?: unknown };
+    const parsed = sanitiseProjectSandboxConfig({ networkMode: 'controlled', network: body.network });
+    if (!parsed.ok) {
+      res.status(400).json({ error: parsed.error, ...(parsed.index !== undefined ? { index: parsed.index } : {}) });
+      return;
+    }
+    const { network } = parsed.value;
+    const result = await testEgressTarget(body, { network, modelHosts: network.allowHosts ?? [] }, opts?.lookup);
+    if (!result) { res.status(400).json({ error: 'host and port required' }); return; }
+    res.json(result);
   });
 
   app.post('/projects/:id/move', async (req, res) => {

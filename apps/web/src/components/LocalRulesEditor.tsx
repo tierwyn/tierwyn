@@ -2,13 +2,16 @@ import { useState, useEffect, useRef } from 'react';
 import { sanitiseIsolation, type LocalRule } from '@tierwyn/shared';
 import {
   getAssistantNetworkSuggestions,
-  testAssistantNetwork,
   type AssistantNetworkSuggestion,
+  type AssistantNetworkTestResult,
 } from '../api.js';
 import { formatNetworkTestResult, parseAssistantNetworkTarget } from '../assistantNetwork.js';
 
 export interface LocalRulesEditorProps {
-  assistantId: string;
+  /** "Would the sandbox let me reach this?" */
+  onTest: (target: { host: string; port: number }) => Promise<AssistantNetworkTestResult>;
+  /** Report every edit to the parent (which has its own Save); hides this editor's Save. */
+  live?: boolean;
   rules: LocalRule[];
   onChange: (rules: LocalRule[]) => void;
   disabled?: boolean;
@@ -29,7 +32,8 @@ export function nextDraft(draft: LocalRule[], previous: LocalRule[], rules: Loca
 }
 
 export function LocalRulesEditor({
-  assistantId,
+  onTest,
+  live,
   rules,
   onChange,
   disabled,
@@ -60,16 +64,21 @@ export function LocalRulesEditor({
     return () => ac.abort();
   }, []);
 
+  const edit = (next: LocalRule[]) => {
+    setDraft(next);
+    if (live) onChange(next);
+  };
+
   const addRule = (rule: LocalRule = { dest: '', ports: '80,443', label: '' }) => {
-    setDraft((prev) => [...prev, rule]);
+    edit([...draft, rule]);
   };
 
   const updateRule = (index: number, patch: Partial<LocalRule>) => {
-    setDraft((prev) => prev.map((r, i) => (i === index ? { ...r, ...patch } : r)));
+    edit(draft.map((r, i) => (i === index ? { ...r, ...patch } : r)));
   };
 
   const removeRule = (index: number) => {
-    setDraft((prev) => prev.filter((_, i) => i !== index));
+    edit(draft.filter((_, i) => i !== index));
   };
 
   const destValid = draft.every((r) => r.dest.trim().length > 0);
@@ -81,8 +90,8 @@ export function LocalRulesEditor({
     onChange(draft.map((r) => ({ ...r, dest: r.dest.trim() })));
   };
 
-  const handleTest = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleTest = async () => {
+    if (disabled || testBusy || !testUrl.trim()) return;
     const parsed = parseAssistantNetworkTarget(testUrl);
     if (!parsed) {
       setTestOk(false);
@@ -93,7 +102,7 @@ export function LocalRulesEditor({
     setTestResult(null);
     setTestOk(null);
     try {
-      const res = await testAssistantNetwork(assistantId, parsed);
+      const res = await onTest(parsed);
       setTestOk(res.allow);
       setTestResult(formatNetworkTestResult(res));
     } catch (err) {
@@ -105,7 +114,13 @@ export function LocalRulesEditor({
   };
 
   return (
-    <div className="pa-local-rules">
+    // No <form> here: this sits inside other forms, so Enter must never submit them.
+    <div
+      className="pa-local-rules"
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') e.preventDefault();
+      }}
+    >
       <div className="modal-hint">
         Reaches HTTP services on your LAN but never this computer. IP and range rules cover addresses and local
         names such as nas.lan. For a device on a normal domain name, add a name rule like *.home.example.com.
@@ -162,14 +177,16 @@ export function LocalRulesEditor({
         >
           + Add rule
         </button>
-        <button
-          type="button"
-          onClick={handleSave}
-          disabled={!canSave}
-          className="modal-btn primary pa-btn-sm"
-        >
-          Save
-        </button>
+        {!live && (
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={!canSave}
+            className="modal-btn primary pa-btn-sm"
+          >
+            Save
+          </button>
+        )}
         {suggestions.map((s, idx) => (
           <button
             key={`${s.dest}-${s.ports}-${idx}`}
@@ -183,24 +200,28 @@ export function LocalRulesEditor({
         ))}
       </div>
 
-      <form onSubmit={handleTest} className="pa-rule-test-row">
+      <div className="pa-rule-test-row">
         <input
           type="text"
           value={testUrl}
           onChange={(e) => setTestUrl(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void handleTest();
+          }}
           placeholder="http://192.168.1.50:8080/health"
           disabled={disabled}
           className="modal-input"
           style={{ flex: 1 }}
         />
         <button
-          type="submit"
+          type="button"
+          onClick={() => void handleTest()}
           disabled={disabled || testBusy || !testUrl.trim()}
           className="modal-btn pa-btn-sm"
         >
           {testBusy ? 'Testing…' : 'Test'}
         </button>
-      </form>
+      </div>
 
       {testResult && (
         <div

@@ -15,7 +15,7 @@ import {
 } from '@tierwyn/shared';
 import { AGENT_BINARIES, binaryOnPath, discoverInstalledAgents } from '../discovery.js';
 import * as isolatedLaunch from '../sandbox/isolatedLaunch.js';
-import { decide, refuseBeforeLookup, hubOwnAddresses, localSuggestions } from '../sandbox/netPolicy.js';
+import { testEgressTarget, localSuggestions } from '../sandbox/netPolicy.js';
 import { getCapabilityProfile } from '../repositories/capabilityProfiles.js';
 import {
   countConversations,
@@ -376,7 +376,7 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
         if (Object.prototype.hasOwnProperty.call(body, 'compactAtTokens')) {
           merged.compactAtTokens = body.compactAtTokens;
         }
-        nextIso = parseIsolationWrite(merged);
+        nextIso = parseIsolationWrite(merged, existing.isolation?.masks);
         if (typeof body.defaultProfileId === 'string' || body.defaultProfileId === null) {
           nextIso.defaultProfileId = body.defaultProfileId;
         }
@@ -575,40 +575,17 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
     try {
       const db = deps.getDb();
       const existing = requireIsolated(db, req.params.id);
-      const body = (req.body ?? {}) as { host?: unknown; port?: unknown };
-      if (typeof body.host !== 'string' || !body.host.trim()) {
-        res.status(400).json({ error: 'host and port required' });
-        return;
-      }
-      const port = typeof body.port === 'number' ? body.port : Number(body.port);
-      if (!Number.isInteger(port) || port < 1 || port > 65535) {
-        res.status(400).json({ error: 'host and port required' });
-        return;
-      }
-      const host = body.host.trim();
       const network = existing.isolation?.network ?? { public: false, private: false, localRules: [] };
-      const egress = { network, modelHosts: network.allowHosts ?? [] };
-      // Same answer the sandbox would give, including names it refuses without looking up.
-      const early = refuseBeforeLookup(host, egress);
-      if (early) {
-        res.json({ allow: false, reason: early });
+      const result = await testEgressTarget(
+        (req.body ?? {}) as { host?: unknown; port?: unknown },
+        { network, modelHosts: network.allowHosts ?? [] },
+        deps.lookup ?? defaultLookup,
+      );
+      if (!result) {
+        res.status(400).json({ error: 'host and port required' });
         return;
       }
-      const lookup = deps.lookup ?? defaultLookup;
-      let ip: string;
-      try {
-        ip = await lookup(host);
-      } catch {
-        res.json({ allow: false, reason: 'dns' });
-        return;
-      }
-      // N-C: always lookup → decide; never decide on the raw operator string.
-      const decision = decide(host, port, ip, egress, hubOwnAddresses());
-      if (decision.allow) {
-        res.json({ allow: true, ip: decision.ip, ...(decision.rule !== undefined ? { rule: decision.rule } : {}) });
-        return;
-      }
-      res.json({ allow: false, reason: decision.reason, ip });
+      res.json(result);
     } catch (e) {
       if (!sendErr(res, e)) throw e;
     }

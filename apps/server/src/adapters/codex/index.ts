@@ -214,7 +214,10 @@ export class CodexAdapter implements AgentAdapter {
     // agent couldn't reach Tierwyn's own API (/spawn, /agent/plugins, …). Keep the
     // file-write jail, allow network. No effect in read-only / danger-full-access.
     const netArgs = ['-c', 'sandbox_workspace_write.network_access=true'];
-    const lockdownArgs = this._superLockdown ? [...CODEX_SUPER_LOCKDOWN_ARGS] : [];
+    // providerWebOff is not the Super lockdown: no hook/plugin changes, no native-MCP check.
+    const lockdownArgs = this._superLockdown
+      ? [...CODEX_SUPER_LOCKDOWN_ARGS]
+      : config.providerWebOff ? ['-c', 'web_search="disabled"'] : [];
     const proc = this._spawn(this._bin, ['app-server', ...netArgs, ...lockdownArgs, ...effortArgs, ...mcp.args], {
       cwd: this._cwd || undefined,
       stdio: ['pipe', 'pipe', 'pipe'],

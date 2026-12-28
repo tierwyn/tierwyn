@@ -2,6 +2,7 @@ import {
   isAgentSandboxCapable,
   isSandboxPath,
   resolveSandbox,
+  type IsolationNetwork,
   type NodeHello,
   type ProjectSandboxSetting,
   type SandboxDefaultRow,
@@ -107,6 +108,16 @@ export function sandboxOriginLabel(source: SandboxSource): string {
 
 /** Placeholder hint for project custom sandbox file masks (operator decision B5: never suggest `.env*`). */
 export const PROJECT_MASK_PLACEHOLDER = '.env, .env.local, *.pem, *.key, secrets/';
+
+/** One-line effective policy for a controlled-network Custom project. */
+export function projectNetworkSummary(net: IsolationNetwork): string {
+  const sites = net.allowHosts?.length ? net.allowHosts.join(', ') : 'none';
+  const local = net.private
+    ? net.localRules.filter((r) => r.dest.trim()).map((r) => `${r.dest}:${r.ports}`).join(', ') || 'no rules yet'
+    : 'off';
+  return `Effective: model provider · Internet ${net.public ? 'on (ports 80/443)' : 'off'} · `
+    + `${net.public ? '' : 'hub plugin calls blocked · '}Allowed sites: ${sites} · Local: ${local} · this computer and cloud metadata always blocked.`;
+}
 
 export function sandboxEffectiveLabel(on: boolean, source: SandboxSource, custom = false): string {
   const mode = on ? (custom ? 'custom' : 'on') : 'off';
