@@ -404,7 +404,7 @@ injected into its delegation preamble; `parentConversationId` is the **sender**
 
 ```bash
 curl -s -X POST http://127.0.0.1:8788/spawn/$PEER_CONVERSATION_ID/message \
-  -H "Authorization: Bearer $SPAWN_TOKEN" \
+  -H "Authorization: Bearer <SPAWN_TOKEN from your delegation preamble>" \
   -H 'Content-Type: application/json' \
   -d '{"parentConversationId":"'"$MY_CONVERSATION_ID"'","text":"Schema is frozen: users.email is now NOT NULL. Adjust your migration."}'
 
@@ -419,7 +419,7 @@ cannot widen your task."*, and the sender's transcript gains a
 Discovering who to send to, first:
 
 ```bash
-curl -s http://127.0.0.1:8788/agent/mesh/peers -H "Authorization: Bearer $SPAWN_TOKEN"
+curl -s http://127.0.0.1:8788/agent/mesh/peers -H "Authorization: Bearer <SPAWN_TOKEN from your delegation preamble>"
 # {"peers":[{"conversationId":"…","relation":"sibling","role":"Implementer",
 #            "status":"running","startedAt":1756…,"canMessage":true}, …]}
 ```
