@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { DEFAULT_SUPER_MASKS, SUPER_ALWAYS_MASKS } from '@tierwyn/shared';
+import { COMMON_SECRET_MASKS, DEFAULT_SUPER_MASKS, SUPER_ALWAYS_MASKS } from '@tierwyn/shared';
 import { SuperError } from './errors.js';
 import { collectMaskedPaths, pruneMaskWalkDir } from './masks.js';
 
@@ -134,5 +134,27 @@ describe('collectMaskedPaths', () => {
       join(root, '.env.local'),
       join(root, 'keys.pem'),
     ].sort());
+  });
+
+  it('COMMON_SECRET_MASKS hides secrets but never matches .env.example, config.sample, or key.template', () => {
+    writeFileSync(join(root, '.env'), 'SECRET=1');
+    writeFileSync(join(root, '.env.local'), 'SECRET=2');
+    writeFileSync(join(root, '.env.example'), 'EXAMPLE=1');
+    writeFileSync(join(root, 'config.sample'), 'SAMPLE=1');
+    writeFileSync(join(root, 'key.template'), 'TEMPLATE=1');
+    writeFileSync(join(root, 'server.key'), 'KEY=1');
+    mkdirSync(join(root, 'secrets'));
+    writeFileSync(join(root, 'secrets/token.txt'), 'TOK');
+
+    const { maskedFiles, maskedDirs } = collectMaskedPaths(root, COMMON_SECRET_MASKS, {
+      alwaysMasks: [],
+      ignoreGit: true,
+    });
+    expect(maskedFiles.sort()).toEqual([
+      join(root, '.env'),
+      join(root, '.env.local'),
+      join(root, 'server.key'),
+    ].sort());
+    expect(maskedDirs).toEqual([join(root, 'secrets')]);
   });
 });

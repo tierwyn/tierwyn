@@ -61,14 +61,29 @@ export function ProjectNetworkSection({
         <>
           <div className="modal-hint" style={{ marginTop: 4 }}>
             With Internet off, only Claude Code, Codex, Pi, Antigravity and DeepSeek can run; they still reach their
-            model provider (if none is known, add it under Allowed sites), and all hub plugin
-            calls are blocked. Provider-side web search is turned off for Claude Code and Codex, not covered for the
+            model provider (if none is known, add it under Allowed sites), and hub plugin calls are blocked unless
+            allowed below. Provider-side web search is turned off for Claude Code and Codex, not covered for the
             others. MCP servers on this computer are unreachable, and dev servers an agent starts cannot be opened
             from your browser.
           </div>
           <Toggle label="Internet" on={net.public} disabled={disabled} onToggle={() => setNet({ public: !net.public })} />
           {net.public && (
             <div style={WARN_STYLE}>Warning: anything the agent can read could be sent to any public site.</div>
+          )}
+          {!net.public && (
+            <>
+              <Toggle
+                label="Allow hub plugins"
+                on={config.hubPlugins === true}
+                disabled={disabled}
+                onToggle={() => onChange({ ...config, hubPlugins: config.hubPlugins === true ? undefined : true })}
+              />
+              <div className="modal-hint" style={{ marginTop: 4 }}>
+                Plugins run on this computer with its normal network access. An agent can use them to fetch pages or
+                send out anything it can read, even with Internet off. Each chat&apos;s capability profile decides which
+                plugins it can call; the default allows all enabled plugins.
+              </div>
+            </>
           )}
           <AllowedSitesEditor
             sites={net.allowHosts ?? []}
@@ -91,7 +106,7 @@ export function ProjectNetworkSection({
               />
             </>
           )}
-          <div className="modal-hint" style={{ marginTop: 8 }}>{projectNetworkSummary(net)}</div>
+          <div className="modal-hint" style={{ marginTop: 8 }}>{projectNetworkSummary(net, config.hubPlugins)}</div>
         </>
       )}
     </div>

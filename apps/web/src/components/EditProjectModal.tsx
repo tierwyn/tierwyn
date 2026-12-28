@@ -1,7 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
+  addsPluginBypass,
   addsWholeLanRule,
+  checkMaskLimits,
+  COMMON_SECRET_MASKS,
   defaultProjectSandboxConfig,
+  PROJECT_PLUGINS_CONFIRM,
   PROJECT_WHOLE_LAN_CONFIRM,
   type AgentSearchScopeSetting,
   type Project,
@@ -49,8 +53,16 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
     () => project.sandboxCustom ?? defaultProjectSandboxConfig(),
   );
   const [customEdited, setCustomEdited] = useState(false);
+  const [confirming, setConfirming] = useState<'lan' | 'plugins' | null>(null);
+  const [acceptedLanConfirm, setAcceptedLanConfirm] = useState<string | undefined>(undefined);
+  const [acceptedPluginsConfirm, setAcceptedPluginsConfirm] = useState<string | undefined>(undefined);
+  const clearConfirms = () => {
+    setAcceptedLanConfirm(undefined);
+    setAcceptedPluginsConfirm(undefined);
+  };
   const editCustom: typeof setSandboxCustom = (next) => {
     setCustomEdited(true);
+    clearConfirms();
     setSandboxCustom(next);
   };
   const [newMask, setNewMask] = useState('');
@@ -60,18 +72,17 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
   const [globalSearchScope, setGlobalSearchScope] = useState<AgentSearchScopeSetting | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [confirmLan, setConfirmLan] = useState(false);
   const [confirmMove, setConfirmMove] = useState<ConfirmMoveState | null>(null);
   const [repointOffer, setRepointOffer] = useState<RepointOfferState | null>(null);
   const [repairWarning, setRepairWarning] = useState<string | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !confirmLan) onClose();
+      if (e.key === 'Escape' && !confirming) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, confirmLan]);
+  }, [onClose, confirming]);
 
   useEffect(() => {
     let cancelled = false;
@@ -113,12 +124,24 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
     editCustom((prev) => ({ ...prev, masks: prev.masks.filter((m) => m !== mask) }));
   };
 
+  const missingCommonMasks = COMMON_SECRET_MASKS.filter((m) => !sandboxCustom.masks.includes(m));
+  const commonMasksLimitErr = missingCommonMasks.length > 0
+    ? checkMaskLimits([...sandboxCustom.masks, ...missingCommonMasks])
+    : null;
+  const handleAddCommonMasks = () => {
+    if (missingCommonMasks.length === 0 || commonMasksLimitErr) return;
+    editCustom((prev) => ({
+      ...prev,
+      masks: [...prev.masks, ...COMMON_SECRET_MASKS.filter((m) => !prev.masks.includes(m))],
+    }));
+  };
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
     void save();
   };
 
-  const save = async (confirm?: string) => {
+  const save = async (extra?: { confirm?: string; confirmPlugins?: string }) => {
     setError(null);
     setRepointOffer(null);
     setRepairWarning(null);
@@ -134,11 +157,17 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
     });
     if (!result.ok) { setError(result.error); return; }
     if (!result.patch && !result.newRootPath) { onClose(); return; }
+    const lanPhrase = extra?.confirm ?? acceptedLanConfirm;
+    const pluginsPhrase = extra?.confirmPlugins ?? acceptedPluginsConfirm;
     if (result.patch?.sandboxCustom && addsWholeLanRule(result.patch.sandboxCustom, project.sandboxCustom)) {
-      if (!confirm) { setConfirmLan(true); return; }
-      result.patch.confirm = confirm;
+      if (!lanPhrase) { setConfirming('lan'); return; }
+      result.patch.confirm = lanPhrase;
     }
-    setConfirmLan(false);
+    if (result.patch?.sandboxCustom && addsPluginBypass(result.patch.sandboxCustom, project.sandboxCustom)) {
+      if (!pluginsPhrase) { setConfirming('plugins'); return; }
+      result.patch.confirmPlugins = pluginsPhrase;
+    }
+    setConfirming(null);
 
     setSaving(true);
     try {
@@ -174,6 +203,7 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
         }
       }
     } catch (err) {
+      clearConfirms();
       setError(`Operation failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setSaving(false);
@@ -442,7 +472,21 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
                       >
                         Add
                       </button>
+                      <button
+                        type="button"
+                        className="modal-btn"
+                        disabled={saving || missingCommonMasks.length === 0 || !!commonMasksLimitErr}
+                        title={commonMasksLimitErr?.error ?? (missingCommonMasks.length === 0 ? 'All common secret masks are already present' : 'Add common secret masks (.env, keys, secrets/)')}
+                        onClick={handleAddCommonMasks}
+                      >
+                        Add common secret masks
+                      </button>
                     </div>
+                    {commonMasksLimitErr && (
+                      <div className="modal-hint" style={{ marginTop: 4 }}>
+                        Cannot add common secret masks: {commonMasksLimitErr.error}
+                      </div>
+                    )}
                     {maskPreview && sandboxCustom.masks.length > 0 && !maskPreview.limitError && (
                       <div className="modal-hint" style={{ marginTop: 6 }}>
                         Currently matches {maskPreview.maskedCount} {maskPreview.maskedCount === 1 ? 'entry' : 'entries'} ({maskPreview.maskedFilesCount} {maskPreview.maskedFilesCount === 1 ? 'file' : 'files'}, {maskPreview.maskedDirsCount} {maskPreview.maskedDirsCount === 1 ? 'folder' : 'folders'}).
@@ -543,14 +587,36 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
             </>
           )}
         </div>
-        {confirmLan && (
+        {confirming === 'lan' && (
           <TrifectaConfirm
             phrase={PROJECT_WHOLE_LAN_CONFIRM}
             title="Allow broad local network access?"
             body="Agents in this project will be able to reach every HTTP service in that range (your whole network or a large part of it) on the listed ports, and a prompt-injected session could too."
             busy={saving}
-            onConfirm={(phrase) => void save(phrase)}
-            onCancel={() => setConfirmLan(false)}
+            onConfirm={(phrase) => {
+              setAcceptedLanConfirm(phrase);
+              void save({ confirm: phrase });
+            }}
+            onCancel={() => {
+              clearConfirms();
+              setConfirming(null);
+            }}
+          />
+        )}
+        {confirming === 'plugins' && (
+          <TrifectaConfirm
+            phrase={PROJECT_PLUGINS_CONFIRM}
+            title="Allow hub plugin calls with Internet off?"
+            body="Plugins run on this computer with its normal network access. An agent in this project could use an enabled plugin (such as web scraping) to fetch pages or send out anything it can read, even with Internet off."
+            busy={saving}
+            onConfirm={(phrase) => {
+              setAcceptedPluginsConfirm(phrase);
+              void save({ confirmPlugins: phrase });
+            }}
+            onCancel={() => {
+              clearConfirms();
+              setConfirming(null);
+            }}
           />
         )}
       </form>

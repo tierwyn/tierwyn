@@ -10,6 +10,8 @@ export interface ProjectSandboxConfig {
   networkMode: ProjectSandboxNetworkMode;
   network: IsolationNetwork;
   masks: string[];
+  /** Operator opt-in: hub plugin calls while Internet is off. Stored only when true. */
+  hubPlugins?: true;
 }
 
 export type ProjectSandboxConfigError =
@@ -17,7 +19,8 @@ export type ProjectSandboxConfigError =
   | 'invalid_config'
   | 'bad_network_mode'
   | 'bad_network'
-  | 'bad_masks';
+  | 'bad_masks'
+  | 'bad_hub_plugins';
 
 export function defaultProjectSandboxConfig(): ProjectSandboxConfig {
   return {
@@ -29,6 +32,27 @@ export function defaultProjectSandboxConfig(): ProjectSandboxConfig {
 
 /** Typed to newly allow a broad LAN Local rule (`private`, or a /16 or wider range) on a Custom project. */
 export const PROJECT_WHOLE_LAN_CONFIRM = 'allow whole local network';
+
+/** Typed to newly allow hub plugin calls while Internet is off on a Custom project. */
+export const PROJECT_PLUGINS_CONFIRM = 'allow plugins with internet off';
+
+/** Offered by "Add common secret masks". Never a broad `.env*`: example files must stay readable. */
+export const COMMON_SECRET_MASKS = [
+  '.env', '.env.local', '.env.production', '.env.development.local', '.env.production.local',
+  '*.pem', '*.key', '*.p12', '*.pfx', 'id_rsa', 'id_ed25519', 'secrets/',
+] as const;
+
+function pluginsBypassOff(c: ProjectSandboxConfig | null | undefined): boolean {
+  return c?.networkMode === 'controlled' && !c.network.public && c.hubPlugins === true;
+}
+
+/** True when `next` enables hub plugin calls under Internet Off and `prev` did not. */
+export function addsPluginBypass(
+  next: ProjectSandboxConfig | null | undefined,
+  prev: ProjectSandboxConfig | null | undefined,
+): boolean {
+  return pluginsBypassOff(next) && !pluginsBypassOff(prev);
+}
 
 function isBroadLanDest(dest: string): boolean {
   const parsed = parseDest(dest);
@@ -73,6 +97,9 @@ export function sanitiseProjectSandboxConfig(
       return { ok: false, error: 'bad_masks' };
     }
   }
+  if (o.hubPlugins !== undefined && typeof o.hubPlugins !== 'boolean') {
+    return { ok: false, error: 'bad_hub_plugins' };
+  }
   const iso = sanitiseIsolation({ network: o.network, masks: o.masks });
   if (!iso.ok) return iso;
   const masks: string[] = [];
@@ -82,14 +109,13 @@ export function sanitiseProjectSandboxConfig(
     seen.add(m);
     masks.push(m);
   }
-  return {
-    ok: true,
-    value: {
-      networkMode: o.networkMode,
-      network: iso.value.network,
-      masks,
-    },
+  const value: ProjectSandboxConfig = {
+    networkMode: o.networkMode,
+    network: iso.value.network,
+    masks,
+    ...(o.hubPlugins === true ? { hubPlugins: true } : {}),
   };
+  return { ok: true, value };
 }
 
 export type NodeSandboxPolicy = 'off' | 'allow' | 'require';

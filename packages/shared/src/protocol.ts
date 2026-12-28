@@ -717,6 +717,8 @@ export interface CreateProjectRequest {
   cloneUrl?: string;
   /** Create the leaf folder when rootPath is missing (parent must exist inside the allowed roots). Ignored with cloneUrl. */
   createIfMissing?: boolean;
+  /** Agent sandbox override. 'custom' creates with defaultProjectSandboxConfig(). */
+  sandbox?: ProjectSandboxSetting | null;
 }
 
 /** GET /project-browse/roots response. */
@@ -756,6 +758,8 @@ export interface UpdateProjectRequest {
   agentSearchScope?: AgentSearchScopeSetting | null;
   /** `PROJECT_WHOLE_LAN_CONFIRM`, required when the patch newly allows the whole LAN or a /16 or wider range. */
   confirm?: string;
+  /** `PROJECT_PLUGINS_CONFIRM`, required when the patch newly allows hub plugin calls with Internet off. */
+  confirmPlugins?: string;
 }
 
 export interface MoveProjectRequest { rootPath: string; dryRun?: boolean }

@@ -59,4 +59,29 @@ describe('prepareProjectNet fails closed', () => {
     await prepareProjectNet({ ...pi, network: { ...pi.network, allowHosts: ['api.example.com'] } }, deps);
     expect(startBridge).toHaveBeenCalledTimes(1);
   });
+
+  it('allows plugin POST only with Internet on or hubPlugins opt-in; GET always', async () => {
+    const calls: Array<Parameters<typeof import('./netBridge.js').startNetBridge>[0]> = [];
+    const startBridge = vi.fn(async (opts: Parameters<typeof import('./netBridge.js').startNetBridge>[0]) => {
+      calls.push(opts);
+      return { proxySock: 'p', hubSock: 'h', close: async () => {} };
+    });
+    const deps = { ready: () => ({ ok: true }) as never, startBridge: startBridge as never };
+
+    await prepareProjectNet(input, deps);
+    await prepareProjectNet({ ...input, hubPlugins: true }, deps);
+    await prepareProjectNet({ ...input, network: { ...input.network, public: true } }, deps);
+
+    const canPost = (idx: number) =>
+      resolveHubPath('/agent/plugins/firecrawl/capabilities/web.scrape', 'POST', calls[idx]!.hubPathAllow) !== undefined;
+    const canGet = (idx: number) =>
+      resolveHubPath('/agent/plugins', 'GET', calls[idx]!.hubPathAllow) !== undefined;
+
+    expect(canPost(0)).toBe(false);
+    expect(canGet(0)).toBe(true);
+    expect(canPost(1)).toBe(true);
+    expect(canGet(1)).toBe(true);
+    expect(canPost(2)).toBe(true);
+    expect(canGet(2)).toBe(true);
+  });
 });

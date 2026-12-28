@@ -238,8 +238,39 @@ describe('startNetBridge Phase 3', () => {
     );
     await unixRequest(bridge.proxySock, 'GET', 'http://example.com/x');
     expect(bridge.turnDenied()).toEqual(['example.com']);
+    expect(bridge.turnBlocked()).toEqual(['example.com']);
     bridge.resetTurnDenied();
     expect(bridge.turnDenied()).toEqual([]);
+    expect(bridge.turnBlocked()).toEqual([]);
+  });
+
+  it('turnBlocked() leaves out DNS lookup failures and resets each turn', async () => {
+    runRoot = mkdtempSync(join(tmpdir(), 'tierwyn-iso-dns-'));
+    tmpDirs.push(runRoot);
+    bridge = await startNetBridge(
+      {
+        sessionId: 'dns-skip',
+        runRoot,
+        hubPort: 1,
+        // Public on so typo.invalid reaches lookup() and fails with reason 'dns',
+        // while blocked.lan resolves to a private IP and is refused by policy ('private_off').
+        egress: { network: { public: true, private: false, localRules: [] }, modelHosts: [] },
+        hubPathAllow: [],
+      },
+      {
+        lookup: async (host) => {
+          if (host === 'typo.invalid') throw new Error('ENOTFOUND');
+          return '192.168.1.5';
+        },
+        hubAddrs: new Set(['192.168.1.10']),
+      },
+    );
+    await unixRequest(bridge.proxySock, 'GET', 'http://typo.invalid/x');
+    await unixRequest(bridge.proxySock, 'GET', 'http://blocked.lan/x');
+    expect(bridge.turnDenied()).toEqual(['typo.invalid', 'blocked.lan']);
+    expect(bridge.turnBlocked()).toEqual(['blocked.lan']);
+    bridge.resetTurnDenied();
+    expect(bridge.turnBlocked()).toEqual([]);
   });
 
   it('CONNECT to mapped hub address is 403 blocked_class (C-1)', async () => {

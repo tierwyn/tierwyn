@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { join } from 'path';
 import type { Database } from 'better-sqlite3';
 import type { AgentSearchScopeSetting, IsolationSettings, Project, ProjectSandboxConfig, ProjectSandboxSetting, SandboxPath } from '@tierwyn/shared';
-import { ISOLATION_DEFAULTS, isProjectSandboxSetting, parseSandboxPathList, sanitiseIsolation, sanitiseProjectSandboxConfig } from '@tierwyn/shared';
+import { defaultProjectSandboxConfig, ISOLATION_DEFAULTS, isProjectSandboxSetting, parseSandboxPathList, sanitiseIsolation, sanitiseProjectSandboxConfig } from '@tierwyn/shared';
 
 import { parsePresetIdCell, serialisePresetIds } from './rulePresets.js';
 import { getTtsRecordingsDir } from './ttsRecordings.js';
@@ -100,18 +100,25 @@ export function isolationFromCell(raw: string | null | undefined): IsolationSett
   }
 }
 
-export function createProject(db: Database, input: { name: string; rootPath: string; remoteHostId?: string }): Project {
+export function createProject(
+  db: Database,
+  input: { name: string; rootPath: string; remoteHostId?: string; sandbox?: ProjectSandboxSetting | null },
+): Project {
+  const sandbox = input.sandbox ?? null;
+  const sandboxCustom = sandbox === 'custom' ? JSON.stringify(defaultProjectSandboxConfig()) : null;
   const row: Row = {
     id: randomUUID(),
     name: input.name,
     root_path: input.rootPath,
     created_at: Date.now(),
     remote_host_id: input.remoteHostId ?? null,
+    sandbox,
+    sandbox_custom: sandboxCustom,
   };
   // `system` is not listed: a request body carrying `"system": true` is ignored
   // and the column defaults to 0. Only ensureRemoteAgentsProject() sets it.
-  db.prepare('INSERT INTO projects (id, name, root_path, created_at, remote_host_id) VALUES (?,?,?,?,?)')
-    .run(row.id, row.name, row.root_path, row.created_at, row.remote_host_id ?? null);
+  db.prepare('INSERT INTO projects (id, name, root_path, created_at, remote_host_id, sandbox, sandbox_custom) VALUES (?,?,?,?,?,?,?)')
+    .run(row.id, row.name, row.root_path, row.created_at, row.remote_host_id ?? null, row.sandbox ?? null, row.sandbox_custom ?? null);
   return toProject(row);
 }
 

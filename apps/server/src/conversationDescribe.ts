@@ -136,6 +136,7 @@ function assistantText(e: TranscriptEvent): string {
 
 function isFinalAssistant(e: TranscriptEvent): boolean {
   return e.type === 'message'
+    && e.sender !== 'system'
     && e.payload.final === true
     && e.payload.spawnMarker == null
     && assistantText(e).length > 0;

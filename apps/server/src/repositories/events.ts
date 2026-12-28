@@ -237,7 +237,7 @@ export function lastAssistantText(db: Database, conversationId: string): string 
             json_extract(e.payload, '$.spawnMarker') AS spawnMarker
        FROM events e
        JOIN sessions s ON s.id = e.session_id
-      WHERE s.conversation_id = ? AND e.type = 'message'
+      WHERE s.conversation_id = ? AND e.type = 'message' AND COALESCE(e.sender, '') != 'system'
       ORDER BY e.ts DESC, e.seq DESC
       LIMIT 50`,
   ).all(conversationId) as { chunk: unknown; text: unknown; final: unknown; spawnMarker: unknown }[];

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Per-project custom sandbox (file masks):** projects now offer a fourth **Custom** sandbox mode alongside Default, On, and Off (hub projects). Operators can mask sensitive files and folders inside the project checkout (with `*.example`, `*.sample`, `*.template`, and `.git/` exempt), see live warnings for git-tracked matches in Edit Project and the sandbox access modal, and switch between Custom and other modes without losing saved rules.
 - **Controlled network for Custom projects:** optionally cut a project's agents off the host network, with separate Internet and Local network switches, Allowed sites, host/port rules for your LAN, and a Test button. Sessions that cannot enforce the rules do not start.
+- **Custom sandbox workflow improvements:** opt-in **Allow hub plugins** toggle under Internet Off (with warning and typed confirmation, respecting each chat's capability profile), **Custom** sandbox option in Create Project (saved atomically on create, then opens Edit Project), saved transcript notices when the controlled-network bridge blocks a host, and an **Add common secret masks** starter button in Edit Project.
 
 ### Changed
 - Sandbox file masks (Custom projects and Assistants) are limited to 64 entries of up to 256 characters and 3 wildcards each.

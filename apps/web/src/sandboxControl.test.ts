@@ -12,6 +12,7 @@ import {
   SANDBOX_ALWAYS_BLOCKED,
   SANDBOX_FLEET_WIDE_CELL_LABEL,
   PROJECT_MASK_PLACEHOLDER,
+  projectNetworkSummary,
   type SandboxControlInput,
 } from './sandboxControl.js';
 import type { SandboxDefaultRow } from '@tierwyn/shared';
@@ -224,6 +225,14 @@ describe('sandboxControlState', () => {
 
     expect(PROJECT_MASK_PLACEHOLDER).toBe('.env, .env.local, *.pem, *.key, secrets/');
     expect(PROJECT_MASK_PLACEHOLDER).not.toContain('.env*');
+  });
+
+  it('projectNetworkSummary reflects hub plugin opt-in when Internet is off', () => {
+    const offNet = { public: false, private: false, localRules: [] };
+    expect(projectNetworkSummary(offNet)).toContain('hub plugin calls blocked');
+    expect(projectNetworkSummary(offNet, false)).toContain('hub plugin calls blocked');
+    expect(projectNetworkSummary(offNet, true)).toContain('hub plugin calls allowed (opt-in)');
+    expect(projectNetworkSummary({ ...offNet, public: true }, true)).not.toContain('hub plugin calls');
   });
 });
 

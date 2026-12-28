@@ -27,6 +27,8 @@ export interface NetBridge {
   runDir: string;
   /** Hosts refused (CONNECT, plain HTTP or DNS) since the last resetTurnDenied(); per-turn, for error suffixes. */
   turnDenied(): string[];
+  /** Hosts blocked by sandbox policy (excluding DNS failures) since the last resetTurnDenied(). */
+  turnBlocked(): string[];
   /** Start of a new turn (prompt, command, or adopted/steered follow-up). */
   resetTurnDenied(): void;
   close(): Promise<void>;
@@ -199,6 +201,7 @@ export async function startNetBridge(
 
   const deniedLogged = new Set<string>();
   const deniedTurn = new Set<string>();
+  const blockedTurn = new Set<string>();
   const open = new Set<net.Socket>();
   const upstreamReqs = new Set<http.ClientRequest>();
   const lookup = deps.lookup ?? defaultLookup;
@@ -219,10 +222,11 @@ export async function startNetBridge(
     r.on('close', () => upstreamReqs.delete(r));
   };
 
-  const noteDenied = (hostLc: string) => {
+  const noteDenied = (hostLc: string, reason: string) => {
     // Agent-controlled text: only record plausible hostnames/IPs, and cap growth.
     if (hostLc.length > 253 || !HOST_LIKE.test(hostLc)) return;
     if (deniedTurn.size < DENIED_CAP) deniedTurn.add(hostLc);
+    if (reason !== 'dns' && blockedTurn.size < DENIED_CAP) blockedTurn.add(hostLc);
     if (!deniedLogged.has(hostLc) && deniedLogged.size < DENIED_CAP) {
       deniedLogged.add(hostLc);
       console.log(`[net-bridge] denied ${hostLc}`);
@@ -260,7 +264,7 @@ export async function startNetBridge(
     void (async () => {
       const early = refuseBeforeLookup(hostLc, i.egress);
       if (early) {
-        noteDenied(hostLc);
+        noteDenied(hostLc, early);
         res.writeHead(403, { 'Content-Type': 'application/json' });
         res.end(denyBody(early, hostLc, port));
         return;
@@ -269,14 +273,14 @@ export async function startNetBridge(
       try {
         ip = await lookup(hostLc);
       } catch {
-        noteDenied(hostLc);
+        noteDenied(hostLc, 'dns');
         res.writeHead(403, { 'Content-Type': 'application/json' });
         res.end(denyBody('dns', hostLc, port));
         return;
       }
       const decision = decide(hostLc, port, ip, i.egress, hubAddrs);
       if (!decision.allow) {
-        noteDenied(hostLc);
+        noteDenied(hostLc, decision.reason);
         res.writeHead(403, { 'Content-Type': 'application/json' });
         res.end(denyBody(decision.reason, hostLc, port));
         return;
@@ -315,7 +319,7 @@ export async function startNetBridge(
     const port = parsed?.port ?? NaN;
 
     const reject = (reason: string, p: number) => {
-      noteDenied(hostLc);
+      noteDenied(hostLc, reason);
       denyConnect(clientSocket, 403, denyBody(reason, hostLc, p));
     };
 
@@ -409,7 +413,11 @@ export async function startNetBridge(
     hubSock,
     runDir,
     turnDenied: () => [...deniedTurn],
-    resetTurnDenied: () => deniedTurn.clear(),
+    turnBlocked: () => [...blockedTurn],
+    resetTurnDenied: () => {
+      deniedTurn.clear();
+      blockedTurn.clear();
+    },
     async close() {
       if (closed) return;
       closed = true;

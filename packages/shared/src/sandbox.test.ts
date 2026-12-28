@@ -12,9 +12,12 @@ import {
   sanitiseProjectSandboxConfig,
   defaultProjectSandboxConfig,
   addsWholeLanRule,
+  addsPluginBypass,
+  COMMON_SECRET_MASKS,
   type SandboxDefaultRow,
   type SandboxResolveInput,
 } from './sandbox.js';
+import { checkMaskLimits } from './isolation.js';
 
 const rows = (...r: SandboxDefaultRow[]) => r;
 
@@ -476,5 +479,70 @@ describe('custom sandbox limits', () => {
     // Confirming one broad range does not cover another.
     expect(addsWholeLanRule(rule('10.0.0.0/8'), rule('192.168.0.0/16'))).toBe(true);
     expect(addsWholeLanRule(rule('10.0.0.0/8'), rule('10.0.0.0/8'))).toBe(false);
+  });
+
+  it('hubPlugins round-trips byte-identical when absent, omits false, keeps true, rejects junk', () => {
+    const base = {
+      networkMode: 'controlled' as const,
+      network: { public: false, private: false, localRules: [] },
+      masks: ['.env'],
+    };
+    const r0 = sanitiseProjectSandboxConfig(base);
+    expect(r0.ok).toBe(true);
+    if (r0.ok) {
+      expect(JSON.stringify(r0.value)).toBe(JSON.stringify(base));
+      expect('hubPlugins' in r0.value).toBe(false);
+    }
+
+    const rFalse = sanitiseProjectSandboxConfig({ ...base, hubPlugins: false });
+    expect(rFalse.ok).toBe(true);
+    if (rFalse.ok) {
+      expect(JSON.stringify(rFalse.value)).toBe(JSON.stringify(base));
+      expect('hubPlugins' in rFalse.value).toBe(false);
+    }
+
+    const rTrue = sanitiseProjectSandboxConfig({ ...base, hubPlugins: true });
+    expect(rTrue.ok).toBe(true);
+    if (rTrue.ok) {
+      expect(rTrue.value.hubPlugins).toBe(true);
+    }
+
+    for (const bad of ['yes', 1, null, {}]) {
+      expect(sanitiseProjectSandboxConfig({ ...base, hubPlugins: bad })).toEqual({
+        ok: false,
+        error: 'bad_hub_plugins',
+      });
+    }
+  });
+
+  it('addsPluginBypass fires for newly on and Internet On->Off with flag already set', () => {
+    const offNoFlag = {
+      networkMode: 'controlled' as const,
+      network: { public: false, private: false, localRules: [] },
+      masks: [],
+    };
+    const offFlag = { ...offNoFlag, hubPlugins: true as const };
+    const onFlag = {
+      networkMode: 'controlled' as const,
+      network: { public: true, private: false, localRules: [] },
+      masks: [],
+      hubPlugins: true as const,
+    };
+    const hostFlag = { ...offFlag, networkMode: 'host' as const };
+
+    expect(addsPluginBypass(offFlag, undefined)).toBe(true);
+    expect(addsPluginBypass(offFlag, offNoFlag)).toBe(true);
+    expect(addsPluginBypass(offFlag, onFlag)).toBe(true);
+    expect(addsPluginBypass(offFlag, hostFlag)).toBe(true);
+    expect(addsPluginBypass(offFlag, offFlag)).toBe(false);
+    expect(addsPluginBypass(onFlag, undefined)).toBe(false);
+    expect(addsPluginBypass(hostFlag, undefined)).toBe(false);
+    expect(addsPluginBypass(offNoFlag, offFlag)).toBe(false);
+  });
+
+  it('COMMON_SECRET_MASKS avoids broad .env* and passes checkMaskLimits', () => {
+    expect(COMMON_SECRET_MASKS).not.toContain('.env*');
+    expect(COMMON_SECRET_MASKS.some((m) => m.includes('.env*'))).toBe(false);
+    expect(checkMaskLimits(COMMON_SECRET_MASKS)).toBeNull();
   });
 });

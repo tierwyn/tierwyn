@@ -128,7 +128,8 @@ describe('remote hosts web wiring', () => {
     expect(sidebar).toContain('Runs on');
     expect(sidebar).toContain('This server');
     expect(sidebar).toContain('host-chip');
-    expect(sidebar).toContain('api.createProject(name, rootPath, newProjectHostId || undefined, cloneUrl, !cloneUrl)');
+    expect(sidebar).toContain('api.createProject(');
+    expect(sidebar).toContain('newProjectHostId || undefined,');
     expect(sidebar).toContain('hostRunsOnSummary');
     expect(sidebar).toContain('newProjectHostId');
     expect(sidebar).toContain('listRemoteHostProfiles');

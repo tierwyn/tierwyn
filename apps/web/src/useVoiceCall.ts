@@ -1239,7 +1239,7 @@ function shortPlainProseFromEvents(events: NormalisedEvent[]): string | null {
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]!;
     if (e.type === 'prompt' || e.type === 'tool_call' || e.type === 'tool_result') break;
-    if (e.type === 'message') {
+    if (e.type === 'message' && e.sender !== 'system') {
       const chunk = String((e.payload as { chunk?: string }).chunk ?? '');
       msg = chunk + msg;
     }
@@ -1259,7 +1259,7 @@ function latestFinalMsgTs(events: NormalisedEvent[]): number | null {
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]!;
     if (e.type === 'prompt') return null;
-    if (e.type === 'message' && (e.payload as { final?: boolean }).final !== false) {
+    if (e.type === 'message' && e.sender !== 'system' && (e.payload as { final?: boolean }).final !== false) {
       return typeof e.ts === 'number' ? e.ts : null;
     }
   }

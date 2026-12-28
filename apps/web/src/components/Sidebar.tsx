@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { ExposureBadge } from '../superExposure.js';
-import type { Project, Conversation, AgentStatus, SpawnTemplate, AgentProfile, ScheduleJob, ScheduleRun, Workdir, ScheduleKind, SchedulePack, CreateScheduleJobRequest, GrokBotLifecycleState, GrokBotLifecycleStatus, CapabilityProfile, RemoteHostView, ProjectBrowseRoots, SandboxPath, SandboxSetting, SandboxSettings, ExecutionMode, PendingHandoffMode, SuperAgentListItem, SuperGlobalSettings } from '@tierwyn/shared';
+import type { Project, Conversation, AgentStatus, SpawnTemplate, AgentProfile, ScheduleJob, ScheduleRun, Workdir, ScheduleKind, SchedulePack, CreateScheduleJobRequest, GrokBotLifecycleState, GrokBotLifecycleStatus, CapabilityProfile, RemoteHostView, ProjectBrowseRoots, ProjectSandboxSetting, SandboxPath, SandboxSetting, SandboxSettings, ExecutionMode, PendingHandoffMode, SuperAgentListItem, SuperGlobalSettings } from '@tierwyn/shared';
 import { formatDateTimeInTimezone, collectKnownTags, matchesTagQuery, suggestTags, validateSchedulePack, REMOTE_AGENTS_PROJECT_ID, BUILTIN_DESIGNATIONS, BUILTIN_CAPABILITY_PROFILES, normaliseTags, MAX_TAGS, MAX_TAG_LENGTH, isCloneUrlAllowed, SCHEDULE_INHERIT_PROFILE_ID, SUPER_GLOBAL_DEFAULTS } from '@tierwyn/shared';
 import { hostRunsOnSummary } from '../hostSelectionDraft.js';
 import { remotePathHint, repoNameFromUrl, type PathHint } from '../remotePathHint.js';
@@ -1448,7 +1448,7 @@ export function Sidebar({
   const [newProjectPath, setNewProjectPath] = useState('');
   const [newProjectCloneUrl, setNewProjectCloneUrl] = useState('');
   const [newProjectTrustRepo, setNewProjectTrustRepo] = useState(false);
-  const [newProjectSandbox, setNewProjectSandbox] = useState<SandboxSetting | null>(null);
+  const [newProjectSandbox, setNewProjectSandbox] = useState<ProjectSandboxSetting | null>(null);
   const [newProjectSandboxPaths, setNewProjectSandboxPaths] = useState<SandboxPath[]>([]);
   const [newProjectSandboxSettings, setNewProjectSandboxSettings] = useState<SandboxSettings | null>(null);
   const [pathHint, setPathHint] = useState<PathHint | undefined>(undefined);
@@ -1842,17 +1842,29 @@ export function Sidebar({
     if (cloneUrl && !isCloneUrlAllowed(cloneUrl)) return;
     setCreatingProject(true);
     try {
-      const project = await api.createProject(name, rootPath, newProjectHostId || undefined, cloneUrl, !cloneUrl);
-      // ponytail: create then PATCH, so POST /projects stays untouched; extend POST if atomicity matters
-      if (newProjectTrustRepo || newProjectSandbox || newProjectSandboxPaths.length > 0) {
-        await api.updateProject(project.id, {
+      let project = await api.createProject(
+        name,
+        rootPath,
+        newProjectHostId || undefined,
+        cloneUrl,
+        !cloneUrl,
+        newProjectSandbox ?? undefined,
+      );
+      if (newProjectTrustRepo || newProjectSandboxPaths.length > 0) {
+        const patched = await api.updateProject(project.id, {
           ...(newProjectTrustRepo ? { trustRepoConfig: true } : {}),
-          ...(newProjectSandbox ? { sandbox: newProjectSandbox } : {}),
           ...(newProjectSandboxPaths.length > 0 ? { sandboxPaths: newProjectSandboxPaths } : {}),
-        }).catch((err) => showAlert(`Project created, but settings failed to save: ${err instanceof Error ? err.message : String(err)}`, 'Error'));
+        }).catch((err) => {
+          showAlert(`Project created, but settings failed to save: ${err instanceof Error ? err.message : String(err)}`, 'Error');
+          return null;
+        });
+        if (patched) project = patched;
       }
       await refreshProjects();
       setShowProjectModal(false);
+      if (newProjectSandbox === 'custom') {
+        setEditProject(project);
+      }
     } catch (err) {
       showAlert(`Create project failed: ${err instanceof Error ? err.message : String(err)}`, 'Error');
     } finally {
@@ -6127,7 +6139,11 @@ export function Sidebar({
                 <select
                   className="modal-input"
                   value={newProjectHostId}
-                  onChange={(e) => setNewProjectHostId(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setNewProjectHostId(next);
+                    if (next && newProjectSandbox === 'custom') setNewProjectSandbox(null);
+                  }}
                   aria-label="Runs on"
                 >
                   <option value="">This server</option>
@@ -6224,11 +6240,23 @@ export function Sidebar({
                     { value: '', label: projectSandboxInheritLabel(newProjectSandboxSettings?.global === true, newProjectSandboxSettings?.defaults.length ?? 0) },
                     { value: 'on', label: 'On' },
                     { value: 'off', label: 'Off' },
+                    {
+                      value: 'custom',
+                      label: 'Custom',
+                      ...(newProjectHostId
+                        ? { disabled: true, description: 'Not supported on remote-host projects yet' }
+                        : { description: 'Hide secret files and control network access' }),
+                    },
                   ]}
                   value={newProjectSandbox ?? ''}
-                  onChange={(v) => setNewProjectSandbox(v === '' ? null : (v as SandboxSetting))}
+                  onChange={(v) => setNewProjectSandbox(v === '' ? null : (v as ProjectSandboxSetting))}
                   placement="bottom"
                 />
+                {newProjectSandbox === 'custom' && (
+                  <div className="modal-hint" style={{ marginTop: 4 }}>
+                    Edit Project opens next, so you can choose which files to hide and set network access.
+                  </div>
+                )}
                 <div className="modal-hint" style={{ opacity: 0.7, fontStyle: 'italic', marginTop: 4 }}>
                   Runs agents in a bubblewrap sandbox (own CLI config, project dir and caches only). Conversations can override.
                   {onOpenSandboxSettings && (

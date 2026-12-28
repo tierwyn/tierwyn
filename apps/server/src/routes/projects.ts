@@ -7,8 +7,10 @@ import type {
   AgentStatus, FsMoveResult, MoveProjectErrorCode, MoveProjectRequest, MoveProjectResponse, Project,
 } from '@tierwyn/shared';
 import {
+  addsPluginBypass,
   addsWholeLanRule,
   checkMaskLimits,
+  PROJECT_PLUGINS_CONFIRM,
   PROJECT_WHOLE_LAN_CONFIRM,
   defaultProjectSandboxConfig,
   isCloneUrlAllowed,
@@ -115,7 +117,8 @@ export function registerProjectMutationRoutes(
 
   app.post('/projects', async (req, res) => {
     try {
-      const { name, rootPath, remoteHostId, cloneUrl, createIfMissing, kind } = (req.body ?? {}) as CreateProjectRequest & { kind?: unknown };
+      const rawBody = (req.body ?? {}) as CreateProjectRequest & { kind?: unknown; sandbox?: unknown; sandboxCustom?: unknown };
+      const { name, rootPath, remoteHostId, cloneUrl, createIfMissing, kind } = rawBody;
       if (kind === 'isolated') {
         res.status(400).json({ error: 'use POST /assistants to create an Assistant' });
         return;
@@ -123,6 +126,22 @@ export function registerProjectMutationRoutes(
       if (!name || !rootPath) { res.status(400).json({ error: 'name and rootPath required' }); return; }
       if (!isAbsolute(rootPath)) {
         res.status(400).json({ error: 'rootPath must be an absolute path (leading /)' });
+        return;
+      }
+      if (Object.prototype.hasOwnProperty.call(rawBody, 'sandboxCustom') && rawBody.sandboxCustom !== undefined) {
+        res.status(400).json({ error: 'sandboxCustom cannot be set at creation; edit the project after creating it' });
+        return;
+      }
+      let sandbox: ProjectSandboxSetting | null | undefined;
+      if (Object.prototype.hasOwnProperty.call(rawBody, 'sandbox') && rawBody.sandbox !== undefined) {
+        if (rawBody.sandbox !== null && !isProjectSandboxSetting(rawBody.sandbox)) {
+          res.status(400).json({ error: 'sandbox must be "on", "off", "custom" or null' });
+          return;
+        }
+        sandbox = rawBody.sandbox as ProjectSandboxSetting | null;
+      }
+      if (typeof remoteHostId === 'string' && remoteHostId && sandbox === 'custom') {
+        res.status(400).json({ error: 'Custom sandbox is not supported on remote-host projects yet' });
         return;
       }
       if (typeof remoteHostId === 'string' && remoteHostId) {
@@ -213,7 +232,7 @@ export function registerProjectMutationRoutes(
           res.status(400).json({ error: "rootPath is outside the host's allowed roots" });
           return;
         }
-        res.json({ project: createProject(getDb(), { name, rootPath, remoteHostId: row.id }) });
+        res.json({ project: createProject(getDb(), { name, rootPath, remoteHostId: row.id, ...(sandbox !== undefined ? { sandbox } : {}) }) });
         return;
       }
       {
@@ -246,7 +265,7 @@ export function registerProjectMutationRoutes(
           res.status(400).json({ error: `could not create folder: ${code ?? message}` });
           return;
         }
-        res.json({ project: createProject(getDb(), { name, rootPath }) });
+        res.json({ project: createProject(getDb(), { name, rootPath, ...(sandbox !== undefined ? { sandbox } : {}) }) });
         return;
       }
 
@@ -285,14 +304,14 @@ export function registerProjectMutationRoutes(
               return;
             }
           }
-          res.json({ project: createProject(getDb(), { name, rootPath }) });
+          res.json({ project: createProject(getDb(), { name, rootPath, ...(sandbox !== undefined ? { sandbox } : {}) }) });
           return;
         }
         res.status(400).json({ error: `rootPath does not exist on disk: ${rootPath}` });
         return;
       }
 
-      res.json({ project: createProject(getDb(), { name, rootPath }) });
+      res.json({ project: createProject(getDb(), { name, rootPath, ...(sandbox !== undefined ? { sandbox } : {}) }) });
     } catch (err) {
       if (!res.headersSent) res.status(500).json({ error: String(err) });
     }
@@ -302,7 +321,7 @@ export function registerProjectMutationRoutes(
     const body = (req.body ?? {}) as {
       name?: unknown; rootPath?: unknown; rules?: unknown; rulePresetIds?: unknown; remoteHostId?: unknown;
       trustRepoConfig?: unknown; sandbox?: unknown; sandboxPaths?: unknown; sandboxCustom?: unknown;
-      agentSearchScope?: unknown; confirm?: unknown;
+      agentSearchScope?: unknown; confirm?: unknown; confirmPlugins?: unknown;
     };
     if (Object.prototype.hasOwnProperty.call(body, 'remoteHostId')) {
       res.status(400).json({ error: 'remoteHostId is set at create only' });
@@ -442,6 +461,14 @@ export function registerProjectMutationRoutes(
       res.status(400).json({
         error: `type "${PROJECT_WHOLE_LAN_CONFIRM}" to allow the whole local network or a /16 or wider range`,
         code: 'confirm_required',
+      });
+      return;
+    }
+    if (writeSandboxCustom && addsPluginBypass(sandboxCustom, existing.sandboxCustom)
+      && body.confirmPlugins !== PROJECT_PLUGINS_CONFIRM) {
+      res.status(400).json({
+        error: `type "${PROJECT_PLUGINS_CONFIRM}" to allow hub plugin calls with Internet off`,
+        code: 'confirm_plugins_required',
       });
       return;
     }

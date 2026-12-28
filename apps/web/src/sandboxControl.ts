@@ -110,13 +110,16 @@ export function sandboxOriginLabel(source: SandboxSource): string {
 export const PROJECT_MASK_PLACEHOLDER = '.env, .env.local, *.pem, *.key, secrets/';
 
 /** One-line effective policy for a controlled-network Custom project. */
-export function projectNetworkSummary(net: IsolationNetwork): string {
+export function projectNetworkSummary(net: IsolationNetwork, hubPlugins?: boolean): string {
   const sites = net.allowHosts?.length ? net.allowHosts.join(', ') : 'none';
   const local = net.private
     ? net.localRules.filter((r) => r.dest.trim()).map((r) => `${r.dest}:${r.ports}`).join(', ') || 'no rules yet'
     : 'off';
+  const pluginsPart = net.public
+    ? ''
+    : (hubPlugins ? 'hub plugin calls allowed (opt-in) · ' : 'hub plugin calls blocked · ');
   return `Effective: model provider · Internet ${net.public ? 'on (ports 80/443)' : 'off'} · `
-    + `${net.public ? '' : 'hub plugin calls blocked · '}Allowed sites: ${sites} · Local: ${local} · this computer and cloud metadata always blocked.`;
+    + `${pluginsPart}Allowed sites: ${sites} · Local: ${local} · this computer and cloud metadata always blocked.`;
 }
 
 export function sandboxEffectiveLabel(on: boolean, source: SandboxSource, custom = false): string {

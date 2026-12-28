@@ -49,7 +49,7 @@ export function helloBrief(
       if (id) unresolved.set(id, e.ts);
     } else if (e.type === 'prompt') {
       lastPromptIdx = i;
-    } else if (e.type === 'message') {
+    } else if (e.type === 'message' && e.sender !== 'system') {
       const chunk = String((e.payload as { chunk?: string }).chunk ?? '');
       currentMsg += chunk;
       if ((e.payload as { final?: boolean }).final !== false) {
@@ -115,7 +115,7 @@ export function progressWorthy(fresh: TranscriptEvent[]): boolean {
         files.add(p);
         if (files.size >= PROGRESS_FILES_MIN_COUNT) return true;
       }
-    } else if (e.type === 'message') {
+    } else if (e.type === 'message' && e.sender !== 'system') {
       const chunk = String((e.payload as { chunk?: string }).chunk ?? '');
       currentMsg += chunk;
       if ((e.payload as { final?: boolean }).final !== false) {
@@ -224,7 +224,7 @@ export function digestEvents(
     } else if (e.type === 'prompt') {
       pushEarlier();
       lastPrompt = String((e.payload as { text?: string }).text ?? '');
-    } else if (e.type === 'message') {
+    } else if (e.type === 'message' && e.sender !== 'system') {
       const chunk = String((e.payload as { chunk?: string }).chunk ?? '');
       currentMsg += chunk;
       if ((e.payload as { final?: boolean }).final !== false) {

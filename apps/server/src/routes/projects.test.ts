@@ -949,3 +949,157 @@ describe('PATCH /projects/:id custom sandbox (release 1a)', () => {
     expect((await request(app, 'POST', '/projects/nope/sandbox/network/test', { network })).status).toBe(404);
   });
 });
+
+describe('Phase 2a: plugin opt-in confirmation and Custom in POST /projects', () => {
+  const dirs: string[] = [];
+  afterAll(() => {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  });
+  const mkTmp = () => {
+    const d = mkdtempSync(join(tmpdir(), 'tierwyn-proj-2a-'));
+    dirs.push(d);
+    return d;
+  };
+
+  it('PATCH requires confirmPlugins for hubPlugins under Internet off, writes nothing on 400, and does not re-ask on re-save', async () => {
+    const { app, db, project } = boot();
+    const sandboxCustom = {
+      networkMode: 'controlled',
+      network: { public: false, private: false, localRules: [] },
+      masks: [],
+      hubPlugins: true,
+    };
+
+    const missing = await patch(app, `/projects/${project.id}`, { sandbox: 'custom', sandboxCustom });
+    expect(missing.status).toBe(400);
+    expect(missing.json.code).toBe('confirm_plugins_required');
+    expect(getProject(db, project.id)?.sandbox).toBeUndefined();
+    expect(getProject(db, project.id)?.sandboxCustom).toBeUndefined();
+
+    const wrong = await patch(app, `/projects/${project.id}`, {
+      sandbox: 'custom', sandboxCustom, confirmPlugins: 'wrong phrase',
+    });
+    expect(wrong.status).toBe(400);
+    expect(wrong.json.code).toBe('confirm_plugins_required');
+
+    const ok = await patch(app, `/projects/${project.id}`, {
+      sandbox: 'custom', sandboxCustom, confirmPlugins: 'allow plugins with internet off',
+    });
+    expect(ok.status).toBe(200);
+    expect(getProject(db, project.id)?.sandboxCustom?.hubPlugins).toBe(true);
+
+    // Re-saving an already-accepted config does not ask again.
+    const resave = await patch(app, `/projects/${project.id}`, { sandboxCustom });
+    expect(resave.status).toBe(200);
+  });
+
+  it('PATCH needing both whole-LAN and plugin confirmations requires both phrases', async () => {
+    const { app, db, project } = boot();
+    const sandboxCustom = {
+      networkMode: 'controlled',
+      network: { public: false, private: true, localRules: [{ dest: 'private', ports: '443' }] },
+      masks: [],
+      hubPlugins: true,
+    };
+
+    const r1 = await patch(app, `/projects/${project.id}`, { sandbox: 'custom', sandboxCustom });
+    expect(r1.status).toBe(400);
+    expect(r1.json.code).toBe('confirm_required');
+
+    const r2 = await patch(app, `/projects/${project.id}`, {
+      sandbox: 'custom', sandboxCustom, confirm: 'allow whole local network',
+    });
+    expect(r2.status).toBe(400);
+    expect(r2.json.code).toBe('confirm_plugins_required');
+    expect(getProject(db, project.id)?.sandboxCustom).toBeUndefined();
+
+    const r3 = await patch(app, `/projects/${project.id}`, {
+      sandbox: 'custom',
+      sandboxCustom,
+      confirm: 'allow whole local network',
+      confirmPlugins: 'allow plugins with internet off',
+    });
+    expect(r3.status).toBe(200);
+    expect(getProject(db, project.id)?.sandboxCustom?.hubPlugins).toBe(true);
+  });
+
+  it('POST /projects without sandbox gives the same row as before; sandbox="custom" stores defaultProjectSandboxConfig in INSERT', async () => {
+    const root = mkTmp();
+    const { app, db } = boot();
+
+    const rDefault = await request(app, 'POST', '/projects', { name: 'Plain', rootPath: root });
+    expect(rDefault.status).toBe(200);
+    expect(rDefault.json.project.sandbox).toBeUndefined();
+    expect(rDefault.json.project.sandboxCustom).toBeUndefined();
+    const plainRow = db.prepare('SELECT sandbox, sandbox_custom FROM projects WHERE id = ?')
+      .get(rDefault.json.project.id) as { sandbox: string | null; sandbox_custom: string | null };
+    expect(plainRow).toEqual({ sandbox: null, sandbox_custom: null });
+
+    const rCustom = await request(app, 'POST', '/projects', { name: 'CustomProj', rootPath: root, sandbox: 'custom' });
+    expect(rCustom.status).toBe(200);
+    expect(rCustom.json.project.sandbox).toBe('custom');
+    expect(rCustom.json.project.sandboxCustom).toEqual({
+      networkMode: 'host',
+      network: { public: false, private: false, localRules: [] },
+      masks: [],
+    });
+    const stored = getProject(db, rCustom.json.project.id);
+    expect(stored?.sandbox).toBe('custom');
+    expect(stored?.sandboxCustom?.networkMode).toBe('host');
+  });
+
+  it('POST /projects rejects sandboxCustom, remote+custom (with no host request), and invalid sandbox (no mkdir/clone)', async () => {
+    const root = mkTmp();
+    let hostRequests = 0;
+    const hub = {
+      isConnected: () => true,
+      view: () => ({ state: 'connected', hello: { features: ['fs.mkdir'] } }),
+      link: () => ({
+        request: async () => { hostRequests += 1; return { exists: true, isDir: true, underRoots: true }; },
+      }),
+    };
+    let cloneCalls = 0;
+    const { app, db } = boot(hub, {
+      hubRoots: () => [root],
+      localClone: (async () => { cloneCalls += 1; }) as never,
+    });
+    const host = trustedHost(db, 'rem-create');
+
+    const rCfg = await request(app, 'POST', '/projects', {
+      name: 'NoCfg',
+      rootPath: root,
+      sandbox: 'custom',
+      sandboxCustom: { networkMode: 'host', network: { public: false, private: false, localRules: [] }, masks: [] },
+    });
+    expect(rCfg.status).toBe(400);
+
+    const rRem = await request(app, 'POST', '/projects', {
+      name: 'RemCustom',
+      rootPath: '/work/rem',
+      remoteHostId: host.id,
+      sandbox: 'custom',
+    });
+    expect(rRem.status).toBe(400);
+    expect(rRem.json.error).toContain('Custom sandbox is not supported on remote-host projects yet');
+    expect(hostRequests).toBe(0);
+
+    const missingDir = join(root, 'should-not-exist');
+    const rBadMkdir = await request(app, 'POST', '/projects', {
+      name: 'BadMkdir',
+      rootPath: missingDir,
+      createIfMissing: true,
+      sandbox: 'bogus',
+    });
+    expect(rBadMkdir.status).toBe(400);
+    expect(existsSync(missingDir)).toBe(false);
+
+    const rBadClone = await request(app, 'POST', '/projects', {
+      name: 'BadClone',
+      rootPath: join(root, 'should-not-clone'),
+      cloneUrl: 'https://example.com/repo.git',
+      sandbox: 'bogus',
+    });
+    expect(rBadClone.status).toBe(400);
+    expect(cloneCalls).toBe(0);
+  });
+});

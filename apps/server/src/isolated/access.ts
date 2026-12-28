@@ -147,15 +147,15 @@ export function hubPathAllowFor(
 }
 
 /** Hub routes an agent in a controlled-network Custom project may call. Bearer checks still apply. */
-export function projectHubPathAllow(projectId: string, conversationId: string, internet: boolean): HubPathRule[] {
+export function projectHubPathAllow(projectId: string, conversationId: string, pluginCalls: boolean): HubPathRule[] {
   return [
     { prefix: '/agent/help/', methods: ['GET'] },
     { prefix: '/agent/schedule-help', methods: ['GET'], exact: true },
     { prefix: '/agent/mesh/peers', methods: ['GET'], exact: true },
     { prefix: '/agent/search', methods: ['GET'], exact: true },
     { prefix: '/agent/usage', methods: ['GET'] },
-    // Plugins run on the hub, so with Internet off a call would be a way around it. Listing and help stay.
-    { prefix: '/agent/plugins', methods: internet ? ['GET', 'POST'] : ['GET'] },
+    // Plugins run on the hub, so with Internet off a call is blocked unless the operator opts in. Listing and help stay.
+    { prefix: '/agent/plugins', methods: pluginCalls ? ['GET', 'POST'] : ['GET'] },
     { prefix: '/agent/memory', methods: ['GET', 'POST'] },
     { prefix: '/agent/conversations/', methods: ['GET'] },
     { prefix: '/spawn', methods: ['GET', 'POST'] },

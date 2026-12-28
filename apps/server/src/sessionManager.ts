@@ -421,6 +421,8 @@ export interface SessionRecord {
   isolationFp?: string;
   /** Project custom sandbox fingerprint; empty string for non-Custom projects. */
   projectSandboxFp?: string;
+  /** Hosts already reported in a blocked-host notice (or error suffix) during this session. */
+  blockedNoticed?: Set<string>;
 }
 
 /** ponytail: codex binds effort per turn via turn/start.effort (0.171), but that
@@ -680,6 +682,8 @@ function liveAdapterOpts(
   projectSandboxFp: string;
   /** Set when this Custom project runs with controlled network. */
   controlledNet?: IsolationNetwork;
+  /** Set when this Custom project opts into hub plugin calls under controlled network. */
+  controlledHubPlugins?: boolean;
   customError?: string;
   pathNotice?: string;
 } {
@@ -719,6 +723,7 @@ function liveAdapterOpts(
   const controlledNet = customActive && !customError && project.sandboxCustom?.networkMode === 'controlled'
     ? project.sandboxCustom.network
     : undefined;
+  const controlledHubPlugins = controlledNet ? project.sandboxCustom?.hubPlugins === true : undefined;
   const projectSandboxFp = customActive
     ? (project.sandboxCustom ? JSON.stringify(project.sandboxCustom) : 'invalid')
     : '';
@@ -734,6 +739,7 @@ function liveAdapterOpts(
     ...(sandboxMasks?.length ? { sandboxMasks, sandboxProjectName: project.name } : {}),
     projectSandboxFp,
     ...(controlledNet ? { controlledNet } : {}),
+    ...(controlledHubPlugins ? { controlledHubPlugins } : {}),
     ...(customError ? { customError } : {}),
     ...(pathNotice ? { pathNotice } : {}),
   };
@@ -1184,6 +1190,10 @@ export class SessionManager {
     if (event.type === 'error' && record.superBridge) {
       const hosts = record.superBridge.turnDenied().slice(0, 10);
       if (hosts.length) {
+        if (record.projectSandboxFp) {
+          const seen = (record.blockedNoticed ??= new Set());
+          for (const h of hosts) seen.add(h);
+        }
         return {
           ...event,
           payload: {
@@ -1208,6 +1218,29 @@ export class SessionManager {
       return { ...event, payload: { ...event.payload, cause: 'operator_interrupt' } };
     }
     return event;
+  }
+
+  /** Custom projects only: tell the operator which hosts the bridge refused, once per host per session. */
+  private noteBlockedHosts(
+    record: SessionRecord,
+    conversationId: string,
+    sessionId: string,
+    agentProfileId: string,
+  ): void {
+    if (!record.superBridge || !record.projectSandboxFp || record.abortController.signal.aborted) return;
+    const seen = (record.blockedNoticed ??= new Set());
+    const hosts = record.superBridge.turnBlocked().filter((h) => !seen.has(h));
+    if (!hosts.length) return;
+    for (const h of hosts) seen.add(h);
+    const shown = hosts.slice(0, 10).map((h) => `\`${h}\``);
+    const extra = hosts.length - shown.length;
+    const list = extra > 0 ? `${shown.join(', ')} (and ${extra} more)` : shown.join(', ');
+    const text = `Sandbox: blocked ${list}. To allow a site you trust, open Edit Project → Agent sandbox. Applies from the next session.`;
+    this.persistAndBroadcast(conversationId, {
+      type: 'message', sessionId, seq: 0, ts: Date.now(), sender: 'system',
+      agentProfileId,
+      payload: { chunk: text, final: true },
+    });
   }
 
   private sessionEndedFrame(record: SessionRecord, conversationId: string, sessionId: string): ServerFrame {
@@ -1316,7 +1349,12 @@ export class SessionManager {
     try {
       const hubPort = parseInt(envPref('LISTEN_PORT') ?? process.env.PORT ?? '8787', 10);
       return {
-        state: await (this.deps.prepareProjectNet ?? prepareProjectNet)({ ...ids, network: opts.controlledNet, hubPort }),
+        state: await (this.deps.prepareProjectNet ?? prepareProjectNet)({
+          ...ids,
+          network: opts.controlledNet,
+          ...(opts.controlledHubPlugins ? { hubPlugins: true } : {}),
+          hubPort,
+        }),
       };
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e) };
@@ -1963,6 +2001,9 @@ export class SessionManager {
       }
       const outbound = this.decorateStreamEvent(record, event);
       if (!outbound) return;
+      if (outbound.type === 'status' && (outbound.payload.status === 'done' || outbound.payload.status === 'error')) {
+        this.noteBlockedHosts(record, input.conversationId, sessionId, input.profileId);
+      }
       const saved = this.persistAndBroadcast(input.conversationId, {
         ...outbound, sessionId, sender: 'agent', agentProfileId: input.profileId,
       });
@@ -2944,6 +2985,9 @@ export class SessionManager {
       this.touchActivity(record, sessionId);
       const outbound = this.decorateStreamEvent(record, event);
       if (!outbound) return;
+      if (outbound.type === 'status' && (outbound.payload.status === 'done' || outbound.payload.status === 'error')) {
+        this.noteBlockedHosts(record, input.conversationId, sessionId, input.profileId);
+      }
       const saved = this.persistAndBroadcast(input.conversationId, {
         ...outbound, sessionId, sender: 'agent', agentProfileId: input.profileId,
       });

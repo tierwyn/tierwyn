@@ -7,6 +7,8 @@ import { isolatedBridgeRunRoot, startNetBridge, type NetBridge } from './netBrid
 
 export interface ProjectNetInput {
   network: IsolationNetwork;
+  /** Operator opt-in: allow hub plugin calls even when Internet is off. */
+  hubPlugins?: boolean;
   projectId: string;
   conversationId: string;
   sessionId: string;
@@ -40,7 +42,7 @@ export async function prepareProjectNet(
     runRoot: isolatedBridgeRunRoot(),
     hubPort: i.hubPort,
     egress,
-    hubPathAllow: projectHubPathAllow(i.projectId, i.conversationId, i.network.public),
+    hubPathAllow: projectHubPathAllow(i.projectId, i.conversationId, i.network.public || i.hubPlugins === true),
   });
   return {
     net: {

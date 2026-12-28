@@ -16,7 +16,7 @@ import type {
   ContextUsageBreakdown,
   PluginEnvelope, PluginInvocationRow, PluginsResponse,
   MeshPeer,
-  Project, Conversation, Workdir, UpdateProjectRequest,
+  Project, ProjectSandboxSetting, Conversation, Workdir, UpdateProjectRequest,
   MoveProjectRequest, MoveProjectResponse, MoveProjectErrorCode,
   LoginRequest, LoginResponse, SessionResponse,
   AgentsResponse, CatalogueResponse, AgentRecord, ModelRecord, ModelDescriptor,
@@ -429,13 +429,14 @@ export const api = {
   activeSessions: (signal?: AbortSignal) =>
     getJson<ActiveSessionsResponse>('/sessions/active', signal),
   listProjects: () => getJson<ProjectsResponse>('/projects').then((r) => r.projects),
-  createProject: (name: string, rootPath: string, remoteHostId?: string, cloneUrl?: string, createIfMissing?: boolean) =>
+  createProject: (name: string, rootPath: string, remoteHostId?: string, cloneUrl?: string, createIfMissing?: boolean, sandbox?: ProjectSandboxSetting | null) =>
     postJson<{ project: Project }>('/projects', {
       name,
       rootPath,
       ...(remoteHostId ? { remoteHostId } : {}),
       ...(cloneUrl ? { cloneUrl } : {}),
       ...(createIfMissing ? { createIfMissing: true } : {}),
+      ...(sandbox !== undefined ? { sandbox } : {}),
     }).then((r) => r.project),
   projectBrowseRoots: (remoteHostId?: string) =>
     getJson<ProjectBrowseRoots>(`/project-browse/roots${remoteHostId ? `?remoteHostId=${encodeURIComponent(remoteHostId)}` : ''}`),

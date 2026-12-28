@@ -381,7 +381,7 @@ export function SandboxAccessBody({
         <div className="pa-sandbox-list">
           {sandboxOn && custom?.config?.networkMode === 'controlled' ? (
             <>
-              <div>{projectNetworkSummary(custom.config.network)}</div>
+              <div>{projectNetworkSummary(custom.config.network, custom.config.hubPlugins)}</div>
               <div className="pa-sandbox-muted">
                 Always reachable: {custom.modelHosts?.join(', ') || '(none known for this agent)'}
               </div>
