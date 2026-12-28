@@ -2026,3 +2026,19 @@ describe('deepseek project .env (regression: session started in home)', () => {
   });
 });
 });
+
+describe('conversation artifacts bind', () => {
+  it('re-exposes only its own shard, read-only, after the data dir mask', () => {
+    const shard = `${DATA}/artifacts/c1`;
+    const exists = fixturePaths();
+    exists.add(shard);
+    const argv = buildBwrapArgv({
+      cmd: 'claude', args: [], cwd: CWD, home: '/home/u', profile: { rw: [] },
+      tierwynRoot: K_ROOT, deny: [DATA], exists: (p) => exists.has(p), isFile: () => false,
+      realpath: (p) => p, listDir: () => [], artifactsDir: shard,
+    });
+    expect(roBindTripleIndex(argv, shard)).toBeGreaterThan(maskIndex(argv, DATA));
+    expect(maskIndex(argv, DATA)).toBeGreaterThan(-1);
+    expect(roBindTripleIndex(argv, `${DATA}/artifacts`)).toBe(-1);
+  });
+});

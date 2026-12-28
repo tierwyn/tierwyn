@@ -11,6 +11,8 @@ export type AdapterFactoryOpts = {
   sandboxRoots?: string[];
   /** Node-injected extra hard-deny paths. Hub must not set this. */
   sandboxDeny?: string[];
+  /** Hub-local sessions: the conversation's plugin-output shard, mounted read-only. */
+  artifactsDir?: string;
   /** Isolated / Super dedicated bwrap + forwarder. Forces sandboxed spawn. */
   isolated?: IsolatedSandboxLaunch;
   /** Super alias for `isolated`. */

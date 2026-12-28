@@ -36,6 +36,7 @@ const sb = (type: string, opts?: AdapterFactoryOpts, extraRo?: string[]) =>
         roots: opts?.sandboxRoots,
         extraDeny: opts?.sandboxDeny,
         extraRo,
+        artifactsDir: opts?.artifactsDir,
         isolated: isolatedOf(opts),
       }), sandboxed: true as const }
     : { spawn: withPwdSpawn(nodeSpawn) };

@@ -69,7 +69,7 @@ import { prepareAssistantLaunch, isolatedErrorMessage } from './isolated/launch.
 import { describeSandboxAccess, isolationFingerprint, templateIsolatable, buildIsolatedStub } from './isolated/access.js';
 import type { SuperBridge } from './super/bridge.js';
 import { dbPathFromEnv } from './config/env.js';
-import { dirname, resolve } from 'path';
+import { dirname, join, resolve } from 'path';
 import { hasSandboxProfile } from './sandbox/profiles.js';
 import { sandboxCapability } from './sandbox/capability.js';
 import { getSandboxSettings, resolveSandboxFor } from './repositories/sandboxSettings.js';
@@ -704,8 +704,10 @@ function sessionCustomPaths(
   }));
 }
 
-function toFactoryOpts(o: ReturnType<typeof liveAdapterOpts>): AdapterFactoryOpts {
+function toFactoryOpts(o: ReturnType<typeof liveAdapterOpts>, conversationId: string): AdapterFactoryOpts {
+  const dataDir = o.sandbox && !o.remoteHostId ? resolveHubDataDir() : undefined;
   return {
+    ...(dataDir ? { artifactsDir: join(dataDir, 'artifacts', conversationId) } : {}),
     interactionMode: o.interactionMode,
     sandbox: o.sandbox,
     ...(o.remoteHostId ? { remoteHostId: o.remoteHostId } : {}),
@@ -1517,7 +1519,7 @@ export class SessionManager {
     adapter = registry.create(input.agent, isolatedState
       ? { interactionMode: adapterOpts.interactionMode, sandbox: true, isolated: isolatedState.launch }
       : {
-        ...toFactoryOpts(adapterOpts),
+        ...toFactoryOpts(adapterOpts, input.conversationId),
         ...(superState ? { sandbox: true, isolated: superState.launch, superSandbox: superState.launch } : {}),
       });
 
@@ -2626,7 +2628,7 @@ export class SessionManager {
     adapter = registry.create(input.agent, isolatedState
       ? { interactionMode: cmdAdapterOpts.interactionMode, sandbox: true, isolated: isolatedState.launch }
       : {
-        ...toFactoryOpts(cmdAdapterOpts),
+        ...toFactoryOpts(cmdAdapterOpts, input.conversationId),
         ...(superState ? { sandbox: true, isolated: superState.launch, superSandbox: superState.launch } : {}),
       });
 

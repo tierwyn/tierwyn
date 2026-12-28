@@ -96,6 +96,8 @@ export interface BwrapInput {
   /** Injectable for tests: is p a regular file? */
   isFile?: (p: string) => boolean;
   /** Extra absolute ro binds (e.g. binary dir under home). */
+  /** Bound read-only after the deny masks, so it survives the data dir tmpfs. */
+  artifactsDir?: string;
   extraRo?: string[];
   /** Host ∪ project custom binds. Deny masks must run after these. */
   customPaths?: SandboxPath[];
@@ -782,6 +784,10 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
     }
   }
 
+  if (!superSpec && i.artifactsDir && exists(i.artifactsDir)) {
+    pushRo(argv, boundSources, i.artifactsDir);
+  }
+
   if (superSpec) {
     pushRw(argv, boundSources, isolatedSpace(superSpec));
     const adapterSpec = Object.hasOwn(ISOLATED_ADAPTERS, superSpec.agentType)
@@ -1057,6 +1063,8 @@ export type SandboxSpawnExtras = {
   roots?: string[];
   extraDeny?: string[];
   extraRo?: string[];
+  /** This conversation's plugin-output shard under the masked data dir. */
+  artifactsDir?: string;
   isolated?: IsolatedSandboxLaunch;
   /** Super alias for `isolated`. */
   superSandbox?: IsolatedSandboxLaunch;
@@ -1167,6 +1175,13 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
       mkdirSync(TEMP_ATTACHMENTS_DIR, { recursive: true });
     } catch { /* best-effort; buildBwrapArgv skips bind if absent */ }
 
+    // A bind needs the directory at launch; plugins write into it later.
+    if (extras?.artifactsDir && !isolated) {
+      try {
+        mkdirSync(extras.artifactsDir, { recursive: true });
+      } catch { /* best-effort; buildBwrapArgv skips the bind if absent */ }
+    }
+
     const bwrapArgv = buildBwrapArgv({
       cmd: spawnCmd,
       args: spawnArgs,
@@ -1178,6 +1193,7 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
       tierwynRoot,
       exists: existsSync,
       extraRo,
+      artifactsDir: extras?.artifactsDir,
       customPaths: isolated ? undefined : extras?.customPaths,
       agentType: agent,
       roots: extras?.roots,
