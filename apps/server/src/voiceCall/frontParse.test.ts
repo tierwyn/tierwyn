@@ -143,7 +143,7 @@ describe('createFrontParser', () => {
 
   it('empty reply is N with no speech', () => {
     const p = createFrontParser();
-    expect(p.flush()).toEqual({ decision: 'none', say: [], text: '' });
+    expect(p.flush()).toEqual({ decision: 'none', say: [], text: '', untagged: true });
   });
 
   it('parses Q as a read-only forward', () => {
@@ -179,7 +179,42 @@ describe('createFrontParser', () => {
     const p = createFrontParser();
     p.push('Before we continue, the agent is idle.');
     const out = p.flush();
-    expect(out).toMatchObject({ decision: 'none' });
+    expect(out).toMatchObject({ decision: 'none', untagged: true });
     expect(out.btw).toBeUndefined();
+  });
+
+  it('ignores leading blank lines before a tag and still reads R:', () => {
+    const p = createFrontParser({ requireTag: true });
+    p.push('\n\nF\nR: check the build\nOn it.\n');
+    const out = p.flush();
+    expect(out).toMatchObject({ decision: 'forward', reading: 'check the build', text: 'On it.' });
+    expect(out.untagged).toBeUndefined();
+  });
+
+  it('requireTag holds untagged chunks silently and flags untagged on flush', () => {
+    const p = createFrontParser({ requireTag: true });
+    expect(p.push('Let')).toEqual({ say: [] });
+    expect(p.push(' me')).toEqual({ say: [] });
+    expect(p.push(' check.')).toEqual({ say: [] });
+    expect(p.flush()).toEqual({ decision: 'none', say: [], text: 'Let me check.', untagged: true });
+  });
+
+  it('requireTag speaks nothing on a misplaced late tag', () => {
+    const p = createFrontParser({ requireTag: true });
+    const mid = p.push('Sending it now.\n\nF: x\nR: y\n');
+    expect(mid).toEqual({ say: [] });
+    const out = p.flush();
+    expect(out.decision).toBe('none');
+    expect(out.untagged).toBe(true);
+    expect(out.say).toEqual([]);
+  });
+
+  it('requireTag still streams a tagged N before flush', () => {
+    const p = createFrontParser({ requireTag: true });
+    const mid = p.push('N\nThe tests passed. Still going');
+    expect(mid.decision).toBe('none');
+    expect(mid.say).toEqual(['The tests passed.']);
+    const out = p.flush();
+    expect(out.untagged).toBeUndefined();
   });
 });

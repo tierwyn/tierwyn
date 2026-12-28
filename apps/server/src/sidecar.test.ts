@@ -20,7 +20,7 @@ import { migrations } from './db/migrations/index.js';
 import { seedDefaultSettings, VOICE_DEFAULTS } from './db/seed.js';
 import { registry } from './registry.js';
 import { sidecarComplete, sidecarCompleteDetailed, sidecarBudget, sidecarDeps, sidecarSiteReady, listOneShotCapableAdapters, resolveSidecarPrompt, enhanceProjectStatus, remoteIneligible, sidecarHostAdvisories, LOCK_FALLBACK_DEADLINE_MS } from './sidecar.js';
-import { ModelCallError } from './modelFallback.js';
+import { ModelCallError, resetModelCooldowns } from './modelFallback.js';
 import { setExtraRedactor } from './secrets/redactAll.js';
 import { RpcError } from './node/rpc.js';
 import type { AdapterFactoryOpts } from './registry.js';
@@ -48,6 +48,7 @@ describe('sidecarComplete', () => {
   const origCreate = sidecarDeps.createAdapter;
 
   beforeEach(() => {
+    resetModelCooldowns();
     db = new Database(':memory:');
     runMigrations(db, migrations);
     seedDefaultSettings(db);
@@ -443,6 +444,7 @@ describe('sidecarSiteReady', () => {
   const origClean = sidecarDeps.clean;
   const origCreate = sidecarDeps.createAdapter;
   beforeEach(() => {
+    resetModelCooldowns();
     db = new Database(':memory:');
     runMigrations(db, migrations);
     seedDefaultSettings(db);
@@ -927,6 +929,7 @@ describe('sidecarComplete oneShotMode override', () => {
   }
 
   beforeEach(() => {
+    resetModelCooldowns();
     db = new Database(':memory:');
     runMigrations(db, migrations);
     seedDefaultSettings(db);
@@ -1115,6 +1118,7 @@ describe('sidecarComplete remote cascade', () => {
   }
 
   beforeEach(() => {
+    resetModelCooldowns();
     db = new Database(':memory:');
     runMigrations(db, migrations);
     seedDefaultSettings(db);
@@ -1371,6 +1375,7 @@ describe('sidecarHostAdvisories', () => {
   }
 
   beforeEach(() => {
+    resetModelCooldowns();
     db = new Database(':memory:');
     runMigrations(db, migrations);
     seedDefaultSettings(db);
@@ -1473,6 +1478,7 @@ describe('sidecar fallbacks', () => {
   ];
 
   beforeEach(() => {
+    resetModelCooldowns();
     db = new Database(':memory:');
     runMigrations(db, migrations);
     seedDefaultSettings(db);
@@ -1986,5 +1992,74 @@ describe('sidecar fallbacks', () => {
     }, CAP);
     stubAgent('pi', vi.fn(async () => ({ text: 'x' })), ['none']);
     expect(sidecarBudget(db, 'tts')).toEqual({ attemptSecs: 60, totalSecs: 120 });
+  });
+
+  it('a 429 on describe (none) cools down btw (read_only) on the same model and preserves fallbackIndex', async () => {
+    const piShot = vi.fn(async () => {
+      throw new Error('zai API error (429): {"message":"Weekly/Monthly Limit Exhausted"}');
+    });
+    const claudeShot = vi.fn(async () => ({ text: 'from-haiku' }));
+    sidecarDeps.createAdapter = vi.fn((t: string) => {
+      if (t === 'pi') return { oneShot: piShot, oneShotModes: ['none', 'read_only'] };
+      if (t === 'claude-code') return { oneShot: claudeShot, oneShotModes: ['none', 'read_only'] };
+      return origCreate(t);
+    }) as never;
+    const capBoth = [
+      { type: 'pi', supportsToolsOff: true, supportsReadOnly: true },
+      { type: 'claude-code', supportsToolsOff: true, supportsReadOnly: true },
+    ];
+    updateSidecarLlmSettings(db, {
+      describe: { backend: 'agent_oneshot', adapter: 'pi', model: 'zai/glm' },
+      btw: {
+        backend: 'agent_readonly', adapter: 'pi', model: 'zai/glm',
+        fallbacks: [{ backend: 'agent_readonly', adapter: 'claude-code', model: 'haiku' }],
+      },
+    }, capBoth);
+
+    await expect(sidecarComplete(db, 'describe', 'title me', { systemPrompt: 'SP' }))
+      .rejects.toThrow(/Limit Exhausted/);
+    expect(piShot).toHaveBeenCalledTimes(1);
+
+    piShot.mockClear();
+    const res = await sidecarCompleteDetailed(db, 'btw', 'q', { cwd: REPO, systemPrompt: 'SP' });
+    expect(res.text).toBe('from-haiku');
+    expect(res.answeredBy.fallbackIndex).toBe(1);
+    expect(piShot).not.toHaveBeenCalled();
+    expect(claudeShot).toHaveBeenCalledOnce();
+  });
+
+  it('a hub cooldown does not affect the same model on a remote host', async () => {
+    sidecarDeps.hostView = () => ({
+      id: 'h1', name: 'host', state: 'connected',
+      hello: { agents: { pi: { installed: true, methods: ['oneShot'], oneShotModes: ['none'] } }, models: { pi: ['zai/glm'] } },
+      allowMcpSecrets: true, createdAt: 0,
+    }) as never;
+    const hubPi = vi.fn(async () => {
+      throw new Error('HTTP 429 rate_limit_exceeded');
+    });
+    const remotePi = vi.fn(async () => ({ text: 'remote-ok' }));
+    const claudeShot = vi.fn(async () => ({ text: 'hub-fallback' }));
+    sidecarDeps.createAdapter = vi.fn((t: string, opts?: AdapterFactoryOpts) => {
+      if (t === 'pi') {
+        return { oneShot: opts?.remoteHostId ? remotePi : hubPi, oneShotModes: ['none'] };
+      }
+      if (t === 'claude-code') return { oneShot: claudeShot, oneShotModes: ['none'] };
+      return origCreate(t);
+    }) as never;
+    updateSidecarLlmSettings(db, {
+      tts: {
+        backend: 'agent_oneshot', adapter: 'pi', model: 'zai/glm',
+        fallbacks: [{ backend: 'agent_oneshot', adapter: 'claude-code', model: 'haiku' }],
+      },
+    }, CAP);
+
+    // Hub hits 429 and falls back to claude.
+    expect(await sidecarComplete(db, 'tts', 'body', { systemPrompt: 'SP' })).toBe('hub-fallback');
+    expect(hubPi).toHaveBeenCalledOnce();
+
+    // Remote host h1 is NOT cooled down, so remotePi runs first and answers.
+    expect(await sidecarComplete(db, 'tts', 'body', { systemPrompt: 'SP', remoteHostId: 'h1' })).toBe('remote-ok');
+    expect(remotePi).toHaveBeenCalledOnce();
+    expect(claudeShot).toHaveBeenCalledTimes(1);
   });
 });

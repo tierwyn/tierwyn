@@ -34,6 +34,10 @@ describe('formatJournalLine', () => {
     expect(formatJournalLine({ ...fields, callId: '12345678-aaaa-bbbb-cccc-1234567890ab' })).toBe(
       '[voice-call] turn kind=utterance dur=1.4s stt=small/en sttMs=220 tag=F frontMs=80 totalMs=310 prefixLen=12 vocabLen=44 call=12345678',
     );
+    expect(formatJournalLine({ ...fields, tagMiss: 0 })).not.toContain('tagMiss=');
+    expect(formatJournalLine({ ...fields, callId: '12345678-aaaa-bbbb-cccc-1234567890ab', tagMiss: 2 })).toBe(
+      '[voice-call] turn kind=utterance dur=1.4s stt=small/en sttMs=220 tag=F frontMs=80 totalMs=310 prefixLen=12 vocabLen=44 call=12345678 tagMiss=2',
+    );
   });
 });
 

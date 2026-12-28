@@ -13,7 +13,7 @@ export function classifyModelError(err: unknown): ModelFailureKind {
   if (err instanceof ModelCallError) return err.kind;
   const msg = err instanceof Error ? err.message : String(err);
   if (/timed? ?out/i.test(msg)) return 'timeout';
-  if (/rate.?limit|\b429\b|quota|usage limit/i.test(msg)) return 'rate_limit';
+  if (/rate.?limit|\b429\b|quota|usage limit|limit exhausted/i.test(msg)) return 'rate_limit';
   if (/\b40[13]\b|unauthori[sz]ed|not logged in/i.test(msg)) return 'auth';
   if (/empty text/i.test(msg)) return 'empty';
   if (/ENOENT/.test(msg)) return 'unavailable';
@@ -76,7 +76,25 @@ function logFailure(
   console.warn(`[${logTag}] attempt ${index}/${total} ${label} failed: ${kind}${statusBit} after ${ms}ms`);
 }
 
-export async function runWithFallbacks<E extends { label: string; fallbackIndex?: number }>(
+export const RATE_LIMIT_COOLDOWN_MS = 10 * 60_000;
+const coolUntil = new Map<string, number>();
+
+export function resetModelCooldowns(): void {
+  coolUntil.clear();
+}
+
+function isCooling(key: string | undefined, now: number): boolean {
+  if (!key) return false;
+  const until = coolUntil.get(key);
+  if (until == null) return false;
+  if (until <= now) {
+    coolUntil.delete(key);
+    return false;
+  }
+  return true;
+}
+
+export async function runWithFallbacks<E extends { label: string; fallbackIndex?: number; cooldownKey?: string }>(
   entries: readonly E[],
   run: (entry: E, budget: AttemptBudget | undefined) => Promise<string>,
   opts: {
@@ -98,28 +116,49 @@ export async function runWithFallbacks<E extends { label: string; fallbackIndex?
         remainingSecs: () => remainingFrom(t0, opts.totalSecs, undefined, false),
       }
       : undefined;
-    const text = await run(entry, budget);
-    return { text, entry, attempts: [{ label: entry.label, kind: 'ok', ms: Date.now() - t0 }] };
+    try {
+      const text = await run(entry, budget);
+      if (entry.cooldownKey) coolUntil.delete(entry.cooldownKey);
+      return { text, entry, attempts: [{ label: entry.label, kind: 'ok', ms: Date.now() - t0 }] };
+    } catch (err) {
+      if (entry.cooldownKey && classifyModelError(err) === 'rate_limit') {
+        coolUntil.set(entry.cooldownKey, Date.now() + RATE_LIMIT_COOLDOWN_MS);
+      }
+      throw err;
+    }
   }
 
   const startedAt = Date.now();
+  const warm: E[] = [];
+  const cooled: E[] = [];
+  for (const e of entries) {
+    if (isCooling(e.cooldownKey, startedAt)) cooled.push(e);
+    else warm.push(e);
+  }
+  const ordered = cooled.length > 0 && warm.length > 0 ? [...warm, ...cooled] : entries;
+  if (ordered !== entries) {
+    for (const e of cooled) {
+      console.warn(`[${opts.logTag}] ${e.label} cooling down, trying it last`);
+    }
+  }
+
   const attempts: ModelAttempt[] = [];
   let lastErr: unknown;
   let lastKind: ModelFailureKind = 'failed';
   let skippedOutOfTime = 0;
 
-  for (let i = 0; i < entries.length; i++) {
+  for (let i = 0; i < ordered.length; i++) {
     if (i > 0 && opts.shouldContinue && !opts.shouldContinue()) {
       throw lastErr;
     }
     const remaining = remainingFrom(startedAt, opts.totalSecs, opts.laterDeadlineAt, i > 0);
     const timeoutSecs = Math.floor(Math.min(opts.attemptSecs, remaining));
     if (timeoutSecs < 1) {
-      skippedOutOfTime = entries.length - i;
+      skippedOutOfTime = ordered.length - i;
       break;
     }
 
-    const entry = entries[i]!;
+    const entry = ordered[i]!;
     const budget: AttemptBudget = {
       timeoutSecs,
       remainingSecs: () => remainingFrom(startedAt, opts.totalSecs, opts.laterDeadlineAt, i > 0),
@@ -132,9 +171,10 @@ export async function runWithFallbacks<E extends { label: string; fallbackIndex?
         lastKind = 'empty';
         lastErr = new ModelCallError('empty text', 'empty');
         attempts.push({ label: entry.label, kind: 'empty', ms });
-        logFailure(opts.logTag, i + 1, entries.length, entry.label, 'empty', undefined, ms);
+        logFailure(opts.logTag, i + 1, ordered.length, entry.label, 'empty', undefined, ms);
         continue;
       }
+      if (entry.cooldownKey) coolUntil.delete(entry.cooldownKey);
       attempts.push({ label: entry.label, kind: 'ok', ms });
       return { text, entry, attempts };
     } catch (err) {
@@ -142,8 +182,11 @@ export async function runWithFallbacks<E extends { label: string; fallbackIndex?
       const kind = classifyModelError(err);
       lastKind = kind;
       lastErr = err;
+      if (entry.cooldownKey && kind === 'rate_limit') {
+        coolUntil.set(entry.cooldownKey, Date.now() + RATE_LIMIT_COOLDOWN_MS);
+      }
       attempts.push({ label: entry.label, kind, ms });
-      logFailure(opts.logTag, i + 1, entries.length, entry.label, kind, statusOf(err), ms);
+      logFailure(opts.logTag, i + 1, ordered.length, entry.label, kind, statusOf(err), ms);
       if (kind === 'refusal') throw err;
     }
   }

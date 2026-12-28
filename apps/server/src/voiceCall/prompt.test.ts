@@ -189,6 +189,51 @@ describe('assembleUserMessage', () => {
     expect(msg).toContain('QUESTION: "what about the cache"');
     expect(msg).toContain('<agent_updates>\nit said LRU\n</agent_updates>');
     expect(msg).not.toContain('OPERATOR SAID');
+    expect(msg).toContain('Reply format: the first line is N, then the spoken text.');
+  });
+
+  it('includes LAST REQUEST on utterances outside agent_updates, and never on report or priming', () => {
+    const utt = assembleUserMessage({
+      utterance: 'did you send that',
+      kind: 'utterance',
+      digest: '(none)',
+      agentStatus: 'idle',
+      lastRequest: '"check spotify" — not sent to the agent',
+    });
+    expect(utt).toContain('LAST REQUEST: "check spotify" — not sent to the agent\n<agent_updates>');
+    const rep = assembleUserMessage({
+      utterance: '',
+      kind: 'report',
+      digest: 'done',
+      agentStatus: 'idle',
+      lastRequest: '"check spotify" — not sent to the agent',
+    });
+    expect(rep).not.toContain('LAST REQUEST:');
+    const prime = assembleUserMessage({
+      utterance: '',
+      kind: 'priming',
+      digest: 'You: a\nVoice: b',
+      agentStatus: 'none',
+      lastRequest: '"check spotify" — not sent to the agent',
+    });
+    expect(prime).not.toContain('LAST REQUEST:');
+    expect(prime).not.toContain('Reply format:');
+  });
+
+  it('appends the format reminder on every non-priming kind and retag note when set', () => {
+    const utt = assembleUserMessage({
+      utterance: 'run tests',
+      kind: 'utterance',
+      digest: '(none)',
+      agentStatus: 'idle',
+      retag: true,
+    });
+    expect(utt).toContain('NOTE: your previous reply to this had no tag line');
+    expect(utt).toContain('Reply format: the first line is one tag (F, Q, B, N, W or X), then the spoken text.');
+    for (const kind of ['report', 'hello', 'progress', 'btw'] as const) {
+      const m = assembleUserMessage({ utterance: '', kind, digest: '(none)', agentStatus: 'idle' });
+      expect(m).toContain('Reply format: the first line is N, then the spoken text.');
+    }
   });
 });
 
@@ -218,12 +263,16 @@ describe('rotationSeed', () => {
     expect(SESSION_ROTATE_SEED).toBe(6);
   });
 
-  it('formats the last N exchanges', () => {
+  it('formats the last N exchanges, including tags when present', () => {
     const turns: HistoryTurn[] = [
       { userSaid: 'one', spoken: 'a' },
       { userSaid: 'two', spoken: 'b' },
       { userSaid: 'three', spoken: 'c' },
     ];
     expect(rotationSeed(turns, 2)).toBe('You: two\nVoice: b\nYou: three\nVoice: c');
+    expect(rotationSeed([
+      { userSaid: 'run tests', spoken: 'On it.', tag: 'F' },
+      { userSaid: 'status?', spoken: 'Running.', tag: 'N' },
+    ])).toBe('You: run tests\nVoice: F\nOn it.\nYou: status?\nVoice: N\nRunning.');
   });
 });

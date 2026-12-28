@@ -11,13 +11,16 @@ const TAG: Record<string, FrontDecision> = {
   X: 'ignore',
 };
 
-/** `allowIgnore`: only spoken input can be noise; elsewhere a stray X is spoken as N. */
-export function createFrontParser(opts: { allowIgnore?: boolean } = {}): {
+/** `allowIgnore`: only spoken input can be noise; elsewhere a stray X is spoken as N.
+ *  `requireTag`: hold untagged replies silently until `flush()` instead of streaming as N. */
+export function createFrontParser(opts: { allowIgnore?: boolean; requireTag?: boolean } = {}): {
   push(chunk: string): { decision?: FrontDecision; say: string[]; reading?: string; readOnly?: true; btw?: true };
-  flush(): { decision: FrontDecision; say: string[]; text: string; reading?: string; readOnly?: true; btw?: true };
+  flush(): { decision: FrontDecision; say: string[]; text: string; reading?: string; readOnly?: true; btw?: true; untagged?: true };
 } {
   let head = '';
   let decided: FrontDecision | undefined;
+  let untagged = false;
+  let untaggedHold = false;
   let readOnly = false;
   let btw = false;
   let body = '';
@@ -40,21 +43,37 @@ export function createFrontParser(opts: { allowIgnore?: boolean } = {}): {
 
   function takeTag(force: boolean): string {
     if (decided) return '';
+    head = head.trimStart();
+    if (!head && !force) return '';
     const nl = head.indexOf('\n');
     if (nl >= 0) {
       const line = head.slice(0, nl).trim();
-      head = head.slice(nl + 1);
       const parsed = parseTagLine(line);
       decided = parsed.tag ?? 'none';
+      if (!parsed.tag) {
+        untagged = true;
+        if (opts.requireTag) {
+          untaggedHold = true;
+          return '';
+        }
+      }
+      head = head.slice(nl + 1);
       readOnly = Boolean(parsed.tag && parsed.readOnly);
       btw = Boolean(parsed.tag && parsed.btw);
       return parsed.tag ? parsed.rest : line;
     }
     if (head.length >= 3 || force) {
       const raw = head;
-      head = '';
       const parsed = parseTagLine(raw.trim());
       decided = parsed.tag ?? 'none';
+      if (!parsed.tag) {
+        untagged = true;
+        if (opts.requireTag) {
+          untaggedHold = true;
+          return '';
+        }
+      }
+      head = '';
       readOnly = Boolean(parsed.tag && parsed.readOnly);
       btw = Boolean(parsed.tag && parsed.btw);
       return parsed.tag ? parsed.rest : raw;
@@ -171,11 +190,15 @@ export function createFrontParser(opts: { allowIgnore?: boolean } = {}): {
   return {
     push(chunk: string): { decision?: FrontDecision; say: string[]; reading?: string; readOnly?: true; btw?: true } {
       if (!chunk) return { say: [] };
+      if (untaggedHold) {
+        head += chunk;
+        return { say: [] };
+      }
       let speech = '';
       if (!decided) {
         head += chunk;
         const tagRest = takeTag(false);
-        if (!decided) return { say: [] };
+        if (!decided || untaggedHold) return { say: [] };
         if (silent()) {
           readingConsumed = true;
           return { decision: decided, say: [] };
@@ -192,8 +215,16 @@ export function createFrontParser(opts: { allowIgnore?: boolean } = {}): {
       body += speech;
       return pack(splitter.push(speech), decided);
     },
-    flush(): { decision: FrontDecision; say: string[]; text: string; reading?: string; readOnly?: true; btw?: true } {
+    flush(): { decision: FrontDecision; say: string[]; text: string; reading?: string; readOnly?: true; btw?: true; untagged?: true } {
       const tagRest = takeTag(true);
+      if (untaggedHold) {
+        return {
+          decision: 'none',
+          say: [],
+          text: head.trim(),
+          untagged: true,
+        };
+      }
       const leftover = consumeLines(true, tagRest);
       if (leftover && !silent()) body += leftover;
       const say = silent() ? [] : [...splitter.push(leftover), ...splitter.flush()];
@@ -204,6 +235,7 @@ export function createFrontParser(opts: { allowIgnore?: boolean } = {}): {
         ...(reading ? { reading } : {}),
         ...(readOnly ? { readOnly: true as const } : {}),
         ...(btw ? { btw: true as const } : {}),
+        ...(untagged ? { untagged: true as const } : {}),
       };
     },
   };

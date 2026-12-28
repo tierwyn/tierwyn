@@ -518,7 +518,7 @@ describe('voice-call routes', () => {
       const res = await turn(base, callId, { kind: 'report' });
       expect(res.status).toBe(200);
       expect(second.inputs.map((i) => i.kind)).toEqual(['priming', 'report']);
-      expect(second.inputs[0]!.digest).toContain('Voice: hi');
+      expect(second.inputs[0]!.digest).toContain('Voice: N\nhi');
     } finally {
       await close();
     }
@@ -2650,6 +2650,194 @@ describe('voice-call routes', () => {
       } finally {
         await srv.close();
       }
+    });
+  });
+
+  describe('missing-tag guard', () => {
+    it('retries once on an untagged utterance and forwards when the retry is tagged', async () => {
+      let n = 0;
+      const backend = scriptedBackend(() => {
+        n += 1;
+        return n === 1 ? ['Checking with the agent.'] : ['F\nOn it.\n'];
+      });
+      const srv = await listen(appWith(backend));
+      try {
+        const { callId } = await startCall(srv.base, { conversationId: cid });
+        const res = await turn(srv.base, callId, { kind: 'flush', prefix: 'check spotify' });
+        const lines = await readNdjson(res) as Array<Record<string, unknown>>;
+        const decisions = lines.filter((l) => l.t === 'decision');
+        expect(decisions).toHaveLength(1);
+        expect(decisions[0]).toMatchObject({ forward: true, text: 'check spotify' });
+        expect(lines.some((l) => l.t === 'say' && String(l.text).includes('Checking'))).toBe(false);
+        expect(lines.some((l) => l.t === 'say' && String(l.text).includes('On it.'))).toBe(true);
+        expect(backend.inputs).toHaveLength(2);
+        expect(backend.inputs[0]!.retag).toBeUndefined();
+        expect(backend.inputs[1]!.retag).toBe(true);
+      } finally { await srv.close(); }
+    });
+
+    it('falls back to operator confirmation when untagged twice, and yes forwards', async () => {
+      const backend = scriptedBackend(() => ['Let me check.']);
+      const srv = await listen(appWith(backend));
+      try {
+        const { callId } = await startCall(srv.base, { conversationId: cid });
+        const first = await readNdjson(await turn(srv.base, callId, { kind: 'flush', prefix: 'sync the docs' })) as Array<Record<string, unknown>>;
+        expect(first.find((l) => l.t === 'decision')).toMatchObject({ forward: false, confirm: true, text: 'sync the docs' });
+        expect(first.some((l) => l.t === 'say' && /Should I send/.test(String(l.text)))).toBe(true);
+        expect(first.some((l) => l.t === 'say' && String(l.text).includes('Let me check'))).toBe(false);
+        expect(backend.inputs).toHaveLength(2);
+
+        const second = await readNdjson(await turn(srv.base, callId, { kind: 'flush', prefix: 'yes' })) as Array<Record<string, unknown>>;
+        expect(second.find((l) => l.t === 'decision')).toMatchObject({ forward: true, text: 'sync the docs' });
+      } finally { await srv.close(); }
+    });
+
+    it('still asks when untagged twice even with confirmLowConfidence off', async () => {
+      updateVoiceSettings(db, { call: { confirmLowConfidence: false } });
+      const backend = scriptedBackend(() => ['On it.']);
+      const srv = await listen(appWith(backend));
+      try {
+        const { callId } = await startCall(srv.base, { conversationId: cid });
+        const lines = await readNdjson(await turn(srv.base, callId, { kind: 'flush', prefix: 'block youtube' })) as Array<Record<string, unknown>>;
+        expect(lines.find((l) => l.t === 'decision')).toMatchObject({ forward: false, confirm: true, text: 'block youtube' });
+      } finally { await srv.close(); }
+    });
+
+    it('falls back to confirmation with no error line when the retag retry throws', async () => {
+      let n = 0;
+      const backend: FrontBackend & { inputs: FrontTurnInput[] } = {
+        inputs: [],
+        async *streamReply(input) {
+          this.inputs.push(input);
+          n += 1;
+          if (n === 1) { yield 'Checking with the agent.'; return; }
+          throw new Error('upstream 500');
+        },
+        async close() {},
+      };
+      const srv = await listen(appWith(backend));
+      try {
+        const { callId } = await startCall(srv.base, { conversationId: cid });
+        const lines = await readNdjson(await turn(srv.base, callId, { kind: 'flush', prefix: 'check spotify' })) as Array<Record<string, unknown>>;
+        expect(lines.some((l) => l.t === 'error')).toBe(false);
+        expect(lines.find((l) => l.t === 'decision')).toMatchObject({ forward: false, confirm: true, text: 'check spotify' });
+      } finally { await srv.close(); }
+    });
+
+    it('streams an untagged report once and journals tagMiss=1', async () => {
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => { logs.push(args.map(String).join(' ')); });
+      const backend = scriptedBackend(['The tests passed.']);
+      const srv = await listen(appWith(backend));
+      try {
+        const { callId } = await startCall(srv.base, { conversationId: cid });
+        const lines = await readNdjson(await turn(srv.base, callId, { kind: 'report' })) as Array<Record<string, unknown>>;
+        expect(lines.some((l) => l.t === 'say' && String(l.text).includes('The tests passed.'))).toBe(true);
+        expect(backend.inputs).toHaveLength(1);
+        expect(logs.some((l) => l.includes('kind=report') && l.includes('tagMiss=1'))).toBe(true);
+      } finally {
+        spy.mockRestore();
+        await srv.close();
+      }
+    });
+  });
+
+  describe('LAST REQUEST outcome feedback and tagged rotation seed', () => {
+    it('reports delivery not confirmed after F with no stored prompt event, then delivered once stored', async () => {
+      let clock = 10_000;
+      const backend = scriptedBackend((i) => (i.utterance === 'run tests' ? ['F\nOn it.\n'] : ['N\nOkay.\n']));
+      const srv = await listen(appWith(backend, { now: () => clock }));
+      try {
+        const { callId } = await startCall(srv.base, { conversationId: cid });
+        await readNdjson(await turn(srv.base, callId, { kind: 'flush', prefix: 'run tests' }));
+
+        clock += 1000;
+        await readNdjson(await turn(srv.base, callId, { kind: 'flush', prefix: 'did you send that' }));
+        expect(backend.inputs[1]!.lastRequest).toContain('"run tests"');
+        expect(backend.inputs[1]!.lastRequest).toContain('delivery not confirmed');
+
+        // Start a new F and store a voice prompt event after it.
+        clock += 1000;
+        await readNdjson(await turn(srv.base, callId, { kind: 'flush', prefix: 'run tests' }));
+        clock += 500;
+        createSession(db, { id: 'sess-lr-1', conversationId: cid });
+        appendEvent(db, {
+          sessionId: 'sess-lr-1',
+          type: 'prompt',
+          sender: 'user',
+          ts: clock,
+          payload: { text: 'run tests', voiceCall: true },
+        });
+        clock += 500;
+        await readNdjson(await turn(srv.base, callId, { kind: 'flush', prefix: 'did you send that' }));
+        expect(backend.inputs[3]!.lastRequest).toContain('delivered to the agent');
+      } finally { await srv.close(); }
+    });
+
+    it('keeps describing the last operator F even after an intervening report', async () => {
+      let clock = 20_000;
+      const backend = scriptedBackend((i) => (
+        i.kind === 'report' ? ['N\nAll done.\n'] : i.utterance === 'deploy it' ? ['F\nOn it.\n'] : ['N\nChecking.\n']
+      ));
+      const srv = await listen(appWith(backend, { now: () => clock }));
+      try {
+        const { callId } = await startCall(srv.base, { conversationId: cid });
+        await readNdjson(await turn(srv.base, callId, { kind: 'flush', prefix: 'deploy it' }));
+        clock += 1000;
+        createSession(db, { id: 'sess-lr-2', conversationId: cid });
+        appendEvent(db, { sessionId: 'sess-lr-2', type: 'message', sender: 'agent', ts: clock, payload: { chunk: 'done', final: true } });
+        await readNdjson(await turn(srv.base, callId, { kind: 'report' }));
+        clock += 1000;
+        await readNdjson(await turn(srv.base, callId, { kind: 'flush', prefix: 'did that go through' }));
+        expect(backend.inputs.at(-1)!.lastRequest).toContain('"deploy it"');
+        expect(backend.inputs.at(-1)!.lastRequest).toContain('delivery not confirmed');
+      } finally { await srv.close(); }
+    });
+
+    it('marks the last F as not sent after scratch that', async () => {
+      const backend = scriptedBackend((i) => (i.utterance === 'delete branch' ? ['F\nOn it.\n'] : ['N\nOkay.\n']));
+      const srv = await listen(appWith(backend));
+      try {
+        const { callId } = await startCall(srv.base, { conversationId: cid });
+        await readNdjson(await turn(srv.base, callId, { kind: 'flush', prefix: 'delete branch' }));
+        await readNdjson(await turn(srv.base, callId, { kind: 'flush', prefix: 'scratch that', pendingSend: true }));
+        await readNdjson(await turn(srv.base, callId, { kind: 'flush', prefix: 'was it sent' }));
+        expect(backend.inputs.at(-1)!.lastRequest).toContain('"delete branch"');
+        expect(backend.inputs.at(-1)!.lastRequest).toContain('not sent to the agent');
+      } finally { await srv.close(); }
+    });
+
+    it('reports priorConfirm as not sent when the operator says something other than yes', async () => {
+      const backend = scriptedBackend(['F\nOn it.\n']);
+      const srv = await listen(appWith(backend));
+      try {
+        const { callId } = await startCall(srv.base, { conversationId: cid });
+        await readNdjson(await turn(srv.base, callId, { kind: 'flush', prefix: 'deploy now', guard: true }));
+        await readNdjson(await turn(srv.base, callId, { kind: 'flush', prefix: 'did you send that' }));
+        expect(backend.inputs.at(-1)!.lastRequest).toContain('"deploy now"');
+        expect(backend.inputs.at(-1)!.lastRequest).toContain('not sent; you asked and did not get a yes');
+      } finally { await srv.close(); }
+    });
+
+    it('includes Voice: F in the priming seed after session rotation', async () => {
+      const first = scriptedBackend(['F\nOn it.\n']);
+      const second = scriptedBackend(['N\nReady.\n']);
+      let n = 0;
+      const app = express();
+      app.use(express.json());
+      registerVoiceCallRoutes(app, {
+        getDb: () => db,
+        dataDir,
+        createBackend: () => (n++ === 0 ? first : second),
+        rotateAfter: 1,
+      });
+      const srv = await listen(app);
+      try {
+        const { callId } = await startCall(srv.base, { conversationId: cid });
+        await readNdjson(await turn(srv.base, callId, { kind: 'flush', prefix: 'run tests' }));
+        expect(second.inputs[0]?.kind).toBe('priming');
+        expect(second.inputs[0]?.digest).toContain('Voice: F\nOn it.');
+      } finally { await srv.close(); }
     });
   });
 

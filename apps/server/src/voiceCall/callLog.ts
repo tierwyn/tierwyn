@@ -22,6 +22,7 @@ export interface JournalFields {
   prefixLen?: number;
   vocabLen?: number;
   callId?: string;
+  tagMiss?: number;
 }
 
 export function formatJournalLine(f: JournalFields): string {
@@ -35,8 +36,10 @@ export function formatJournalLine(f: JournalFields): string {
   const frontMs = f.frontMs != null ? String(Math.round(f.frontMs)) : '-';
   const prefixLen = f.prefixLen != null ? String(f.prefixLen) : '0';
   const vocabLen = f.vocabLen != null ? String(f.vocabLen) : '0';
-  const line = `[voice-call] turn kind=${f.kind} dur=${dur} stt=${stt} sttMs=${sttMs} tag=${f.tag} frontMs=${frontMs} totalMs=${Math.round(f.totalMs)} prefixLen=${prefixLen} vocabLen=${vocabLen}`;
-  return f.callId ? `${line} call=${f.callId.slice(0, 8)}` : line;
+  let line = `[voice-call] turn kind=${f.kind} dur=${dur} stt=${stt} sttMs=${sttMs} tag=${f.tag} frontMs=${frontMs} totalMs=${Math.round(f.totalMs)} prefixLen=${prefixLen} vocabLen=${vocabLen}`;
+  if (f.callId) line += ` call=${f.callId.slice(0, 8)}`;
+  if (f.tagMiss != null && f.tagMiss > 0) line += ` tagMiss=${f.tagMiss}`;
+  return line;
 }
 
 export interface ContentLogEntry {
@@ -52,6 +55,7 @@ export interface ContentLogEntry {
   reading?: string;
   digestLen?: number;
   forward?: boolean;
+  tagMiss?: number;
   mic?: MicStats;
 }
 

@@ -46,6 +46,8 @@ DeepSeek Harness runs a one-shot as a private, locked-down session: the same `--
 
 **Skipped entries.** A target is skipped, not failed, when it names an unknown adapter or one without `oneShot`, an unsupported mode, a missing or unconfigured profile, or lacks an absolute `cwd` for read-only. When the site needs repo access (`agent_readonly`, or a read-only override), any fallback that cannot read the repo (a direct profile or a tool-free agent) is skipped. Duplicate runtime targets (same adapter, model and mode, or the same direct profile and model) are tried once.
 
+**Rate-limit cooldown.** When a sidecar target fails with `rate_limit` (HTTP 429, quota, usage limit, or limit exhausted), it is marked cooling down in memory for 10 minutes (`RATE_LIMIT_COOLDOWN_MS`, cleared on success or server restart). Cooldown keys are shared across modes on the same host (agent: `adapter`, `model`, and `remoteHostId`; direct: provider, URL, and model), so a 429 on `describe` (`none`) also cools down `btw` (`read_only`) on the same model without affecting remote hosts. When a site has other healthy targets, cooled-down targets are moved to the end of the attempt order (logged as `<label> cooling down, trying it last`) rather than dropped, so they are still tried if every healthy fallback fails or all targets are cooling down.
+
 ### Time limits
 
 | Limit | Value |

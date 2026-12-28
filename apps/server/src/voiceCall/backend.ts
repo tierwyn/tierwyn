@@ -25,6 +25,10 @@ export interface FrontTurnInput {
   question?: string;
   /** Current project and conversation name; omitted on priming. */
   context?: string;
+  /** Retry after an untagged operator reply. */
+  retag?: boolean;
+  /** Server-written outcome of the operator's previous request (utterances only). */
+  lastRequest?: string;
 }
 
 export interface FrontBackend {
@@ -140,6 +144,7 @@ export class SessionBackend implements FrontBackend {
     if (this.promptMode) {
       const priming = input.kind === 'priming';
       if (priming) this.seed = input.digest.trim();
+      if (input.retag && this.history.length > 0) this.history = this.history.slice(0, -1);
       const turns = [this.seed, this.history.length ? rotationSeed(this.history) : ''].filter(Boolean).join('\n');
       const past = this.replayHistory && !priming && turns ? `<call_history>\n${turns}\n</call_history>\n` : '';
       this.replayHistory = false;
@@ -332,6 +337,7 @@ export class DirectBackend implements FrontBackend {
       this.seed = input.digest.trim();
       return;
     }
+    if (input.retag && this.history.length > 0) this.history.pop();
     const past = [this.seed, this.history.length ? rotationSeed(this.history, this.history.length) : '']
       .filter(Boolean).join('\n');
     const text = past

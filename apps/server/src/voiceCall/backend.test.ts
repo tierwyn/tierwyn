@@ -274,6 +274,28 @@ describe('DirectBackend', () => {
     for await (const c of backend.streamReply(turn('x'), new AbortController().signal)) out.push(c);
     expect(out).toEqual([]);
   });
+
+  it('retag replaces the last history entry instead of replaying the untagged reply', async () => {
+    const calls: string[] = [];
+    let n = 0;
+    const backend = new DirectBackend({
+      transport,
+      complete: async (_cfg, text) => {
+        calls.push(text);
+        n += 1;
+        if (n === 1) return 'Let me check.';
+        if (n === 2) return 'B\nLet me check.';
+        return 'N\ndone';
+      },
+    });
+    const ac = new AbortController();
+    for await (const _ of backend.streamReply(turn('check docs'), ac.signal)) { /* */ }
+    for await (const _ of backend.streamReply({ ...turn('check docs'), retag: true }, ac.signal)) { /* */ }
+    for await (const _ of backend.streamReply(turn('next'), ac.signal)) { /* */ }
+    expect(calls[1]).not.toContain('You: check docs\nVoice: Let me check.');
+    expect(calls[2]).toContain('You: check docs\nVoice: B\nLet me check.');
+    expect((calls[2]!.match(/You: check docs/g) ?? []).length).toBe(1);
+  });
 });
 
 describe('SessionBackend prompt mode (pi)', () => {
@@ -495,6 +517,24 @@ describe('SessionBackend prompt mode (pi)', () => {
     }], { turnTimeoutMs: 100 });
     try {
       expect(await say(h.backend, 'a')).toBe('N abcd');
+    } finally { await h.backend.close(); h.cleanup(); }
+  });
+
+  it('retag drops the untagged reply from prompt-mode history before replay', async () => {
+    const h = harness([
+      reply('Let me check.'),
+      reply('B\nLet me check.'),
+      async (_t, e) => { e.error('500 upstream'); },
+      reply('N recovered'),
+    ]);
+    try {
+      await say(h.backend, 'check docs');
+      for await (const _ of h.backend.streamReply({ ...input('check docs'), retag: true }, new AbortController().signal)) { /* */ }
+      await expect(say(h.backend, 'boom')).rejects.toThrow('500 upstream');
+      await say(h.backend, 'after');
+      expect(h.prompts[3]).toContain('You: check docs\nVoice: B\nLet me check.');
+      expect(h.prompts[3]).not.toContain('Voice: Let me check.\n');
+      expect((h.prompts[3]!.match(/You: check docs/g) ?? []).length).toBe(1);
     } finally { await h.backend.close(); h.cleanup(); }
   });
 });

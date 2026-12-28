@@ -1,9 +1,15 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   ModelCallError,
+  RATE_LIMIT_COOLDOWN_MS,
   classifyModelError,
+  resetModelCooldowns,
   runWithFallbacks,
 } from './modelFallback.js';
+
+beforeEach(() => {
+  resetModelCooldowns();
+});
 
 afterEach(() => {
   vi.useRealTimers();
@@ -22,6 +28,7 @@ describe('classifyModelError', () => {
     expect(classifyModelError(new Error('HTTP 429'))).toBe('rate_limit');
     expect(classifyModelError(new Error('quota exceeded'))).toBe('rate_limit');
     expect(classifyModelError(new Error('usage limit'))).toBe('rate_limit');
+    expect(classifyModelError(new Error('Weekly/Monthly Limit Exhausted'))).toBe('rate_limit');
     expect(classifyModelError(new Error('401 unauthorized'))).toBe('auth');
     expect(classifyModelError(new Error('not logged in'))).toBe('auth');
     expect(classifyModelError(new Error('cleanup returned empty text'))).toBe('empty');
@@ -193,5 +200,134 @@ describe('runWithFallbacks', () => {
     const logged = warn.mock.calls.map((c) => c.map(String).join(' ')).join('\n');
     expect(logged).not.toContain('secret prompt text');
     expect(logged).toMatch(/\[sidecar enhance\] attempt 1\/2 A failed: failed after \d+ms/);
+  });
+
+  it('cools down a rate-limited target and tries it last for 10 minutes', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const run = vi.fn(async (entry: { label: string }) => {
+      if (entry.label === 'A') throw new ModelCallError('HTTP 429', 'rate_limit', 429);
+      return 'from-B';
+    });
+    const entries = [
+      { label: 'A', cooldownKey: 'k:A' },
+      { label: 'B', cooldownKey: 'k:B' },
+    ];
+
+    // First call: A fails with 429, B answers.
+    const r1 = await runWithFallbacks(entries, run, { logTag: 'sidecar btw', attemptSecs: 10, totalSecs: 20 });
+    expect(r1.text).toBe('from-B');
+    expect(run).toHaveBeenCalledTimes(2);
+
+    // Second call within 10m: B runs first and A is not tried.
+    run.mockClear();
+    const r2 = await runWithFallbacks(entries, run, { logTag: 'sidecar btw', attemptSecs: 10, totalSecs: 20 });
+    expect(r2.text).toBe('from-B');
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0]![0].label).toBe('B');
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('A cooling down, trying it last'))).toBe(true);
+
+    // After 10 minutes, A is tried first again.
+    vi.advanceTimersByTime(RATE_LIMIT_COOLDOWN_MS + 1);
+    run.mockClear();
+    run.mockImplementation(async (entry: { label: string }) => `ok-${entry.label}`);
+    const r3 = await runWithFallbacks(entries, run, { logTag: 'sidecar btw', attemptSecs: 10, totalSecs: 20 });
+    expect(r3.text).toBe('ok-A');
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0]![0].label).toBe('A');
+  });
+
+  it('still tries all targets in original order when all are cooling down', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    const entries = [
+      { label: 'A', cooldownKey: 'k:A' },
+      { label: 'B', cooldownKey: 'k:B' },
+    ];
+    await expect(runWithFallbacks(
+      entries,
+      async () => { throw new ModelCallError('429', 'rate_limit', 429); },
+      { logTag: 't', attemptSecs: 10, totalSecs: 20 },
+    )).rejects.toThrow();
+
+    const order: string[] = [];
+    const res = await runWithFallbacks(
+      entries,
+      async (entry) => {
+        order.push(entry.label);
+        if (entry.label === 'A') throw new ModelCallError('429', 'rate_limit', 429);
+        return 'ok-B';
+      },
+      { logTag: 't', attemptSecs: 10, totalSecs: 20 },
+    );
+    expect(res.text).toBe('ok-B');
+    expect(order).toEqual(['A', 'B']);
+  });
+
+  it('falls back to a cooled target if the warm fallback fails', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    const entries = [
+      { label: 'A', cooldownKey: 'k:A' },
+      { label: 'B', cooldownKey: 'k:B' },
+    ];
+    await runWithFallbacks(
+      entries,
+      async (entry) => {
+        if (entry.label === 'A') throw new ModelCallError('429', 'rate_limit', 429);
+        return 'ok-B';
+      },
+      { logTag: 't', attemptSecs: 10, totalSecs: 20 },
+    );
+
+    const order: string[] = [];
+    const res = await runWithFallbacks(
+      entries,
+      async (entry) => {
+        order.push(entry.label);
+        if (entry.label === 'B') throw new Error('B broke');
+        return 'recovered-A';
+      },
+      { logTag: 't', attemptSecs: 10, totalSecs: 20 },
+    );
+    expect(res.text).toBe('recovered-A');
+    expect(order).toEqual(['B', 'A']);
+  });
+
+  it('does not start a cooldown on timeout or server failure', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    const entries = [
+      { label: 'A', cooldownKey: 'k:A' },
+      { label: 'B', cooldownKey: 'k:B' },
+    ];
+    await runWithFallbacks(
+      entries,
+      async (entry) => {
+        if (entry.label === 'A') throw new ModelCallError('timed out', 'timeout');
+        return 'ok-B';
+      },
+      { logTag: 't', attemptSecs: 10, totalSecs: 20 },
+    );
+    await runWithFallbacks(
+      entries,
+      async (entry) => {
+        if (entry.label === 'A') throw new ModelCallError('500', 'server', 500);
+        return 'ok-B';
+      },
+      { logTag: 't', attemptSecs: 10, totalSecs: 20 },
+    );
+
+    const order: string[] = [];
+    await runWithFallbacks(
+      entries,
+      async (entry) => {
+        order.push(entry.label);
+        return 'ok-A';
+      },
+      { logTag: 't', attemptSecs: 10, totalSecs: 20 },
+    );
+    expect(order).toEqual(['A']);
   });
 });

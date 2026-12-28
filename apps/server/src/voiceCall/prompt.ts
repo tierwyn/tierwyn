@@ -88,6 +88,10 @@ already sent, that is not an unsend. When AGENT STATUS is running, tag F so the
 words reach the agent as a steer. Otherwise tag N and say "Already sent."
 Never claim you took the message back.
 
+The LAST REQUEST line is the server's record of the operator's previous request.
+If the operator asks whether something was sent, answer only from that line and
+tag N. Never rely on your own earlier words for this.
+
 When the message kind is REPORT, the agent just finished a turn: summarise what
 it did and anything it needs from the operator in at most two short sentences, tag N.
 If there are "earlier reply:" lines, several turns finished since the operator last listened: give each one short clause, oldest first, then the newest; at most four short sentences.
@@ -113,7 +117,13 @@ export const DIRECT_HISTORY_CAP = 6;
 export const SESSION_ROTATE_AFTER = 12;
 export const SESSION_ROTATE_SEED = 6;
 
-export type HistoryTurn = { userSaid: string; spoken: string };
+export type HistoryTurn = {
+  userSaid: string;
+  spoken: string;
+  tag?: 'F' | 'Q' | 'B' | 'N';
+  outcome?: 'handed' | 'lookup' | 'not_sent';
+  ts?: number;
+};
 
 const LABEL_CLIP = 60;
 
@@ -160,6 +170,9 @@ export function assembleUserMessage(input: FrontTurnInput): string {
   if (input.kind === 'btw' && input.question) {
     lines.push(`QUESTION: "${input.question}"`);
   }
+  if (input.kind === 'utterance' && input.lastRequest) {
+    lines.push(`LAST REQUEST: ${input.lastRequest}`);
+  }
   lines.push(
     '<agent_updates>',
     input.digest.trim() || '(none)',
@@ -170,6 +183,12 @@ export function assembleUserMessage(input: FrontTurnInput): string {
     if (input.flush) {
       lines.push('NOTE: the operator stopped talking after this; do not answer W.');
     }
+    if (input.retag) {
+      lines.push('NOTE: your previous reply to this had no tag line, so nothing was sent or spoken. Reply again, starting with the tag line.');
+    }
+    lines.push('Reply format: the first line is one tag (F, Q, B, N, W or X), then the spoken text.');
+  } else {
+    lines.push('Reply format: the first line is N, then the spoken text.');
   }
   return lines.join('\n');
 }
@@ -187,5 +206,5 @@ export function shouldRotateSession(exchangeCount: number): boolean {
 export function rotationSeed(turns: HistoryTurn[], n = SESSION_ROTATE_SEED): string {
   const slice = turns.slice(-n);
   if (slice.length === 0) return '(no prior call turns)';
-  return slice.map((t) => `You: ${t.userSaid}\nVoice: ${t.spoken}`).join('\n');
+  return slice.map((t) => (t.tag ? `You: ${t.userSaid}\nVoice: ${t.tag}\n${t.spoken}` : `You: ${t.userSaid}\nVoice: ${t.spoken}`)).join('\n');
 }

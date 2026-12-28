@@ -255,6 +255,12 @@ function usableTargets(targets: readonly ResolvedSidecarTarget[]): ResolvedSidec
   return out;
 }
 
+function sidecarCooldownKey(target: ResolvedSidecarTarget, remoteHostId?: string | null): string | undefined {
+  if (target.backend === 'direct') return target.key ?? undefined;
+  if (!target.adapter || !target.model) return undefined;
+  return `agent|${target.adapter}|${target.model}|${remoteHostId?.trim() ?? ''}`;
+}
+
 function toAnsweredBy(t: ResolvedSidecarTarget): SidecarAnsweredBy {
   return { agentId: t.agentId, model: t.model, label: t.label, fallbackIndex: t.fallbackIndex };
 }
@@ -757,7 +763,7 @@ export async function sidecarCompleteDetailed(
   if (!hasUsableFallback) {
     const primary = targets[0]!;
     const result = await runWithFallbacks(
-      [{ label: primary.label }],
+      [{ label: primary.label, cooldownKey: sidecarCooldownKey(primary, callOpts.remoteHostId) }],
       async () => runPrimaryToday(db, site, route, prompt, callOpts, override),
       { logTag, attemptSecs, totalSecs },
     );
@@ -768,8 +774,12 @@ export async function sidecarCompleteDetailed(
     };
   }
 
+  const withCooldown = usable.map((entry) => ({
+    ...entry,
+    cooldownKey: sidecarCooldownKey(entry, callOpts.remoteHostId),
+  }));
   const result = await runWithFallbacks(
-    usable,
+    withCooldown,
     (entry, budget) => runResolvedTarget(db, site, entry, prompt, callOpts, override, budget),
     {
       logTag,

@@ -165,6 +165,40 @@ function factsEligible(project: Project | undefined, db: Database, convId: strin
   );
 }
 
+function quoteSnippet(raw: string): string {
+  const collapsed = stripDigestTags(redactAll(raw)).replace(/\s+/g, ' ').trim();
+  const clipped = collapsed.length > 80 ? `${collapsed.slice(0, 79).trimEnd()}…` : collapsed;
+  return JSON.stringify(clipped);
+}
+
+function buildLastRequest(opts: {
+  priorConfirm: CallState['pendingConfirm'];
+  history: HistoryTurn[];
+  events: TranscriptEvent[];
+  pendingSend: boolean;
+}): string | undefined {
+  if (opts.priorConfirm) {
+    return `${quoteSnippet(opts.priorConfirm.text)} — not sent; you asked and did not get a yes`;
+  }
+  for (let i = opts.history.length - 1; i >= 0; i--) {
+    const h = opts.history[i]!;
+    if (!h.outcome) continue;
+    const q = quoteSnippet(h.userSaid);
+    if (h.outcome === 'lookup') return `${q} — side lookup started, not sent to the agent`;
+    if (h.outcome === 'not_sent') return `${q} — not sent to the agent`;
+    const entryTs = h.ts ?? 0;
+    const delivered = opts.events.some(
+      (e) => (e.type === 'prompt' || e.type === 'steer')
+        && e.ts >= entryTs
+        && Boolean((e.payload as { voiceCall?: unknown }).voiceCall),
+    );
+    if (delivered) return `${q} — delivered to the agent`;
+    if (opts.pendingSend) return `${q} — about to be sent`;
+    return `${q} — handed over, delivery not confirmed`;
+  }
+  return undefined;
+}
+
 function lastAgentTypeForEvents(events: TranscriptEvent[]): string | undefined {
   for (let i = events.length - 1; i >= 0; i--) {
     const pid = events[i]?.agentProfileId;
@@ -578,7 +612,9 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           decision?: unknown;
           forward?: boolean;
           reading?: string;
+          tagMiss?: number;
         } = {}): void => {
+          const miss = extra.tagMiss != null && extra.tagMiss > 0 ? extra.tagMiss : undefined;
           try {
             logVoiceCallTurn({
               dataDir: deps.dataDir,
@@ -596,6 +632,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
                 prefixLen,
                 vocabLen,
                 callId: call.logId,
+                ...(miss ? { tagMiss: miss } : {}),
               },
               content: {
                 ts: now(),
@@ -610,6 +647,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
                 reading: extra.reading,
                 digestLen,
                 forward: extra.forward,
+                ...(miss ? { tagMiss: miss } : {}),
                 mic: parseMicStats(body.mic),
               },
             });
@@ -774,7 +812,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
               decision: { forward: false, text: '' },
               forward: false,
             });
-            call.history.push({ userSaid: btwQuestion, spoken: apology });
+            call.history.push({ userSaid: btwQuestion, spoken: apology, tag: 'N' });
             call.exchangeCount += 1;
             await rotateIfNeeded(call);
             return;
@@ -824,7 +862,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
                   forward: false,
                   reading,
                 });
-                call.history.push({ userSaid: held.text, spoken: ack });
+                call.history.push({ userSaid: held.text, spoken: ack, tag: 'B', outcome: 'lookup', ts: t0 });
                 call.exchangeCount += 1;
                 await rotateIfNeeded(call);
                 return;
@@ -846,7 +884,13 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
               forward: true,
               reading,
             });
-            call.history.push({ userSaid: held.text, spoken: '' });
+            call.history.push({
+              userSaid: held.text,
+              spoken: '',
+              tag: held.readOnly || held.btw ? 'Q' : 'F',
+              outcome: 'handed',
+              ts: t0,
+            });
             call.exchangeCount += 1;
             await rotateIfNeeded(call);
             return;
@@ -862,7 +906,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
               decision: { forward: false, text: '' },
               forward: false,
             });
-            call.history.push({ userSaid: heard, spoken: 'Dropped.' });
+            call.history.push({ userSaid: heard, spoken: 'Dropped.', tag: 'N', outcome: 'not_sent', ts: t0 });
             call.exchangeCount += 1;
             await rotateIfNeeded(call);
             return;
@@ -886,7 +930,13 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             decision: { forward: false, cancelSend: true },
             forward: false,
           });
-          call.history.push({ userSaid: heard, spoken: 'Cancelled.' });
+          for (let i = call.history.length - 1; i >= 0; i--) {
+            if (call.history[i]!.outcome === 'handed') {
+              call.history[i]!.outcome = 'not_sent';
+              break;
+            }
+          }
+          call.history.push({ userSaid: heard, spoken: 'Cancelled.', tag: 'N' });
           call.exchangeCount += 1;
           await rotateIfNeeded(call);
           return;
@@ -980,6 +1030,9 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         digestLen = digest.length;
 
         const context = callContextLine(project?.name, conv?.title);
+        const lastRequest = kind === 'utterance'
+          ? buildLastRequest({ priorConfirm, history: call.history, events, pendingSend })
+          : undefined;
         const input: FrontTurnInput = {
           utterance: heard,
           kind,
@@ -990,9 +1043,9 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           ...(brief ? { brief } : {}),
           ...(kind === 'btw' && btwQuestion ? { question: btwQuestion } : {}),
           ...(context ? { context } : {}),
+          ...(lastRequest ? { lastRequest } : {}),
         };
 
-        const parser = createFrontParser({ allowIgnore: kind === 'utterance' });
         let spoken = '';
         let decisionSent = false;
         let rawReading: string | undefined;
@@ -1002,11 +1055,12 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         let decidedReading: string | undefined;
         let confirmHeld = false;
         let suppressSay = false;
+        let tagMiss = 0;
         const omitReading = project?.kind === 'isolated'
           || Boolean(getSuperByConversationId(db, call.conversationId));
         const mapDecision = (decision: FrontDecision): FrontDecision =>
           isFlush && decision === 'wait' ? 'none' : decision;
-        const emitDecision = (decision: FrontDecision): void => {
+        const emitDecision = (decision: FrontDecision, forceConfirm = false): void => {
           if (decisionSent) return;
           decisionSent = true;
           const mapped = mapDecision(decision);
@@ -1031,7 +1085,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             reading: decidedReading,
             stats: sttStats,
           });
-          if (forward && (guarded || low)) {
+          if (forward && (guarded || low || forceConfirm)) {
             const ro = readOnly ? { readOnly: true as const } : {};
             const btwFlag = isBtw ? { btw: true as const } : {};
             call.pendingConfirm = {
@@ -1085,11 +1139,16 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             ...ro,
           });
         };
-        const frontStarted = now();
-        try {
-          await warmIfCold(call, ac.signal);
-          for await (const chunk of call.backend.streamReply(input, ac.signal)) {
-            if (ac.signal.aborted) break;
+        const runFront = async (turnInput: FrontTurnInput) => {
+          rawReading = undefined;
+          readOnly = false;
+          isBtw = false;
+          const parser = createFrontParser({
+            allowIgnore: kind === 'utterance',
+            requireTag: kind === 'utterance',
+          });
+          for await (const chunk of call.backend.streamReply(turnInput, ac.signal)) {
+            if (ac.signal.aborted) return undefined;
             frontRaw += chunk;
             const { decision, say, reading, readOnly: chunkRo, btw: chunkBtw } = parser.push(chunk);
             if (reading) rawReading = reading;
@@ -1103,6 +1162,14 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
               writeNdjson(res, { t: 'say', text: sentence });
             }
           }
+          if (ac.signal.aborted) return undefined;
+          return parser.flush();
+        };
+        let flushed: ReturnType<ReturnType<typeof createFrontParser>['flush']> | undefined;
+        const frontStarted = now();
+        try {
+          await warmIfCold(call, ac.signal);
+          flushed = await runFront(input);
         } catch (err) {
           frontMs = now() - frontStarted;
           if (!ac.signal.aborted) {
@@ -1111,17 +1178,42 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             return;
           }
         }
+        if (ac.signal.aborted || !flushed) {
+          if (!res.writableEnded) res.end();
+          return;
+        }
+        if (flushed.untagged) tagMiss += 1;
+        if (kind === 'utterance' && flushed.untagged && !ac.signal.aborted) {
+          frontRaw += '\n[retag]\n';
+          try {
+            const retry = await runFront({ ...input, retag: true });
+            if (ac.signal.aborted || !retry) {
+              if (!res.writableEnded) res.end();
+              return;
+            }
+            flushed = retry;
+            if (flushed.untagged) tagMiss += 1;
+          } catch {
+            if (ac.signal.aborted) {
+              if (!res.writableEnded) res.end();
+              return;
+            }
+            // Retry failed: fall through to ask the operator below.
+          }
+        }
         frontMs = now() - frontStarted;
         if (ac.signal.aborted) {
           if (!res.writableEnded) res.end();
           return;
         }
-        const flushed = parser.flush();
-        if (flushed.reading) rawReading = flushed.reading;
-        if (flushed.readOnly) readOnly = true;
-        if (flushed.btw) isBtw = true;
-        const mappedDecision = mapDecision(flushed.decision);
-        emitDecision(mappedDecision);
+        const askOperator = kind === 'utterance' && Boolean(flushed.untagged);
+        if (!askOperator) {
+          if (flushed.reading) rawReading = flushed.reading;
+          if (flushed.readOnly) readOnly = true;
+          if (flushed.btw) isBtw = true;
+        }
+        const mappedDecision = askOperator ? 'forward' : mapDecision(flushed.decision);
+        emitDecision(mappedDecision, askOperator);
         if (!suppressSay) {
           for (const sentence of flushed.say) {
             if (!sentence.trim()) continue;
@@ -1157,9 +1249,20 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           },
           forward,
           reading: decidedReading,
+          ...(tagMiss > 0 ? { tagMiss } : {}),
         });
         if (!wait && !confirmHeld && !ignored) {
-          call.history.push({ userSaid: heard || btwQuestion || kind, spoken: flushed.text || spoken });
+          const historyTag: 'F' | 'Q' | 'B' | 'N' =
+            startedBtwId ? 'B' : forward && readOnly ? 'Q' : forward ? 'F' : 'N';
+          const outcome = kind === 'utterance'
+            ? (startedBtwId ? 'lookup' : forward ? 'handed' : 'not_sent')
+            : undefined;
+          call.history.push({
+            userSaid: heard || btwQuestion || kind,
+            spoken: flushed.text || spoken,
+            tag: historyTag,
+            ...(outcome ? { outcome, ts: t0 } : {}),
+          });
           call.exchangeCount += 1;
         }
         if (kind === 'report' || kind === 'hello') {
