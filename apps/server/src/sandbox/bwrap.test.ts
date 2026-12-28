@@ -2042,3 +2042,64 @@ describe('conversation artifacts bind', () => {
     expect(roBindTripleIndex(argv, `${DATA}/artifacts`)).toBe(-1);
   });
 });
+
+describe('project custom file masks', () => {
+  it('places mask overlays after customPaths and .git binds, before --remount-ro, and skips .git', () => {
+    const extra = '/srv/shared';
+    const envFile = `${CWD}/.env`;
+    const secretDir = `${CWD}/secrets`;
+    const gitCfg = `${CWD}/.git/config`;
+    const exists = fixturePaths();
+    exists.add(extra);
+    exists.add(envFile);
+    exists.add(secretDir);
+
+    const argv = buildBwrapArgv(baseInput({
+      exists: (p) => exists.has(p),
+      customPaths: [{ path: extra, mode: 'ro' }],
+      maskedFiles: [envFile, gitCfg],
+      maskedDirs: [secretDir],
+    }));
+
+    const customIdx = argv.findIndex((v, i) => v === '--ro-bind' && argv[i + 1] === extra && argv[i + 2] === extra);
+    const gitCfgRoIdx = argv.findIndex((v, i) => v === '--ro-bind' && argv[i + 1] === gitCfg && argv[i + 2] === gitCfg);
+    const envMaskIdx = argv.findIndex((v, i) => v === '--ro-bind' && argv[i + 1] === '/dev/null' && argv[i + 2] === envFile);
+    const dirMaskIdx = argv.findIndex((v, i) => v === '--tmpfs' && argv[i + 1] === secretDir);
+    const remountIdx = argv.findIndex((v, i) => v === '--remount-ro' && argv[i + 1] === '/');
+
+    expect(customIdx).toBeGreaterThan(-1);
+    expect(gitCfgRoIdx).toBeGreaterThan(customIdx);
+    expect(envMaskIdx).toBeGreaterThan(gitCfgRoIdx);
+    expect(dirMaskIdx).toBeGreaterThan(gitCfgRoIdx);
+    expect(remountIdx).toBeGreaterThan(envMaskIdx);
+    expect(remountIdx).toBeGreaterThan(dirMaskIdx);
+    // .git/config must never be /dev/null masked by project masks
+    expect(argv.findIndex((v, i) => v === '--ro-bind' && argv[i + 1] === '/dev/null' && argv[i + 2] === gitCfg)).toBe(-1);
+  });
+
+  it('sandboxSpawnFor scans masks on cwd, keeps .env.example readable under .env*, and never wipes CLAUDE.md', () => {
+    mockSpawnSync.mockReturnValue({ status: 0, error: undefined });
+    mockSpawn.mockReturnValue({ pid: 1, kill: vi.fn() });
+    const dir = mkdtempSync(join(tmpdir(), 'sb-proj-masks-'));
+    try {
+      writeFileSync(join(dir, '.env'), 'SECRET=1');
+      writeFileSync(join(dir, '.env.example'), 'EXAMPLE=1');
+      writeFileSync(join(dir, 'CLAUDE.md'), '# project');
+      mkdirSync(join(dir, 'secrets'));
+      writeFileSync(join(dir, 'secrets/token.txt'), 'tok');
+
+      sandboxSpawnFor('claude-code', {
+        masks: ['.env*', 'secrets/'],
+        projectName: 'Demo',
+      })('claude', [], { cwd: dir });
+
+      const argv = mockSpawn.mock.calls[0][1] as string[];
+      expect(argv.findIndex((v, i) => v === '--ro-bind' && argv[i + 1] === '/dev/null' && argv[i + 2] === join(dir, '.env'))).toBeGreaterThan(-1);
+      expect(argv.findIndex((v, i) => v === '--ro-bind' && argv[i + 1] === '/dev/null' && argv[i + 2] === join(dir, '.env.example'))).toBe(-1);
+      expect(argv.findIndex((v, i) => v === '--tmpfs' && argv[i + 1] === join(dir, 'secrets'))).toBeGreaterThan(-1);
+      expect(existsSync(join(dir, 'CLAUDE.md'))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -83,6 +83,38 @@ describe('SandboxAccessBody (C-3)', () => {
     expect(html).not.toContain('Sandbox: Off');
   });
 
+  it('renders Custom mode, masks, masked count, and tracked matches for Custom project chats', () => {
+    const customFixture: ConversationSandboxResponse = {
+      resolved: { on: true, source: 'project', wanted: true },
+      paths: [],
+      network: 'host',
+      custom: {
+        config: {
+          networkMode: 'host',
+          network: { public: false, private: false, localRules: [] },
+          masks: ['.env', 'secrets/'],
+        },
+        maskedCount: 3,
+        maskedFilesCount: 2,
+        maskedDirsCount: 1,
+        trackedMatches: ['prod.key'],
+      },
+    };
+    const html = renderToStaticMarkup(
+      <SandboxAccessBody
+        data={customFixture}
+        isIsolated={false}
+        projectName="Vault"
+        projectRootPath="/srv/vault"
+      />,
+    );
+    expect(html).toContain('Sandbox: Custom (project)');
+    expect(html).toContain('Custom bubblewrap sandbox for project conversations.');
+    expect(html).toContain('.env, secrets/');
+    expect(html).toContain('3 masked');
+    expect(html).toContain('Tracked git files matched: prod.key');
+  });
+
   it('renders preset read-only permissions breakdown for Coordinator chats', () => {
     const html = renderToStaticMarkup(
       <SandboxAccessBody

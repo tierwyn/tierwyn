@@ -23,7 +23,7 @@ Sandbox state resolves per session start through a most-specific-wins chain:
 | # | Tier | Stored where | Set by |
 |---|---|---|---|
 | 1 | Conversation | `conversations.sandbox` (`NULL` / `'on'` / `'off'`) | Sandbox pill / conversation settings (operator) |
-| 2 | Project | `projects.sandbox` | Project edit modal (operator) |
+| 2 | Project | `projects.sandbox` (`NULL` / `'on'` / `'off'` / `'custom'`) | Project edit modal (operator) |
 | 3 | Host + agent default | Settings → Sandbox matrix | Operator |
 | 4 | Agent default (all hosts) | Settings → Sandbox matrix | Operator |
 | 5 | Host default (all agents) | Settings → Sandbox matrix | Operator |
@@ -129,6 +129,17 @@ The only way any conversation's sandbox changes after creation is an **operator 
 | Operator edits a child's row directly | That child's next session start | That child's future children, from then on |
 
 Note the one asymmetry this permits: a parent whose *running process* is still unsandboxed (its pill was flipped mid-turn; the process re-sandboxes on its next session) can spawn a child that is immediately pinned `'on'`. The dangerous direction; sandboxed parent producing an unsandboxed child; is the one the monotonic pin makes impossible.
+
+## Project custom sandbox
+
+Normal hub projects support a fourth **Custom** option (`projects.sandbox = 'custom'`) alongside **Default (Inherit)**, **On**, and **Off**, with rules stored separately in `projects.sandbox_custom` (migration 14) so switching away to Default, On, or Off preserves the saved configuration.
+
+- **Precedence:** `'custom'` resolves as an explicit project-level **On**. Conversations set to **Inherit** or **On** (including monotonically pinned spawned children) run with the project's Custom rules; an explicit conversation-level **Off** runs unsandboxed.
+- **File masks:** Operator-configured globs (e.g. `.env`, `.env.local`, `*.pem`, `*.key`, `secrets/`) are walked on the session's working folder at each spawn (`collectMaskedPaths`, 50,000-entry cap; fails closed with `sandbox_mask_limit`). Matched files are overlaid with `--ro-bind /dev/null` (returning **Permission denied** and preventing writes); matched folders are overlaid with an empty `--tmpfs`. Overlays are applied after `sandboxPaths` and `.git` binds and before `--remount-ro`.
+- **Exemptions:** `.git` and everything under it are never masked by project masks. Example/template files (`*.example`, `*.sample`, `*.template`, including `.env.example`) are never masked, even under broad patterns like `.env*`, and are excluded from the tracked-file warning in Edit Project.
+- **Tracked git files:** Masking a git-tracked file still hides it and warns in Edit Project and `GET /conversations/:id/sandbox`. Git commands such as `git add -u` / `git commit -a` fail loudly on a masked tracked file instead of committing an emptied file; masking a tracked **folder** causes `git add -A` to stage deletions.
+- **Fail-closed:** A Custom project with a missing or invalid `sandbox_custom` JSON, a remote-host project, or an unsupported network mode refuses to start before an adapter is created.
+- **Known limits:** Masks do not hide git history (`git show`), files created after launch, files inside skipped build trees (`node_modules`, `dist`, `target`, `.venv*`), or extra `sandboxPaths`. Hub-side helpers that read the project outside bwrap ignore masks. Controlled network mode is not yet enabled (rejected in this release). **Downgrade caveat:** older builds do not recognise `'custom'` and fall back to the inherited setting; switch Custom projects to **On** before rolling back.
 
 ## Remote hosts
 

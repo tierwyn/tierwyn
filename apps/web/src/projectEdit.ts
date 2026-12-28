@@ -1,4 +1,4 @@
-import type { AgentSearchScopeSetting, MoveProjectErrorCode, SandboxPath, SandboxSetting, UpdateProjectRequest } from '@tierwyn/shared';
+import type { AgentSearchScopeSetting, MoveProjectErrorCode, ProjectSandboxConfig, ProjectSandboxSetting, SandboxPath, UpdateProjectRequest } from '@tierwyn/shared';
 
 /** Matches PATCH /projects/:id. */
 export const MAX_PROJECT_NAME_LENGTH = 200;
@@ -7,9 +7,13 @@ function pathsKey(paths: SandboxPath[] | null | undefined): string {
   return JSON.stringify((paths ?? []).map((p) => ({ path: p.path, mode: p.mode, optional: p.optional ?? true })));
 }
 
+function customKey(cfg: ProjectSandboxConfig | null | undefined): string {
+  return JSON.stringify(cfg ?? null);
+}
+
 export function buildProjectEditPatch(
-  current: { name: string; rootPath: string; trustRepoConfig?: boolean; sandbox?: SandboxSetting | null; sandboxPaths?: SandboxPath[] | null; agentSearchScope?: AgentSearchScopeSetting | null },
-  draft: { name: string; rootPath: string; trustRepoConfig?: boolean; sandbox?: SandboxSetting | null; sandboxPaths?: SandboxPath[] | null; agentSearchScope?: AgentSearchScopeSetting | null },
+  current: { name: string; rootPath: string; trustRepoConfig?: boolean; sandbox?: ProjectSandboxSetting | null; sandboxPaths?: SandboxPath[] | null; sandboxCustom?: ProjectSandboxConfig | null; agentSearchScope?: AgentSearchScopeSetting | null },
+  draft: { name: string; rootPath: string; trustRepoConfig?: boolean; sandbox?: ProjectSandboxSetting | null; sandboxPaths?: SandboxPath[] | null; sandboxCustom?: ProjectSandboxConfig | null; agentSearchScope?: AgentSearchScopeSetting | null },
 ): { ok: true; patch: UpdateProjectRequest | null } | { ok: false; error: string } {
   const name = draft.name.trim();
   const rootPath = draft.rootPath.trim();
@@ -34,6 +38,10 @@ export function buildProjectEditPatch(
     const next = draft.sandboxPaths ?? [];
     patch.sandboxPaths = next.length ? next : null;
   }
+  const nextSandbox = draft.sandbox !== undefined ? draft.sandbox : (current.sandbox ?? null);
+  if (nextSandbox === 'custom' && draft.sandboxCustom !== undefined && customKey(draft.sandboxCustom) !== customKey(current.sandboxCustom)) {
+    patch.sandboxCustom = draft.sandboxCustom;
+  }
   if (draft.agentSearchScope !== undefined && (draft.agentSearchScope ?? null) !== (current.agentSearchScope ?? null)) {
     patch.agentSearchScope = draft.agentSearchScope;
   }
@@ -43,14 +51,15 @@ export function buildProjectEditPatch(
     && patch.trustRepoConfig === undefined
     && patch.sandbox === undefined
     && patch.sandboxPaths === undefined
+    && patch.sandboxCustom === undefined
     && patch.agentSearchScope === undefined
   ) return { ok: true, patch: null };
   return { ok: true, patch };
 }
 
 export function splitProjectEdit(
-  current: { name: string; rootPath: string; trustRepoConfig?: boolean; sandbox?: SandboxSetting | null; sandboxPaths?: SandboxPath[] | null; agentSearchScope?: AgentSearchScopeSetting | null },
-  draft: { name: string; rootPath: string; trustRepoConfig?: boolean; sandbox?: SandboxSetting | null; sandboxPaths?: SandboxPath[] | null; agentSearchScope?: AgentSearchScopeSetting | null },
+  current: { name: string; rootPath: string; trustRepoConfig?: boolean; sandbox?: ProjectSandboxSetting | null; sandboxPaths?: SandboxPath[] | null; sandboxCustom?: ProjectSandboxConfig | null; agentSearchScope?: AgentSearchScopeSetting | null },
+  draft: { name: string; rootPath: string; trustRepoConfig?: boolean; sandbox?: ProjectSandboxSetting | null; sandboxPaths?: SandboxPath[] | null; sandboxCustom?: ProjectSandboxConfig | null; agentSearchScope?: AgentSearchScopeSetting | null },
 ): { ok: false; error: string } | { ok: true; patch: UpdateProjectRequest | null; newRootPath: string | null } {
   const res = buildProjectEditPatch(current, draft);
   if (!res.ok) return res;

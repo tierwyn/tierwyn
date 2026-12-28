@@ -7,6 +7,10 @@ export type AdapterFactoryOpts = {
   sandbox?: boolean;
   /** Extra bwrap binds; remote nodes re-validate against node.json. */
   sandboxPaths?: SandboxPath[];
+  /** Project-custom mask globs (hub-local custom sandbox). */
+  sandboxMasks?: string[];
+  /** Project name for custom-sandbox mask error messages. */
+  sandboxProjectName?: string;
   /** Node-injected policy roots re-checked at spawn. Hub must not set this. */
   sandboxRoots?: string[];
   /** Node-injected extra hard-deny paths. Hub must not set this. */

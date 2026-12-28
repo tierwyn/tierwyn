@@ -3,7 +3,7 @@ import type { PromptOptions } from './promptOptions.js';
 import type { NormalisedEvent, AgentStatus, PromptAttachment, VoiceCallFlag } from './events.js';
 import type { ModelDescriptor, CommandDescriptor, CommandSourceDetail } from './adapter.js';
 import type { Project, Conversation, TranscriptEvent, SessionMeta, CompactionSettings, ResumePlan, ConversationUsage, Workdir, Checkpoint, RunStatus, PublicNotificationSettings, ConversationKind, GrokBotLifecycleStatus, HandoffOverride, InteractionMode, PendingHandoffMode } from './domain.js';
-import type { SandboxPath, SandboxSetting } from './sandbox.js';
+import type { ProjectSandboxConfig, ProjectSandboxSetting, SandboxPath, SandboxSetting } from './sandbox.js';
 import type { AgentSearchScopeSetting } from './search.js';
 import type { GlobalTaskDto, GlobalTaskCounts } from './globalTasks.js';
 import type { BtwQuery, BtwStatus } from './btw.js';
@@ -747,9 +747,11 @@ export interface UpdateProjectRequest {
   remoteHostId?: string | null;
   trustRepoConfig?: boolean;
   /** Agent sandbox override. null clears to inherit global. */
-  sandbox?: SandboxSetting | null;
+  sandbox?: ProjectSandboxSetting | null;
   /** Extra bwrap binds for this project. null clears. */
   sandboxPaths?: SandboxPath[] | null;
+  /** Custom sandbox config (network mode, rules, masks). */
+  sandboxCustom?: ProjectSandboxConfig | null;
   /** null clears to inherit global. */
   agentSearchScope?: AgentSearchScopeSetting | null;
 }

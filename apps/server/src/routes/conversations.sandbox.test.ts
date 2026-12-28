@@ -1,11 +1,15 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { execFileSync } from 'child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import express from 'express';
 import type { Server } from 'http';
 import { openDb, setDb, getDb } from '../db/index.js';
 import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
 import { seedDefaultSettings, seedCatalogue } from '../db/seed.js';
-import { createProject } from '../repositories/projects.js';
+import { createProject, updateProject } from '../repositories/projects.js';
 import { createConversation, getConversation, duplicateConversation, forkConversation } from '../repositories/conversations.js';
 import { registerConversationMutationRoutes } from './conversations.js';
 import type { ServerFrame } from '@tierwyn/shared';
@@ -93,5 +97,59 @@ describe('PATCH /conversations/:id sandbox', () => {
     expect(dup.sandbox).toBe('on');
     const fork = forkConversation(db, original.id, 'e1');
     expect(fork.sandbox).toBe('on');
+  });
+});
+
+describe('GET /conversations/:id/sandbox (custom project masks)', () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
+  });
+
+  it('returns custom config, maskedCount, and trackedMatches (excluding .env.example)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tierwyn-conv-sb-'));
+    dirs.push(dir);
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    writeFileSync(join(dir, '.env'), 'SECRET=1');
+    writeFileSync(join(dir, '.env.example'), 'EXAMPLE=1');
+    writeFileSync(join(dir, 'prod.pem'), 'PEM');
+    mkdirSync(join(dir, 'secrets'));
+    writeFileSync(join(dir, 'secrets/token.txt'), 'TOK');
+    execFileSync('git', ['add', '.env.example', 'prod.pem'], { cwd: dir });
+
+    const db = getDb();
+    const project = createProject(db, { name: 'CustomProj', rootPath: dir });
+    updateProject(db, project.id, {
+      sandbox: 'custom',
+      sandboxCustom: {
+        networkMode: 'host',
+        network: { public: false, private: false, localRules: [] },
+        masks: ['.env*', '*.pem', 'secrets/'],
+      },
+    });
+    const conv = createConversation(db, { projectId: project.id, title: 'chat' });
+
+    const res = await fetch(`${base}/conversations/${conv.id}/sandbox`);
+    expect(res.status).toBe(200);
+    const body = await res.json() as {
+      resolved: { on: boolean; source: string };
+      network?: string;
+      custom?: {
+        config: { networkMode: string; masks: string[] };
+        maskedCount: number;
+        maskedFilesCount: number;
+        maskedDirsCount: number;
+        trackedMatches: string[];
+      };
+    };
+    expect(body.resolved).toMatchObject({ on: true, source: 'project' });
+    expect(body.network).toBe('host');
+    expect(body.custom).toBeDefined();
+    expect(body.custom?.config.networkMode).toBe('host');
+    expect(body.custom?.config.masks).toEqual(['.env*', '*.pem', 'secrets/']);
+    expect(body.custom?.maskedFilesCount).toBe(2); // .env, prod.pem
+    expect(body.custom?.maskedDirsCount).toBe(1); // secrets/
+    expect(body.custom?.maskedCount).toBe(3);
+    expect(body.custom?.trackedMatches).toEqual(['prod.pem']);
   });
 });

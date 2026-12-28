@@ -23,7 +23,8 @@ const here = dirname(fileURLToPath(import.meta.url));
  * 011 adds schedule_jobs.fallback_profile_ids (nullable JSON array of catalogue ids).
  * 012 adds Coordinator plans: ordered steps, notes, card revision, outcome reporting.
  * 013 adds super_cards.auto_approved and super_cards.hold_reason (Jev note check).
- * The next new migration must be **14**.
+ * 014 adds projects.sandbox_custom (nullable JSON for per-project custom sandbox rules).
+ * The next new migration must be **15**.
  */
 export const migrations: Migration[] = [
   { version: 1, sql: readFileSync(join(here, '001_baseline.sql'), 'utf-8') },
@@ -39,4 +40,5 @@ export const migrations: Migration[] = [
   { version: 11, sql: readFileSync(join(here, '011_schedule_job_fallback_profile_ids.sql'), 'utf-8') },
   { version: 12, sql: readFileSync(join(here, '012_super_plans.sql'), 'utf-8') },
   { version: 13, sql: readFileSync(join(here, '013_super_note_check.sql'), 'utf-8') },
+  { version: 14, sql: readFileSync(join(here, '014_project_custom_sandbox.sql'), 'utf-8') },
 ];

@@ -720,4 +720,36 @@ describe('baseline schema', () => {
       expect(versions(db)).toEqual(stamped);
     });
   });
+
+  describe('014_project_custom_sandbox (projects.sandbox_custom)', () => {
+    const versions = (db: Database.Database) =>
+      (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>).map((r) => r.version);
+    function col(db: Database.Database) {
+      const cols = db.prepare('PRAGMA table_info(projects)').all() as Array<{ name: string; type: string; notnull: number; dflt_value: string | null }>;
+      return cols.find((c) => c.name === 'sandbox_custom');
+    }
+
+    it('upgrades a v13 DB without changing existing project sandbox values and leaves sandbox_custom NULL', () => {
+      const db = new Database(':memory:');
+      db.pragma('foreign_keys = ON');
+      runMigrations(db, migrations.filter((m) => m.version <= 13));
+      expect(versions(db).includes(14)).toBe(false);
+      expect(col(db)).toBeUndefined();
+
+      db.prepare('INSERT INTO projects (id, name, root_path, created_at, sandbox) VALUES (?,?,?,?,?)').run('p-on', 'On', '/tmp/on', 1, 'on');
+      db.prepare('INSERT INTO projects (id, name, root_path, created_at, sandbox) VALUES (?,?,?,?,?)').run('p-off', 'Off', '/tmp/off', 2, 'off');
+      db.prepare('INSERT INTO projects (id, name, root_path, created_at, sandbox) VALUES (?,?,?,?,?)').run('p-null', 'Def', '/tmp/def', 3, null);
+
+      runMigrations(db, migrations);
+
+      expect(versions(db)).toContain(14);
+      expect(col(db)).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null });
+      const rows = db.prepare('SELECT id, sandbox, sandbox_custom FROM projects ORDER BY created_at').all();
+      expect(rows).toEqual([
+        { id: 'p-on', sandbox: 'on', sandbox_custom: null },
+        { id: 'p-off', sandbox: 'off', sandbox_custom: null },
+        { id: 'p-null', sandbox: null, sandbox_custom: null },
+      ]);
+    });
+  });
 });

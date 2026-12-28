@@ -1,7 +1,7 @@
 import type { NormalisedEventType, Sender, AgentStatus } from './events.js';
 import type { PluginErrorCode } from './plugins.js';
 import type { EffortLevel, EffortPreference } from './profiles.js';
-import type { SandboxPath, SandboxSetting } from './sandbox.js';
+import type { ProjectSandboxConfig, ProjectSandboxSetting, SandboxPath, SandboxSetting } from './sandbox.js';
 import type { IsolationSettings } from './isolation.js';
 import type { AgentSearchScopeSetting } from './search.js';
 
@@ -27,9 +27,11 @@ export interface Project {
   /** Whether repo-level agent configs (.claude/settings.json, .cursor/mcp.json, etc.) are trusted. Defaults to false. */
   trustRepoConfig?: boolean;
   /** Agent sandbox override. Omitted when NULL (inherit global). */
-  sandbox?: SandboxSetting;
+  sandbox?: ProjectSandboxSetting;
   /** Extra bwrap binds for this project (wave 2). Omitted when NULL. */
   sandboxPaths?: SandboxPath[];
+  /** Custom sandbox config (network mode, rules, file masks). Omitted when NULL. */
+  sandboxCustom?: ProjectSandboxConfig;
   /** Agent history search scope override. Omitted when NULL (inherit global). */
   agentSearchScope?: AgentSearchScopeSetting;
   /** Isolated Private Assistant vs a normal repo project. Omitted = normal. */

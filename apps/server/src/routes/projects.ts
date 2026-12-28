@@ -6,10 +6,21 @@ import type {
   CreateProjectRequest, ProjectsResponse, NodeHello,
   AgentStatus, FsMoveResult, MoveProjectErrorCode, MoveProjectRequest, MoveProjectResponse, Project,
 } from '@tierwyn/shared';
-import { isCloneUrlAllowed, hostHasFeature, parseSandboxPathList, type SandboxPath } from '@tierwyn/shared';
+import {
+  defaultProjectSandboxConfig,
+  isCloneUrlAllowed,
+  isProjectSandboxSetting,
+  hostHasFeature,
+  parseSandboxPathList,
+  sanitiseProjectSandboxConfig,
+  type ProjectSandboxConfig,
+  type ProjectSandboxSetting,
+  type SandboxPath,
+} from '@tierwyn/shared';
 import { createProject, getProject, listProjects, updateProject, moveProjectRoot } from '../repositories/projects.js';
 import { listSupers } from '../repositories/super.js';
-import { getConversation } from '../repositories/conversations.js';
+import { getConversation, noteConversationsChanged } from '../repositories/conversations.js';
+import { inspectProjectMasks } from '../super/masks.js';
 import { getRemoteHost, type RemoteHostRow } from '../repositories/remoteHosts.js';
 import { RpcError } from '../node/rpc.js';
 import { loadProjectRules, normaliseRules, renderedRules } from '../spawn/rules.js';
@@ -285,7 +296,7 @@ export function registerProjectMutationRoutes(
   app.patch('/projects/:id', async (req, res) => {
     const body = (req.body ?? {}) as {
       name?: unknown; rootPath?: unknown; rules?: unknown; rulePresetIds?: unknown; remoteHostId?: unknown;
-      trustRepoConfig?: unknown; sandbox?: unknown; sandboxPaths?: unknown;
+      trustRepoConfig?: unknown; sandbox?: unknown; sandboxPaths?: unknown; sandboxCustom?: unknown;
       agentSearchScope?: unknown;
     };
     if (Object.prototype.hasOwnProperty.call(body, 'remoteHostId')) {
@@ -299,6 +310,7 @@ export function registerProjectMutationRoutes(
     const trustRepoConfigProvided = Object.prototype.hasOwnProperty.call(body, 'trustRepoConfig');
     const sandboxProvided = Object.prototype.hasOwnProperty.call(body, 'sandbox');
     const sandboxPathsProvided = Object.prototype.hasOwnProperty.call(body, 'sandboxPaths');
+    const sandboxCustomProvided = Object.prototype.hasOwnProperty.call(body, 'sandboxCustom');
     const agentSearchScopeProvided = Object.prototype.hasOwnProperty.call(body, 'agentSearchScope');
 
     if (nameProvided && typeof body.name !== 'string') {
@@ -315,8 +327,8 @@ export function registerProjectMutationRoutes(
     }
     if (sandboxProvided) {
       const s = body.sandbox;
-      if (s !== null && s !== 'on' && s !== 'off') {
-        res.status(400).json({ error: 'sandbox must be "on", "off" or null' });
+      if (s !== null && !isProjectSandboxSetting(s)) {
+        res.status(400).json({ error: 'sandbox must be "on", "off", "custom" or null' });
         return;
       }
     }
@@ -336,8 +348,25 @@ export function registerProjectMutationRoutes(
       }
       sandboxPaths = parsed.paths;
     }
-    if (!nameProvided && !pathProvided && !rulesProvided && !presetsProvided && !trustRepoConfigProvided && !sandboxProvided && !sandboxPathsProvided && !agentSearchScopeProvided) {
-      res.status(400).json({ error: 'name, rootPath, rules, rulePresetIds, trustRepoConfig, sandbox, sandboxPaths, or agentSearchScope required' });
+    let sandboxCustom: ProjectSandboxConfig | null | undefined;
+    if (sandboxCustomProvided) {
+      if (body.sandboxCustom === null) {
+        sandboxCustom = null;
+      } else {
+        const parsed = sanitiseProjectSandboxConfig(body.sandboxCustom);
+        if (!parsed.ok) {
+          res.status(400).json({ error: parsed.error, ...(parsed.index !== undefined ? { index: parsed.index } : {}) });
+          return;
+        }
+        if (parsed.value.networkMode === 'controlled') {
+          res.status(400).json({ error: 'Controlled network mode is not supported yet' });
+          return;
+        }
+        sandboxCustom = parsed.value;
+      }
+    }
+    if (!nameProvided && !pathProvided && !rulesProvided && !presetsProvided && !trustRepoConfigProvided && !sandboxProvided && !sandboxPathsProvided && !sandboxCustomProvided && !agentSearchScopeProvided) {
+      res.status(400).json({ error: 'name, rootPath, rules, rulePresetIds, trustRepoConfig, sandbox, sandboxPaths, sandboxCustom, or agentSearchScope required' });
       return;
     }
 
@@ -380,9 +409,27 @@ export function registerProjectMutationRoutes(
       res.status(409).json({ error: 'isolated project rootPath is server-assigned', code: 'isolated_project' });
       return;
     }
-    if (existing.kind === 'isolated' && (sandboxProvided || sandboxPathsProvided || trustRepoConfigProvided || agentSearchScopeProvided)) {
+    if (existing.kind === 'isolated' && (sandboxProvided || sandboxPathsProvided || sandboxCustomProvided || trustRepoConfigProvided || agentSearchScopeProvided)) {
       res.status(409).json({ error: 'isolated project sandbox fields are not writable', code: 'isolated_project' });
       return;
+    }
+    if (existing.remoteHostId && ((sandboxProvided && body.sandbox === 'custom') || sandboxCustomProvided)) {
+      res.status(400).json({ error: 'Custom sandbox is not supported on remote-host projects yet' });
+      return;
+    }
+    const nextSandbox = sandboxProvided
+      ? (body.sandbox as ProjectSandboxSetting | null)
+      : (existing.sandbox ?? null);
+    let writeSandboxCustom = sandboxCustomProvided;
+    if (nextSandbox === 'custom') {
+      if (sandboxCustomProvided && sandboxCustom === null) {
+        res.status(400).json({ error: 'sandboxCustom cannot be null while sandbox is "custom"' });
+        return;
+      }
+      if (!sandboxCustomProvided && !existing.sandboxCustom && existing.sandbox !== 'custom') {
+        sandboxCustom = defaultProjectSandboxConfig();
+        writeSandboxCustom = true;
+      }
     }
     if (pathProvided && existing.remoteHostId) {
       res.status(409).json({ error: 'rootPath of a remote-host project cannot change in P1' });
@@ -409,14 +456,16 @@ export function registerProjectMutationRoutes(
       ...(rulesProvided ? { rules } : {}),
       ...(presetsProvided ? { rulePresetIds } : {}),
       ...(trustRepoConfigProvided ? { trustRepoConfig: body.trustRepoConfig as boolean } : {}),
-      ...(sandboxProvided ? { sandbox: body.sandbox as import('@tierwyn/shared').SandboxSetting | null } : {}),
+      ...(sandboxProvided ? { sandbox: body.sandbox as ProjectSandboxSetting | null } : {}),
       ...(sandboxPathsProvided ? { sandboxPaths } : {}),
+      ...(writeSandboxCustom ? { sandboxCustom } : {}),
       ...(agentSearchScopeProvided ? { agentSearchScope: body.agentSearchScope as import('@tierwyn/shared').AgentSearchScopeSetting | null } : {}),
     });
     if (!project) { res.status(404).json({ error: 'no such project' }); return; }
 
+    const sandboxChanged = sandboxProvided || sandboxPathsProvided || writeSandboxCustom;
     if (((trustRepoConfigProvided && body.trustRepoConfig !== existing.trustRepoConfig)
-      || sandboxProvided || sandboxPathsProvided) && opts?.sessions) {
+      || sandboxChanged) && opts?.sessions) {
       const db = getDb();
       const active = opts.sessions.activeSessions();
       const convIds = [...new Set(
@@ -429,8 +478,34 @@ export function registerProjectMutationRoutes(
       )];
       await Promise.all(convIds.map((cid) => opts.sessions!.reapParkedSessions(cid, { all: true })));
     }
+    if (sandboxChanged) {
+      noteConversationsChanged([existing.id], {});
+    }
 
     res.json({ project });
+  });
+
+  app.post('/projects/:id/sandbox/masks/preview', (req, res) => {
+    const existing = getProject(getDb(), req.params.id);
+    if (!existing) { res.status(404).json({ error: 'no such project' }); return; }
+    if (existing.remoteHostId) {
+      res.status(400).json({ error: 'Custom sandbox is not supported on remote-host projects yet' });
+      return;
+    }
+    const raw = (req.body as { masks?: unknown } | undefined)?.masks;
+    if (!Array.isArray(raw) || raw.some((m) => typeof m !== 'string')) {
+      res.status(400).json({ error: 'masks must be an array of strings' });
+      return;
+    }
+    const masks = [...new Set(raw.map((m) => m.trim()).filter(Boolean))];
+    const info = inspectProjectMasks(existing.rootPath, masks, { projectName: existing.name });
+    res.json({
+      maskedCount: info.maskedCount,
+      maskedFilesCount: info.maskedFiles.length,
+      maskedDirsCount: info.maskedDirs.length,
+      trackedMatches: info.trackedMatches,
+      ...(info.limitError ? { limitError: info.limitError } : {}),
+    });
   });
 
   app.post('/projects/:id/move', async (req, res) => {

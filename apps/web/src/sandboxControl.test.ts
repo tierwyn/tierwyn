@@ -11,6 +11,7 @@ import {
   isFleetWideCell,
   SANDBOX_ALWAYS_BLOCKED,
   SANDBOX_FLEET_WIDE_CELL_LABEL,
+  PROJECT_MASK_PLACEHOLDER,
   type SandboxControlInput,
 } from './sandboxControl.js';
 import type { SandboxDefaultRow } from '@tierwyn/shared';
@@ -205,6 +206,24 @@ describe('sandboxControlState', () => {
   it('returns null for grok-bot and missing agent', () => {
     expect(sandboxControlState({ ...base, agentType: 'grok-bot' })).toBeNull();
     expect(sandboxControlState({ ...base, agentType: undefined })).toBeNull();
+  });
+
+  it('formats custom project sandbox labels and keeps placeholder without .env*', () => {
+    const s = sandboxControlState({ ...base, conv: null, project: 'custom' });
+    expect(s!.label).toBe('Sandbox: custom (project)');
+    expect(s!.on).toBe(true);
+    expect(s!.inheritLabel).toBe('Inherit (project: custom)');
+
+    const sConvOn = sandboxControlState({ ...base, conv: 'on', project: 'custom' });
+    expect(sConvOn!.label).toBe('Sandbox: custom (this chat)');
+    expect(sConvOn!.on).toBe(true);
+
+    const sConvOff = sandboxControlState({ ...base, conv: 'off', project: 'custom' });
+    expect(sConvOff!.label).toBe('Sandbox: off (this chat)');
+    expect(sConvOff!.on).toBe(false);
+
+    expect(PROJECT_MASK_PLACEHOLDER).toBe('.env, .env.local, *.pem, *.key, secrets/');
+    expect(PROJECT_MASK_PLACEHOLDER).not.toContain('.env*');
   });
 });
 

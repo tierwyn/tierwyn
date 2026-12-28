@@ -513,4 +513,220 @@ describe('sessionManager sandbox', () => {
     expect(captured[0]?.sandbox).toBe(true);
     expect(captured[0]?.sandboxPaths).toEqual([{ path: '/work/models', mode: 'ro' }]);
   });
+
+  describe('project custom sandbox (release 1a)', () => {
+    function setup() {
+      vi.spyOn(bwrap, 'bwrapAvailable').mockReturnValue(true);
+      const db = new Database(':memory:');
+      runMigrations(db, migrations);
+      seedDefaultSettings(db);
+      seedCatalogue(db);
+      enableAllAgents(db);
+      setDb(db);
+      catalogue.load(db);
+      return db;
+    }
+
+    it('passes sandboxMasks to the factory for both handlePrompt and handleCommand', async () => {
+      const db = setup();
+      const project = createProject(db, { name: 'SecApp', rootPath: '/tmp/secapp' });
+      updateProject(db, project.id, {
+        sandbox: 'custom',
+        sandboxCustom: {
+          networkMode: 'host',
+          network: { public: false, private: false, localRules: [] },
+          masks: ['.env', 'secrets/'],
+        },
+      });
+      const conv = createConversation(db, { projectId: project.id, title: 'c' });
+
+      const captured: AdapterFactoryOpts[] = [];
+      class BareAdapter implements AgentAdapter {
+        private emitter = new EventEmitter();
+        streamEvents() { return this.emitter; }
+        async start() {}
+        async sendPrompt() {
+          this.emitter.emit('event', { type: 'status', payload: { status: 'done' }, sessionId: '', seq: 1, ts: Date.now() });
+          this.emitter.emit('end');
+        }
+        async runCommand() {
+          this.emitter.emit('event', { type: 'status', payload: { status: 'done' }, sessionId: '', seq: 1, ts: Date.now() });
+          this.emitter.emit('end');
+        }
+        async stop() {}
+        async listSessions() { return []; }
+        async loadSession() {}
+        async listModels() { return []; }
+      }
+      registry.register('claude-code', (opts) => {
+        if (opts) captured.push(opts);
+        return new BareAdapter();
+      });
+
+      const sm = new SessionManager({ broadcast: () => {}, getDb: () => db } as never);
+      await sm.handlePrompt({
+        projectId: project.id,
+        conversationId: conv.id,
+        agent: 'claude-code',
+        model: 'claude-sonnet',
+        profileId: 'claude-code:sonnet-4.6',
+        text: 'hello',
+      });
+      await sm.handleCommand({
+        projectId: project.id,
+        conversationId: conv.id,
+        agent: 'claude-code',
+        model: 'claude-sonnet',
+        profileId: 'claude-code:sonnet-4.6',
+        name: 'help',
+      });
+
+      expect(captured).toHaveLength(2);
+      for (const opts of captured) {
+        expect(opts.sandbox).toBe(true);
+        expect(opts.sandboxMasks).toEqual(['.env', 'secrets/']);
+        expect(opts.sandboxProjectName).toBe('SecApp');
+      }
+    });
+
+    it('refuses before creating an adapter when custom config is missing/bad, remote host, or controlled (prompt + command)', async () => {
+      const db = setup();
+      const factorySpy = vi.fn(() => {
+        throw new Error('factory should not be called');
+      });
+      registry.register('claude-code', factorySpy);
+      registry.setRemoteFactory(factorySpy);
+
+      const sm = new SessionManager({ broadcast: () => {}, getDb: () => db } as never);
+
+      // Case 1: missing/corrupt sandbox_custom
+      const pBad = createProject(db, { name: 'BadCfg', rootPath: '/tmp/bad' });
+      db.prepare('UPDATE projects SET sandbox = ?, sandbox_custom = ? WHERE id = ?').run('custom', '{corrupt', pBad.id);
+      const cBad = createConversation(db, { projectId: pBad.id, title: 'c' });
+
+      const s1 = await sm.handlePrompt({
+        projectId: pBad.id, conversationId: cBad.id, agent: 'claude-code',
+        model: 'claude-sonnet', profileId: 'claude-code:sonnet-4.6', text: 'hi',
+      });
+      expect(listEventsForSession(db, s1).some((e) => e.type === 'error' && String((e.payload as { message?: string }).message).includes('missing or invalid'))).toBe(true);
+
+      const s2 = await sm.handleCommand({
+        projectId: pBad.id, conversationId: cBad.id, agent: 'claude-code',
+        model: 'claude-sonnet', profileId: 'claude-code:sonnet-4.6', name: 'help',
+      });
+      expect(listEventsForSession(db, s2).some((e) => e.type === 'error' && String((e.payload as { message?: string }).message).includes('missing or invalid'))).toBe(true);
+
+      // Case 2: controlled networkMode rejected in 1a
+      const pCtrl = createProject(db, { name: 'Ctrl', rootPath: '/tmp/ctrl' });
+      db.prepare('UPDATE projects SET sandbox = ?, sandbox_custom = ? WHERE id = ?').run(
+        'custom',
+        JSON.stringify({ networkMode: 'controlled', network: { public: false, private: false, localRules: [] }, masks: [] }),
+        pCtrl.id,
+      );
+      const cCtrl = createConversation(db, { projectId: pCtrl.id, title: 'c' });
+      const s3 = await sm.handlePrompt({
+        projectId: pCtrl.id, conversationId: cCtrl.id, agent: 'claude-code',
+        model: 'claude-sonnet', profileId: 'claude-code:sonnet-4.6', text: 'hi',
+      });
+      expect(listEventsForSession(db, s3).some((e) => e.type === 'error' && String((e.payload as { message?: string }).message).includes('Controlled network'))).toBe(true);
+
+      // Case 3: remote-host project with custom sandbox
+      const host = createPendingHost(db, 'vm', 'hash', Date.now() + 60_000);
+      db.prepare("UPDATE remote_hosts SET status = 'trusted' WHERE id = ?").run(host.id);
+      const pRem = createProject(db, { name: 'Rem', rootPath: '/work/rem', remoteHostId: host.id });
+      db.prepare('UPDATE projects SET sandbox = ?, sandbox_custom = ? WHERE id = ?').run(
+        'custom',
+        JSON.stringify({ networkMode: 'host', network: { public: false, private: false, localRules: [] }, masks: ['.env'] }),
+        pRem.id,
+      );
+      const cRem = createConversation(db, { projectId: pRem.id, title: 'c' });
+      const views = new Map<string, RemoteHostView>();
+      views.set(host.id, {
+        id: host.id,
+        name: 'vm',
+        state: 'connected',
+        hello: {
+          agents: { 'claude-code': { installed: true, methods: [] } },
+          models: { 'claude-code': [] },
+          features: ['sandbox', 'trust_repo_config'],
+          sandbox: { policy: 'allow', available: true },
+          roots: ['/work'],
+          homedir: '/home/n',
+        },
+        allowMcpSecrets: true,
+        createdAt: Date.now(),
+      } as RemoteHostView);
+      const smRem = new SessionManager({
+        broadcast: () => {},
+        getDb: () => db,
+        remoteHosts: { view: (id) => views.get(id) },
+      } as never);
+      const s4 = await smRem.handlePrompt({
+        projectId: pRem.id, conversationId: cRem.id, agent: 'claude-code',
+        model: 'claude-sonnet', profileId: 'claude-code:sonnet-4.6', text: 'hi',
+      });
+      expect(listEventsForSession(db, s4).some((e) => e.type === 'error' && String((e.payload as { message?: string }).message).includes('remote-host'))).toBe(true);
+
+      expect(factorySpy).not.toHaveBeenCalled();
+    });
+
+    it('does not adopt a parked session when project custom sandbox config changes', async () => {
+      const db = setup();
+      const project = createProject(db, { name: 'Park', rootPath: '/tmp/park' });
+      updateProject(db, project.id, {
+        sandbox: 'custom',
+        sandboxCustom: {
+          networkMode: 'host',
+          network: { public: false, private: false, localRules: [] },
+          masks: ['.env'],
+        },
+      });
+      const conv = createConversation(db, { projectId: project.id, title: 'c' });
+
+      const captured: AdapterFactoryOpts[] = [];
+      const stopSpy = vi.fn(async () => {});
+      class HoldOpenAdapter implements AgentAdapter {
+        private emitter = new EventEmitter();
+        streamEvents() { return this.emitter; }
+        async start() {}
+        async sendPrompt() {
+          // Emit done without 'end' so the session parks open
+          this.emitter.emit('event', { type: 'status', payload: { status: 'done' }, sessionId: '', seq: 1, ts: Date.now() });
+        }
+        async stop() { await stopSpy(); this.emitter.emit('end'); }
+        async listSessions() { return []; }
+        async loadSession() {}
+        async listModels() { return []; }
+      }
+      registry.register('claude-code', (opts) => {
+        if (opts) captured.push(opts);
+        return new HoldOpenAdapter();
+      });
+
+      const sm = new SessionManager({ broadcast: () => {}, getDb: () => db } as never);
+      await sm.handlePrompt({
+        projectId: project.id, conversationId: conv.id, agent: 'claude-code',
+        model: 'claude-sonnet', profileId: 'claude-code:sonnet-4.6', text: 'turn 1',
+      });
+      expect(captured).toHaveLength(1);
+      expect(captured[0]?.sandboxMasks).toEqual(['.env']);
+
+      // Change masks without manually calling reap — parked adoption must reject the stale fingerprint
+      updateProject(db, project.id, {
+        sandboxCustom: {
+          networkMode: 'host',
+          network: { public: false, private: false, localRules: [] },
+          masks: ['.env', '*.pem'],
+        },
+      });
+
+      await sm.handlePrompt({
+        projectId: project.id, conversationId: conv.id, agent: 'claude-code',
+        model: 'claude-sonnet', profileId: 'claude-code:sonnet-4.6', text: 'turn 2',
+      });
+      expect(stopSpy).toHaveBeenCalledTimes(1);
+      expect(captured).toHaveLength(2);
+      expect(captured[1]?.sandboxMasks).toEqual(['.env', '*.pem']);
+    });
+  });
 });

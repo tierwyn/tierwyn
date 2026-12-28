@@ -1,4 +1,72 @@
+import { sanitiseIsolation, type IsolationNetwork, type RuleError } from './isolation.js';
+
 export type SandboxSetting = 'on' | 'off';
+
+export type ProjectSandboxSetting = 'on' | 'off' | 'custom';
+
+export type ProjectSandboxNetworkMode = 'host' | 'controlled';
+
+export interface ProjectSandboxConfig {
+  networkMode: ProjectSandboxNetworkMode;
+  network: IsolationNetwork;
+  masks: string[];
+}
+
+export type ProjectSandboxConfigError =
+  | RuleError
+  | 'invalid_config'
+  | 'bad_network_mode'
+  | 'bad_network'
+  | 'bad_masks';
+
+export function defaultProjectSandboxConfig(): ProjectSandboxConfig {
+  return {
+    networkMode: 'host',
+    network: { public: false, private: false, localRules: [] },
+    masks: [],
+  };
+}
+
+export function isProjectSandboxSetting(v: unknown): v is ProjectSandboxSetting {
+  return v === 'on' || v === 'off' || v === 'custom';
+}
+
+export function sanitiseProjectSandboxConfig(
+  raw: unknown,
+): { ok: true; value: ProjectSandboxConfig } | { ok: false; error: ProjectSandboxConfigError; index?: number } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: 'invalid_config' };
+  }
+  const o = raw as Record<string, unknown>;
+  if (o.networkMode !== 'host' && o.networkMode !== 'controlled') {
+    return { ok: false, error: 'bad_network_mode' };
+  }
+  if (o.network !== undefined && o.network !== null && (typeof o.network !== 'object' || Array.isArray(o.network))) {
+    return { ok: false, error: 'bad_network' };
+  }
+  if (o.masks !== undefined) {
+    if (!Array.isArray(o.masks) || o.masks.some((m) => typeof m !== 'string')) {
+      return { ok: false, error: 'bad_masks' };
+    }
+  }
+  const iso = sanitiseIsolation({ network: o.network, masks: o.masks });
+  if (!iso.ok) return iso;
+  const masks: string[] = [];
+  const seen = new Set<string>();
+  for (const m of iso.value.masks) {
+    if (seen.has(m)) continue;
+    seen.add(m);
+    masks.push(m);
+  }
+  return {
+    ok: true,
+    value: {
+      networkMode: o.networkMode,
+      network: iso.value.network,
+      masks,
+    },
+  };
+}
 
 export type NodeSandboxPolicy = 'off' | 'allow' | 'require';
 
@@ -55,7 +123,7 @@ export interface SandboxHostCaps {
 
 export interface SandboxResolveInput {
   conv?: SandboxSetting | null;
-  project?: SandboxSetting | null;
+  project?: ProjectSandboxSetting | null;
   hostId: string;
   agentType: string;
   settings: Pick<SandboxSettings, 'global' | 'defaults'>;
@@ -72,7 +140,7 @@ export interface ResolvedSandbox {
 
 export interface SandboxChainEntry {
   tier: 'conversation' | 'project' | 'host-agent' | 'agent' | 'host' | 'global';
-  value: SandboxSetting | boolean | null;
+  value: ProjectSandboxSetting | boolean | null;
 }
 
 export function isSandboxSetting(v: unknown): v is SandboxSetting {
@@ -146,8 +214,8 @@ export function resolveSandbox(i: SandboxResolveInput): ResolvedSandbox {
     on = i.conv === 'on';
     source = 'conversation';
     explicit = true;
-  } else if (i.project === 'on' || i.project === 'off') {
-    on = i.project === 'on';
+  } else if (i.project === 'on' || i.project === 'off' || i.project === 'custom') {
+    on = i.project !== 'off';
     source = 'project';
     explicit = true;
   } else {
@@ -178,7 +246,7 @@ export function sandboxChain(i: SandboxResolveInput): SandboxChainEntry[] {
   const host = defaults.find((r) => r.hostId === i.hostId && r.agentType === '*');
   return [
     { tier: 'conversation', value: i.conv === 'on' || i.conv === 'off' ? i.conv : null },
-    { tier: 'project', value: i.project === 'on' || i.project === 'off' ? i.project : null },
+    { tier: 'project', value: isProjectSandboxSetting(i.project) ? i.project : null },
     { tier: 'host-agent', value: exact?.setting ?? null },
     { tier: 'agent', value: agent?.setting ?? null },
     { tier: 'host', value: host?.setting ?? null },

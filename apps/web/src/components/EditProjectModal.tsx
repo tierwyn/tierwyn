@@ -1,8 +1,17 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import type { AgentSearchScopeSetting, Project, SandboxPath, SandboxSetting, SandboxSettings, UpdateProjectRequest } from '@tierwyn/shared';
-import { api } from '../api.js';
+import {
+  defaultProjectSandboxConfig,
+  type AgentSearchScopeSetting,
+  type Project,
+  type ProjectSandboxConfig,
+  type ProjectSandboxSetting,
+  type SandboxPath,
+  type SandboxSettings,
+  type UpdateProjectRequest,
+} from '@tierwyn/shared';
+import { api, previewProjectSandboxMasks, type ProjectSandboxMaskPreview } from '../api.js';
 import { MAX_PROJECT_NAME_LENGTH, splitProjectEdit, moveErrorMessage } from '../projectEdit.js';
-import { projectSandboxInheritLabel } from '../sandboxControl.js';
+import { PROJECT_MASK_PLACEHOLDER, projectSandboxInheritLabel } from '../sandboxControl.js';
 import { ProjectAgentAccess } from './ProjectAgentAccess.js';
 import { SandboxPathList } from './SandboxPathList.js';
 import { SelectDropdown, type SelectDropdownOption } from './SelectDropdown.js';
@@ -30,8 +39,13 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
   const [name, setName] = useState(project.name);
   const [rootPath, setRootPath] = useState(project.rootPath);
   const [trustRepoConfig, setTrustRepoConfig] = useState(project.trustRepoConfig ?? false);
-  const [sandbox, setSandbox] = useState<SandboxSetting | null>(project.sandbox ?? null);
+  const [sandbox, setSandbox] = useState<ProjectSandboxSetting | null>(project.sandbox ?? null);
   const [sandboxPaths, setSandboxPaths] = useState<SandboxPath[]>(project.sandboxPaths ?? []);
+  const [sandboxCustom, setSandboxCustom] = useState<ProjectSandboxConfig>(
+    () => project.sandboxCustom ?? defaultProjectSandboxConfig(),
+  );
+  const [newMask, setNewMask] = useState('');
+  const [maskPreview, setMaskPreview] = useState<ProjectSandboxMaskPreview | null>(null);
   const [sandboxSettings, setSandboxSettings] = useState<SandboxSettings | null>(null);
   const [agentSearchScope, setAgentSearchScope] = useState<AgentSearchScopeSetting | null>(project.agentSearchScope ?? null);
   const [globalSearchScope, setGlobalSearchScope] = useState<AgentSearchScopeSetting | null>(null);
@@ -60,13 +74,50 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
     return () => { cancelled = true; };
   }, []);
 
+  useEffect(() => {
+    if (sandbox !== 'custom' || project.remoteHostId) {
+      setMaskPreview(null);
+      return;
+    }
+    if (sandboxCustom.masks.length === 0) {
+      setMaskPreview({ maskedCount: 0, maskedFilesCount: 0, maskedDirsCount: 0, trackedMatches: [] });
+      return;
+    }
+    const ac = new AbortController();
+    previewProjectSandboxMasks(project.id, sandboxCustom.masks, ac.signal)
+      .then((res) => { if (!ac.signal.aborted) setMaskPreview(res); })
+      .catch(() => { /* best-effort preview */ });
+    return () => ac.abort();
+  }, [project.id, project.remoteHostId, sandbox, sandboxCustom.masks]);
+
+  const handleAddMask = () => {
+    const trimmed = newMask.trim();
+    if (!trimmed) return;
+    if (!sandboxCustom.masks.includes(trimmed)) {
+      setSandboxCustom((prev) => ({ ...prev, masks: [...prev.masks, trimmed] }));
+    }
+    setNewMask('');
+  };
+
+  const handleRemoveMask = (mask: string) => {
+    setSandboxCustom((prev) => ({ ...prev, masks: prev.masks.filter((m) => m !== mask) }));
+  };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     setRepointOffer(null);
     setRepairWarning(null);
 
-    const result = splitProjectEdit(project, { name, rootPath, trustRepoConfig, sandbox, sandboxPaths, agentSearchScope });
+    const result = splitProjectEdit(project, {
+      name,
+      rootPath,
+      trustRepoConfig,
+      sandbox,
+      sandboxPaths,
+      sandboxCustom: sandbox === 'custom' ? sandboxCustom : undefined,
+      agentSearchScope,
+    });
     if (!result.ok) { setError(result.error); return; }
     if (!result.patch && !result.newRootPath) { onClose(); return; }
 
@@ -167,6 +218,13 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
     { value: '', label: projectSandboxInheritLabel(sandboxSettings?.global === true, sandboxSettings?.defaults.length ?? 0) },
     { value: 'on', label: 'On' },
     { value: 'off', label: 'Off' },
+    {
+      value: 'custom',
+      label: 'Custom',
+      ...(project.remoteHostId
+        ? { disabled: true, description: 'Not supported on remote-host projects yet' }
+        : { description: 'Hide secret files inside the project checkout' }),
+    },
   ];
   const SEARCH_LABEL: Record<AgentSearchScopeSetting, string> = {
     off: 'Off',
@@ -260,9 +318,10 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
                   options={SANDBOX_OPTIONS}
                   value={sandbox ?? ''}
                   onChange={(v) => {
-                    setSandbox(v === '' ? null : (v as SandboxSetting));
+                    setSandbox(v === '' ? null : (v as ProjectSandboxSetting));
                   }}
                   placement="bottom"
+                  showDescriptions
                 />
                 <div className="modal-hint" style={{ opacity: 0.7, fontStyle: 'italic', marginTop: 4 }}>
                   Runs agents in a bubblewrap sandbox (own CLI config, project dir and caches only). Conversations can override. Takes effect on the next agent process.
@@ -275,6 +334,92 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
                     </>
                   )}
                 </div>
+                {project.remoteHostId && (
+                  <div className="modal-hint" style={{ marginTop: 4 }}>
+                    Custom sandbox is not supported on remote-host projects yet.
+                  </div>
+                )}
+                {sandbox !== 'custom' && project.sandboxCustom && (
+                  <div className="modal-hint" style={{ marginTop: 4 }}>
+                    Saved custom sandbox rules are kept and will resume if you switch back to Custom.
+                  </div>
+                )}
+                {sandbox === 'custom' && !project.remoteHostId && (
+                  <div className="super-agent-masks-block" style={{ marginTop: 10 }}>
+                    <div className="modal-label">Hidden files inside project (masks)</div>
+                    <div className="modal-hint">
+                      Matched files return Permission denied and cannot be overwritten; matched folders appear empty. Example files (*.example, *.sample, *.template) and .git/ are never masked.
+                    </div>
+                    {sandboxCustom.masks.length > 0 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
+                        {sandboxCustom.masks.map((m, idx) => (
+                          <div
+                            key={`${m}-${idx}`}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              padding: '4px 8px',
+                              borderRadius: 6,
+                              border: '1px solid var(--border)',
+                              background: 'var(--surface-2)',
+                            }}
+                          >
+                            <code style={{ fontSize: 12 }}>{m}</code>
+                            <button
+                              type="button"
+                              className="modal-btn"
+                              style={{ padding: '2px 6px', fontSize: 11 }}
+                              disabled={saving}
+                              onClick={() => handleRemoveMask(m)}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="rh-add" style={{ marginTop: 6 }}>
+                      <input
+                        type="text"
+                        className="modal-input"
+                        placeholder={PROJECT_MASK_PLACEHOLDER}
+                        value={newMask}
+                        disabled={saving}
+                        onChange={(e) => setNewMask(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddMask();
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="modal-btn"
+                        disabled={saving || !newMask.trim()}
+                        onClick={handleAddMask}
+                      >
+                        Add
+                      </button>
+                    </div>
+                    {maskPreview && sandboxCustom.masks.length > 0 && !maskPreview.limitError && (
+                      <div className="modal-hint" style={{ marginTop: 6 }}>
+                        Currently matches {maskPreview.maskedCount} {maskPreview.maskedCount === 1 ? 'entry' : 'entries'} ({maskPreview.maskedFilesCount} {maskPreview.maskedFilesCount === 1 ? 'file' : 'files'}, {maskPreview.maskedDirsCount} {maskPreview.maskedDirsCount === 1 ? 'folder' : 'folders'}).
+                      </div>
+                    )}
+                    {maskPreview?.limitError && (
+                      <div className="warning" style={{ color: 'var(--color-warning, var(--c-amber-500))', marginTop: 6, fontSize: '0.88em' }}>
+                        {maskPreview.limitError}
+                      </div>
+                    )}
+                    {maskPreview && maskPreview.trackedMatches.length > 0 && (
+                      <div className="warning" style={{ color: 'var(--color-warning, var(--c-amber-500))', marginTop: 6, fontSize: '0.88em', lineHeight: 1.4 }}>
+                        Warning: {maskPreview.trackedMatches.length} git-tracked {maskPreview.trackedMatches.length === 1 ? 'file matches' : 'files match'} these masks ({maskPreview.trackedMatches.slice(0, 10).join(', ')}{maskPreview.trackedMatches.length > 10 ? `, +${maskPreview.trackedMatches.length - 10} more` : ''}). Masked tracked files cause <code>git add</code> / <code>git commit</code> to fail, and masking a tracked folder causes <code>git add -A</code> to stage deletions.
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="modal-field" style={{ marginTop: 12 }}>
                 <span className="modal-label">Agent history search</span>

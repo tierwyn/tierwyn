@@ -4,6 +4,7 @@ import {
   parseSandboxPathList,
   resolveSandbox,
   SANDBOX_SETTINGS_DEFAULTS,
+  type ProjectSandboxSetting,
   type SandboxDefaultRow,
   type SandboxPath,
   type SandboxResolveInput,
@@ -79,7 +80,7 @@ export function pruneSandboxHost(db: Database, hostId: string): void {
 export function resolveSandboxFor(
   db: Database,
   conv: { sandbox?: SandboxSetting | null },
-  project: { sandbox?: SandboxSetting | null; remoteHostId?: string },
+  project: { sandbox?: ProjectSandboxSetting | null; remoteHostId?: string },
   agentType: string,
   capable?: SandboxResolveInput['capable'],
 ): ResolvedSandbox {

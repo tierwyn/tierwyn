@@ -1,12 +1,16 @@
 import { describe, it, expect } from 'vitest';
 import {
   isSandboxSetting,
+  isProjectSandboxSetting,
   isSandboxPath,
   lookupSandboxDefault,
   resolveSandbox,
+  sandboxChain,
   isAgentSandboxCapable,
   unionSandboxPaths,
   monotonicChildSandbox,
+  sanitiseProjectSandboxConfig,
+  defaultProjectSandboxConfig,
   type SandboxDefaultRow,
   type SandboxResolveInput,
 } from './sandbox.js';
@@ -304,5 +308,135 @@ describe('unionSandboxPaths (host ∪ project, ro wins)', () => {
       [{ path: '/opt/models', mode: 'rw' }],
     );
     expect(out).toEqual([{ path: '/opt/models', mode: 'rw', from: 'project', status: 'ok' }]);
+  });
+});
+
+describe('project custom sandbox', () => {
+  it('isProjectSandboxSetting accepts on, off, custom and rejects others', () => {
+    expect(isProjectSandboxSetting('on')).toBe(true);
+    expect(isProjectSandboxSetting('off')).toBe(true);
+    expect(isProjectSandboxSetting('custom')).toBe(true);
+    expect(isProjectSandboxSetting('bogus')).toBe(false);
+    expect(isProjectSandboxSetting(null)).toBe(false);
+    expect(isSandboxSetting('custom')).toBe(false);
+  });
+
+  it('resolves project custom to on, explicit, source project', () => {
+    expect(resolveSandbox(input({
+      conv: null,
+      project: 'custom',
+      hostId: 'hub',
+      agentType: 'claude-code',
+      settings: { global: false, defaults: [] },
+    }))).toEqual({ on: true, source: 'project', wanted: true });
+  });
+
+  it('conversation on stays on and conversation off turns off under project custom', () => {
+    expect(resolveSandbox(input({
+      conv: 'on',
+      project: 'custom',
+      hostId: 'hub',
+      agentType: 'claude-code',
+      settings: { global: false, defaults: [] },
+    }))).toEqual({ on: true, source: 'conversation', wanted: true });
+
+    expect(resolveSandbox(input({
+      conv: 'off',
+      project: 'custom',
+      hostId: 'hub',
+      agentType: 'claude-code',
+      settings: { global: false, defaults: [] },
+    }))).toEqual({ on: false, source: 'conversation', wanted: false });
+  });
+
+  it('explicit project custom + incapable does not fall back to unsandboxed', () => {
+    expect(resolveSandbox(input({
+      project: 'custom',
+      hostId: 'hub',
+      agentType: 'claude-code',
+      settings: { global: false, defaults: [] },
+      capable: { ok: false, reason: 'bubblewrap unavailable on hub' },
+    }))).toEqual({
+      on: true,
+      source: 'project',
+      wanted: true,
+      reason: 'bubblewrap unavailable on hub',
+    });
+  });
+
+  it('sandboxChain preserves custom on the project tier', () => {
+    const chain = sandboxChain(input({
+      project: 'custom',
+      hostId: 'hub',
+      agentType: 'claude-code',
+    }));
+    expect(chain.find((c) => c.tier === 'project')?.value).toBe('custom');
+  });
+
+  it('sanitiseProjectSandboxConfig accepts baseline and normalises masks/rules', () => {
+    expect(sanitiseProjectSandboxConfig(defaultProjectSandboxConfig())).toEqual({
+      ok: true,
+      value: {
+        networkMode: 'host',
+        network: { public: false, private: false, localRules: [] },
+        masks: [],
+      },
+    });
+
+    expect(sanitiseProjectSandboxConfig({
+      networkMode: 'host',
+      network: { public: false, private: false, localRules: [] },
+      masks: [' .env ', '', '*.pem', '.env'],
+    })).toEqual({
+      ok: true,
+      value: {
+        networkMode: 'host',
+        network: { public: false, private: false, localRules: [] },
+        masks: ['.env', '*.pem'],
+      },
+    });
+
+    expect(sanitiseProjectSandboxConfig({
+      networkMode: 'controlled',
+      network: {
+        public: false,
+        private: true,
+        localRules: [{ dest: '192.168.1.50', ports: '8080, 5432' }],
+        allowHosts: ['Registry.NPMJS.org'],
+      },
+      masks: ['secrets/'],
+    })).toEqual({
+      ok: true,
+      value: {
+        networkMode: 'controlled',
+        network: {
+          public: false,
+          private: true,
+          localRules: [{ dest: '192.168.1.50', ports: '5432,8080' }],
+          allowHosts: ['registry.npmjs.org'],
+        },
+        masks: ['secrets/'],
+      },
+    });
+  });
+
+  it('sanitiseProjectSandboxConfig rejects invalid configs, modes, masks, and network rules', () => {
+    expect(sanitiseProjectSandboxConfig(null)).toEqual({ ok: false, error: 'invalid_config' });
+    expect(sanitiseProjectSandboxConfig('host')).toEqual({ ok: false, error: 'invalid_config' });
+    expect(sanitiseProjectSandboxConfig([])).toEqual({ ok: false, error: 'invalid_config' });
+    expect(sanitiseProjectSandboxConfig({ networkMode: 'bogus' })).toEqual({ ok: false, error: 'bad_network_mode' });
+    expect(sanitiseProjectSandboxConfig({ networkMode: 'host', network: 'bad' })).toEqual({ ok: false, error: 'bad_network' });
+    expect(sanitiseProjectSandboxConfig({ networkMode: 'host', masks: '.env' })).toEqual({ ok: false, error: 'bad_masks' });
+    expect(sanitiseProjectSandboxConfig({ networkMode: 'host', masks: [123] })).toEqual({ ok: false, error: 'bad_masks' });
+    expect(sanitiseProjectSandboxConfig({
+      networkMode: 'controlled',
+      network: { public: false, private: true, localRules: [] },
+      masks: [],
+    })).toEqual({ ok: false, error: 'local_needs_rule' });
+    expect(sanitiseProjectSandboxConfig({
+      networkMode: 'controlled',
+      network: { public: false, private: false, localRules: [], allowHosts: ['http://bad'] },
+      masks: [],
+    })).toMatchObject({ ok: false, error: 'site_bad_host', index: 0 });
   });
 });

@@ -1,8 +1,8 @@
 import { randomUUID } from 'crypto';
 import { join } from 'path';
 import type { Database } from 'better-sqlite3';
-import type { AgentSearchScopeSetting, IsolationSettings, Project, SandboxPath, SandboxSetting } from '@tierwyn/shared';
-import { ISOLATION_DEFAULTS, parseSandboxPathList, sanitiseIsolation } from '@tierwyn/shared';
+import type { AgentSearchScopeSetting, IsolationSettings, Project, ProjectSandboxConfig, ProjectSandboxSetting, SandboxPath } from '@tierwyn/shared';
+import { ISOLATION_DEFAULTS, isProjectSandboxSetting, parseSandboxPathList, sanitiseIsolation, sanitiseProjectSandboxConfig } from '@tierwyn/shared';
 
 import { parsePresetIdCell, serialisePresetIds } from './rulePresets.js';
 import { getTtsRecordingsDir } from './ttsRecordings.js';
@@ -20,6 +20,7 @@ interface Row {
   trust_repo_config?: number | null;
   sandbox?: string | null;
   sandbox_paths?: string | null;
+  sandbox_custom?: string | null;
   agent_search_scope?: string | null;
   kind?: string | null;
   isolation?: string | null;
@@ -40,7 +41,7 @@ function toProject(r: Row): Project {
     })(),
     ...(r.remote_host_id ? { remoteHostId: r.remote_host_id } : {}),
     trustRepoConfig: r.trust_repo_config === 1,
-    ...(r.sandbox === 'on' || r.sandbox === 'off' ? { sandbox: r.sandbox } : {}),
+    ...(isProjectSandboxSetting(r.sandbox) ? { sandbox: r.sandbox } : {}),
     ...(r.agent_search_scope === 'off' || r.agent_search_scope === 'project' || r.agent_search_scope === 'all'
       ? { agentSearchScope: r.agent_search_scope } : {}),
     ...(() => {
@@ -48,6 +49,15 @@ function toProject(r: Row): Project {
       try {
         const parsed = parseSandboxPathList(JSON.parse(r.sandbox_paths));
         return parsed.ok && parsed.paths?.length ? { sandboxPaths: parsed.paths } : {};
+      } catch {
+        return {};
+      }
+    })(),
+    ...(() => {
+      if (!r.sandbox_custom) return {};
+      try {
+        const parsed = sanitiseProjectSandboxConfig(JSON.parse(r.sandbox_custom));
+        return parsed.ok ? { sandboxCustom: parsed.value } : {};
       } catch {
         return {};
       }
@@ -110,10 +120,21 @@ export function getProject(db: Database, id: string): Project | undefined {
 export function updateProject(
   db: Database,
   id: string,
-  patch: { name?: string; rootPath?: string; rules?: string | null; rulePresetIds?: string[] | null; trustRepoConfig?: boolean | null; sandbox?: SandboxSetting | null; sandboxPaths?: SandboxPath[] | null; agentSearchScope?: AgentSearchScopeSetting | null },
+  patch: {
+    name?: string;
+    rootPath?: string;
+    rules?: string | null;
+    rulePresetIds?: string[] | null;
+    trustRepoConfig?: boolean | null;
+    sandbox?: ProjectSandboxSetting | null;
+    sandboxPaths?: SandboxPath[] | null;
+    sandboxCustom?: ProjectSandboxConfig | null;
+    agentSearchScope?: AgentSearchScopeSetting | null;
+  },
 ): Project | undefined {
-  const existing = getProject(db, id);
-  if (!existing) return undefined;
+  const existingRow = db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as Row | undefined;
+  if (!existingRow) return undefined;
+  const existing = toProject(existingRow);
   const name = patch.name ?? existing.name;
   const rootPath = patch.rootPath ?? existing.rootPath;
   const rules = Object.prototype.hasOwnProperty.call(patch, 'rules')
@@ -131,11 +152,14 @@ export function updateProject(
   const sandboxPaths = Object.prototype.hasOwnProperty.call(patch, 'sandboxPaths')
     ? (patch.sandboxPaths ? JSON.stringify(patch.sandboxPaths) : null)
     : (existing.sandboxPaths ? JSON.stringify(existing.sandboxPaths) : null);
+  const sandboxCustom = Object.prototype.hasOwnProperty.call(patch, 'sandboxCustom')
+    ? (patch.sandboxCustom ? JSON.stringify(patch.sandboxCustom) : null)
+    : (existingRow.sandbox_custom ?? null);
   const agentSearchScope = Object.prototype.hasOwnProperty.call(patch, 'agentSearchScope')
     ? (patch.agentSearchScope ?? null)
     : (existing.agentSearchScope ?? null);
-  db.prepare('UPDATE projects SET name = ?, root_path = ?, rules = ?, rule_preset_ids = ?, trust_repo_config = ?, sandbox = ?, sandbox_paths = ?, agent_search_scope = ? WHERE id = ?')
-    .run(name, rootPath, rules, rulePresetIds, trustRepoConfig, sandbox, sandboxPaths, agentSearchScope, id);
+  db.prepare('UPDATE projects SET name = ?, root_path = ?, rules = ?, rule_preset_ids = ?, trust_repo_config = ?, sandbox = ?, sandbox_paths = ?, sandbox_custom = ?, agent_search_scope = ? WHERE id = ?')
+    .run(name, rootPath, rules, rulePresetIds, trustRepoConfig, sandbox, sandboxPaths, sandboxCustom, agentSearchScope, id);
   return getProject(db, id);
 }
 

@@ -42,6 +42,7 @@ import { getSandboxSettings } from '../repositories/sandboxSettings.js';
 import { sandboxCapability } from '../sandbox/capability.js';
 import { dbPathFromEnv } from '../config/env.js';
 import { annotateEffectivePaths, hubDataDir, hubTierwynRoot } from '../sandbox/customPaths.js';
+import { inspectProjectMasks } from '../super/masks.js';
 import { catalogue } from '../catalogue.js';
 import { describeSandboxAccess } from '../isolated/access.js';
 import { getIsolatedByConversationId } from '../repositories/isolated.js';
@@ -864,11 +865,38 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
       agentType: last?.agentId,
       model: last?.agentModelId ? catalogue.getProfile(last.agentModelId)?.model : undefined,
     });
+    const resolvedSandbox = resolveSandbox(input);
+    const customActive = !isolated && resolvedSandbox.on && project.sandbox === 'custom' && !project.remoteHostId;
+    const custom = customActive
+      ? (() => {
+        if (!project.sandboxCustom) {
+          return {
+            config: null,
+            maskedCount: 0,
+            maskedFilesCount: 0,
+            maskedDirsCount: 0,
+            trackedMatches: [] as string[],
+            invalid: true as const,
+          };
+        }
+        const scanRoot = conversation.workdirPath ?? project.rootPath;
+        const info = inspectProjectMasks(scanRoot, project.sandboxCustom.masks, { projectName: project.name });
+        return {
+          config: project.sandboxCustom,
+          maskedCount: info.maskedCount,
+          maskedFilesCount: info.maskedFiles.length,
+          maskedDirsCount: info.maskedDirs.length,
+          trackedMatches: info.trackedMatches,
+          ...(info.limitError ? { limitError: info.limitError } : {}),
+        };
+      })()
+      : undefined;
     res.json({
-      resolved: resolveSandbox(input),
+      resolved: resolvedSandbox,
       chain: sandboxChain(input),
       paths,
       ...(isolated ? { isolated } : { network: 'host' as const }),
+      ...(custom ? { custom } : {}),
     });
   });
 

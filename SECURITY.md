@@ -584,6 +584,21 @@ Same-UID host caveat as Coordinator: bwrap is not a boundary against an unsandbo
 
 ---
 
+## Per-project custom sandbox
+
+Normal hub projects can enable **Custom** sandbox mode (`projects.sandbox = 'custom'`) to apply glob-based file masks inside the writable project checkout while keeping the normal project workflow (real checkout, `.git` read-only control files, `sandboxPaths`, and per-agent `$HOME` profile binds).
+
+- **What masks protect:** Matched files are overlaid with `/dev/null` (returning `Permission denied`, preventing reads and overwrites); matched directories are overlaid with an empty `tmpfs`. Control is cookie-only (`PATCH /projects/:id`), changes reap parked sessions, and missing or corrupt config fails closed before an adapter is created.
+- **What masks do not protect:**
+  - Committed secrets remain readable through git history (`git show`, `git log -p`).
+  - Files created after process launch are not masked until the next spawn.
+  - Skipped build/dependency trees (`node_modules`, `dist`, `build`, `target`, `.venv*`) are not descended during the mask walk.
+  - Hub-side features that read project files outside bwrap (such as prompt Enhance in project mode) do not apply bwrap masks.
+  - Example files (`*.example`, `*.sample`, `*.template`) and `.git/` are intentionally exempt from project masks.
+  - Network remains on the host namespace until controlled network mode ships in a later slice.
+
+---
+
 ## Development vs production
 
 | | Dev (repo `.env`) | Prod (`/etc/tierwyn/prod.env`) |

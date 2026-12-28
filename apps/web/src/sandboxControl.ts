@@ -3,6 +3,7 @@ import {
   isSandboxPath,
   resolveSandbox,
   type NodeHello,
+  type ProjectSandboxSetting,
   type SandboxDefaultRow,
   type SandboxPath,
   type SandboxSetting,
@@ -15,7 +16,7 @@ export type SandboxTriState = 'inherit' | 'on' | 'off';
 export interface SandboxControlInput {
   agentType: string | undefined;
   conv: SandboxSetting | null | undefined;
-  project: SandboxSetting | null | undefined;
+  project: ProjectSandboxSetting | null | undefined;
   settings: Pick<SandboxSettings, 'global' | 'defaults'>;
   /** 'hub' or a remote host id. */
   hostId: string;
@@ -104,8 +105,12 @@ export function sandboxOriginLabel(source: SandboxSource): string {
   }
 }
 
-export function sandboxEffectiveLabel(on: boolean, source: SandboxSource): string {
-  return `Sandbox: ${on ? 'on' : 'off'} (${sandboxOriginLabel(source)})`;
+/** Placeholder hint for project custom sandbox file masks (operator decision B5: never suggest `.env*`). */
+export const PROJECT_MASK_PLACEHOLDER = '.env, .env.local, *.pem, *.key, secrets/';
+
+export function sandboxEffectiveLabel(on: boolean, source: SandboxSource, custom = false): string {
+  const mode = on ? (custom ? 'custom' : 'on') : 'off';
+  return `Sandbox: ${mode} (${sandboxOriginLabel(source)})`;
 }
 
 export function projectSandboxInheritLabel(globalOn: boolean, overrideCount: number): string {
@@ -140,7 +145,9 @@ export function sandboxControlState(i: SandboxControlInput): SandboxControlState
   };
   const r = resolveSandbox(input);
   const inh = resolveSandbox({ ...input, conv: null });
-  const inheritLabel = `Inherit (${sandboxOriginLabel(inh.source)}: ${inh.on ? 'on' : 'off'})`;
+  const customActive = r.on && i.project === 'custom' && r.source !== 'node';
+  const inhCustom = inh.on && i.project === 'custom' && inh.source === 'project';
+  const inheritLabel = `Inherit (${sandboxOriginLabel(inh.source)}: ${inhCustom ? 'custom' : (inh.on ? 'on' : 'off')})`;
 
   let onDisabledReason: string | null = null;
   if (!i.supportedAgents.includes(i.agentType)) {
@@ -157,7 +164,7 @@ export function sandboxControlState(i: SandboxControlInput): SandboxControlState
 
   const locked = r.source === 'node';
   return {
-    label: sandboxEffectiveLabel(r.on, r.source),
+    label: sandboxEffectiveLabel(r.on, r.source, customActive),
     on: r.on,
     locked,
     onDisabledReason: locked ? null : onDisabledReason,

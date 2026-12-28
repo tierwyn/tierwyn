@@ -119,6 +119,28 @@ describe('buildProjectEditPatch', () => {
       { name: current.name, rootPath: current.rootPath, agentSearchScope: 'project' },
     )).toEqual({ ok: true, patch: null });
   });
+
+  it('includes sandboxCustom when sandbox is custom and omits it when switching away', () => {
+    const cfg = {
+      networkMode: 'host' as const,
+      network: { public: false, private: false, localRules: [] },
+      masks: ['.env', 'secrets/'],
+    };
+    expect(buildProjectEditPatch(
+      { ...current, sandbox: undefined, sandboxCustom: undefined },
+      { name: current.name, rootPath: current.rootPath, sandbox: 'custom', sandboxCustom: cfg },
+    )).toEqual({ ok: true, patch: { sandbox: 'custom', sandboxCustom: cfg } });
+
+    expect(buildProjectEditPatch(
+      { ...current, sandbox: 'custom', sandboxCustom: cfg },
+      { name: current.name, rootPath: current.rootPath, sandbox: 'on', sandboxCustom: cfg },
+    )).toEqual({ ok: true, patch: { sandbox: 'on' } });
+
+    expect(buildProjectEditPatch(
+      { ...current, sandbox: 'custom', sandboxCustom: cfg },
+      { name: current.name, rootPath: current.rootPath, sandbox: 'custom', sandboxCustom: cfg },
+    )).toEqual({ ok: true, patch: null });
+  });
 });
 
 describe('splitProjectEdit', () => {

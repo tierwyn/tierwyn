@@ -416,6 +416,8 @@ export interface SessionRecord {
   superGrantFp?: string;
   /** Isolation JSON + grants + profile fingerprint; parked adoption requires equality. */
   isolationFp?: string;
+  /** Project custom sandbox fingerprint; empty string for non-Custom projects. */
+  projectSandboxFp?: string;
 }
 
 /** ponytail: codex binds effort per turn via turn/start.effort (0.171), but that
@@ -662,7 +664,18 @@ function liveAdapterOpts(
   db: ReturnType<typeof getDb>,
   agentType: string,
   view?: (hostId: string) => RemoteHostView | undefined,
-): { interactionMode: 'bypass' | 'questions' | 'prompt'; sandbox: boolean; resolved: ResolvedSandbox; remoteHostId?: string; sandboxPaths?: SandboxPath[]; pathNotice?: string } {
+): {
+  interactionMode: 'bypass' | 'questions' | 'prompt';
+  sandbox: boolean;
+  resolved: ResolvedSandbox;
+  remoteHostId?: string;
+  sandboxPaths?: SandboxPath[];
+  sandboxMasks?: string[];
+  sandboxProjectName?: string;
+  projectSandboxFp: string;
+  customError?: string;
+  pathNotice?: string;
+} {
   const hostId = project.remoteHostId ?? 'hub';
   const hello = project.remoteHostId ? view?.(project.remoteHostId)?.hello : undefined;
   const resolved = resolveSandboxFor(db, conv ?? {}, project, agentType, sandboxCapability(hostId, agentType, hello));
@@ -681,12 +694,32 @@ function liveAdapterOpts(
   } else if (rawPaths.length) {
     sandboxPaths = rawPaths;
   }
+  const customActive = resolved.on && project.sandbox === 'custom' && project.kind !== 'isolated';
+  let customError: string | undefined;
+  if (customActive) {
+    if (project.remoteHostId) {
+      customError = 'Custom sandbox is not supported on remote-host projects yet.';
+    } else if (!project.sandboxCustom) {
+      customError = 'Project custom sandbox configuration is missing or invalid. Re-save the project sandbox settings.';
+    } else if (project.sandboxCustom.networkMode === 'controlled') {
+      customError = 'Controlled network mode is not supported in this build.';
+    }
+  }
+  const projectSandboxFp = customActive
+    ? (project.sandboxCustom ? JSON.stringify(project.sandboxCustom) : 'invalid')
+    : '';
+  const sandboxMasks = customActive && !customError && project.sandboxCustom?.masks.length
+    ? project.sandboxCustom.masks
+    : undefined;
   return {
     interactionMode,
     sandbox: resolved.on,
     resolved,
     ...(project.remoteHostId ? { remoteHostId: project.remoteHostId } : {}),
     ...(sandboxPaths?.length ? { sandboxPaths } : {}),
+    ...(sandboxMasks?.length ? { sandboxMasks, sandboxProjectName: project.name } : {}),
+    projectSandboxFp,
+    ...(customError ? { customError } : {}),
     ...(pathNotice ? { pathNotice } : {}),
   };
 }
@@ -712,6 +745,7 @@ function toFactoryOpts(o: ReturnType<typeof liveAdapterOpts>, conversationId: st
     sandbox: o.sandbox,
     ...(o.remoteHostId ? { remoteHostId: o.remoteHostId } : {}),
     ...(o.sandboxPaths?.length ? { sandboxPaths: o.sandboxPaths } : {}),
+    ...(o.sandboxMasks?.length ? { sandboxMasks: o.sandboxMasks, sandboxProjectName: o.sandboxProjectName } : {}),
   };
 }
 
@@ -1322,7 +1356,7 @@ export class SessionManager {
     let record!: SessionRecord;
     const tempFiles: ReturnType<typeof writeTempAttachments> = [];
     let sandboxOn = false;
-    let superLaunchFailed: SuperError | IsolatedError | undefined;
+    let superLaunchFailed: SuperError | IsolatedError | Error | undefined;
     let inboxDecision: InboxResumeDecision | undefined;
     let hubProject = project;
     let cwd = input.cwd
@@ -1363,9 +1397,11 @@ export class SessionManager {
       const superFp = superParkedGrantFp(db, hubProject.id);
       const isoFp = isolatedParkedFp(db, hubProject, conv?.capabilityProfile);
       const sealed = superFp !== undefined || isoFp !== undefined;
-      const parkedSandboxOn = sealed
-        ? true
-        : liveAdapterOpts(effectiveMode, hubProject, conv, db, input.agent, this.deps.remoteHosts?.view).sandbox;
+      const parkedAdapterOpts = sealed
+        ? undefined
+        : liveAdapterOpts(effectiveMode, hubProject, conv, db, input.agent, this.deps.remoteHosts?.view);
+      const parkedSandboxOn = sealed ? true : parkedAdapterOpts!.sandbox;
+      const parkedProjSbFp = sealed ? '' : parkedAdapterOpts!.projectSandboxFp;
       const isSameTemplate = (parked.templateName ?? null) === (conv?.templateName ?? null)
         && (parked.templateHash ?? '') === getTemplateHash(currentTemplate)
         && (parked.tokenKind ?? entitlementKindTag(currentEnt)) === entitlementKindTag(currentEnt)
@@ -1377,6 +1413,7 @@ export class SessionManager {
         // WP-2.1: a parked session created under a different mode must be stopped, not adopted.
         && (parked.interactionMode ?? 'bypass') === effectiveMode
         && (parked.sandbox ?? false) === parkedSandboxOn
+        && (parked.projectSandboxFp ?? '') === parkedProjSbFp
         && (superFp === undefined || (parked.superGrantFp ?? '') === superFp)
         && (isoFp === undefined || (parked.isolationFp ?? '') === isoFp)
         // Effort is per-turn on codex but sticky inside a parked process: a changed
@@ -1515,6 +1552,27 @@ export class SessionManager {
       return;
     }
     const sealedLaunch = superState ?? isolatedState;
+    if (!sealedLaunch && adapterOpts.customError) {
+      superLaunchFailed = new Error(adapterOpts.customError);
+      if (!getConversation(db, input.conversationId)) return;
+      createSession(db, {
+        id: sessionId,
+        conversationId: input.conversationId,
+        agentId: input.agent,
+        agentModelId: input.profileId,
+      });
+      this.persistAndBroadcast(input.conversationId, {
+        type: 'error', sessionId, seq: 0, ts: Date.now(), sender: 'system',
+        agentProfileId: input.profileId,
+        payload: { message: adapterOpts.customError },
+      });
+      this.persistAndBroadcast(input.conversationId, {
+        type: 'status', sessionId, seq: 0, ts: Date.now(), sender: 'system',
+        agentProfileId: input.profileId,
+        payload: { status: 'error' },
+      });
+      return;
+    }
     sandboxOn = sealedLaunch ? true : adapterOpts.sandbox;
     adapter = registry.create(input.agent, isolatedState
       ? { interactionMode: adapterOpts.interactionMode, sandbox: true, isolated: isolatedState.launch }
@@ -1539,6 +1597,7 @@ export class SessionManager {
       model: input.model, profileId: input.profileId, adapter, startedAt: this.now(),
       interactionMode: effectiveMode,
       sandbox: sealedLaunch ? true : adapterOpts.sandbox,
+      projectSandboxFp: sealedLaunch ? '' : adapterOpts.projectSandboxFp,
       abortController: new AbortController(), started: false,
       steerQueue: [],
       injectable: profile.steer === true && typeof adapter.steer === 'function',
@@ -2445,7 +2504,7 @@ export class SessionManager {
     let record!: SessionRecord;
     const slashText = `/${input.name}${input.args ? ` ${input.args}` : ''}`;
     let cmdSandboxOn = false;
-    let superLaunchFailed: SuperError | IsolatedError | undefined;
+    let superLaunchFailed: SuperError | IsolatedError | Error | undefined;
     let inboxDecision: InboxResumeDecision | undefined;
     let hubProject = project;
     let cwd = input.cwd
@@ -2477,9 +2536,11 @@ export class SessionManager {
       const superFp = superParkedGrantFp(db, hubProject.id);
       const isoFp = isolatedParkedFp(db, hubProject, conv?.capabilityProfile);
       const sealed = superFp !== undefined || isoFp !== undefined;
-      const parkedSandboxOn = sealed
-        ? true
-        : liveAdapterOpts(effectiveMode, hubProject, conv, db, input.agent, this.deps.remoteHosts?.view).sandbox;
+      const parkedAdapterOpts = sealed
+        ? undefined
+        : liveAdapterOpts(effectiveMode, hubProject, conv, db, input.agent, this.deps.remoteHosts?.view);
+      const parkedSandboxOn = sealed ? true : parkedAdapterOpts!.sandbox;
+      const parkedProjSbFp = sealed ? '' : parkedAdapterOpts!.projectSandboxFp;
       const isSameTemplate = (parked.templateName ?? null) === (conv?.templateName ?? null)
         && (parked.templateHash ?? '') === getTemplateHash(currentTemplate)
         && (parked.tokenKind ?? entitlementKindTag(currentEnt)) === entitlementKindTag(currentEnt)
@@ -2491,6 +2552,7 @@ export class SessionManager {
         // WP-2.1: a parked session created under a different mode must be stopped, not adopted.
         && (parked.interactionMode ?? 'bypass') === effectiveMode
         && (parked.sandbox ?? false) === parkedSandboxOn
+        && (parked.projectSandboxFp ?? '') === parkedProjSbFp
         && (superFp === undefined || (parked.superGrantFp ?? '') === superFp)
         && (isoFp === undefined || (parked.isolationFp ?? '') === isoFp)
         // Effort is per-turn on codex but sticky inside a parked process: a changed
@@ -2624,6 +2686,27 @@ export class SessionManager {
       return;
     }
     const sealedLaunch = superState ?? isolatedState;
+    if (!sealedLaunch && cmdAdapterOpts.customError) {
+      superLaunchFailed = new Error(cmdAdapterOpts.customError);
+      if (!getConversation(db, input.conversationId)) return;
+      createSession(db, {
+        id: sessionId,
+        conversationId: input.conversationId,
+        agentId: input.agent,
+        agentModelId: input.profileId,
+      });
+      this.persistAndBroadcast(input.conversationId, {
+        type: 'error', sessionId, seq: 0, ts: Date.now(), sender: 'system',
+        agentProfileId: input.profileId,
+        payload: { message: cmdAdapterOpts.customError },
+      });
+      this.persistAndBroadcast(input.conversationId, {
+        type: 'status', sessionId, seq: 0, ts: Date.now(), sender: 'system',
+        agentProfileId: input.profileId,
+        payload: { status: 'error' },
+      });
+      return;
+    }
     cmdSandboxOn = sealedLaunch ? true : cmdAdapterOpts.sandbox;
     adapter = registry.create(input.agent, isolatedState
       ? { interactionMode: cmdAdapterOpts.interactionMode, sandbox: true, isolated: isolatedState.launch }
@@ -2648,6 +2731,7 @@ export class SessionManager {
       model: input.model, profileId: input.profileId, adapter, startedAt: this.now(),
       interactionMode: effectiveMode,
       sandbox: sealedLaunch ? true : cmdAdapterOpts.sandbox,
+      projectSandboxFp: sealedLaunch ? '' : cmdAdapterOpts.projectSandboxFp,
       abortController: new AbortController(), started: false,
       steerQueue: [],
       // Injectable adapters (pi, grok-build, hermes) need getNextSteer + injectable

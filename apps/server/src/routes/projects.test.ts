@@ -1,5 +1,6 @@
 import { describe, it, expect, afterAll } from 'vitest';
-import { existsSync, mkdtempSync, rmSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { execFileSync } from 'child_process';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import express from 'express';
@@ -259,7 +260,7 @@ describe('PATCH /projects/:id', () => {
     const { app, project } = boot();
     const res = await patch(app, `/projects/${project.id}`, { id: 'other' });
     expect(res.status).toBe(400);
-    expect(res.json.error).toBe('name, rootPath, rules, rulePresetIds, trustRepoConfig, sandbox, sandboxPaths, or agentSearchScope required');
+    expect(res.json.error).toBe('name, rootPath, rules, rulePresetIds, trustRepoConfig, sandbox, sandboxPaths, sandboxCustom, or agentSearchScope required');
   });
 
   it('ignores id in the body', async () => {
@@ -752,5 +753,118 @@ describe('GET /projects (Super hiding)', () => {
     expect(ids).toContain(normal.id);
     expect(ids).not.toContain(disabledSuper.projectId);
     expect(ids).not.toContain(enabledSuper.projectId);
+  });
+});
+
+describe('PATCH /projects/:id custom sandbox (release 1a)', () => {
+  it('writes baseline config when setting sandbox="custom" with no sandboxCustom', async () => {
+    const { app, project } = boot();
+    const res = await patch(app, `/projects/${project.id}`, { sandbox: 'custom' });
+    expect(res.status).toBe(200);
+    expect(res.json.project.sandbox).toBe('custom');
+    expect(res.json.project.sandboxCustom).toEqual({
+      networkMode: 'host',
+      network: { public: false, private: false, localRules: [] },
+      masks: [],
+    });
+  });
+
+  it('accepts masks, preserves config across Custom -> On -> Custom, and reaps parked sessions', async () => {
+    const reaped: string[] = [];
+    let convId = '';
+    const { app, db, project } = boot(undefined, {
+      sessions: {
+        activeSessions: () => (convId ? [{ id: 's1', conversationId: convId, steerQueue: [] }] : []),
+        reapParkedSessions: async (cid) => { reaped.push(cid); },
+      },
+    });
+    const conv = createConversation(db, { projectId: project.id, title: 'c' });
+    convId = conv.id;
+
+    const r1 = await patch(app, `/projects/${project.id}`, {
+      sandbox: 'custom',
+      sandboxCustom: {
+        networkMode: 'host',
+        network: { public: false, private: false, localRules: [] },
+        masks: ['.env', 'secrets/'],
+      },
+    });
+    expect(r1.status).toBe(200);
+    expect(r1.json.project.sandboxCustom.masks).toEqual(['.env', 'secrets/']);
+    expect(reaped).toEqual([conv.id]);
+
+    const r2 = await patch(app, `/projects/${project.id}`, { sandbox: 'on' });
+    expect(r2.status).toBe(200);
+    expect(r2.json.project.sandbox).toBe('on');
+    expect(r2.json.project.sandboxCustom.masks).toEqual(['.env', 'secrets/']);
+
+    const r3 = await patch(app, `/projects/${project.id}`, { sandbox: 'custom' });
+    expect(r3.status).toBe(200);
+    expect(r3.json.project.sandbox).toBe('custom');
+    expect(r3.json.project.sandboxCustom.masks).toEqual(['.env', 'secrets/']);
+  });
+
+  it('does not overwrite a corrupt sandbox_custom on an unrelated PATCH when already custom (M1)', async () => {
+    const { app, db, project } = boot();
+    db.prepare(`UPDATE projects SET sandbox = 'custom', sandbox_custom = '{bad-json' WHERE id = ?`).run(project.id);
+
+    const res = await patch(app, `/projects/${project.id}`, { name: 'Renamed' });
+    expect(res.status).toBe(200);
+    expect(res.json.project.name).toBe('Renamed');
+    expect(res.json.project.sandbox).toBe('custom');
+    expect(res.json.project.sandboxCustom).toBeUndefined();
+
+    const row = db.prepare(`SELECT sandbox_custom FROM projects WHERE id = ?`).get(project.id) as { sandbox_custom: string };
+    expect(row.sandbox_custom).toBe('{bad-json');
+  });
+
+  it('rejects controlled networkMode, null sandboxCustom on custom, and remote-host custom with 400', async () => {
+    const { app, db, project } = boot();
+    const rCtrl = await patch(app, `/projects/${project.id}`, {
+      sandbox: 'custom',
+      sandboxCustom: {
+        networkMode: 'controlled',
+        network: { public: false, private: false, localRules: [] },
+        masks: [],
+      },
+    });
+    expect(rCtrl.status).toBe(400);
+
+    const rNull = await patch(app, `/projects/${project.id}`, {
+      sandbox: 'custom',
+      sandboxCustom: null,
+    });
+    expect(rNull.status).toBe(400);
+
+    const host = trustedHost(db, 'rem');
+    const remProj = createProject(db, { name: 'Rem', rootPath: '/work/rem', remoteHostId: host.id });
+    const rRem = await patch(app, `/projects/${remProj.id}`, { sandbox: 'custom' });
+    expect(rRem.status).toBe(400);
+  });
+
+  it('POST /projects/:id/sandbox/masks/preview returns maskedCount and trackedMatches, excluding .env.example', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tierwyn-mask-prev-'));
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: dir });
+      writeFileSync(join(dir, '.env'), 'SECRET=1');
+      writeFileSync(join(dir, '.env.example'), 'EXAMPLE=1');
+      writeFileSync(join(dir, 'tracked.key'), 'KEY=1');
+      mkdirSync(join(dir, 'secrets'));
+      writeFileSync(join(dir, 'secrets/a.txt'), 'A');
+      execFileSync('git', ['add', '.env.example', 'tracked.key', 'secrets/a.txt'], { cwd: dir });
+
+      const { app, db } = boot();
+      const proj = createProject(db, { name: 'GitProj', rootPath: dir });
+      const res = await request(app, 'POST', `/projects/${proj.id}/sandbox/masks/preview`, {
+        masks: ['.env*', '*.key', 'secrets/'],
+      });
+      expect(res.status).toBe(200);
+      expect(res.json.maskedCount).toBe(3); // .env, tracked.key, secrets/
+      expect(res.json.trackedMatches).toContain('tracked.key');
+      expect(res.json.trackedMatches).toContain('secrets/a.txt');
+      expect(res.json.trackedMatches).not.toContain('.env.example');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

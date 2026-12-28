@@ -67,4 +67,43 @@ describe('projects repository', () => {
     expect(updateProject(db, p.id, { name: 'Tierwyn Prod' })?.rootPath).toBe('/home/x/Projects/Tierwyn');
     expect(updateProject(db, p.id, { rootPath: '/tmp/other' })?.name).toBe('Tierwyn Prod');
   });
+
+  it('round-trips custom sandbox config and preserves it across Custom -> On -> Custom', () => {
+    const db = freshDb();
+    const p = createProject(db, { name: 'Sec', rootPath: '/tmp/sec' });
+    const cfg = {
+      networkMode: 'host' as const,
+      network: { public: false, private: false, localRules: [] },
+      masks: ['.env', 'secrets/'],
+    };
+
+    const custom = updateProject(db, p.id, { sandbox: 'custom', sandboxCustom: cfg });
+    expect(custom?.sandbox).toBe('custom');
+    expect(custom?.sandboxCustom).toEqual(cfg);
+
+    const presetOn = updateProject(db, p.id, { sandbox: 'on' });
+    expect(presetOn?.sandbox).toBe('on');
+    expect(presetOn?.sandboxCustom).toEqual(cfg);
+
+    const backToCustom = updateProject(db, p.id, { sandbox: 'custom' });
+    expect(backToCustom?.sandbox).toBe('custom');
+    expect(backToCustom?.sandboxCustom).toEqual(cfg);
+  });
+
+  it('keeps sandbox="custom" with no sandboxCustom when stored JSON is corrupt', () => {
+    const db = freshDb();
+    const p = createProject(db, { name: 'Bad', rootPath: '/tmp/bad' });
+    db.prepare('UPDATE projects SET sandbox = ?, sandbox_custom = ? WHERE id = ?')
+      .run('custom', '{not-json', p.id);
+
+    const loaded = getProject(db, p.id);
+    expect(loaded?.sandbox).toBe('custom');
+    expect(loaded?.sandboxCustom).toBeUndefined();
+
+    db.prepare('UPDATE projects SET sandbox_custom = ? WHERE id = ?')
+      .run(JSON.stringify({ networkMode: 'bogus', network: {}, masks: [] }), p.id);
+    const loaded2 = getProject(db, p.id);
+    expect(loaded2?.sandbox).toBe('custom');
+    expect(loaded2?.sandboxCustom).toBeUndefined();
+  });
 });

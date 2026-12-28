@@ -13,6 +13,8 @@ import { dbPathFromEnv } from '../config/env.js';
 import { escalateKill } from '../adapters/escalateKill.js';
 import { applyAgyFileTokenEnv } from '../adapters/antigravity/fileToken.js';
 import { TEMP_ATTACHMENTS_DIR } from '../imageHelper.js';
+import { collectMaskedPaths } from '../super/masks.js';
+import { SuperError } from '../super/errors.js';
 
 export type SpawnLike = typeof spawn;
 
@@ -67,7 +69,8 @@ export type SandboxErrorCode =
   | 'sandbox_unsupported_agent'
   | 'sandbox_no_cwd'
   | 'sandbox_path_missing'
-  | 'sandbox_path_denied';
+  | 'sandbox_path_denied'
+  | 'sandbox_mask_limit';
 
 export class SandboxError extends Error {
   name = 'SandboxError';
@@ -111,6 +114,9 @@ export interface BwrapInput {
   listDir?: (dir: string) => string[];
   /** Injectable for tests (default realpathSync; on throw, skip the arg). */
   realpath?: (p: string) => string;
+  /** Project-custom mask overlays inside cwd (non-isolated mode). */
+  maskedFiles?: string[];
+  maskedDirs?: string[];
   /** Isolated / Super bwrap shape: netns, ro grants, rw space, socket binds. */
   isolated?: IsolatedBwrapSpec;
   /** Super alias for `isolated`. */
@@ -745,6 +751,23 @@ export function buildBwrapArgv(i: BwrapInput): string[] {
     argv.push('--ro-bind', '/dev/null', join(cwd, '.env'));
   }
 
+  // Project-custom mask overlays inside cwd (after customPaths and .git binds, before remount-ro).
+  if (!superSpec && (i.maskedFiles?.length || i.maskedDirs?.length)) {
+    const cwdReal = tryRealpath(cwd, realpath) ?? cwd;
+    for (const f of i.maskedFiles ?? []) {
+      const target = rebaseUnderRoot(f, cwdReal, cwd);
+      if (!strictlyInside(target, cwd)) continue;
+      if (pathEqualOrInside(target, dotGit)) continue;
+      argv.push('--ro-bind', '/dev/null', target);
+    }
+    for (const d of i.maskedDirs ?? []) {
+      const target = rebaseUnderRoot(d, cwdReal, cwd);
+      if (!strictlyInside(target, cwd)) continue;
+      if (pathEqualOrInside(target, dotGit)) continue;
+      argv.push('--tmpfs', target);
+    }
+  }
+
   if (superSpec) {
     const projects = [...superSpec.roProjects].sort(
       (a, b) => normAbs(a.root).length - normAbs(b.root).length,
@@ -1065,6 +1088,10 @@ export type SandboxSpawnExtras = {
   extraRo?: string[];
   /** This conversation's plugin-output shard under the masked data dir. */
   artifactsDir?: string;
+  /** Project-custom mask globs scanned inside cwd on each spawn. */
+  masks?: readonly string[];
+  /** Project name for mask limit error messages. */
+  projectName?: string;
   isolated?: IsolatedSandboxLaunch;
   /** Super alias for `isolated`. */
   superSandbox?: IsolatedSandboxLaunch;
@@ -1182,6 +1209,32 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
       } catch { /* best-effort; buildBwrapArgv skips the bind if absent */ }
     }
 
+    let maskedFiles: string[] | undefined;
+    let maskedDirs: string[] | undefined;
+    if (!isolated && extras?.masks?.length) {
+      let scanRoot = cwd;
+      try {
+        scanRoot = realpathSync(cwd);
+      } catch {
+        scanRoot = cwd;
+      }
+      try {
+        const collected = collectMaskedPaths(scanRoot, extras.masks, {
+          alwaysMasks: [],
+          ignoreGit: true,
+          errorPrefix: 'Project sandbox cannot start',
+          context: extras.projectName ? { projectName: extras.projectName } : undefined,
+        });
+        maskedFiles = collected.maskedFiles;
+        maskedDirs = collected.maskedDirs;
+      } catch (e) {
+        if (e instanceof SuperError && e.code === 'mask_walk_limit') {
+          throw new SandboxError('sandbox_mask_limit', e.message);
+        }
+        throw e;
+      }
+    }
+
     const bwrapArgv = buildBwrapArgv({
       cmd: spawnCmd,
       args: spawnArgs,
@@ -1198,6 +1251,8 @@ export function sandboxSpawnFor(agent: string | undefined, extras?: SandboxSpawn
       agentType: agent,
       roots: extras?.roots,
       extraDeny: extras?.extraDeny,
+      ...(maskedFiles?.length ? { maskedFiles } : {}),
+      ...(maskedDirs?.length ? { maskedDirs } : {}),
       ...(isolated ? { isolated: isolated.spec } : {}),
     });
 

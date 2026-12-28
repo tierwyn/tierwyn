@@ -281,6 +281,7 @@ export function SandboxAccessBody({
 
   const sandboxOn = Boolean(data.resolved?.on);
   const customPaths = data.paths ?? [];
+  const custom = data.custom;
 
   return (
     <div className="pa-sandbox-body">
@@ -288,14 +289,16 @@ export function SandboxAccessBody({
         <div className="pa-sandbox-heading">Sandbox</div>
         <div className="pa-sandbox-list">
           <div>
-            Sandbox: {sandboxOn ? `On (${data.resolved?.source ?? 'bwrap'})` : 'Off'}
+            Sandbox: {sandboxOn ? `${custom ? 'Custom' : 'On'} (${data.resolved?.source ?? 'bwrap'})` : 'Off'}
           </div>
           {data.resolved?.reason && (
             <div className="pa-sandbox-muted">{data.resolved.reason}</div>
           )}
           {sandboxOn && (
             <div className="pa-sandbox-muted">
-              Preset bubblewrap sandbox for project conversations.
+              {custom
+                ? 'Custom bubblewrap sandbox for project conversations.'
+                : 'Preset bubblewrap sandbox for project conversations.'}
             </div>
           )}
         </div>
@@ -330,6 +333,36 @@ export function SandboxAccessBody({
                 )}
               </div>
             ))}
+            {custom && (
+              custom.invalid ? (
+                <div className="pa-sandbox-warn">
+                  Custom sandbox configuration is missing or invalid. Re-save the project sandbox settings.
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <span className="pa-sandbox-mode is-masked">masked</span>
+                    {' · Project masks: '}
+                    {custom.config?.masks.length ? (
+                      <>
+                        <span>{custom.config.masks.join(', ')}</span>
+                        <span className="pa-sandbox-muted"> · {custom.maskedCount} masked</span>
+                      </>
+                    ) : (
+                      <span className="pa-sandbox-muted">none</span>
+                    )}
+                  </div>
+                  {custom.limitError && (
+                    <div className="pa-sandbox-warn">{custom.limitError}</div>
+                  )}
+                  {custom.trackedMatches.length > 0 && (
+                    <div className="pa-sandbox-warn">
+                      Tracked git files matched: {custom.trackedMatches.join(', ')}
+                    </div>
+                  )}
+                </>
+              )
+            )}
             <div>
               <span className="pa-sandbox-mode is-ro">ro</span>
               {' · System binaries & libraries'}

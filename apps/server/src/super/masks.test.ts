@@ -78,10 +78,61 @@ describe('collectMaskedPaths', () => {
       expect(e).toBeInstanceOf(SuperError);
       const err = e as SuperError;
       expect(err.code).toBe('mask_walk_limit');
-      expect(err.message).toContain('project "Demo"');
+      expect(err.message).toContain('Coordinator cannot start: project "Demo"');
       expect(err.message).toContain(root);
       expect(err.message).toMatch(/limit 3/);
       expect(err.extra?.visited).toBeGreaterThan(3);
     }
+  });
+
+  it('project mode ignores .git paths and uses project error prefix', () => {
+    mkdirSync(join(root, '.git'));
+    writeFileSync(join(root, '.git/config'), '[core]');
+    writeFileSync(join(root, '.env'), 'SECRET=1');
+    writeFileSync(join(root, '.env.local'), 'SECRET=2');
+
+    const { maskedFiles, maskedDirs } = collectMaskedPaths(root, ['.env*', '.git/', 'config', '.*'], {
+      alwaysMasks: [],
+      ignoreGit: true,
+      errorPrefix: 'Project sandbox cannot start',
+    });
+    expect(maskedFiles.some((f) => f.includes('.git'))).toBe(false);
+    expect(maskedDirs.some((d) => d.includes('.git'))).toBe(false);
+    expect(maskedFiles.sort()).toEqual([join(root, '.env'), join(root, '.env.local')].sort());
+
+    for (let i = 0; i < 6; i++) writeFileSync(join(root, `extra${i}.txt`), 'x');
+    try {
+      collectMaskedPaths(root, ['.env'], {
+        limit: 3,
+        alwaysMasks: [],
+        ignoreGit: true,
+        errorPrefix: 'Project sandbox cannot start',
+        context: { projectName: 'MyApp' },
+      });
+      expect.unreachable('should have thrown');
+    } catch (e) {
+      expect(e).toBeInstanceOf(SuperError);
+      expect((e as SuperError).message).toContain('Project sandbox cannot start: project "MyApp"');
+    }
+  });
+
+  it('never masks example, sample, or template files even under .env* or broad globs', () => {
+    writeFileSync(join(root, '.env'), 'SECRET=1');
+    writeFileSync(join(root, '.env.local'), 'SECRET=2');
+    writeFileSync(join(root, '.env.example'), 'EXAMPLE=1');
+    writeFileSync(join(root, '.env.sample'), 'SAMPLE=1');
+    writeFileSync(join(root, '.env.template'), 'TEMPLATE=1');
+    writeFileSync(join(root, 'keys.pem.example'), 'EX');
+    writeFileSync(join(root, 'keys.pem'), 'REAL');
+
+    const { maskedFiles } = collectMaskedPaths(root, ['.env*', '*.pem*'], {
+      alwaysMasks: [],
+      ignoreGit: true,
+    });
+    expect(maskedFiles.sort()).toEqual([
+      join(root, '.env'),
+      join(root, '.env.local'),
+      join(root, 'keys.pem'),
+    ].sort());
   });
 });

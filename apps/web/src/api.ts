@@ -2464,6 +2464,24 @@ export interface IsolatedSandboxAccess {
   liveDiffers: boolean;
 }
 
+export interface ProjectSandboxCustomAccess {
+  config: import('@tierwyn/shared').ProjectSandboxConfig | null;
+  maskedCount: number;
+  maskedFilesCount: number;
+  maskedDirsCount: number;
+  trackedMatches: string[];
+  limitError?: string;
+  invalid?: true;
+}
+
+export interface ProjectSandboxMaskPreview {
+  maskedCount: number;
+  maskedFilesCount: number;
+  maskedDirsCount: number;
+  trackedMatches: string[];
+  limitError?: string;
+}
+
 export interface ConversationSandboxResponse {
   isolated?: IsolatedSandboxAccess;
   resolved?: {
@@ -2474,6 +2492,18 @@ export interface ConversationSandboxResponse {
   };
   paths?: EffectivePath[];
   network?: 'host';
+  custom?: ProjectSandboxCustomAccess;
+}
+
+export function previewProjectSandboxMasks(
+  projectId: string,
+  masks: string[],
+  _signal?: AbortSignal,
+): Promise<ProjectSandboxMaskPreview> {
+  return postJson<ProjectSandboxMaskPreview>(
+    `/projects/${encodeURIComponent(projectId)}/sandbox/masks/preview`,
+    { masks },
+  );
 }
 
 export interface AssistantUsage {

@@ -110,10 +110,10 @@ ok(/port:\s*4173/.test(readFileSync(join(root, 'apps/web/vite.config.ts'), 'utf8
 // and shared must build first or apps/web bakes a stale TIERWYN_VERSION (0.2.0 release).
 ok(JSON.stringify(rootPkg.workspaces) === JSON.stringify(['packages/shared', 'apps/server', 'apps/web']),
   `fact monorepo_workspaces: package.json:12 is now ${JSON.stringify(rootPkg.workspaces)}`);
-// latest_registered_migration_version = 13 (013_super_note_check).
-// next_migration_version = 14. Content pins, not line numbers.
+// latest_registered_migration_version = 14 (014_project_custom_sandbox).
+// next_migration_version = 15. Content pins, not line numbers.
 const migIndex = readFileSync(join(root, 'apps/server/src/db/migrations/index.ts'), 'utf8');
-ok((migIndex.match(/\{ version: \d+,/g) ?? []).length === 13
+ok((migIndex.match(/\{ version: \d+,/g) ?? []).length === 14
   && /\{ version: 1, sql: readFileSync\(join\(here, '001_baseline\.sql'\)/.test(migIndex)
   && /\{ version: 2, sql: readFileSync\(join\(here, '002_remote_host_agent_selection\.sql'\)/.test(migIndex)
   && /\{ version: 3, sql: readFileSync\(join\(here, '003_super_foundation\.sql'\)/.test(migIndex)
@@ -127,8 +127,9 @@ ok((migIndex.match(/\{ version: \d+,/g) ?? []).length === 13
   && /\{ version: 11, sql: readFileSync\(join\(here, '011_schedule_job_fallback_profile_ids\.sql'\)/.test(migIndex)
   && /\{ version: 12, sql: readFileSync\(join\(here, '012_super_plans\.sql'\)/.test(migIndex)
   && /\{ version: 13, sql: readFileSync\(join\(here, '013_super_note_check\.sql'\)/.test(migIndex)
-  && /next new migration must be \*\*14\*\*/.test(migIndex),
-  'fact latest_registered_migration_version: index.ts no longer registers 001–013 with next migration 14');
+  && /\{ version: 14, sql: readFileSync\(join\(here, '014_project_custom_sandbox\.sql'\)/.test(migIndex)
+  && /next new migration must be \*\*15\*\*/.test(migIndex),
+  'fact latest_registered_migration_version: index.ts no longer registers 001–014 with next migration 15');
 // shared_package_name = @tierwyn/shared  (packages/shared/package.json:2)
 const sharedPkg = JSON.parse(readFileSync(join(root, 'packages/shared/package.json'), 'utf8'));
 ok(sharedPkg.name === '@tierwyn/shared',
