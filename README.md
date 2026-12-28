@@ -39,14 +39,10 @@ npx tierwyn   # clone + guided setup; details in Install below
 
 **Full feature map:** **[docs/capabilities.md](docs/capabilities.md)** · **All docs:** **[docs/README.md](docs/README.md)**
 
-<!-- MEDIA: additional screenshots. Uncomment when the PNGs exist in docs/media/.
 | | |
 |---|---|
-| ![Model picker listing many agent CLIs](docs/media/model-picker.png) | ![Agent Activity modal with a spawn tree](docs/media/agent-activity.png) |
-| **Many agents, one picker.** Claude Code, Codex, Grok (incl. Cursor models) and more. | **Delegation.** Watch the spawn tree run across agents. |
-| ![Scheduled jobs panel](docs/media/schedules.png) | |
-| **Scheduled jobs.** Interval and cron runs. | |
--->
+| ![Agent Activity modal with a spawn tree](docs/media/agent-activity.png) | ![Scheduled jobs panel](docs/media/schedules.png) |
+| **Delegation.** Watch the spawn tree run across agents. | **Scheduled jobs.** Interval and cron runs. |
 
 | For | Not for |
 |---|---|
