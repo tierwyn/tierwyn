@@ -4,6 +4,7 @@ import {
   sandboxOriginLabel,
   sandboxEffectiveLabel,
   projectSandboxInheritLabel,
+  customSandboxDisabledReason,
   cellSetting,
   setCell,
   sandboxCellDisableReason,
@@ -233,6 +234,13 @@ describe('sandboxControlState', () => {
     expect(projectNetworkSummary(offNet, false)).toContain('hub plugin calls blocked');
     expect(projectNetworkSummary(offNet, true)).toContain('hub plugin calls allowed (opt-in)');
     expect(projectNetworkSummary({ ...offNet, public: true }, true)).not.toContain('hub plugin calls');
+  });
+
+  it('customSandboxDisabledReason allows hub and sandbox_masks-capable remote hosts, and disables outdated ones', () => {
+    expect(customSandboxDisabledReason(undefined, undefined)).toBeNull();
+    expect(customSandboxDisabledReason('vm-1', { features: ['sandbox', 'sandbox_masks'] })).toBeNull();
+    expect(customSandboxDisabledReason('vm-1', { features: ['sandbox'] })).toContain('Update tierwyn node');
+    expect(customSandboxDisabledReason('vm-1', undefined)).toContain('Update tierwyn node');
   });
 });
 

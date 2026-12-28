@@ -841,7 +841,8 @@ describe('PATCH /projects/:id custom sandbox (release 1a)', () => {
     const host = trustedHost(db, 'rem');
     const remProj = createProject(db, { name: 'Rem', rootPath: '/work/rem', remoteHostId: host.id });
     const rRem = await patch(app, `/projects/${remProj.id}`, { sandbox: 'custom' });
-    expect(rRem.status).toBe(400);
+    expect(rRem.status).toBe(501);
+    expect(rRem.json.code).toBe('node_update_required');
   });
 
   it('POST /projects/:id/sandbox/masks/preview returns maskedCount and trackedMatches, excluding .env.example', async () => {
@@ -1110,8 +1111,8 @@ describe('Phase 2a: plugin opt-in confirmation and Custom in POST /projects', ()
       remoteHostId: host.id,
       sandbox: 'custom',
     });
-    expect(rRem.status).toBe(400);
-    expect(rRem.json.error).toContain('Custom sandbox is not supported on remote-host projects yet');
+    expect(rRem.status).toBe(501);
+    expect(rRem.json.code).toBe('node_update_required');
     expect(hostRequests).toBe(0);
 
     const missingDir = join(root, 'should-not-exist');
@@ -1132,5 +1133,144 @@ describe('Phase 2a: plugin opt-in confirmation and Custom in POST /projects', ()
     });
     expect(rBadClone.status).toBe(400);
     expect(cloneCalls).toBe(0);
+  });
+});
+
+describe('Phase 3a: remote-host custom file masks', () => {
+  it('POST /projects accepts remote+custom when host advertises sandbox_masks, and 501s before clone/mkdir when missing', async () => {
+    const rpcCalls: string[] = [];
+    let hasMasks = false;
+    const hub = {
+      isConnected: () => true,
+      view: () => ({
+        state: 'connected',
+        hello: { features: hasMasks ? ['fs.mkdir', 'sandbox', 'sandbox_masks'] : ['fs.mkdir', 'sandbox'] },
+      }),
+      link: () => ({
+        request: async (m: string) => {
+          rpcCalls.push(m);
+          return { exists: true, isDir: true, underRoots: true };
+        },
+      }),
+    };
+    const { app, db } = boot(hub);
+    const host = trustedHost(db, 'rem-3a');
+
+    const rOld = await request(app, 'POST', '/projects', {
+      name: 'RemOld',
+      rootPath: '/work/rem-old',
+      remoteHostId: host.id,
+      cloneUrl: 'https://example.com/repo.git',
+      sandbox: 'custom',
+    });
+    expect(rOld.status).toBe(501);
+    expect(rOld.json.code).toBe('node_update_required');
+    expect(rpcCalls).toEqual([]);
+
+    hasMasks = true;
+    const rOk = await request(app, 'POST', '/projects', {
+      name: 'RemOk',
+      rootPath: '/work/rem-ok',
+      remoteHostId: host.id,
+      sandbox: 'custom',
+    });
+    expect(rOk.status).toBe(200);
+    expect(rOk.json.project.sandbox).toBe('custom');
+    expect(rOk.json.project.sandboxCustom).toEqual({
+      networkMode: 'host',
+      network: { public: false, private: false, localRules: [] },
+      masks: [],
+    });
+  });
+
+  it('PATCH /projects/:id allows editing remote Custom masks while offline (D5), 400s controlled network, and 501s old nodes', async () => {
+    let features: string[] = ['sandbox', 'sandbox_masks'];
+    const hub = {
+      isConnected: () => false,
+      view: () => ({ state: 'disconnected', hello: { features } }),
+      link: () => ({ request: async () => { throw new Error('offline'); } }),
+    };
+    const { app, db } = boot(hub);
+    const host = trustedHost(db, 'rem-offline');
+    const proj = createProject(db, { name: 'OffProj', rootPath: '/work/off', remoteHostId: host.id });
+
+    // Offline host whose last-known hello has sandbox_masks → 200
+    const rOk = await patch(app, `/projects/${proj.id}`, {
+      sandbox: 'custom',
+      sandboxCustom: {
+        networkMode: 'host',
+        network: { public: false, private: false, localRules: [] },
+        masks: ['.env', 'secrets/'],
+      },
+    });
+    expect(rOk.status).toBe(200);
+    expect(rOk.json.project.sandboxCustom.masks).toEqual(['.env', 'secrets/']);
+
+    // Controlled network still 400 on remote hosts in 3a
+    const rCtrl = await patch(app, `/projects/${proj.id}`, {
+      sandbox: 'custom',
+      sandboxCustom: {
+        networkMode: 'controlled',
+        network: { public: false, private: false, localRules: [] },
+        masks: ['.env'],
+      },
+    });
+    expect(rCtrl.status).toBe(400);
+
+    // Outdated node without sandbox_masks → 501 when editing sandbox/sandboxCustom
+    features = ['sandbox'];
+    const rOld = await patch(app, `/projects/${proj.id}`, {
+      sandbox: 'custom',
+      sandboxCustom: {
+        networkMode: 'host',
+        network: { public: false, private: false, localRules: [] },
+        masks: ['.env'],
+      },
+    });
+    expect(rOld.status).toBe(501);
+    expect(rOld.json.code).toBe('node_update_required');
+
+    // Unrelated edits (name, rules, trustRepoConfig) still succeed on a stored Custom project with an outdated node
+    expect((await patch(app, `/projects/${proj.id}`, { name: 'RenamedOff' })).status).toBe(200);
+    expect((await patch(app, `/projects/${proj.id}`, { rules: 'Be careful.' })).status).toBe(200);
+    expect((await patch(app, `/projects/${proj.id}`, { trustRepoConfig: true })).status).toBe(200);
+  });
+
+  it('POST /projects/:id/sandbox/masks/preview forwards to remote node, 409s offline, and 501s old nodes', async () => {
+    let connected = true;
+    let features: string[] = ['sandbox', 'sandbox_masks'];
+    const calls: Array<{ m: string; p: unknown }> = [];
+    const hub = {
+      isConnected: () => connected,
+      view: () => ({ state: connected ? 'connected' : 'disconnected', hello: { features } }),
+      link: () => ({
+        request: async (m: string, p?: unknown) => {
+          calls.push({ m, p });
+          return { maskedCount: 2, maskedFilesCount: 1, maskedDirsCount: 1, trackedMatches: ['.env'] };
+        },
+      }),
+    };
+    const { app, db } = boot(hub);
+    const host = trustedHost(db, 'rem-prev');
+    const proj = createProject(db, { name: 'RemPrev', rootPath: '/work/prev', remoteHostId: host.id });
+
+    const rOk = await request(app, 'POST', `/projects/${proj.id}/sandbox/masks/preview`, { masks: ['.env', 'secrets/'] });
+    expect(rOk.status).toBe(200);
+    expect(rOk.json).toEqual({ maskedCount: 2, maskedFilesCount: 1, maskedDirsCount: 1, trackedMatches: ['.env'] });
+    expect(calls[0]).toEqual({
+      m: 'sandbox.masksPreview',
+      p: { root: '/work/prev', masks: ['.env', 'secrets/'], projectName: 'RemPrev' },
+    });
+
+    features = ['sandbox'];
+    const rOld = await request(app, 'POST', `/projects/${proj.id}/sandbox/masks/preview`, { masks: ['.env'] });
+    expect(rOld.status).toBe(501);
+    expect(rOld.json.code).toBe('node_update_required');
+
+    features = ['sandbox', 'sandbox_masks'];
+    connected = false;
+    const rOff = await request(app, 'POST', `/projects/${proj.id}/sandbox/masks/preview`, { masks: ['.env'] });
+    expect(rOff.status).toBe(409);
+    expect(rOff.json.code).toBe('host_disconnected');
   });
 });

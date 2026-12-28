@@ -258,5 +258,13 @@ describe('unreadable custom config', () => {
       ...current, name: 'b', sandboxCustom: customDraft(current, 'custom', cfg, false),
     });
     expect(res).toEqual({ ok: true, patch: { name: 'b' } });
+
+    const remoteBroken = { name: 'rem', rootPath: '/srv/rem', remoteHostId: 'host-1', ...broken };
+    expect(customConfigUnreadable(remoteBroken)).toBe(true);
+    expect(customDraft(remoteBroken, 'custom', cfg, false)).toBeUndefined();
+    const resRem = buildProjectEditPatch(remoteBroken, {
+      ...remoteBroken, name: 'rem-renamed', sandboxCustom: customDraft(remoteBroken, 'custom', cfg, false),
+    });
+    expect(resRem).toEqual({ ok: true, patch: { name: 'rem-renamed' } });
   });
 });

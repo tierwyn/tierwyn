@@ -4,7 +4,7 @@ import type { McpNativeWriteScope, McpTransport, McpVar } from './mcp.js';
 import type { SchedulePackFile } from './packs.js';
 import type { AgentProfile } from './profiles.js';
 import type { SidecarSite } from './domain.js';
-import type { NodeSandboxPathsAllow, NodeSandboxPolicy } from './sandbox.js';
+import type { NodeSandboxPathsAllow, NodeSandboxPolicy, ProjectSandboxConfig } from './sandbox.js';
 
 export const NODE_PROTOCOL = 1;
 export const NODE_MAX_FRAME_BYTES = 16 * 1024 * 1024;
@@ -81,6 +81,7 @@ export const NODE_FEATURES = [
   'trust_repo_config',
   'sandbox',
   'sandbox_paths',
+  'sandbox_masks',
   'schedule.packFiles',
   'agent_env',
   'agents.login',
@@ -333,7 +334,34 @@ export const HUB_TO_NODE_METHODS = [
   'agentEnv.sync',
   'agents.login',
   'agents.loginStatus',
+  'sandbox.masksPreview',
 ] as const;
+
+export interface NodeCustomSandbox {
+  projectName: string;
+  masks: string[];
+  net?: {
+    network: ProjectSandboxConfig['network'];
+    hubPlugins?: true;
+    projectId: string;
+    conversationId: string;
+    model?: string;
+  };
+}
+
+export interface SandboxMasksPreviewParams {
+  root: string;
+  masks: string[];
+  projectName?: string;
+}
+
+export interface SandboxMasksPreviewResult {
+  maskedCount: number;
+  maskedFilesCount: number;
+  maskedDirsCount: number;
+  trackedMatches: string[];
+  limitError?: string;
+}
 
 /**
  * Hub→node: push per-agent vault env values (`env.<agentType>.<NAME>` under

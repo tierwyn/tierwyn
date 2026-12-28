@@ -11,13 +11,14 @@ import {
   type Project,
   type ProjectSandboxConfig,
   type ProjectSandboxSetting,
+  type RemoteHostView,
   type SandboxPath,
   type SandboxSettings,
   type UpdateProjectRequest,
 } from '@tierwyn/shared';
 import { api, previewProjectSandboxMasks, testProjectNetwork, type ProjectSandboxMaskPreview } from '../api.js';
 import { MAX_PROJECT_NAME_LENGTH, splitProjectEdit, moveErrorMessage, customConfigUnreadable, customDraft } from '../projectEdit.js';
-import { PROJECT_MASK_PLACEHOLDER, projectSandboxInheritLabel } from '../sandboxControl.js';
+import { customSandboxDisabledReason, PROJECT_MASK_PLACEHOLDER, projectSandboxInheritLabel } from '../sandboxControl.js';
 import { ProjectNetworkSection } from './ProjectNetworkSection.js';
 import { TrifectaConfirm } from './TrifectaConfirm.js';
 import { ProjectAgentAccess } from './ProjectAgentAccess.js';
@@ -26,6 +27,7 @@ import { SelectDropdown, type SelectDropdownOption } from './SelectDropdown.js';
 
 interface Props {
   project: Project;
+  remoteHost?: RemoteHostView;
   onClose: () => void;
   onSaved: (updated: Project) => void;
   onOpenSandboxSettings?: () => void;
@@ -43,7 +45,7 @@ interface RepointOfferState {
   patch: UpdateProjectRequest | null;
 }
 
-export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSettings }: Props) {
+export function EditProjectModal({ project, remoteHost, onClose, onSaved, onOpenSandboxSettings }: Props) {
   const [name, setName] = useState(project.name);
   const [rootPath, setRootPath] = useState(project.rootPath);
   const [trustRepoConfig, setTrustRepoConfig] = useState(project.trustRepoConfig ?? false);
@@ -95,8 +97,11 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
     return () => { cancelled = true; };
   }, []);
 
+  const customDisabledReason = customSandboxDisabledReason(project.remoteHostId, remoteHost?.hello);
+  const remoteHostOffline = Boolean(project.remoteHostId && remoteHost?.state !== 'connected');
+
   useEffect(() => {
-    if (sandbox !== 'custom' || project.remoteHostId) {
+    if (sandbox !== 'custom' || customDisabledReason || remoteHostOffline) {
       setMaskPreview(null);
       return;
     }
@@ -109,7 +114,7 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
       .then((res) => { if (!ac.signal.aborted) setMaskPreview(res); })
       .catch(() => { /* best-effort preview */ });
     return () => ac.abort();
-  }, [project.id, project.remoteHostId, sandbox, sandboxCustom.masks]);
+  }, [project.id, sandbox, sandboxCustom.masks, customDisabledReason, remoteHostOffline]);
 
   const handleAddMask = () => {
     const trimmed = newMask.trim();
@@ -270,9 +275,11 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
     {
       value: 'custom',
       label: 'Custom',
-      ...(project.remoteHostId
-        ? { disabled: true, description: 'Not supported on remote-host projects yet' }
-        : { description: 'Hide secret files and control network access' }),
+      ...(customDisabledReason
+        ? { disabled: true, description: customDisabledReason }
+        : project.remoteHostId
+          ? { description: 'Hide secret files inside this project' }
+          : { description: 'Hide secret files and control network access' }),
     },
   ];
   const SEARCH_LABEL: Record<AgentSearchScopeSetting, string> = {
@@ -383,9 +390,9 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
                     </>
                   )}
                 </div>
-                {project.remoteHostId && (
+                {customDisabledReason && (
                   <div className="modal-hint" style={{ marginTop: 4 }}>
-                    Custom sandbox is not supported on remote-host projects yet.
+                    {customDisabledReason}.
                   </div>
                 )}
                 {sandbox !== 'custom' && project.sandboxCustom && (
@@ -396,6 +403,11 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
                 {sandbox === 'custom' && customConfigUnreadable(project) && (
                   <div className="warning" role="alert" style={{ color: 'var(--color-warning, var(--c-amber-500))', marginTop: 6, fontSize: '0.88em' }}>
                     The saved custom rules could not be read, so sessions will not start. The settings below are defaults (no masks, host network) and are saved only if you change them.
+                  </div>
+                )}
+                {sandbox === 'custom' && project.remoteHostId && (
+                  <div className="modal-hint" style={{ marginTop: 8 }}>
+                    Network rules for remote hosts are not available yet.
                   </div>
                 )}
                 {sandbox === 'custom' && !project.remoteHostId && (
@@ -414,7 +426,7 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
                     })}
                   />
                 )}
-                {sandbox === 'custom' && !project.remoteHostId && (
+                {sandbox === 'custom' && (
                   <div className="super-agent-masks-block" style={{ marginTop: 10 }}>
                     <div className="modal-label">Hidden files inside project (masks)</div>
                     <div className="modal-hint">
@@ -485,6 +497,11 @@ export function EditProjectModal({ project, onClose, onSaved, onOpenSandboxSetti
                     {commonMasksLimitErr && (
                       <div className="modal-hint" style={{ marginTop: 4 }}>
                         Cannot add common secret masks: {commonMasksLimitErr.error}
+                      </div>
+                    )}
+                    {remoteHostOffline && sandboxCustom.masks.length > 0 && (
+                      <div className="modal-hint" style={{ marginTop: 6 }}>
+                        Preview unavailable while the host is offline.
                       </div>
                     )}
                     {maskPreview && sandboxCustom.masks.length > 0 && !maskPreview.limitError && (

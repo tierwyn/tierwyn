@@ -18,8 +18,9 @@ import type {
   DraftProcessing,
   DraftBusyResponse,
   UndoEnhanceResponse,
+  SandboxMasksPreviewResult,
 } from '@tierwyn/shared';
-import { canonicalCapabilityProfileId, normaliseTags, parseOptionalDesignation, isKnownDesignation, REMOTE_AGENTS_PROJECT_ID, validateMcpIdList, resolveSandbox, sandboxChain, unionSandboxPaths } from '@tierwyn/shared';
+import { canonicalCapabilityProfileId, hostHasFeature, normaliseTags, parseOptionalDesignation, isKnownDesignation, REMOTE_AGENTS_PROJECT_ID, validateMcpIdList, resolveSandbox, sandboxChain, unionSandboxPaths } from '@tierwyn/shared';
 import {
   renameConversation, setConversationTemplate, setConversationSpawnWorkdir, setConversationPinned, setConversationArchived, setConversationDescription, deleteConversation,
   markConversationUnread, markConversationViewed, markConversationsViewed, forkConversation, getConversation, listDescendants, moveConversationTree,
@@ -68,11 +69,13 @@ import { localShadowOpsFor } from '../git/shadowOps.js';
 import { checkpointOpsFor } from '../git/checkpointOps.js';
 import { WorkingTreeContextError } from '../git/remoteOps.js';
 import { createAdapterFor } from '../node/proxyAdapter.js';
+import type { ProjectNodeHub } from './projects.js';
 import type { SessionManager } from '../sessionManager.js';
 
 export interface ConversationRouteDeps {
   getDb: () => Database;
   sessionManager?: SessionManager;
+  nodeHub?: ProjectNodeHub;
   broadcast?: (conversationId: string, frame: ServerFrame) => void;
   broadcastAll?: (frame: ServerFrame) => void;
   notifyConversationUpdated?: (conversationId: string) => void;
@@ -822,96 +825,143 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
     res.json({ conversation: updated });
   });
 
-  app.get('/conversations/:id/sandbox', (req, res) => {
-    const db = resolved.getDb();
-    const conversation = getConversation(db, req.params.id);
-    if (!conversation) { res.status(404).json({ error: 'no such conversation' }); return; }
-    const project = getProject(db, conversation.projectId);
-    if (!project) { res.status(404).json({ error: 'no such project' }); return; }
-    const agentType = lastSessionForConversation(db, conversation.id)?.agentId ?? '';
-    const hostId = project.remoteHostId ?? 'hub';
-    const hello = project.remoteHostId ? getRemoteHost(db, project.remoteHostId)?.hello : undefined;
-    const capable = agentType ? sandboxCapability(hostId, agentType, hello) : null;
-    const settings = getSandboxSettings(db);
-    const input = {
-      conv: conversation.sandbox,
-      project: project.sandbox,
-      hostId,
-      agentType,
-      settings,
-      capable,
-    };
-    const unioned = unionSandboxPaths(settings.hostPaths[hostId] ?? [], project.sandboxPaths ?? []);
-    const paths = annotateEffectivePaths(
-      unioned,
-      project.remoteHostId
-        ? {
-          home: hello?.homedir ?? os.homedir(),
-          cwd: project.rootPath,
-          repoRoot: '/.__tierwyn_hub_repo__',
-          agentType,
-          roots: hello?.roots ?? [],
-        }
-        : {
-          home: os.homedir(),
-          cwd: project.rootPath,
-          repoRoot: hubTierwynRoot(),
-          agentType,
-          dataDir: hubDataDir(dbPathFromEnv()),
-        },
-      project.remoteHostId ? () => true : existsSync,
-    );
-    const last = lastSessionForConversation(db, conversation.id);
-    const isolated = describeSandboxAccess(db, conversation.id, {
-      dataDir: resolved.dataDir ?? hubDataDir(dbPathFromEnv()),
-      agentType: last?.agentId,
-      model: last?.agentModelId ? catalogue.getProfile(last.agentModelId)?.model : undefined,
-    });
-    const resolvedSandbox = resolveSandbox(input);
-    const customActive = !isolated && resolvedSandbox.on && project.sandbox === 'custom' && !project.remoteHostId;
-    const custom = customActive
-      ? (() => {
-        if (!project.sandboxCustom) {
+  app.get('/conversations/:id/sandbox', async (req, res) => {
+    try {
+      const db = resolved.getDb();
+      const conversation = getConversation(db, req.params.id);
+      if (!conversation) { res.status(404).json({ error: 'no such conversation' }); return; }
+      const project = getProject(db, conversation.projectId);
+      if (!project) { res.status(404).json({ error: 'no such project' }); return; }
+      const agentType = lastSessionForConversation(db, conversation.id)?.agentId ?? '';
+      const hostId = project.remoteHostId ?? 'hub';
+      const hostRow = project.remoteHostId ? getRemoteHost(db, project.remoteHostId) : undefined;
+      const hello = (hostRow && resolved.nodeHub ? resolved.nodeHub.view(hostRow).hello : undefined) ?? hostRow?.hello;
+      const capable = agentType ? sandboxCapability(hostId, agentType, hello) : null;
+      const settings = getSandboxSettings(db);
+      const input = {
+        conv: conversation.sandbox,
+        project: project.sandbox,
+        hostId,
+        agentType,
+        settings,
+        capable,
+      };
+      const unioned = unionSandboxPaths(settings.hostPaths[hostId] ?? [], project.sandboxPaths ?? []);
+      const paths = annotateEffectivePaths(
+        unioned,
+        project.remoteHostId
+          ? {
+            home: hello?.homedir ?? os.homedir(),
+            cwd: project.rootPath,
+            repoRoot: '/.__tierwyn_hub_repo__',
+            agentType,
+            roots: hello?.roots ?? [],
+          }
+          : {
+            home: os.homedir(),
+            cwd: project.rootPath,
+            repoRoot: hubTierwynRoot(),
+            agentType,
+            dataDir: hubDataDir(dbPathFromEnv()),
+          },
+        project.remoteHostId ? () => true : existsSync,
+      );
+      const last = lastSessionForConversation(db, conversation.id);
+      const isolated = describeSandboxAccess(db, conversation.id, {
+        dataDir: resolved.dataDir ?? hubDataDir(dbPathFromEnv()),
+        agentType: last?.agentId,
+        model: last?.agentModelId ? catalogue.getProfile(last.agentModelId)?.model : undefined,
+      });
+      const resolvedSandbox = resolveSandbox(input);
+      const customActive = !isolated && resolvedSandbox.on && project.sandbox === 'custom';
+      const custom = customActive
+        ? await (async () => {
+          if (!project.sandboxCustom) {
+            return {
+              config: null,
+              maskedCount: 0,
+              maskedFilesCount: 0,
+              maskedDirsCount: 0,
+              trackedMatches: [] as string[],
+              invalid: true as const,
+            };
+          }
+          const scanRoot = conversation.workdirPath ?? project.rootPath;
+          if (project.remoteHostId) {
+            if (project.sandboxCustom.masks.length === 0) {
+              return {
+                config: project.sandboxCustom,
+                maskedCount: 0,
+                maskedFilesCount: 0,
+                maskedDirsCount: 0,
+                trackedMatches: [] as string[],
+              };
+            }
+            const online = Boolean(
+              hostRow && hostRow.status === 'trusted'
+              && resolved.nodeHub?.isConnected(hostRow.id)
+              && resolved.nodeHub.view(hostRow).state === 'connected',
+            );
+            if (online && hostHasFeature(hello, 'sandbox_masks')) {
+              try {
+                const preview = await resolved.nodeHub!.link(hostRow!.id).request<SandboxMasksPreviewResult>(
+                  'sandbox.masksPreview',
+                  { root: scanRoot, masks: project.sandboxCustom.masks, projectName: project.name },
+                  5_000,
+                );
+                return {
+                  config: project.sandboxCustom,
+                  maskedCount: preview.maskedCount,
+                  maskedFilesCount: preview.maskedFilesCount,
+                  maskedDirsCount: preview.maskedDirsCount,
+                  trackedMatches: preview.trackedMatches,
+                  ...(preview.limitError ? { limitError: preview.limitError } : {}),
+                };
+              } catch {
+                /* host disconnected or timed out — return config with count unavailable */
+              }
+            }
+            return {
+              config: project.sandboxCustom,
+              maskedCount: 0,
+              maskedFilesCount: 0,
+              maskedDirsCount: 0,
+              trackedMatches: [] as string[],
+              countUnavailable: true as const,
+            };
+          }
+          const info = inspectProjectMasks(scanRoot, project.sandboxCustom.masks, { projectName: project.name });
+          const controlled = project.sandboxCustom.networkMode === 'controlled';
           return {
-            config: null,
-            maskedCount: 0,
-            maskedFilesCount: 0,
-            maskedDirsCount: 0,
-            trackedMatches: [] as string[],
-            invalid: true as const,
+            config: project.sandboxCustom,
+            ...(controlled ? {
+              modelHosts: projectNetworkEgress(
+                project.sandboxCustom.network,
+                agentType,
+                last?.agentModelId ? catalogue.getProfile(last.agentModelId)?.model : undefined,
+                agentType ? buildChildEnv(undefined, undefined, agentType) : process.env,
+              ).modelHosts,
+            } : {}),
+            maskedCount: info.maskedCount,
+            maskedFilesCount: info.maskedFiles.length,
+            maskedDirsCount: info.maskedDirs.length,
+            trackedMatches: info.trackedMatches,
+            ...(info.limitError ? { limitError: info.limitError } : {}),
           };
-        }
-        const scanRoot = conversation.workdirPath ?? project.rootPath;
-        const info = inspectProjectMasks(scanRoot, project.sandboxCustom.masks, { projectName: project.name });
-        const last = lastSessionForConversation(db, conversation.id);
-        const controlled = project.sandboxCustom.networkMode === 'controlled';
-        return {
-          config: project.sandboxCustom,
-          ...(controlled ? {
-            modelHosts: projectNetworkEgress(
-              project.sandboxCustom.network,
-              agentType,
-              last?.agentModelId ? catalogue.getProfile(last.agentModelId)?.model : undefined,
-              agentType ? buildChildEnv(undefined, undefined, agentType) : process.env,
-            ).modelHosts,
-          } : {}),
-          maskedCount: info.maskedCount,
-          maskedFilesCount: info.maskedFiles.length,
-          maskedDirsCount: info.maskedDirs.length,
-          trackedMatches: info.trackedMatches,
-          ...(info.limitError ? { limitError: info.limitError } : {}),
-        };
-      })()
-      : undefined;
-    res.json({
-      resolved: resolvedSandbox,
-      chain: sandboxChain(input),
-      paths,
-      ...(isolated ? { isolated } : {
-        network: custom?.config?.networkMode === 'controlled' ? 'controlled' as const : 'host' as const,
-      }),
-      ...(custom ? { custom } : {}),
-    });
+        })()
+        : undefined;
+      res.json({
+        resolved: resolvedSandbox,
+        chain: sandboxChain(input),
+        paths,
+        ...(isolated ? { isolated } : {
+          network: custom?.config?.networkMode === 'controlled' ? 'controlled' as const : 'host' as const,
+        }),
+        ...(custom ? { custom } : {}),
+      });
+    } catch (err) {
+      sendAsyncRouteError(res, err);
+    }
   });
 
   app.get('/conversations/:id/rules', (req, res) => {

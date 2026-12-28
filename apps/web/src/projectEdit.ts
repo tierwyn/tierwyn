@@ -15,7 +15,7 @@ function customKey(cfg: ProjectSandboxConfig | null | undefined): string {
 export function customConfigUnreadable(
   project: { sandbox?: ProjectSandboxSetting | null; sandboxCustom?: ProjectSandboxConfig | null; remoteHostId?: string | null },
 ): boolean {
-  return project.sandbox === 'custom' && !project.sandboxCustom && !project.remoteHostId;
+  return project.sandbox === 'custom' && !project.sandboxCustom;
 }
 
 /** The custom rules to save, if any. An unreadable config is only replaced once the operator edits it. */

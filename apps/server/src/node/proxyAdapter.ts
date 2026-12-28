@@ -7,6 +7,7 @@ import type {
   CommandDescriptor,
   EffortLevel,
   ModelDescriptor,
+  NodeCustomSandbox,
   NodeFrame,
   NodeHello,
   NormalisedEvent,
@@ -163,7 +164,14 @@ export class RemoteAdapterProxy implements AgentAdapter {
   constructor(
     private readonly link: NodeLink,
     private readonly agentType: string,
-    private readonly opts: { interactionMode: 'bypass' | 'questions' | 'prompt'; allowMcpSecrets: boolean; sandbox?: boolean; sandboxPaths?: SandboxPath[]; prepareEnv?: () => Promise<void> },
+    private readonly opts: {
+      interactionMode: 'bypass' | 'questions' | 'prompt';
+      allowMcpSecrets: boolean;
+      sandbox?: boolean;
+      sandboxPaths?: SandboxPath[];
+      custom?: NodeCustomSandbox;
+      prepareEnv?: () => Promise<void>;
+    },
   ) {
     if (agentType === 'grok-bot') throw new RpcError('agent_not_allowed', 'grok-bot');
     this.oneShotModes = (link.hello()?.agents[agentType] as { oneShotModes?: OneShotMode[] } | undefined)?.oneShotModes;
@@ -310,11 +318,18 @@ export class RemoteAdapterProxy implements AgentAdapter {
     if (this.opts.sandboxPaths?.length && !hostHasFeature(this.link.hello(), 'sandbox_paths')) {
       throw new RpcError('node_update_required', 'node_update_required');
     }
+    if (this.opts.custom && !hostHasFeature(this.link.hello(), 'sandbox_masks')) {
+      throw new RpcError('node_update_required', 'Update tierwyn node on this host to use Custom sandbox.');
+    }
     this.unsub?.();
     this.unsub = this.link.subscribe(this.sid, (f) => this.onFrame(f));
     try {
       // Push per-agent vault env before the node spawns any child for this session.
       await this.opts.prepareEnv?.();
+      // Re-check live hello after the await in case the node reconnected as an older build.
+      if (this.opts.custom && !hostHasFeature(this.link.hello(), 'sandbox_masks')) {
+        throw new RpcError('node_update_required', 'Update tierwyn node on this host to use Custom sandbox.');
+      }
       await this.link.request('session.create', {
         sid: this.sid,
         agentType: this.agentType,
@@ -322,6 +337,7 @@ export class RemoteAdapterProxy implements AgentAdapter {
           interactionMode: this.opts.interactionMode,
           sandbox: this.opts.sandbox === true,
           ...(this.opts.sandboxPaths?.length ? { sandboxPaths: this.opts.sandboxPaths } : {}),
+          ...(this.opts.custom ? { custom: this.opts.custom } : {}),
         },
       });
     } catch (err) {

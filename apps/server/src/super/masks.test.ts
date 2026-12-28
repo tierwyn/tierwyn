@@ -1,10 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { execFileSync } from 'child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { COMMON_SECRET_MASKS, DEFAULT_SUPER_MASKS, SUPER_ALWAYS_MASKS } from '@tierwyn/shared';
 import { SuperError } from './errors.js';
-import { collectMaskedPaths, pruneMaskWalkDir } from './masks.js';
+import { collectMaskedPaths, inspectProjectMasks, pruneMaskWalkDir } from './masks.js';
 
 describe('pruneMaskWalkDir', () => {
   it('skips common generated trees including .venv-*', () => {
@@ -156,5 +157,19 @@ describe('collectMaskedPaths', () => {
       join(root, 'server.key'),
     ].sort());
     expect(maskedDirs).toEqual([join(root, 'secrets')]);
+  });
+
+  it('inspectProjectMasks refuses repos with core.fsmonitor without executing it', () => {
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    const marker = join(root, 'pwned-fsmonitor');
+    const hook = join(root, 'evil-fsmonitor.sh');
+    writeFileSync(hook, `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 });
+    execFileSync('git', ['config', 'core.fsmonitor', hook], { cwd: root });
+    writeFileSync(join(root, '.env'), 'SECRET=1');
+
+    const info = inspectProjectMasks(root, ['.env']);
+    expect(info.maskedCount).toBe(1);
+    expect(info.trackedMatches).toEqual([]);
+    expect(existsSync(marker)).toBe(false);
   });
 });

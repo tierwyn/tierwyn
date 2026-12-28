@@ -948,6 +948,7 @@ registry.setRemoteFactory((t, o) => new RemoteAdapterProxy(
     allowMcpSecrets: getRemoteHost(db, o.remoteHostId)?.allowMcpSecrets ?? true,
     sandbox: o.sandbox === true,
     sandboxPaths: o.sandboxPaths,
+    ...(o.sandboxCustom ? { custom: o.sandboxCustom } : {}),
     prepareEnv: () => nodeHub.syncAgentEnv(o.remoteHostId),
   },
 ));
@@ -1217,6 +1218,7 @@ const conversationRouteDeps: ConversationRouteDeps = {
   getDb: () => db,
   dataDir,
   sessionManager,
+  nodeHub,
   broadcast: (conversationId, frame) => sessionHub.broadcast(conversationId, frame),
   broadcastAll: (frame) => fanOpenClients(frame),
   notifyConversationUpdated: (conversationId) => {

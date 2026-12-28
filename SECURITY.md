@@ -586,7 +586,7 @@ Same-UID host caveat as Coordinator: bwrap is not a boundary against an unsandbo
 
 ## Per-project custom sandbox
 
-Normal hub projects can enable **Custom** sandbox mode (`projects.sandbox = 'custom'`) to apply glob-based file masks inside the writable project checkout while keeping the normal project workflow (real checkout, `.git` read-only control files, `sandboxPaths`, and per-agent `$HOME` profile binds).
+Hub projects and remote-host projects (`tierwyn node` advertising `sandbox_masks`) can enable **Custom** sandbox mode (`projects.sandbox = 'custom'`) to apply glob-based file masks inside the writable project checkout while keeping the normal project workflow (real checkout, `.git` read-only control files, `sandboxPaths`, and per-agent `$HOME` profile binds). On remote hosts, only declarative mask settings cross the hub→node wire (`factoryOpts.custom`); the node re-validates them, builds adapter options explicitly (never spreading untrusted hub keys), and refuses outdated nodes fail-closed (`node_update_required`). Controlled network currently applies to hub projects only.
 
 - **What masks protect:** Matched files are overlaid with `/dev/null` (returning `Permission denied`, preventing reads and overwrites); matched directories are overlaid with an empty `tmpfs`. Control is cookie-only (`PATCH /projects/:id`), changes reap parked sessions, and missing or corrupt config fails closed before an adapter is created.
 - **What masks do not protect:**

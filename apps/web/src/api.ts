@@ -2473,6 +2473,7 @@ export interface ProjectSandboxCustomAccess {
   maskedDirsCount: number;
   trackedMatches: string[];
   limitError?: string;
+  countUnavailable?: true;
   invalid?: true;
   /** Controlled network only: always-reachable hosts for the chat's last agent. */
   modelHosts?: string[];

@@ -162,7 +162,7 @@ export function inspectProjectMasks(
   const fileSet = new Set(maskedFiles);
   const trackedMatches: string[] = [];
   try {
-    const raw = gitSync(scanRoot, ['ls-files', '-z'], { skipConfigScan: true });
+    const raw = gitSync(scanRoot, ['ls-files', '-z']);
     if (raw) {
       for (const rel of raw.split('\0')) {
         if (!rel) continue;

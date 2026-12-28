@@ -592,6 +592,84 @@ describe('RemoteAdapterProxy', () => {
     await expect(proxy.start(cfg(root))).rejects.toMatchObject({ code: 'node_update_required' });
   });
 
+  it('start requires sandbox_masks when custom is set (even with empty masks) and refuses before session.create', async () => {
+    const root = tmp();
+    const { hubPeer } = setup();
+    const orig = hubPeer.request.bind(hubPeer);
+    const calls: string[] = [];
+    hubPeer.request = (async (m: string, p?: unknown, t?: number) => {
+      calls.push(m);
+      return orig(m, p, t);
+    }) as typeof hubPeer.request;
+    const link = linkFromPeer('host-1', hubPeer, helloFor(root, ['steer'], undefined, { features: ['sandbox'] }));
+    const proxy = new RemoteAdapterProxy(link, 'claude-code', {
+      interactionMode: 'bypass',
+      allowMcpSecrets: true,
+      sandbox: true,
+      custom: { projectName: 'Demo', masks: [] },
+    });
+    await expect(proxy.start(cfg(root))).rejects.toMatchObject({ code: 'node_update_required' });
+    expect(calls).toEqual([]);
+  });
+
+  it('start forwards custom in session.create when sandbox_masks is advertised, and omits it for plain sandbox', async () => {
+    const root = tmp();
+    const created: Array<AdapterFactoryOpts | undefined> = [];
+    const runtime = new NodeRuntime({
+      create(_type, o) {
+        created.push(o);
+        return new FakeAdapter();
+      },
+      has: () => true,
+      policy: { roots: [root], allowedAgents: ['claude-code'], maxSessions: 8, sandbox: 'allow' },
+      sandboxAvailable: () => true,
+      nativeHome: root,
+    });
+    const [hubT, nodeT] = memoryPair();
+    runtime.attach(new RpcPeer(nodeT, runtime.handlers()));
+    const hubPeer = new RpcPeer(hubT, {});
+    const orig = hubPeer.request.bind(hubPeer);
+    const spy: Array<{ m: string; p: unknown }> = [];
+    hubPeer.request = (async (m: string, p?: unknown, t?: number) => {
+      spy.push({ m, p });
+      return orig(m, p, t);
+    }) as typeof hubPeer.request;
+    const link = linkFromPeer(
+      'host-1',
+      hubPeer,
+      helloFor(root, ['steer'], undefined, { features: ['sandbox', 'sandbox_masks'] }),
+    );
+
+    const customProxy = new RemoteAdapterProxy(link, 'claude-code', {
+      interactionMode: 'bypass',
+      allowMcpSecrets: true,
+      sandbox: true,
+      custom: { projectName: 'Demo', masks: ['.env'] },
+    });
+    await customProxy.start({ ...cfg(root), sessionId: 's-custom' });
+    const createCustom = spy.find((c) => c.m === 'session.create' && (c.p as { sid?: string }).sid === 's-custom');
+    expect((createCustom?.p as { factoryOpts?: Record<string, unknown> })?.factoryOpts).toEqual({
+      interactionMode: 'bypass',
+      sandbox: true,
+      custom: { projectName: 'Demo', masks: ['.env'] },
+    });
+    expect(created[0]?.sandboxMasks).toEqual(['.env']);
+    expect(created[0]?.sandboxProjectName).toBe('Demo');
+
+    const plainProxy = new RemoteAdapterProxy(link, 'claude-code', {
+      interactionMode: 'bypass',
+      allowMcpSecrets: true,
+      sandbox: true,
+    });
+    await plainProxy.start({ ...cfg(root), sessionId: 's-plain' });
+    const createPlain = spy.find((c) => c.m === 'session.create' && (c.p as { sid?: string }).sid === 's-plain');
+    expect((createPlain?.p as { factoryOpts?: Record<string, unknown> })?.factoryOpts).toEqual({
+      interactionMode: 'bypass',
+      sandbox: true,
+    });
+    expect('custom' in ((createPlain?.p as { factoryOpts?: Record<string, unknown> })?.factoryOpts ?? {})).toBe(false);
+  });
+
   it('start forwards sandboxPaths in session.create when the node advertises sandbox_paths', async () => {
     const root = tmp();
     const models = join(root, 'models');

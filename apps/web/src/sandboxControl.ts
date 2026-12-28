@@ -1,4 +1,5 @@
 import {
+  hostHasFeature,
   isAgentSandboxCapable,
   isSandboxPath,
   resolveSandbox,
@@ -132,6 +133,18 @@ export function projectSandboxInheritLabel(globalOn: boolean, overrideCount: num
   if (overrideCount <= 0) return `Inherit (${g})`;
   const noun = overrideCount === 1 ? 'override' : 'overrides';
   return `Inherit (${g} · ${overrideCount} agent/host ${noun})`;
+}
+
+/** Non-null when Custom sandbox cannot be selected for this host (e.g. remote node lacks `sandbox_masks`). */
+export function customSandboxDisabledReason(
+  remoteHostId: string | undefined,
+  hostHello?: Partial<NodeHello>,
+): string | null {
+  if (!remoteHostId) return null;
+  if (!hostHasFeature(hostHello, 'sandbox_masks')) {
+    return 'Update tierwyn node on this host to use Custom sandbox';
+  }
+  return null;
 }
 
 function capableFor(i: SandboxControlInput, agentType: string) {

@@ -369,6 +369,7 @@ describe('buildHello', () => {
       'trust_repo_config',
       'sandbox',
       'sandbox_paths',
+      'sandbox_masks',
       'schedule.packFiles',
       'agent_env',
       'agents.login',

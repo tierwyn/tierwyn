@@ -63,6 +63,7 @@ import { liveEdgeSetHash } from './mesh/edges.js';
 import { flushMeshMailbox } from './mesh/mailbox.js';
 import { globalTasksAllowed, ISOLATED_ADAPTERS, profileAvailableOnHost, superAgentAllowed, unionSandboxPaths, type IsolationNetwork, type RemoteHostView, type ResolvedSandbox, type SandboxPath, type SandboxSetting } from '@tierwyn/shared';
 import { SandboxError, bwrapAvailable, type SuperSandboxLaunch } from './sandbox/bwrap.js';
+import { RpcError } from './node/rpc.js';
 import { prepareSuperLaunch } from './super/launch.js';
 import { IsolatedError } from './sandbox/isolatedLaunch.js';
 import { prepareAssistantLaunch, isolatedErrorMessage } from './isolated/launch.js';
@@ -679,6 +680,7 @@ function liveAdapterOpts(
   sandboxPaths?: SandboxPath[];
   sandboxMasks?: string[];
   sandboxProjectName?: string;
+  sandboxCustom?: import('@tierwyn/shared').NodeCustomSandbox;
   projectSandboxFp: string;
   /** Set when this Custom project runs with controlled network. */
   controlledNet?: IsolationNetwork;
@@ -708,10 +710,14 @@ function liveAdapterOpts(
   const customActive = resolved.on && project.sandbox === 'custom' && project.kind !== 'isolated';
   let customError: string | undefined;
   if (customActive) {
-    if (project.remoteHostId) {
-      customError = 'Custom sandbox is not supported on remote-host projects yet.';
-    } else if (!project.sandboxCustom) {
+    if (!project.sandboxCustom) {
       customError = 'Project custom sandbox configuration is missing or invalid. Re-save the project sandbox settings.';
+    } else if (project.remoteHostId) {
+      if (!hostHasFeature(hello, 'sandbox_masks')) {
+        customError = 'Update tierwyn node on this host to use Custom sandbox.';
+      } else if (project.sandboxCustom.networkMode === 'controlled') {
+        customError = 'Controlled network is not available on remote-host projects yet.';
+      }
     }
   } else if (
     // grok-bot is never sandboxed, so it can't honour controlled network.
@@ -720,15 +726,18 @@ function liveAdapterOpts(
   ) {
     customError = 'Custom sandbox cannot start: Grok Bot cannot run under a controlled network.';
   }
-  const controlledNet = customActive && !customError && project.sandboxCustom?.networkMode === 'controlled'
+  const controlledNet = customActive && !customError && !project.remoteHostId && project.sandboxCustom?.networkMode === 'controlled'
     ? project.sandboxCustom.network
     : undefined;
   const controlledHubPlugins = controlledNet ? project.sandboxCustom?.hubPlugins === true : undefined;
   const projectSandboxFp = customActive
     ? (project.sandboxCustom ? JSON.stringify(project.sandboxCustom) : 'invalid')
     : '';
-  const sandboxMasks = customActive && !customError && project.sandboxCustom?.masks.length
+  const sandboxMasks = customActive && !customError && !project.remoteHostId && project.sandboxCustom?.masks.length
     ? project.sandboxCustom.masks
+    : undefined;
+  const sandboxCustom = customActive && !customError && project.remoteHostId && project.sandboxCustom
+    ? { projectName: project.name, masks: project.sandboxCustom.masks }
     : undefined;
   return {
     interactionMode,
@@ -737,6 +746,7 @@ function liveAdapterOpts(
     ...(project.remoteHostId ? { remoteHostId: project.remoteHostId } : {}),
     ...(sandboxPaths?.length ? { sandboxPaths } : {}),
     ...(sandboxMasks?.length ? { sandboxMasks, sandboxProjectName: project.name } : {}),
+    ...(sandboxCustom ? { sandboxCustom } : {}),
     projectSandboxFp,
     ...(controlledNet ? { controlledNet } : {}),
     ...(controlledHubPlugins ? { controlledHubPlugins } : {}),
@@ -767,7 +777,35 @@ function toFactoryOpts(o: ReturnType<typeof liveAdapterOpts>, conversationId: st
     ...(o.remoteHostId ? { remoteHostId: o.remoteHostId } : {}),
     ...(o.sandboxPaths?.length ? { sandboxPaths: o.sandboxPaths } : {}),
     ...(o.sandboxMasks?.length ? { sandboxMasks: o.sandboxMasks, sandboxProjectName: o.sandboxProjectName } : {}),
+    ...(o.sandboxCustom ? { sandboxCustom: o.sandboxCustom } : {}),
   };
+}
+
+function formatTurnError(err: unknown): string {
+  const code = (err instanceof SandboxError || err instanceof RpcError) ? err.code : undefined;
+  const raw = err instanceof Error ? err.message : String(err);
+  switch (code) {
+    case 'node_update_required':
+      return raw && raw !== code ? raw : 'Update tierwyn node on this host to use this sandbox feature.';
+    case 'sandbox_unavailable':
+      return 'Sandbox unavailable: bubblewrap (bwrap) is not available on this host.';
+    case 'sandbox_unsupported_agent':
+      return 'This agent does not have a sandbox profile.';
+    case 'sandbox_disabled_on_node':
+      return 'Sandbox is disabled on this remote host (node.json).';
+    case 'sandbox_custom_invalid':
+      return raw && raw !== code
+        ? `Custom sandbox configuration rejected by host: ${raw}`
+        : 'Custom sandbox configuration was rejected by the host. Re-save the project sandbox settings.';
+    case 'sandbox_mask_limit':
+      return raw && raw !== code
+        ? raw
+        : 'Project sandbox cannot start: too many files and folders to scan for masked secrets.';
+    case 'sandbox_net_unavailable':
+      return raw && raw !== code ? raw : 'Controlled network is not available on this remote host yet.';
+    default:
+      return raw;
+  }
 }
 
 function resolveHubDataDir(explicit?: string): string | undefined {
@@ -2122,7 +2160,7 @@ export class SessionManager {
     });
 
     const failTurn = (err: unknown) => {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = formatTurnError(err);
       this.persistAndBroadcast(input.conversationId, {
         type: 'error', sessionId, seq: 0, ts: Date.now(), sender: 'system',
         agentProfileId: input.profileId,
@@ -3211,7 +3249,7 @@ export class SessionManager {
         await adapter.sendPrompt(textToSend, adapterAttachments, input.model, input.effort, ...(promptOptions ? [promptOptions] : []));
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = formatTurnError(err);
       this.persistAndBroadcast(input.conversationId, {
         type: 'error', sessionId, seq: 0, ts: Date.now(), sender: 'system',
         agentProfileId: input.profileId,

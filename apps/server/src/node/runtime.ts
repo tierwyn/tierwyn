@@ -21,6 +21,7 @@ import type {
   FilesWriteResult,
   McpNativeReadParams,
   McpNativeWriteParams,
+  NodeCustomSandbox,
   NodeFrame,
   NodeHello,
   FsCloneParams,
@@ -28,12 +29,15 @@ import type {
   FsMoveParams,
   OneShotOpts,
   ResolvedMcpServer,
+  SandboxMasksPreviewParams,
+  SandboxMasksPreviewResult,
   SchedulePackFilesParams,
   SchedulePackFilesResult,
   SessionConfig,
 } from '@tierwyn/shared';
 import {
   ADAPTER_CALL_METHODS,
+  checkMaskLimits,
   FILE_KINDS,
   HUB_TO_NODE_METHODS,
   isOpenableExtension,
@@ -42,6 +46,7 @@ import {
   NODE_FILE_CHUNK_BYTES,
   NODE_FILE_MAX_BYTES,
   PACK_SLUG_RE,
+  sanitiseProjectSandboxConfig,
   SESSION_CALL_METHODS,
 } from '@tierwyn/shared';
 import {
@@ -62,6 +67,7 @@ import { applyNodeSandboxPaths, nodeHardDenyPaths } from './sandboxPaths.js';
 import { type CustomPathCtx } from '../sandbox/customPaths.js';
 import { hasSandboxProfile } from '../sandbox/profiles.js';
 import { bwrapAvailable } from '../sandbox/bwrap.js';
+import { inspectProjectMasks } from '../super/masks.js';
 import { fsClone, fsMkdir } from './clone.js';
 import { fsMove } from './move.js';
 import { encodeFrame, RpcError, type RpcHandler, type RpcPeer } from './rpc.js';
@@ -332,6 +338,7 @@ export class NodeRuntime {
       'node.selfUpdate': () => this.selfUpdate(),
       'schedule.packFiles': async (p) => this.schedulePackFiles(p),
       'agentEnv.sync': async (p) => this.agentEnvSync(p),
+      'sandbox.masksPreview': async (p) => this.sandboxMasksPreview(p),
     };
     for (const m of HUB_TO_NODE_METHODS) {
       if (!h[m]) h[m] = async () => { throw new RpcError('no_method', m); };
@@ -424,7 +431,14 @@ export class NodeRuntime {
 
   private async sessionCreate(p: unknown): Promise<unknown> {
     const { sid, agentType, factoryOpts } = p as {
-      sid: string; agentType: string; factoryOpts?: AdapterFactoryOpts;
+      sid: string;
+      agentType: string;
+      factoryOpts?: {
+        interactionMode?: 'bypass' | 'questions' | 'prompt';
+        sandbox?: boolean;
+        sandboxPaths?: AdapterFactoryOpts['sandboxPaths'];
+        custom?: NodeCustomSandbox;
+      };
     };
     this.assertAgentAllowed(agentType);
     if (this.sessions.size >= this.deps.policy.maxSessions) {
@@ -442,6 +456,13 @@ export class NodeRuntime {
     );
     if (sandbox && !hasSandboxProfile(agentType)) {
       throw new RpcError('sandbox_unsupported_agent', 'sandbox_unsupported_agent');
+    }
+    let validatedCustom: { projectName: string; masks: string[] } | undefined;
+    if (factoryOpts?.custom !== undefined) {
+      if (!sandbox) {
+        throw new RpcError('sandbox_custom_invalid', 'custom sandbox requires sandbox to be enabled');
+      }
+      validatedCustom = validateNodeCustomSandbox(factoryOpts.custom);
     }
     const home = this.deps.nativeHome ?? homedir();
     const roots = this.deps.policy.roots;
@@ -464,12 +485,21 @@ export class NodeRuntime {
       this.deps.policy.sandboxPaths?.allow ?? 'ro',
       pathCtx,
     );
+    const interactionMode =
+      factoryOpts?.interactionMode === 'bypass' ||
+      factoryOpts?.interactionMode === 'questions' ||
+      factoryOpts?.interactionMode === 'prompt'
+        ? factoryOpts.interactionMode
+        : undefined;
     const adapter = this.deps.create(agentType, {
-      ...factoryOpts,
+      ...(interactionMode ? { interactionMode } : {}),
       sandbox,
       sandboxPaths,
       sandboxRoots: roots,
       sandboxDeny: extraDeny.length ? extraDeny : undefined,
+      ...(validatedCustom?.masks.length
+        ? { sandboxMasks: validatedCustom.masks, sandboxProjectName: validatedCustom.projectName }
+        : {}),
     });
     const sess: Sess = {
       sid,
@@ -665,6 +695,37 @@ export class NodeRuntime {
     } finally {
       try { await adapter.stop(); } catch { /* throwaway */ }
     }
+  }
+
+  private sandboxMasksPreview(p: unknown): SandboxMasksPreviewResult {
+    const req = (p ?? {}) as SandboxMasksPreviewParams;
+    if (typeof req.root !== 'string' || !req.root || req.root.includes('\0')) {
+      throw new RpcError('bad_path', 'root');
+    }
+    const real = pathUnderRoots(req.root, this.deps.policy.roots);
+    if (!real) throw new RpcError('path_outside_roots', req.root);
+    if (!Array.isArray(req.masks) || req.masks.some((m) => typeof m !== 'string')) {
+      throw new RpcError('sandbox_custom_invalid', 'masks must be an array of strings');
+    }
+    const parsed = sanitiseProjectSandboxConfig({ networkMode: 'host', masks: req.masks });
+    if (!parsed.ok) {
+      throw new RpcError('sandbox_custom_invalid', parsed.error);
+    }
+    const over = checkMaskLimits(parsed.value.masks);
+    if (over) {
+      throw new RpcError('sandbox_custom_invalid', over.error);
+    }
+    const projectName = typeof req.projectName === 'string' && req.projectName.trim()
+      ? req.projectName.trim().slice(0, 200)
+      : undefined;
+    const info = inspectProjectMasks(real, parsed.value.masks, projectName ? { projectName } : undefined);
+    return {
+      maskedCount: info.maskedCount,
+      maskedFilesCount: info.maskedFiles.length,
+      maskedDirsCount: info.maskedDirs.length,
+      trackedMatches: info.trackedMatches,
+      ...(info.limitError ? { limitError: info.limitError } : {}),
+    };
   }
 
   private async filesGrep(p: unknown): Promise<FilesGrepResult> {
@@ -1135,4 +1196,29 @@ function redactValue(value: unknown, secrets: string[]): unknown {
     return o;
   }
   return value;
+}
+
+function validateNodeCustomSandbox(raw: unknown): { projectName: string; masks: string[] } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new RpcError('sandbox_custom_invalid', 'custom sandbox must be an object');
+  }
+  const c = raw as Record<string, unknown>;
+  if (c.net !== undefined) {
+    throw new RpcError('sandbox_net_unavailable', 'Controlled network is not available on this remote host yet');
+  }
+  if (typeof c.projectName !== 'string' || !c.projectName.trim() || c.projectName.length > 200) {
+    throw new RpcError('sandbox_custom_invalid', 'projectName must be a non-empty string');
+  }
+  if (!Array.isArray(c.masks) || c.masks.some((m) => typeof m !== 'string')) {
+    throw new RpcError('sandbox_custom_invalid', 'masks must be an array of strings');
+  }
+  const parsed = sanitiseProjectSandboxConfig({ networkMode: 'host', masks: c.masks });
+  if (!parsed.ok) {
+    throw new RpcError('sandbox_custom_invalid', parsed.error);
+  }
+  const over = checkMaskLimits(parsed.value.masks);
+  if (over) {
+    throw new RpcError('sandbox_custom_invalid', over.error);
+  }
+  return { projectName: c.projectName.trim(), masks: parsed.value.masks };
 }

@@ -394,6 +394,7 @@ P3 finishes the remote filesystem and MCP story. Every new node capability is ad
 | `trust_repo_config` | Session start on an untrusted project (`trust_repo_config` off) is refused: "Update tierwyn node on the remote host to run untrusted projects". Trusted projects still run. |
 | `sandbox` | A sandboxed session start on that host fails with `node_update_required`. |
 | `sandbox_paths` | Inherited custom sandbox paths are dropped with an update notice; explicit (conversation-level) paths fail session start with `node_update_required`. |
+| `sandbox_masks` | Remote Custom sandbox (`sandbox: 'custom'`, mask preview via `sandbox.masksPreview`, and `session.create` `factoryOpts.custom`) fails closed with `node_update_required` (501 on project create/edit/preview, error on session start — never falls back to plain On). Default, On, and Off sessions are unchanged. |
 | `schedule.packFiles` | Schedule-pack create that needs files on the remote root → 501 `node_update_required` (no job is created; any files already written are rolled back). |
 | `agent_env` | Key isn't delivered; the toggle is disabled until the node is updated (`tierwyn node update`), and the delivered-login badge stays off. |
 | `agents.login` | No Codex login button; the chip says to run `codex login` on the box; route 409. |

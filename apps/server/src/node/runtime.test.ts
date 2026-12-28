@@ -1423,6 +1423,162 @@ describe('NodeRuntime sandbox policy', () => {
     })).rejects.toMatchObject({ code: 'sandbox_disabled_on_node' });
   });
 
+  it('session.create builds explicit adapter options and drops hub-supplied net, isolated, superSandbox, artifactsDir, sandboxMasks', async () => {
+    const captured: AdapterFactoryOpts[] = [];
+    const root = tmp('rh-sb-explicit-');
+    const runtime = new NodeRuntime({
+      create(_type, o) {
+        captured.push(o ?? {});
+        return new FakeAdapter();
+      },
+      has: () => true,
+      policy: { roots: [root], allowedAgents: ['claude-code'], maxSessions: 8, sandbox: 'allow' },
+      sandboxAvailable: () => true,
+      nativeHome: root,
+    });
+    const [hubT, nodeT] = memoryPair();
+    const hub = new RpcPeer(hubT, {});
+    runtime.attach(new RpcPeer(nodeT, runtime.handlers()));
+    await hub.request('session.create', {
+      sid: 's1',
+      agentType: 'claude-code',
+      factoryOpts: {
+        interactionMode: 'bypass',
+        sandbox: true,
+        sandboxMasks: ['.env'],
+        sandboxProjectName: 'Injected',
+        net: { proxySock: '/tmp/p', hubSock: '/tmp/h', hubPort: 8787, forwarderPath: '/tmp/f.mjs' },
+        isolated: { spec: {}, hubPort: 8787, forwarderPath: '/tmp/f.mjs' },
+        superSandbox: { spec: {}, hubPort: 8787, forwarderPath: '/tmp/f.mjs' },
+        artifactsDir: '/etc',
+        sandboxRoots: ['/'],
+        sandboxDeny: [],
+      },
+    });
+    expect(captured).toHaveLength(1);
+    expect(captured[0]?.interactionMode).toBe('bypass');
+    expect(captured[0]?.sandbox).toBe(true);
+    expect(captured[0]?.sandboxRoots).toEqual([root]);
+    expect(captured[0]?.net).toBeUndefined();
+    expect(captured[0]?.isolated).toBeUndefined();
+    expect(captured[0]?.superSandbox).toBeUndefined();
+    expect(captured[0]?.artifactsDir).toBeUndefined();
+    expect(captured[0]?.sandboxMasks).toBeUndefined();
+    expect(captured[0]?.sandboxProjectName).toBeUndefined();
+  });
+
+  it('session.create validates custom masks, rejects bad custom / custom with sandbox off / custom.net', async () => {
+    const captured: AdapterFactoryOpts[] = [];
+    const root = tmp('rh-sb-custom-');
+    const runtime = new NodeRuntime({
+      create(_type, o) {
+        captured.push(o ?? {});
+        return new FakeAdapter();
+      },
+      has: () => true,
+      policy: { roots: [root], allowedAgents: ['claude-code'], maxSessions: 8, sandbox: 'allow' },
+      sandboxAvailable: () => true,
+      nativeHome: root,
+    });
+    const [hubT, nodeT] = memoryPair();
+    const hub = new RpcPeer(hubT, {});
+    runtime.attach(new RpcPeer(nodeT, runtime.handlers()));
+
+    // custom with sandbox off → sandbox_custom_invalid
+    await expect(hub.request('session.create', {
+      sid: 's-off',
+      agentType: 'claude-code',
+      factoryOpts: { sandbox: false, custom: { projectName: 'Demo', masks: ['.env'] } },
+    })).rejects.toMatchObject({ code: 'sandbox_custom_invalid' });
+
+    // custom with net in 3a → sandbox_net_unavailable
+    await expect(hub.request('session.create', {
+      sid: 's-net',
+      agentType: 'claude-code',
+      factoryOpts: {
+        sandbox: true,
+        custom: {
+          projectName: 'Demo',
+          masks: ['.env'],
+          net: { network: { public: false, private: false, localRules: [] }, projectId: 'p', conversationId: 'c' },
+        },
+      },
+    })).rejects.toMatchObject({ code: 'sandbox_net_unavailable' });
+
+    // bad custom (missing projectName, non-array masks, >64 masks) → sandbox_custom_invalid
+    await expect(hub.request('session.create', {
+      sid: 's-bad1',
+      agentType: 'claude-code',
+      factoryOpts: { sandbox: true, custom: { projectName: '', masks: ['.env'] } },
+    })).rejects.toMatchObject({ code: 'sandbox_custom_invalid' });
+
+    await expect(hub.request('session.create', {
+      sid: 's-bad2',
+      agentType: 'claude-code',
+      factoryOpts: {
+        sandbox: true,
+        custom: { projectName: 'Demo', masks: Array.from({ length: 65 }, (_, i) => `m${i}`) },
+      },
+    })).rejects.toMatchObject({ code: 'sandbox_custom_invalid' });
+
+    // valid custom with masks → forwards sandboxMasks & sandboxProjectName
+    await hub.request('session.create', {
+      sid: 's-ok',
+      agentType: 'claude-code',
+      factoryOpts: { sandbox: true, custom: { projectName: 'Demo', masks: ['.env', '.env', 'secrets/'] } },
+    });
+    expect(captured[0]?.sandboxMasks).toEqual(['.env', 'secrets/']);
+    expect(captured[0]?.sandboxProjectName).toBe('Demo');
+
+    // valid custom with empty masks → allowed, no sandboxMasks set
+    await hub.request('session.create', {
+      sid: 's-empty',
+      agentType: 'claude-code',
+      factoryOpts: { sandbox: true, custom: { projectName: 'Demo', masks: [] } },
+    });
+    expect(captured[1]?.sandbox).toBe(true);
+    expect(captured[1]?.sandboxMasks).toBeUndefined();
+  });
+
+  it('sandbox.masksPreview inspects masks inside roots and refuses outside roots or invalid masks', async () => {
+    const root = tmp('rh-sb-prev-');
+    const outside = tmp('rh-sb-prev-out-');
+    writeFileSync(join(root, '.env'), 'SECRET=1');
+    writeFileSync(join(root, '.env.example'), 'EXAMPLE=1');
+    mkdirSync(join(root, 'secrets'));
+    writeFileSync(join(root, 'secrets', 'a.txt'), 'a');
+
+    const runtime = new NodeRuntime({
+      create: () => new FakeAdapter(),
+      has: () => true,
+      policy: { roots: [root], allowedAgents: ['claude-code'], maxSessions: 8, sandbox: 'allow' },
+      sandboxAvailable: () => true,
+    });
+    const [hubT, nodeT] = memoryPair();
+    const hub = new RpcPeer(hubT, {});
+    runtime.attach(new RpcPeer(nodeT, runtime.handlers()));
+
+    const res = await hub.request<{
+      maskedCount: number;
+      maskedFilesCount: number;
+      maskedDirsCount: number;
+      trackedMatches: string[];
+    }>('sandbox.masksPreview', { root, masks: ['.env*', 'secrets/'], projectName: 'Demo' });
+    expect(res.maskedCount).toBe(2); // .env + secrets/ (.env.example exempt)
+    expect(res.maskedFilesCount).toBe(1);
+    expect(res.maskedDirsCount).toBe(1);
+
+    await expect(hub.request('sandbox.masksPreview', {
+      root: outside,
+      masks: ['.env'],
+    })).rejects.toMatchObject({ code: 'path_outside_roots' });
+
+    await expect(hub.request('sandbox.masksPreview', {
+      root,
+      masks: Array.from({ length: 65 }, (_, i) => `m${i}`),
+    })).rejects.toMatchObject({ code: 'sandbox_custom_invalid' });
+  });
+
   it('session.create forces sandbox when node policy is require', async () => {
     const captured: AdapterFactoryOpts[] = [];
     const root = tmp('rh-sb-req-');

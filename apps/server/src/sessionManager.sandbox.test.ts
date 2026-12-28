@@ -74,7 +74,7 @@ describe('sessionManager sandbox', () => {
     await vi.waitFor(() => {
       const events = listEventsForSession(db, sessionId);
       return events.some((e) => e.type === 'error'
-        && (e.payload as { message?: string }).message === 'sandbox_unavailable');
+        && String((e.payload as { message?: string }).message).includes('Sandbox unavailable'));
     });
 
     expect(startSpy).not.toHaveBeenCalled();
@@ -671,7 +671,7 @@ describe('sessionManager sandbox', () => {
         projectId: pRem.id, conversationId: cRem.id, agent: 'claude-code',
         model: 'claude-sonnet', profileId: 'claude-code:sonnet-4.6', text: 'hi',
       });
-      expect(listEventsForSession(db, s4).some((e) => e.type === 'error' && String((e.payload as { message?: string }).message).includes('remote-host'))).toBe(true);
+      expect(listEventsForSession(db, s4).some((e) => e.type === 'error' && String((e.payload as { message?: string }).message).includes('Update tierwyn node'))).toBe(true);
 
       expect(factorySpy).not.toHaveBeenCalled();
     });
@@ -810,6 +810,122 @@ describe('sessionManager sandbox', () => {
       expect(stopSpy).toHaveBeenCalledTimes(1);
       expect(captured).toHaveLength(2);
       expect(captured[1]?.sandboxMasks).toEqual(['.env', '*.pem']);
+    });
+
+    it('remote Custom project with sandbox_masks forwards sandboxCustom on prompt and command paths', async () => {
+      const db = setup();
+      const host = createPendingHost(db, 'vm-masks', 'hash', Date.now() + 60_000);
+      db.prepare("UPDATE remote_hosts SET status = 'trusted' WHERE id = ?").run(host.id);
+      const project = createProject(db, { name: 'RemCustom', rootPath: '/srv/app', remoteHostId: host.id });
+      updateProject(db, project.id, {
+        sandbox: 'custom',
+        sandboxCustom: {
+          networkMode: 'host',
+          network: { public: false, private: false, localRules: [] },
+          masks: ['.env', 'secrets/'],
+        },
+      });
+      const conv = createConversation(db, { projectId: project.id, title: 'c' });
+
+      const captured: AdapterFactoryOpts[] = [];
+      class DoneAdapter implements AgentAdapter {
+        private emitter = new EventEmitter();
+        streamEvents() { return this.emitter; }
+        async start() {}
+        async sendPrompt() {
+          this.emitter.emit('event', { type: 'status', payload: { status: 'done' }, sessionId: '', seq: 1, ts: Date.now() });
+          this.emitter.emit('end');
+        }
+        async runCommand() {
+          this.emitter.emit('event', { type: 'status', payload: { status: 'done' }, sessionId: '', seq: 1, ts: Date.now() });
+          this.emitter.emit('end');
+        }
+        async stop() {}
+        async listSessions() { return []; }
+        async loadSession() {}
+        async listModels() { return []; }
+      }
+      registry.setRemoteFactory((_t, opts) => {
+        captured.push(opts);
+        return new DoneAdapter();
+      });
+      const hostView: RemoteHostView = {
+        id: host.id,
+        name: 'vm-masks',
+        state: 'connected',
+        allowMcpSecrets: true,
+        allowAgentEnvSecrets: false,
+        createdAt: Date.now(),
+        hello: {
+          agents: { 'claude-code': { installed: true, methods: [] } },
+          models: { 'claude-code': [] },
+          features: ['sandbox', 'sandbox_masks', 'trust_repo_config'],
+          sandbox: { policy: 'allow', available: true },
+        },
+      };
+      const sm = new SessionManager({
+        broadcast: () => {},
+        getDb: () => db,
+        remoteHosts: { view: () => hostView },
+      } as never);
+
+      await sm.handlePrompt({
+        projectId: project.id, conversationId: conv.id, agent: 'claude-code',
+        model: 'claude-sonnet', profileId: 'claude-code:sonnet-4.6', text: 'hi',
+      });
+      await sm.handleCommand({
+        projectId: project.id, conversationId: conv.id, agent: 'claude-code',
+        model: 'claude-sonnet', profileId: 'claude-code:sonnet-4.6', name: 'status', args: '',
+      });
+      expect(captured).toHaveLength(2);
+      expect(captured[0]?.sandboxCustom).toEqual({ projectName: 'RemCustom', masks: ['.env', 'secrets/'] });
+      expect(captured[1]?.sandboxCustom).toEqual({ projectName: 'RemCustom', masks: ['.env', 'secrets/'] });
+    });
+
+    it('remote Custom project without sandbox_masks refuses before creating adapter', async () => {
+      const db = setup();
+      const host = createPendingHost(db, 'vm-old', 'hash', Date.now() + 60_000);
+      db.prepare("UPDATE remote_hosts SET status = 'trusted' WHERE id = ?").run(host.id);
+      const project = createProject(db, { name: 'RemOld', rootPath: '/srv/app', remoteHostId: host.id });
+      updateProject(db, project.id, {
+        sandbox: 'custom',
+        sandboxCustom: {
+          networkMode: 'host',
+          network: { public: false, private: false, localRules: [] },
+          masks: [],
+        },
+      });
+      const conv = createConversation(db, { projectId: project.id, title: 'c' });
+
+      const factorySpy = vi.fn(() => { throw new Error('should not be called'); });
+      registry.setRemoteFactory(factorySpy);
+      const hostView: RemoteHostView = {
+        id: host.id,
+        name: 'vm-old',
+        state: 'connected',
+        allowMcpSecrets: true,
+        allowAgentEnvSecrets: false,
+        createdAt: Date.now(),
+        hello: {
+          agents: { 'claude-code': { installed: true, methods: [] } },
+          models: { 'claude-code': [] },
+          features: ['sandbox', 'trust_repo_config'],
+          sandbox: { policy: 'allow', available: true },
+        },
+      };
+      const sm = new SessionManager({
+        broadcast: () => {},
+        getDb: () => db,
+        remoteHosts: { view: () => hostView },
+      } as never);
+
+      const sid = await sm.handlePrompt({
+        projectId: project.id, conversationId: conv.id, agent: 'claude-code',
+        model: 'claude-sonnet', profileId: 'claude-code:sonnet-4.6', text: 'hi',
+      });
+      expect(factorySpy).not.toHaveBeenCalled();
+      expect(listEventsForSession(db, sid).some((e) => e.type === 'error'
+        && String((e.payload as { message?: string }).message).includes('Update tierwyn node'))).toBe(true);
     });
   });
 });

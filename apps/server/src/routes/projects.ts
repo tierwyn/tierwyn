@@ -3,7 +3,7 @@ import { isAbsolute, resolve } from 'path';
 import type { Express } from 'express';
 import type { Database } from 'better-sqlite3';
 import type {
-  CreateProjectRequest, ProjectsResponse, NodeHello,
+  CreateProjectRequest, ProjectsResponse, NodeHello, SandboxMasksPreviewResult,
   AgentStatus, FsMoveResult, MoveProjectErrorCode, MoveProjectRequest, MoveProjectResponse, Project,
 } from '@tierwyn/shared';
 import {
@@ -141,10 +141,6 @@ export function registerProjectMutationRoutes(
         }
         sandbox = rawBody.sandbox as ProjectSandboxSetting | null;
       }
-      if (typeof remoteHostId === 'string' && remoteHostId && sandbox === 'custom') {
-        res.status(400).json({ error: 'Custom sandbox is not supported on remote-host projects yet' });
-        return;
-      }
       if (typeof remoteHostId === 'string' && remoteHostId) {
         const row = getRemoteHost(getDb(), remoteHostId);
         if (!row || row.status !== 'trusted' || !nodeHub || !nodeHub.isConnected(row.id) || nodeHub.view(row).state !== 'connected') {
@@ -152,6 +148,13 @@ export function registerProjectMutationRoutes(
           return;
         }
         const view = nodeHub.view(row);
+        if (sandbox === 'custom' && !hostHasFeature(view.hello, 'sandbox_masks')) {
+          res.status(501).json({
+            error: 'Update tierwyn node on this host to use Custom sandbox',
+            code: 'node_update_required',
+          });
+          return;
+        }
         let stat: { exists?: boolean; isDir?: boolean; underRoots?: boolean };
 
         if (cloneUrl !== undefined) {
@@ -439,13 +442,28 @@ export function registerProjectMutationRoutes(
       res.status(409).json({ error: 'isolated project sandbox fields are not writable', code: 'isolated_project' });
       return;
     }
-    if (existing.remoteHostId && ((sandboxProvided && body.sandbox === 'custom') || sandboxCustomProvided)) {
-      res.status(400).json({ error: 'Custom sandbox is not supported on remote-host projects yet' });
-      return;
-    }
     const nextSandbox = sandboxProvided
       ? (body.sandbox as ProjectSandboxSetting | null)
       : (existing.sandbox ?? null);
+    if (existing.remoteHostId) {
+      if (sandboxCustom?.networkMode === 'controlled') {
+        res.status(400).json({ error: 'Controlled network is not available on remote-host projects yet' });
+        return;
+      }
+      const wantsCustom = (sandboxProvided && body.sandbox === 'custom')
+        || (sandboxCustomProvided && sandboxCustom !== null);
+      if (wantsCustom) {
+        const hostRow = getRemoteHost(getDb(), existing.remoteHostId);
+        const hello = (hostRow && nodeHub ? nodeHub.view(hostRow).hello : undefined) ?? hostRow?.hello;
+        if (!hostHasFeature(hello, 'sandbox_masks')) {
+          res.status(501).json({
+            error: 'Update tierwyn node on this host to use Custom sandbox',
+            code: 'node_update_required',
+          });
+          return;
+        }
+      }
+    }
     let writeSandboxCustom = sandboxCustomProvided;
     if (nextSandbox === 'custom') {
       if (sandboxCustomProvided && sandboxCustom === null) {
@@ -527,13 +545,9 @@ export function registerProjectMutationRoutes(
     res.json({ project });
   });
 
-  app.post('/projects/:id/sandbox/masks/preview', (req, res) => {
+  app.post('/projects/:id/sandbox/masks/preview', async (req, res) => {
     const existing = getProject(getDb(), req.params.id);
     if (!existing) { res.status(404).json({ error: 'no such project' }); return; }
-    if (existing.remoteHostId) {
-      res.status(400).json({ error: 'Custom sandbox is not supported on remote-host projects yet' });
-      return;
-    }
     const raw = (req.body as { masks?: unknown } | undefined)?.masks;
     if (!Array.isArray(raw) || raw.some((m) => typeof m !== 'string')) {
       res.status(400).json({ error: 'masks must be an array of strings' });
@@ -542,6 +556,42 @@ export function registerProjectMutationRoutes(
     const masks = [...new Set(raw.map((m) => m.trim()).filter(Boolean))];
     const over = checkMaskLimits(masks);
     if (over) { res.status(400).json(over); return; }
+    if (existing.remoteHostId) {
+      const row = getRemoteHost(getDb(), existing.remoteHostId);
+      if (!row || row.status !== 'trusted' || !nodeHub || !nodeHub.isConnected(row.id) || nodeHub.view(row).state !== 'connected') {
+        res.status(409).json({ error: 'Remote host is not connected', code: 'host_disconnected' });
+        return;
+      }
+      if (!hostHasFeature(nodeHub.view(row).hello, 'sandbox_masks')) {
+        res.status(501).json({ error: 'Update tierwyn node on this host to preview masks', code: 'node_update_required' });
+        return;
+      }
+      try {
+        const preview = await nodeHub.link(row.id).request<SandboxMasksPreviewResult>(
+          'sandbox.masksPreview',
+          { root: existing.rootPath, masks, projectName: existing.name },
+          15_000,
+        );
+        res.json(preview);
+      } catch (e) {
+        if (e instanceof RpcError) {
+          if (e.code === 'no_method') {
+            res.status(501).json({ error: 'Update tierwyn node on this host to preview masks', code: 'node_update_required' });
+            return;
+          }
+          if (e.code === 'host_disconnected') {
+            res.status(409).json({ error: 'Remote host is not connected', code: 'host_disconnected' });
+            return;
+          }
+          if (e.code === 'sandbox_custom_invalid' || e.code === 'bad_path' || e.code === 'path_outside_roots') {
+            res.status(400).json({ error: e.message, code: e.code });
+            return;
+          }
+        }
+        res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+      }
+      return;
+    }
     const info = inspectProjectMasks(existing.rootPath, masks, { projectName: existing.name });
     res.json({
       maskedCount: info.maskedCount,

@@ -1,4 +1,4 @@
-import type { AgentAdapter, SandboxPath } from '@tierwyn/shared';
+import type { AgentAdapter, NodeCustomSandbox, SandboxPath } from '@tierwyn/shared';
 import type { IsolatedSandboxLaunch, SandboxNetLaunch } from './sandbox/bwrap.js';
 
 export type AdapterFactoryOpts = {
@@ -11,6 +11,8 @@ export type AdapterFactoryOpts = {
   sandboxMasks?: string[];
   /** Project name for custom-sandbox mask error messages. */
   sandboxProjectName?: string;
+  /** Declarative Custom sandbox settings forwarded to a remote node. */
+  sandboxCustom?: NodeCustomSandbox;
   /** Controlled network for a hub-local Custom project. */
   net?: SandboxNetLaunch;
   /** Node-injected policy roots re-checked at spawn. Hub must not set this. */

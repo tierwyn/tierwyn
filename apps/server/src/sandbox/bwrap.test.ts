@@ -2102,6 +2102,39 @@ describe('project custom file masks', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('sandboxSpawnFor with node-style roots/deny options keeps template files readable and skips .git', () => {
+    mockSpawnSync.mockReturnValue({ status: 0, error: undefined });
+    mockSpawn.mockReset();
+    mockSpawn.mockReturnValue({ pid: 1, kill: vi.fn() });
+    const root = mkdtempSync(join(tmpdir(), 'sb-node-masks-'));
+    const dir = join(root, 'proj');
+    mkdirSync(dir);
+    mkdirSync(join(dir, '.git'));
+    try {
+      writeFileSync(join(dir, '.env'), 'SECRET=1');
+      writeFileSync(join(dir, '.env.example'), 'EX=1');
+      writeFileSync(join(dir, '.env.sample'), 'SA=1');
+      writeFileSync(join(dir, '.env.template'), 'TM=1');
+      writeFileSync(join(dir, '.git', 'config'), '[core]\n');
+
+      sandboxSpawnFor('claude-code', {
+        roots: [root],
+        extraDeny: [join(root, 'node-secret')],
+        masks: ['.env*', '.git/**'],
+        projectName: 'RemoteProj',
+      })('claude', [], { cwd: dir });
+
+      const argv = mockSpawn.mock.calls[0][1] as string[];
+      expect(argv.findIndex((v, i) => v === '--ro-bind' && argv[i + 1] === '/dev/null' && argv[i + 2] === join(dir, '.env'))).toBeGreaterThan(-1);
+      expect(argv.findIndex((v, i) => v === '--ro-bind' && argv[i + 1] === '/dev/null' && argv[i + 2] === join(dir, '.env.example'))).toBe(-1);
+      expect(argv.findIndex((v, i) => v === '--ro-bind' && argv[i + 1] === '/dev/null' && argv[i + 2] === join(dir, '.env.sample'))).toBe(-1);
+      expect(argv.findIndex((v, i) => v === '--ro-bind' && argv[i + 1] === '/dev/null' && argv[i + 2] === join(dir, '.env.template'))).toBe(-1);
+      expect(argv.findIndex((v, i) => v === '--ro-bind' && argv[i + 1] === '/dev/null' && argv[i + 2] === join(dir, '.git', 'config'))).toBe(-1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('project controlled network', () => {

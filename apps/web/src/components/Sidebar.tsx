@@ -112,7 +112,7 @@ import { TimezoneField } from './TimezonePickerModal.js';
 import { EditConversationModal } from './EditConversationModal.js';
 import { EditProjectModal } from './EditProjectModal.js';
 import { SandboxPathList } from './SandboxPathList.js';
-import { projectSandboxInheritLabel } from '../sandboxControl.js';
+import { customSandboxDisabledReason, projectSandboxInheritLabel } from '../sandboxControl.js';
 import { FolderPickerModal } from './FolderPickerModal.js';
 import { patchConversationInList } from '../conversationPatch.js';
 import {
@@ -6142,7 +6142,10 @@ export function Sidebar({
                   onChange={(e) => {
                     const next = e.target.value;
                     setNewProjectHostId(next);
-                    if (next && newProjectSandbox === 'custom') setNewProjectSandbox(null);
+                    const nextHost = next ? remoteHosts.find((h) => h.id === next) : undefined;
+                    if (next && newProjectSandbox === 'custom' && customSandboxDisabledReason(next, nextHost?.hello)) {
+                      setNewProjectSandbox(null);
+                    }
                   }}
                   aria-label="Runs on"
                 >
@@ -6235,26 +6238,37 @@ export function Sidebar({
               </div>
               <div className="modal-field" style={{ marginTop: 12 }}>
                 <span className="modal-label">Agent sandbox</span>
-                <SelectDropdown<string>
-                  options={[
-                    { value: '', label: projectSandboxInheritLabel(newProjectSandboxSettings?.global === true, newProjectSandboxSettings?.defaults.length ?? 0) },
-                    { value: 'on', label: 'On' },
-                    { value: 'off', label: 'Off' },
-                    {
-                      value: 'custom',
-                      label: 'Custom',
-                      ...(newProjectHostId
-                        ? { disabled: true, description: 'Not supported on remote-host projects yet' }
-                        : { description: 'Hide secret files and control network access' }),
-                    },
-                  ]}
-                  value={newProjectSandbox ?? ''}
-                  onChange={(v) => setNewProjectSandbox(v === '' ? null : (v as ProjectSandboxSetting))}
-                  placement="bottom"
-                />
+                {(() => {
+                  const chosenHost = newProjectHostId ? remoteHosts.find((h) => h.id === newProjectHostId) : undefined;
+                  const newCustomDisabled = customSandboxDisabledReason(newProjectHostId || undefined, chosenHost?.hello);
+                  return (
+                    <SelectDropdown<string>
+                      options={[
+                        { value: '', label: projectSandboxInheritLabel(newProjectSandboxSettings?.global === true, newProjectSandboxSettings?.defaults.length ?? 0) },
+                        { value: 'on', label: 'On' },
+                        { value: 'off', label: 'Off' },
+                        {
+                          value: 'custom',
+                          label: 'Custom',
+                          ...(newCustomDisabled
+                            ? { disabled: true, description: newCustomDisabled }
+                            : newProjectHostId
+                              ? { description: 'Hide secret files inside this project' }
+                              : { description: 'Hide secret files and control network access' }),
+                        },
+                      ]}
+                      value={newProjectSandbox ?? ''}
+                      onChange={(v) => setNewProjectSandbox(v === '' ? null : (v as ProjectSandboxSetting))}
+                      placement="bottom"
+                      showDescriptions
+                    />
+                  );
+                })()}
                 {newProjectSandbox === 'custom' && (
                   <div className="modal-hint" style={{ marginTop: 4 }}>
-                    Edit Project opens next, so you can choose which files to hide and set network access.
+                    {newProjectHostId
+                      ? 'Edit Project opens next, so you can choose which files to hide.'
+                      : 'Edit Project opens next, so you can choose which files to hide and set network access.'}
                   </div>
                 )}
                 <div className="modal-hint" style={{ opacity: 0.7, fontStyle: 'italic', marginTop: 4 }}>
@@ -6328,6 +6342,7 @@ export function Sidebar({
       {editProject && (
         <EditProjectModal
           project={editProject}
+          remoteHost={editProject.remoteHostId ? remoteHosts.find((h) => h.id === editProject.remoteHostId) : undefined}
           onClose={() => setEditProject(null)}
           onSaved={(updated) => {
             setProjects((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));

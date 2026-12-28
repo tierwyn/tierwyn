@@ -347,7 +347,12 @@ export function SandboxAccessBody({
                     {custom.config?.masks.length ? (
                       <>
                         <span>{custom.config.masks.join(', ')}</span>
-                        <span className="pa-sandbox-muted"> · {custom.maskedCount} masked</span>
+                        <span className="pa-sandbox-muted">
+                          {' · '}
+                          {custom.countUnavailable
+                            ? 'Count unavailable'
+                            : `${custom.maskedCount} masked`}
+                        </span>
                       </>
                     ) : (
                       <span className="pa-sandbox-muted">none</span>

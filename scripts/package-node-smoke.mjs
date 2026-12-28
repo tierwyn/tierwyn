@@ -19,6 +19,8 @@ const ALLOW = new Set([
   'docs/deploy/systemd/tierwyn-node.service',
   'apps/server/package.json',
   'apps/server/dist/node/main.js',
+  'apps/server/dist/node/adapters/deepseek/steer-plugin/cordis.patch.yml',
+  'apps/server/dist/node/adapters/deepseek/steer-plugin/index.js',
   'apps/server/dist/agent-profiles.json',
   'bin/tierwyn',
 ]);

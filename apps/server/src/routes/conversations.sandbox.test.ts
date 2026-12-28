@@ -10,6 +10,7 @@ import { runMigrations } from '../db/migrate.js';
 import { migrations } from '../db/migrations/index.js';
 import { seedDefaultSettings, seedCatalogue } from '../db/seed.js';
 import { createProject, updateProject } from '../repositories/projects.js';
+import { createPendingHost } from '../repositories/remoteHosts.js';
 import { createConversation, getConversation, duplicateConversation, forkConversation } from '../repositories/conversations.js';
 import { registerConversationMutationRoutes } from './conversations.js';
 import type { ServerFrame } from '@tierwyn/shared';
@@ -151,5 +152,82 @@ describe('GET /conversations/:id/sandbox (custom project masks)', () => {
     expect(body.custom?.maskedDirsCount).toBe(1); // secrets/
     expect(body.custom?.maskedCount).toBe(3);
     expect(body.custom?.trackedMatches).toEqual(['prod.pem']);
+  });
+
+  it('returns remote custom mask counts via sandbox.masksPreview when online, and countUnavailable when offline', async () => {
+    const db = getDb();
+    const host = createPendingHost(db, 'rem-sb', 'hash', Date.now() + 60_000);
+    db.prepare("UPDATE remote_hosts SET status = 'trusted' WHERE id = ?").run(host.id);
+    const project = createProject(db, { name: 'RemCustom', rootPath: '/srv/app', remoteHostId: host.id });
+    updateProject(db, project.id, {
+      sandbox: 'custom',
+      sandboxCustom: {
+        networkMode: 'host',
+        network: { public: false, private: false, localRules: [] },
+        masks: ['.env', 'secrets/'],
+      },
+    });
+    const conv = createConversation(db, { projectId: project.id, title: 'rem-chat' });
+
+    let connected = true;
+    let failPreview = false;
+    const app2 = express();
+    app2.use(express.json());
+    registerConversationMutationRoutes(app2, {
+      getDb: () => db,
+      nodeHub: {
+        isConnected: () => connected,
+        view: () => ({
+          state: connected ? 'connected' : 'disconnected',
+          hello: { features: ['sandbox', 'sandbox_masks'] },
+        }),
+        link: () => ({
+          request: async () => {
+            if (failPreview) throw new Error('timeout');
+            return {
+              maskedCount: 4,
+              maskedFilesCount: 3,
+              maskedDirsCount: 1,
+              trackedMatches: ['.env'],
+            };
+          },
+        }),
+      },
+    });
+    const srv2 = await new Promise<Server>((resolve) => {
+      const s = app2.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+      const port = (srv2.address() as { port: number }).port;
+      const rOnline = await fetch(`http://127.0.0.1:${port}/conversations/${conv.id}/sandbox`);
+      expect(rOnline.status).toBe(200);
+      const bOnline = await rOnline.json() as {
+        custom?: { maskedCount: number; trackedMatches: string[]; countUnavailable?: boolean };
+      };
+      expect(bOnline.custom?.maskedCount).toBe(4);
+      expect(bOnline.custom?.trackedMatches).toEqual(['.env']);
+      expect(bOnline.custom?.countUnavailable).toBeUndefined();
+
+      failPreview = true;
+      const rTimeout = await fetch(`http://127.0.0.1:${port}/conversations/${conv.id}/sandbox`);
+      expect(rTimeout.status).toBe(200);
+      const bTimeout = await rTimeout.json() as {
+        custom?: { config: { masks: string[] }; countUnavailable?: boolean };
+      };
+      expect(bTimeout.custom?.config.masks).toEqual(['.env', 'secrets/']);
+      expect(bTimeout.custom?.countUnavailable).toBe(true);
+      failPreview = false;
+
+      connected = false;
+      const rOffline = await fetch(`http://127.0.0.1:${port}/conversations/${conv.id}/sandbox`);
+      expect(rOffline.status).toBe(200);
+      const bOffline = await rOffline.json() as {
+        custom?: { config: { masks: string[] }; countUnavailable?: boolean };
+      };
+      expect(bOffline.custom?.config.masks).toEqual(['.env', 'secrets/']);
+      expect(bOffline.custom?.countUnavailable).toBe(true);
+    } finally {
+      await new Promise<void>((r) => srv2.close(() => r()));
+    }
   });
 });
