@@ -892,7 +892,9 @@ export function registerConversationMutationRoutes(app: Express, deps: Conversat
           if (project.remoteHostId) {
             const remoteNet = controlled
               ? {
-                modelHosts: projectNetworkEgress(project.sandboxCustom.network, agentType, lastModel).modelHosts,
+                modelHosts: agentType === 'pi'
+                  ? []
+                  : projectNetworkEgress(project.sandboxCustom.network, agentType, lastModel).modelHosts,
               }
               : {};
             const remoteHostMeta = hostRow?.name ? { remoteHostName: hostRow.name } : {};
