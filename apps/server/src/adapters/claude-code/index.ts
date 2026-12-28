@@ -254,7 +254,7 @@ export function buildClaudeCliArgs(input: {
   const bypass = input.interactionMode === 'bypass' && !override && !restricted;
   if (bypass) args.push('--dangerously-skip-permissions');
   if (input.textOnly) {
-    // Probe 2026-12-19 SDK 0.3.340: maxTurns:1 caps one user-message agentic
+    // Probe (SDK 0.3.340): maxTurns:1 caps one user-message agentic
     // loop, not the whole streaming-input query — a second user turn still
     // lands. Keep it on held-open call sessions (tools:[] already prevents a
     // loop). --max-turns is not in `claude --help` (2.1.286) but the CLI still

@@ -176,7 +176,7 @@ describe('SessionManager spawn token refresh', () => {
     },
   );
 
-  // Prod 2026-12-22 12:13: a voice steer landed mid-turn, slid the live token but
+  // Regression: a voice steer landed mid-turn, slid the live token but
   // never named it; the resumed context held several older stubs and the agent
   // sent a revoked one (401).
   it.each([

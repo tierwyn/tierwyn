@@ -31,7 +31,7 @@ export interface TtsQueueOpts {
 
 /** Kokoro holds a single engine lock per synthesis: a long text can occupy it
  *  for minutes and every queued request behind it just hangs. A stuck fetch
- *  must not head-of-line block the queue (observed 2026-12-21: ~5 min of total
+ *  must not head-of-line block the queue (long hangs can cause minutes of total
  *  silence, hellos included). Sentence-scale synthesis takes seconds — 20s is
  *  generous; on timeout the job falls back to browser speechSynthesis so the
  *  voice keeps flowing. */
