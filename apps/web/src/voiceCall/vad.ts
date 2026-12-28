@@ -155,6 +155,9 @@ export function createVad(cfg: VadConfig): Vad {
       frozenFloor = noiseFloor;
       calibrated = true;
       calibValues = [];
+    } else if (frame.rms < FLOOR_MIN) {
+      // Digital silence (mic switching, muted track) says nothing about the room. Following it
+      // down would make plain room noise count as speech that never ends.
     } else if (!playback && frame.rms < noiseFloor) {
       // Asymmetric floor tracking: fall fast when not playing back TTS (or just after it).
       if (frame.t >= floorFreezeUntil) {

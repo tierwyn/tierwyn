@@ -9,8 +9,10 @@ class VoiceCallCapture extends AudioWorkletProcessor {
     this._frame = Math.max(1, Math.round(sampleRate * 0.02));
   }
   process(inputs) {
-    const ch = inputs[0] && inputs[0][0];
-    if (!ch || ch.length === 0) return true;
+    // No input while the mic is being switched. Post silence: the sample ring is contiguous,
+    // so a skipped stretch would shift every later slice.
+    const input = inputs[0] && inputs[0][0];
+    const ch = input && input.length ? input : new Float32Array(128);
     const merged = new Float32Array(this._acc.length + ch.length);
     merged.set(this._acc, 0);
     merged.set(ch, this._acc.length);

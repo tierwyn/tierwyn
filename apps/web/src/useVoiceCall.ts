@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentStatus, BtwUpdatedFrame, NormalisedEvent, TtsProvider, VoiceCallInputMode, VoiceCallSettings } from '@tierwyn/shared';
 import { VOICE_CALL_DEFAULTS, VOICE_CALL_ONSET_RATIO, voiceCallName } from '@tierwyn/shared';
 import { api, ApiError } from './api.js';
-import { switchMic } from './voiceCall/micSwitch.js';
+import { createSilenceWatch, micToReopen, switchMic } from './voiceCall/micSwitch.js';
 import { createVad, type Vad, type VadEvent, type VadOnset } from './voiceCall/vad.js';
 import { SampleRing } from './voiceCall/ringBuffer.js';
 import { sliceAndEncodeWav } from './voiceCall/wav.js';
@@ -213,6 +213,11 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   const onsetsRef = useRef<VadOnset[]>([]);
   const lastSoundAtRef = useRef(Date.now());
   const hearingRef = useRef(false);
+  const wantedMicRef = useRef('');
+  const micIdsRef = useRef<string[]>([]);
+  const queuedMicRef = useRef<string | null>(null);
+  const openMicRef = useRef<(deviceId: string) => Promise<void>>(async () => {});
+  const watchTrackRef = useRef<(stream: MediaStream) => void>(() => {});
   const statusesSyncedRef = useRef(opts.statusesSynced);
   statusesSyncedRef.current = opts.statusesSynced;
   const projectNameForRef = useRef(opts.projectNameFor);
@@ -882,27 +887,32 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
   });
 
   const refreshMics = useCallback(async () => {
-    const all = (await navigator.mediaDevices.enumerateDevices?.()) ?? [];
-    setMics(all
-      .filter((d) => d.kind === 'audioinput' && d.deviceId)
-      .map((d, i) => ({ id: d.deviceId, label: d.label || `Microphone ${i + 1}` })));
-    setMicId(streamRef.current?.getAudioTracks?.()[0]?.getSettings().deviceId ?? '');
+    const all = ((await navigator.mediaDevices.enumerateDevices?.()) ?? [])
+      .filter((d) => d.kind === 'audioinput' && d.deviceId);
+    setMics(all.map((d, i) => ({ id: d.deviceId, label: d.label || `Microphone ${i + 1}` })));
+    const track = streamRef.current?.getAudioTracks?.()[0];
+    const current = track?.getSettings().deviceId ?? '';
+    setMicId(current);
+    const before = micIdsRef.current;
+    micIdsRef.current = all.map((d) => d.deviceId);
+    return micToReopen({
+      wanted: wantedMicRef.current,
+      current,
+      dead: track?.readyState === 'ended',
+      before,
+      now: micIdsRef.current,
+    });
   }, []);
 
-  useEffect(() => {
-    if (!active) return;
-    const md = navigator.mediaDevices;
-    const onChange = () => { void refreshMics(); };
-    onChange();
-    md.addEventListener?.('devicechange', onChange);
-    return () => md.removeEventListener?.('devicechange', onChange);
-  }, [active, refreshMics]);
-
-  const selectMic = useCallback(async (deviceId: string) => {
+  const openMic = useCallback(async (deviceId: string) => {
     const old = streamRef.current;
     const ctx = ctxRef.current;
     const node = workletRef.current;
-    if (!old || !ctx || !node || switchingMicRef.current) return;
+    if (!old || !ctx || !node) return;
+    if (switchingMicRef.current) {
+      queuedMicRef.current = deviceId;
+      return;
+    }
     switchingMicRef.current = true;
     try {
       const { stream, failed } = await switchMic(
@@ -917,14 +927,61 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       sourceRef.current?.disconnect();
       sourceRef.current = ctx.createMediaStreamSource(stream);
       sourceRef.current.connect(node);
+      watchTrackRef.current(stream);
+      if (ctx.state !== 'running') void ctx.resume().catch(() => {});
+      resetHearing();
       setError(failed ? 'Could not switch to that device.' : null);
       await refreshMics();
     } catch {
-      if (ctxRef.current === ctx) setError('Microphone lost. Hang up and call again.');
+      if (ctxRef.current === ctx) setError('Microphone lost. Pick another audio device, or hang up and call again.');
     } finally {
       switchingMicRef.current = false;
+      const queued = queuedMicRef.current;
+      queuedMicRef.current = null;
+      if (queued != null && ctxRef.current === ctx) void openMicRef.current(queued);
     }
   }, [refreshMics]);
+  openMicRef.current = openMic;
+
+  /** The new mic has its own noise level: measure it again and drop a half-heard utterance. */
+  const resetHearing = () => {
+    const cut = inputModeRef.current === 'auto' && (vadRef.current?.getState() ?? 'idle') !== 'idle';
+    vadRef.current?.reset();
+    if (!cut) return;
+    hearingRef.current = false;
+    setHearing(false);
+    const line = lineRef.current;
+    if (!line) return;
+    if (line.prefix.trim()) armFlush(line);
+    if (line.sendHeld) { line.sendHeld = false; line.sendWindow.flush(); }
+  };
+
+  /** Unplugged or taken away by the system (never fired by our own stop()). */
+  const watchTrack = (stream: MediaStream) => {
+    const track = stream.getAudioTracks()[0];
+    if (!track) return;
+    track.onended = () => {
+      if (streamRef.current === stream) void openMicRef.current(wantedMicRef.current);
+    };
+  };
+  watchTrackRef.current = watchTrack;
+
+  useEffect(() => {
+    if (!active) return;
+    const md = navigator.mediaDevices;
+    const onChange = async () => {
+      const next = await refreshMics();
+      if (next != null) void openMicRef.current(next);
+    };
+    void onChange();
+    md.addEventListener?.('devicechange', onChange);
+    return () => md.removeEventListener?.('devicechange', onChange);
+  }, [active, refreshMics]);
+
+  const selectMic = useCallback((deviceId: string) => {
+    wantedMicRef.current = deviceId;
+    void openMicRef.current(deviceId);
+  }, []);
 
   const openMedia = async () => {
     const settings = await api.getVoiceSettings();
@@ -957,6 +1014,14 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     streamRef.current = stream;
     const ctx = new AudioContext();
     ctxRef.current = ctx;
+    wantedMicRef.current = '';
+    micIdsRef.current = [];
+    watchTrackRef.current(stream);
+    // Changing the output device can suspend the context, which would stop all capture.
+    ctx.onstatechange = () => {
+      if (ctxRef.current === ctx && ctx.state !== 'running' && ctx.state !== 'closed') void ctx.resume().catch(() => {});
+    };
+    const silence = createSilenceWatch();
     sampleRateRef.current = ctx.sampleRate;
     ringRef.current = new SampleRing(RING_SECONDS, ctx.sampleRate);
     const blob = new Blob([VOICE_CALL_WORKLET_SOURCE], { type: 'text/javascript' });
@@ -970,6 +1035,13 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
       lastAudioTRef.current = t;
       ringRef.current?.push(t, samples);
       tickRecordingRef.current(t);
+      const heard = silence(t, rms);
+      if (heard === 'back') setError(null);
+      if (heard === 'lost' && !switchingMicRef.current) {
+        void openMicRef.current(wantedMicRef.current).then(() => {
+          if (ctxRef.current === ctx) setError('No sound from the microphone. Check it, or pick another audio device.');
+        });
+      }
       const nextLevel = Math.min(1, rms / 0.08);
       if (t - lastLevelTsRef.current >= 100 || Math.abs(nextLevel - lastLevelRef.current) >= 0.08) {
         lastLevelTsRef.current = t;

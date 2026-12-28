@@ -327,4 +327,14 @@ describe('createVad', () => {
     const tent = ev.find((e) => e.type === 'tentativeEnd');
     expect(tent).toBeDefined();
   });
+
+  it('still ends an utterance after a stretch of digital silence in a normally noisy room', () => {
+    const vad = createVad(cfg);
+    const seq = frames([
+      ...Array(150).fill(0.004), ...Array(100).fill(0), ...Array(100).fill(0.004), // room, mic switch, room
+      ...Array(60).fill(0.05), ...Array(60).fill(0.004), // speech, room
+    ]);
+    const ev = collect(vad, seq).filter((e) => e.type === 'utteranceStart' || e.type === 'utteranceEnd');
+    expect(ev.map((e) => e.type)).toEqual(['utteranceStart', 'utteranceEnd']);
+  });
 });
