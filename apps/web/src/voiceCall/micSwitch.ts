@@ -38,22 +38,3 @@ export function micToReopen(o: {
   if (o.dead || unplugged) return o.now.includes(o.wanted) ? o.wanted : '';
   return null;
 }
-
-/** Spots a mic that is open but delivers only digital silence. Real rooms are never exactly zero.
- *  Reports `lost` once per silent stretch and `back` when sound returns after it. */
-export function createSilenceWatch(limitMs = 3000) {
-  let since: number | null = null;
-  let lost = false;
-  return (t: number, rms: number): 'lost' | 'back' | null => {
-    if (rms > 0) {
-      since = null;
-      if (!lost) return null;
-      lost = false;
-      return 'back';
-    }
-    since ??= t;
-    if (lost || t - since < limitMs) return null;
-    lost = true;
-    return 'lost';
-  };
-}

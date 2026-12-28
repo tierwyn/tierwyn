@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createSilenceWatch, micToReopen, switchMic } from './micSwitch.js';
+import { micToReopen, switchMic } from './micSwitch.js';
 
 const fakeStream = (log: string[]) =>
   ({ getTracks: () => [{ stop: () => log.push('stop') }] }) as unknown as MediaStream;
@@ -48,14 +48,5 @@ describe('micToReopen', () => {
   });
   it('reopens an ended track', () => {
     expect(micToReopen({ ...base, dead: true })).toBe('bt');
-  });
-});
-
-describe('createSilenceWatch', () => {
-  it('reports a dead mic once, then its return', () => {
-    const watch = createSilenceWatch(100);
-    const seen = [0, 0, 0, 0, 0, 0, 0, 0, 0.001, 0.001].map((rms, i) => watch(i * 20, rms));
-    expect(seen.filter(Boolean)).toEqual(['lost', 'back']);
-    expect(seen[5]).toBe('lost');
   });
 });

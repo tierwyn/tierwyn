@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Server crash when a sandboxed agent dropped a connection:** an agent on the sandbox network bridge (controlled-network projects, Assistants, Coordinators) that hung up mid-request could restart the whole server, ending every running agent and voice call.
-- **Switching earphones or microphone during a voice call** no longer leaves the call unable to hear you. The call also reopens the microphone if it is unplugged or goes silent, and returns to the device you picked when it reconnects.
+- **Switching earphones or microphone during a voice call** no longer leaves the call unable to hear you. The call also reopens the microphone if it is unplugged or muted by the system, and returns to the device you picked when it reconnects.
 - **Voice calls no longer re-read replies you have already heard**, including after a new call, a server restart, or a turn that failed partway. Ask to hear a reply again and it still will.
 
 ## [0.3.1] - 2026-12-12
