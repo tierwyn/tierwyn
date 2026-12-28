@@ -28,7 +28,7 @@ This document provides a comprehensive reference of all environment variables an
 | `SESSION_SECRET` | `string` | `""` (empty) | `apps/server/src/auth/config.ts` | Cryptographic secret used for signing and verifying HMAC session cookies. Must be provided when authentication is enabled; otherwise the server boots fail-closed. |
 | `OPERATOR_PASSWORD_HASH` | `string` | `""` (empty) | `apps/server/src/auth/config.ts` | Argon2 password hash for the single operator login credential. Must be set when authentication is enabled. |
 | `COOKIE_SECURE` | `boolean` (`true`/`false`) | `true` | `apps/server/src/auth/config.ts` | Controls whether session cookies are set with the `Secure` flag. Defaults to `true` (requiring HTTPS/TLS reverse proxy). Set to `false` for direct HTTP LAN access. |
-| `TIERWYN_ALLOW_AUTH_DISABLED_NONLOCAL` | `string` (`1`) | Unset | `apps/server/src/auth/config.ts` | Explicit testing override that permits `AUTH_DISABLED=true` with a non-loopback `HOST` bind. Never use in production. |
+| `TIERWYN_ALLOW_AUTH_DISABLED_NONLOCAL` | `string` (`1`) | Unset | `apps/server/src/auth/config.ts` | Explicit testing override that permits `AUTH_DISABLED=true` with a non-loopback `HOST` bind. The dev web server (`npm run dev`) likewise stays on `127.0.0.1` with auth disabled unless this is set. Never use in production. |
 | `TIERWYN_DEDICATED_HUB` | `string` (`1`) | unset | `apps/server/src/hubMode.ts` | Set only by `tierwyn setup` → Dedicated hub (`hub.env`). Sandbox defaults on until Settings are saved; projects overlapping the hub checkout are refused. Leave unset on a dev checkout. See [hub-user.md](../deploy/hub-user.md). |
 
 ---

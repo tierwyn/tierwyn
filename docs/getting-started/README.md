@@ -44,8 +44,8 @@ cp .env.example .env
 
 For local development, edit `.env` and set `AUTH_DISABLED=true` to allow direct local access without password hashing, or generate the required `SESSION_SECRET` and `OPERATOR_PASSWORD_HASH` values as described in `.env.example`.
 
-> [!WARNING]
-> `npm run dev` serves the web UI on all interfaces (port 5173) and proxies to the API. With `AUTH_DISABLED=true`, anyone who can reach that port has full access. Use it only on a trusted or firewalled machine; otherwise set the password variables.
+> [!NOTE]
+> With `AUTH_DISABLED=true` the dev web server listens on `127.0.0.1` only. To use it from another device, set the password variables instead. `TIERWYN_ALLOW_AUTH_DISABLED_NONLOCAL=1` serves it on the network with no password; only do that on a network you fully trust.
 
 ---
 

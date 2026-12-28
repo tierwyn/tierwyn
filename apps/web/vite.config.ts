@@ -1,5 +1,7 @@
-import { defineConfig } from 'vite';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
+import { devServerHost } from './src/devHost';
 
 // ponytail: single source of truth for proxy routes; shared by dev + preview.
 const PROXY_TARGET = process.env.VITE_PROXY_TARGET ?? 'http://127.0.0.1:8787';
@@ -65,10 +67,13 @@ const FRAME_HEADERS = {
   'Content-Security-Policy': "frame-ancestors 'none'; img-src 'self' data: blob:;",
 };
 
-export default defineConfig({
+// The API reads the repo-root .env in dev; read the same file for AUTH_DISABLED.
+const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
+
+export default defineConfig(({ mode }) => ({
   plugins: [react()],
   server: {
-    host: '0.0.0.0',
+    host: devServerHost(loadEnv(mode, REPO_ROOT, '')),
     port: 5173,
     proxy,
     ...hostHeader,
@@ -86,4 +91,4 @@ export default defineConfig({
       ...FRAME_HEADERS,
     },
   },
-});
+}));
