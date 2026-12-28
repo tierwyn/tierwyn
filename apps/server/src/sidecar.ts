@@ -28,6 +28,8 @@ export const sidecarDeps = {
   clean,
   createAdapter: (agentType: string, opts?: AdapterFactoryOpts) => registry.create(agentType, opts),
   hostView: (_id: string): RemoteHostView | undefined => undefined,
+  /** Synchronous cache-only usage-limit check (never awaits a probe). Unknown/stale → false. */
+  isUsageLimited: (_agentType: string, _model: string): boolean => false,
 };
 
 type SidecarOneShotMode = OneShotMode;
@@ -782,6 +784,9 @@ export async function sidecarCompleteDetailed(
   const withCooldown = usable.map((entry) => ({
     ...entry,
     cooldownKey: sidecarCooldownKey(entry, callOpts.remoteHostId),
+    usageLimited: entry.adapter && entry.model
+      ? sidecarDeps.isUsageLimited(entry.adapter, entry.model)
+      : false,
   }));
   const result = await runWithFallbacks(
     withCooldown,
