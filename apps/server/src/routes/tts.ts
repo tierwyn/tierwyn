@@ -330,26 +330,35 @@ async function runSpeakRecordJob(
       }
     }
 
-    spokenText = speakable(spokenText);
-    if (!spokenText) {
+    const rawSpoken = spokenText;
+    const transcriptText = rawSpoken
+      .split(/\r?\n\s*\r?\n/)
+      .map((p) => speakable(p))
+      .filter(Boolean)
+      .join('\n\n');
+    let synthText = speakable(rawSpoken);
+    if (!synthText) {
       console.warn('[tts] speak-record nothing speakable after stripping markdown');
       failTtsRecordingJob(getDb(), jobId, 'nothing speakable after stripping markdown');
       terminal = true;
       return;
     }
     const maxChars = ttsMaxChars(getDb());
-    if (spokenText.length > maxChars) {
-      spokenText = spokenText.slice(0, maxChars);
+    if (synthText.length > maxChars) {
+      synthText = synthText.slice(0, maxChars);
     }
+    const storedTranscript = transcriptText.length > maxChars
+      ? transcriptText.slice(0, maxChars)
+      : (transcriptText || synthText);
 
     const tts = getVoiceSettings(getDb()).tts;
     const voice = opts.provider === 'piper' ? tts.piperVoice : tts.kokoroVoice;
 
     let sidecarRes: globalThis.Response;
     if (opts.provider === 'piper') {
-      sidecarRes = await synthesizePiper(tts.piperUrl, voice, spokenText, controller.signal);
+      sidecarRes = await synthesizePiper(tts.piperUrl, voice, synthText, controller.signal);
     } else {
-      sidecarRes = await synthesizeKokoro(tts.kokoroUrl, voice, spokenText, controller.signal);
+      sidecarRes = await synthesizeKokoro(tts.kokoroUrl, voice, synthText, controller.signal);
     }
     console.log(`[tts] speak-record ${opts.provider} sidecar fetch resolved: ${sidecarRes.status}`);
 
@@ -365,7 +374,7 @@ async function runSpeakRecordJob(
     const buf = Buffer.from(await sidecarRes.arrayBuffer());
     console.log(`[tts] speak-record ${opts.provider} synth ok (${buf.length} bytes)`);
 
-    finishTtsRecordingJob(getDb(), jobId, buf, spokenText, {
+    finishTtsRecordingJob(getDb(), jobId, buf, storedTranscript, {
       mode: opts.mode,
       error: null,
     });

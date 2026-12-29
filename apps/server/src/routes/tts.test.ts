@@ -923,7 +923,7 @@ describe('POST /tts/speak-record', () => {
     const { unstub } = mockSidecarWav();
     try {
       const { status, body } = await postSpeakRecord({
-        text: 'Hello **world** long reply',
+        text: 'Hello **world** long reply\n\nSecond paragraph here',
         provider: 'piper',
         mode: 'summarize',
         conversationId,
@@ -937,6 +937,7 @@ describe('POST /tts/speak-record', () => {
       expect(done.mode).toBe('summarize');
       expect(done.spoken_text).toContain('SUMMARIZED:');
       expect(done.spoken_text).toContain('Hello world long reply');
+      expect(done.spoken_text).toContain('\n\nSecond paragraph here');
       expect(done.spoken_text).not.toContain('**');
     } finally {
       unstub();
