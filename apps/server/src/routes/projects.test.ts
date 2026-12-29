@@ -50,6 +50,7 @@ function boot(
   opts?: {
     localClone?: typeof fsClone;
     hubRoots?: () => string[];
+    lookup?: (host: string) => Promise<string>;
     sessions?: {
       activeSessions(): Array<{ id: string; conversationId: string; lastStatus?: any; steerQueue: unknown[] }>;
       reapParkedSessions(conversationId: string, opts?: { all?: boolean }): Promise<void>;
@@ -951,7 +952,7 @@ describe('PATCH /projects/:id custom sandbox (release 1a)', () => {
   });
 
   it('POST sandbox/network/test honours PROJECT_MODEL_HOSTS when agentType is provided', async () => {
-    const { app, project } = boot();
+    const { app, project } = boot(undefined, { lookup: async () => '140.82.112.5' });
     const url = `/projects/${project.id}/sandbox/network/test`;
     const network = { public: false, private: false, localRules: [] };
     const copilotApi = await request(app, 'POST', url, {

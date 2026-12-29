@@ -145,7 +145,9 @@ describe('PluginHost.invoke', () => {
   });
 
   it('rate limit: per-caller, global per-plugin, global outbound ⇒ 429 + retryAfter', async () => {
-    const host = new PluginHost({ getDb: () => db() });
+    // One DB for the whole test: db() replays every migration, too slow for 180+ calls.
+    const d = db();
+    const host = new PluginHost({ getDb: () => d });
     const ctx = host.addManifest(manifest({
       id: 'rl',
       capabilities: [{ name: 'echo', summary: 'echo', agentCallable: true, rateLimitPerMin: 2 }],
@@ -162,7 +164,7 @@ describe('PluginHost.invoke', () => {
       expect(limited.retryAfter).toBeGreaterThan(0);
     }
 
-    const host2 = new PluginHost({ getDb: () => db() });
+    const host2 = new PluginHost({ getDb: () => d });
     const ctx2 = host2.addManifest(manifest({
       id: 'glob',
       capabilities: [{ name: 'echo', summary: 'echo', agentCallable: true, rateLimitPerMin: 200 }],
@@ -180,7 +182,7 @@ describe('PluginHost.invoke', () => {
     }
 
     vi.stubGlobal('fetch', vi.fn(async () => new Response('ok', { status: 200 })));
-    const host3 = new PluginHost({ getDb: () => db() });
+    const host3 = new PluginHost({ getDb: () => d });
     const ctx3 = host3.addManifest(manifest({
       id: 'out',
       permissions: ['outbound:https://api.z.ai'],

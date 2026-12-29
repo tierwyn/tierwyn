@@ -9,7 +9,7 @@ import { seedDefaultSettings } from '../db/seed.js';
 import { DEFAULT_ENHANCE_PROJECT_PROMPT, ENHANCE_INSTRUCTION_MAX, resolveEnhancePrompt } from '@tierwyn/shared';
 import { updateEnhanceSettings, getEnhanceSettings, updateSidecarLlmSettings } from '../repositories/settings.js';
 import { sidecarDeps, sidecarComplete } from '../sidecar.js';
-import { ModelCallError } from '../modelFallback.js';
+import { ModelCallError, resetModelCooldowns } from '../modelFallback.js';
 import { appendEvent } from '../repositories/events.js';
 import { createConversation } from '../repositories/conversations.js';
 import { createProject } from '../repositories/projects.js';
@@ -58,6 +58,7 @@ describe('POST /enhance', () => {
   const origCreate = sidecarDeps.createAdapter;
 
   beforeEach(() => {
+    resetModelCooldowns();
     db = new Database(':memory:');
     runMigrations(db, migrations);
     seedDefaultSettings(db);
