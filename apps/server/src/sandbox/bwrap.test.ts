@@ -783,7 +783,7 @@ describe('sandboxSpawnFor', () => {
   it('Super spawn skips git discovery and does not --ro-bind the worktree root', () => {
     mockSpawnSync.mockReturnValue({ status: 0, error: undefined });
     mockSpawn.mockReturnValue({ pid: 1, kill: vi.fn() });
-    mockExecFileSync.mockImplementation(() => '/home/rdeangelis/Projects/Tierwyn/.git\n');
+    mockExecFileSync.mockImplementation(() => '/home/user/project/.git\n');
     const parent = mkdtempSync(join(tmpdir(), 'sb-super-'));
     const ws = join(parent, 'ws');
     const dummyHome = join(parent, 'dummy-home');
@@ -814,7 +814,7 @@ describe('sandboxSpawnFor', () => {
       expect(argv.filter((_, i) => argv[i - 1] === '--ro-bind' && argv[i] === argv[i + 1]).some((r) =>
         existsSync(join(r, 'packages/shared')) || existsSync(join(r, 'apps/server')),
       )).toBe(false);
-      expect(argv).not.toContain('/home/rdeangelis/Projects/Tierwyn/.git');
+      expect(argv).not.toContain('/home/user/project/.git');
       expect(env.env?.CLAUDE_CONFIG_DIR).toBe(join(homedir(), '.claude'));
       expect(env.env?.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe('1');
       const dummy = argv.findIndex((v, i) => v === '--bind' && argv[i + 1] === join(dummyHome, '.claude') && argv[i + 2]?.endsWith('/.claude'));
