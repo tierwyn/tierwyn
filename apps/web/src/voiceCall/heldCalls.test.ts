@@ -107,8 +107,8 @@ describe('heldCalls', () => {
   it('labels facts', () => {
     expect(heldLabel(row('a', { fact: 'approval' }))).toBe('Needs approval');
     expect(heldLabel(row('a', { fact: 'error' }))).toBe('Hit an error');
-    expect(heldLabel(row('a', { fact: 'finished' }))).toBe('Has an update');
-    expect(heldLabel(row('a', { replay: true }))).toBe('Has an update');
+    expect(heldLabel(row('a', { fact: 'finished' }))).toBe('Update');
+    expect(heldLabel(row('a', { replay: true }))).toBe('Update');
     expect(heldLabel(row('a'))).toBe('On hold');
   });
 
