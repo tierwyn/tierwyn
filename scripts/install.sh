@@ -1907,8 +1907,8 @@ do_doctor() {
   elif have bwrap; then warn "bwrap present but user namespaces blocked — agent sandbox unavailable"
     bwrap_apparmor_blocked && hint "AppArmor userns restriction — 'tierwyn setup' offers a bwrap-only profile"
   else warn "bwrap not found — agent sandbox unavailable (optional)"; hint "$(pkg_cmd bubblewrap)"; fi
-  if super_sandbox_ok; then ok "bwrap network namespace (Super Agent)"
-  else warn "bwrap --unshare-net unavailable — Super Agent cannot start"; fi
+  if super_sandbox_ok; then ok "bwrap network namespace (Coordinator)"
+  else warn "bwrap --unshare-net unavailable — Coordinator cannot start"; fi
   local free; free=$(df -Pk "$ROOT" | awk 'NR==2{print int($4/1048576)}')
   (( free >= 2 )) && ok "disk: ${free} GB free" || warn "disk: only ${free} GB free on $(df -P "$ROOT" | awk 'NR==2{print $6}')"
 

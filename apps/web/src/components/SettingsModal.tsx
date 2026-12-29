@@ -2691,7 +2691,7 @@ export function SettingsModal({
                             onChange={(val) => saveVoice({ call: { backend: val } })}
                             placement="bottom"
                           />
-                          <span className="modal-hint">Direct calls an OpenAI-compatible or Gemini profile from Settings → Direct LLM. Falls back to Session when the profile is unconfigured, and always on Assistant / Super chats.</span>
+                          <span className="modal-hint">Direct calls an OpenAI-compatible or Gemini profile from Settings → Direct LLM. Falls back to Session when the profile is unconfigured, and always on Assistant / Coordinator chats.</span>
                         </div>
                         {call.backend === 'direct' && (
                           <div className="modal-field">
@@ -2725,7 +2725,7 @@ export function SettingsModal({
                             onChange={(val) => saveVoice({ call: { sessionProfileId: val } })}
                             placement="bottom"
                           />
-                          <span className="modal-hint">The model that talks during the call. It has no tools. Uses that agent's own login or API key. Small, fast models work best; bigger ones reply more slowly and use more of your plan. Assistant and Super chats always use Claude: the Claude model picked here, otherwise Haiku.</span>
+                          <span className="modal-hint">The model that talks during the call. It has no tools. Uses that agent's own login or API key. Small, fast models work best; bigger ones reply more slowly and use more of your plan. Assistant and Coordinator chats always use Claude: the Claude model picked here, otherwise Haiku.</span>
                         </div>
                         <div className="modal-field" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
                           <div>

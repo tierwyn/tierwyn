@@ -46,7 +46,7 @@ Fresh installs create one initial Coordinator row (`ensureDefaultSuper`, suppres
 
 By default, Coordinators are pinned to **`claude-code`**. Operators can opt in to additional qualifying adapters listed in `SUPER_ADAPTERS` (`packages/shared/src/super.ts` — currently **`codex`**) via **Settings → Coordinator → Global Controls**:
 
-- **Cookie-only, double-confirmed enable:** `POST /settings/super/global` with `{ allowOtherAgents: true, confirm: "allow other super agents" }`. The server checks the trimmed phrase exactly (lowercase, no case-folding) and rejects missing or mismatched confirmations with **400** `confirm_required` before applying any change. Successful enable records `ackAt` (ms epoch).
+- **Cookie-only, double-confirmed enable:** `POST /settings/super/global` with `{ allowOtherAgents: true, confirm: "allow other coordinators" }`. The server checks the trimmed phrase exactly (lowercase, no case-folding) and rejects missing or mismatched confirmations with **400** `confirm_required` before applying any change. Successful enable records `ackAt` (ms epoch).
 - **Turn-off reaper:** `POST /settings/super/global` with `{ allowOtherAgents: false }` needs no confirmation phrase. It clears `ackAt`, disables and reaps every non-Claude Coordinator (`enabled = 0`, live/parked sessions stopped, pending cards expired), broadcasts `super_updated`, and **keeps all grants** so re-enabling later does not lose exposure config.
 - **Eligibility enforcement:** Every create (`POST /super/agents`), profile/enable edit (`PATCH /super/agents/:id`, even when disabled), `setSuperEnabled`, and turn (`assertSuperProjectTurn`) checks `superAgentAllowed(agentType, global)`.
 - **MCP & provider-tool lockdown (`superLockdown`):** Coordinator sessions have no registry MCP; native MCP is contained by the sandbox (tmpfs home, credentials-only dummy home, netns, launch-time workspace wipe of `SUPER_WORKSPACE_WIPE`, `/etc/codex` bwrap mask) and, for `codex`, refused at session start (`native_mcp_present` / `native_mcp_unverifiable`) via `mcpServerStatus/list` if any native server loads or cannot be verified. Provider-side tools are disabled via `superLockdown` (Claude Code denies `WebSearch`/`WebFetch`; Codex passes `-c web_search="disabled"`, disables `apps`, `plugins`, `remote_plugin`, `browser_use`, `in_app_browser`, `computer_use`, `image_generation`, `hooks`, and `analytics.enabled`).
@@ -474,7 +474,7 @@ Cookies are stripped on forwarded hub requests.
 | `POST /super/agents` | Create a disabled Coordinator (`{ name, profileId }`) + inbox conversation |
 | `PATCH /super/agents/:id` | Update name, profile, enabled, settings, masks, limits, per-agent kill switch |
 | `DELETE /super/agents/:id` | Archive inbox to `data/archive/` and delete Coordinator (`?force=1` bypasses open-work guard) |
-| `GET|POST /settings/super/global` | Global kill switch (`{ killSwitch }`) and non-Claude unlock (`{ allowOtherAgents: true, confirm: "allow other super agents" }` → 400 `confirm_required` on mismatch; `{ allowOtherAgents: false }` runs the turn-off reaper) |
+| `GET|POST /settings/super/global` | Global kill switch (`{ killSwitch }`) and non-Claude unlock (`{ allowOtherAgents: true, confirm: "allow other coordinators" }` → 400 `confirm_required` on mismatch; `{ allowOtherAgents: false }` runs the turn-off reaper) |
 | `GET|POST /settings/super` | Single-Coordinator alias (`?superId=`, defaults to oldest Coordinator) |
 | `GET /super/exposure` | Exposure table (all non-system projects) |
 | `GET /super/grants` | List grants |
