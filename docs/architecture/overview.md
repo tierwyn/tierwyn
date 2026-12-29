@@ -20,9 +20,9 @@ The repo is an npm-workspaces monorepo (`package.json:19`):
 
 | Workspace | Package | Role |
 |---|---|---|
-| `apps/server` | `@tierwyn/server` | Express REST + WebSocket server, agent adapters, SQLite persistence, schedulers (`apps/server/src/index.ts:717`, `:2008`) |
-| `apps/web` | `@tierwyn/web` | React SPA (Vite); dev server on 5173, prod preview on 4173 (`apps/web/vite.config.ts:77`, `:86`) |
-| `packages/shared` | `@tierwyn/shared` | The contract boundary: event, protocol, adapter, and domain types both sides compile against (`packages/shared/src/index.ts`, 45 re-exported modules) |
+| `apps/server` | `@tierwyn/server` | Express REST + WebSocket server, agent adapters, SQLite persistence, schedulers (`apps/server/src/index.ts:755`, `:2035`) |
+| `apps/web` | `@tierwyn/web` | React SPA (Vite); dev server on 5173, prod preview on 4173 (`apps/web/vite.config.ts:78`, `:87`) |
+| `packages/shared` | `@tierwyn/shared` | The contract boundary: event, protocol, adapter, and domain types both sides compile against (`packages/shared/src/index.ts`, 46 re-exported modules) |
 
 `@tierwyn/shared` is the only package the other two both depend on; it is built
 first.
@@ -33,16 +33,16 @@ first.
 flowchart LR
   subgraph web["apps/web (React SPA)"]
     ui[UI components]
-    wsclient[ws.ts WebSocket client<br/>apps/web/src/ws.ts:196]
+    wsclient[ws.ts WebSocket client<br/>apps/web/src/ws.ts:197]
   end
 
   subgraph server["apps/server (Express + WS, single process)"]
-    http[HTTP routes<br/>apps/server/src/index.ts:717]
-    wsguard[WS upgrade auth<br/>apps/server/src/index.ts:2008]
+    http[HTTP routes<br/>apps/server/src/index.ts:755]
+    wsguard[WS upgrade auth<br/>apps/server/src/index.ts:2035]
     hub[SessionHub<br/>apps/server/src/sessionHub.ts:7]
-    sm[SessionManager<br/>apps/server/src/sessionManager.ts:976]
-    reg[AdapterRegistry<br/>apps/server/src/registry.ts:27]
-    sched[JobScheduler + dispatch<br/>apps/server/src/index.ts:581-639]
+    sm[SessionManager<br/>apps/server/src/sessionManager.ts:1116]
+    reg[AdapterRegistry<br/>apps/server/src/registry.ts:37]
+    sched[JobScheduler + dispatch<br/>apps/server/src/index.ts:588-646]
     repos[repositories/*<br/>apps/server/src/repositories/]
     db[(SQLite WAL<br/>apps/server/src/db/index.ts:8)]
   end
@@ -72,21 +72,21 @@ Key server-side pieces, all constructed in one boot sequence
 1. `loadEnv` runs before anything else (`apps/server/src/index.ts:1`).
 2. Auth config loads and fails fast: with no secrets the server boots
    **fail-closed**: every protected route and the WS upgrade are rejected
-   (`apps/server/src/index.ts:193-215`, `apps/server/src/auth/config.ts:47-56`).
+   (`apps/server/src/index.ts:195-217`, `apps/server/src/auth/config.ts:47-56`).
 3. SQLite opens (`TIERWYN_DB`, default `./data/tierwyn.db`; prod conventionally sets `./data/prod.db`), migrations run, seeds apply
-   (`apps/server/src/index.ts:251-259`).
+   (`apps/server/src/index.ts:254-261`).
 4. The catalogue loads and all 15 adapter types (14 CLIs + the Grok Bot desktop app) register into one
-   `AdapterRegistry` (`apps/server/src/index.ts:314-332`,
-   `apps/server/src/adapters/registerAll.ts`, `apps/server/src/registry.ts:27`).
+   `AdapterRegistry` (`apps/server/src/index.ts:317-340`,
+   `apps/server/src/adapters/registerAll.ts`, `apps/server/src/registry.ts:37`).
 5. Model discovery, `SessionManager`, `JobScheduler`, and the nightly retention
-   scheduler start (`apps/server/src/index.ts:341`, `:400`, `:581-639`,
-   `:676`).
+   scheduler start (`apps/server/src/index.ts:343`, `:406`, `:588-646`,
+   `:683`).
 6. Express mounts routes; public health/auth first, then dual-auth
    spawn/schedule-agent routes, then the cookie-gated bulk
-   (`apps/server/src/index.ts:717-929`).
+   (`apps/server/src/index.ts:755-1340`).
 7. HTTP + WS listen; after bind, `PORT`/`HOST` are deleted from `process.env`
    so agent subprocesses cannot re-bind the server's port
-   (`apps/server/src/index.ts:2261-2281`).
+   (`apps/server/src/index.ts:2288-2312`).
 
 ## Life of a prompt
 
@@ -96,7 +96,7 @@ normalised events → back out to every subscribed client, and into SQLite:
 ```mermaid
 sequenceDiagram
   participant B as Browser (ws.ts)
-  participant W as WS handler (index.ts:2016)
+  participant W as WS handler (index.ts:2043)
   participant H as SessionHub
   participant S as SessionManager
   participant A as AgentAdapter (CLI subprocess)
@@ -104,7 +104,7 @@ sequenceDiagram
 
   B->>W: ClientFrame {type:"prompt", ...}
   W->>H: subscribe(conversationId)
-  W->>S: handlePrompt(input) (sessionManager.ts:1259)
+  W->>S: handlePrompt(input) (sessionManager.ts:1447)
   S->>D: persist prompt event
   S->>A: registry.create(agent) → start(config) + sendPrompt(text)
   loop every agent output
@@ -127,18 +127,18 @@ Everything an agent produces is a `NormalisedEvent`; a 12-variant union
 `interaction_request`, `interaction_resolved`, `helper`, `compaction`) defined in
 `packages/shared/src/events.ts`.
 
-Delivery is two-tier (`apps/server/src/sessionHub.ts:7-57`):
+Delivery is two-tier (`apps/server/src/sessionHub.ts:7-60`):
 `sessionHub.broadcast(conversationId, frame)` reaches sockets subscribed to that
-conversation (`:44-48`), while `broadcastAll` / `fanOpenClients` reach every
+conversation (`:49-55`), while `broadcastAll` / `fanOpenClients` reach every
 connected operator socket for global signals like `conversation_updated`,
 `schedule_updated`, and `session_started`/`session_ended`
-(`apps/server/src/index.ts:350-495`).
+(`apps/server/src/index.ts:352-495`).
 
 Mid-run operator input rides the same socket: `steer` frames either inject into
 the live turn or queue as a follow-up (`SessionManager.steerSession`,
-`apps/server/src/sessionManager.ts:3318`); `interaction_response` answers a
+`apps/server/src/sessionManager.ts:3600`); `interaction_response` answers a
 permission/question request the adapter raised
-(`apps/server/src/sessionManager.ts:3805`).
+(`apps/server/src/sessionManager.ts:4088`).
 
 ## Life of a scheduled tick
 
@@ -147,7 +147,7 @@ conversation through the same `SessionManager` path, then finalises the run:
 
 ```mermaid
 sequenceDiagram
-  participant J as JobScheduler (index.ts:581)
+  participant J as JobScheduler (index.ts:588)
   participant Dt as dispatch (schedules/dispatch.ts)
   participant S as SessionManager
   participant H as SessionHub

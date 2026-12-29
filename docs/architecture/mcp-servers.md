@@ -10,7 +10,7 @@ WebSocket frames, preambles, transcripts) and are **never placed on subprocess
 command-line arguments (`argv`)**. They are delivered to agent subprocesses via
 ephemeral `${TIERWYN_MCPV_n}` environment placeholders or over standard input
 (`stdin`) JSON-RPC. This is **not** protection against an agent reading its own
-environment via same-UID local execution; see [Residual risk](#residual-risk) below
+environment via same-UID local execution; see [Residual risk](#10-residual-risk) below
 and [SECURITY.md](../../SECURITY.md#mcp-injection).
 
 **Code:**

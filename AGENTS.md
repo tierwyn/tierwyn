@@ -83,6 +83,9 @@ Gotchas (full list in `CLAUDE.md`):
 - Remote Hosts (`tierwyn node`): hub `apps/server/src/node/nodeHub.ts` + node `main.ts`; dual install (hub package default vs GitHub git); operator guide `docs/architecture/remote-hosts.md`.
 - Agent sandbox (bwrap): optional per-CLI-process isolation, 6-tier precedence (conversation → project → matrix defaults → global), monotonic spawn pin (parent-on → child `'on'`; off → `NULL`), operator-only control plane; guide `docs/architecture/sandbox.md`.
 - Coordinator: delegates work across projects via approval-gated work cards; guide `docs/architecture/super-agent.md`.
+- Assistants (isolated projects with one inbox chat, always sandboxed): guide `docs/architecture/private-assistants.md`.
+- Needs you (one operator inbox across projects, Coordinators and Assistants): guide `docs/architecture/needs-you.md`.
+- Voice call (hands-free): guide `docs/architecture/voice-call.md`. Model fallbacks: guide `docs/architecture/model-fallbacks.md`.
 - Names: people see **Coordinator** and **Assistant**; code, database and web addresses keep `super` and `isolated` (also for new features).
 
 ## Commit convention

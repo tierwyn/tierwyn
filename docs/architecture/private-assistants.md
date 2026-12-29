@@ -36,7 +36,7 @@ Every surface uses the same three sentences:
 | Starts other agents | Yes (spawn, schedules) | Only via **cards you approve** | Yes, if you give it a delegation roster. Helpers stay **inside the same box**. |
 | Conversations | Many per project | **One** inbox per Coordinator | **One** inbox per assistant (forks & `/btw` are hidden side threads) |
 | Sandbox | Optional (Settings → Sandbox) | Always on, own shape | Always on, own shape (same engine as Coordinator) |
-| Agent CLIs | All | claude-code (codex opt-in) | any sandboxable CLI with an isolation row (`claude-code`, `codex`, `pi` first); free composer picker |
+| Agent CLIs | All | claude-code (codex opt-in) | any sandboxable CLI with an isolation row (`claude-code`, `codex`, `pi`, `antigravity`, `deepseek`); free composer picker |
 | Created from | Sidebar **+ Project** | Coordinators group **+** | Assistants group **+** |
 
 Rule of thumb: **Changing a repo → Project. Watching repos → Coordinator. Anything else → Assistant.**
@@ -165,7 +165,7 @@ Hub-socket allowlist is built from that set (`hubPathAllowFor`): `/agent/help/` 
 | Action | What happens |
 |---|---|
 | **Create** | Sidebar Assistants **+**, or Settings → Assistants. Cookie `POST /assistants`. Server assigns the space under `<dataDir>/isolated/<id>/` (0700, `git init`) and creates the single inbox conversation (`projects.assistant_conversation_id`) in the same transaction, returning `conversationId`. Defaults: enabled, both network switches off, profile `minimal`, 60-minute idle reset, no grants, no delegation template. Refused if the isolated sandbox is not ready. |
-| **Chat & context** | **One** inbox conversation per assistant (`POST /conversations` into an isolated project returns **409** `assistant_single_conversation`; inbox is exempt from idle retention archival). Context is self-managed via `decideInboxResume` (per-assistant `idleResetMinutes` + optional `compactAtTokens`). The composer model picker stays free: switching models inside the idle window carries context via summary (no handoff modal); after idle reset the turn starts fresh. `/btw` and rewind-forks create hidden archived side threads. Header chip **🔒 Private** opens the read-only **Sandbox access** modal; **Edit in Settings** jumps to Settings → Assistants. |
+| **Chat & context** | **One** inbox conversation per assistant (`POST /conversations` into an isolated project returns **409** `assistant_single_conversation`; inbox is exempt from idle retention archival). Context is self-managed via `decideInboxResume` (per-assistant `idleResetMinutes` + optional `compactAtTokens`). The composer model picker stays free: switching models inside the idle window carries context via summary (no handoff modal); after idle reset the turn starts fresh. `/btw` and rewind-forks create hidden archived side threads. The **Assistant Sandbox** bar above the composer (**Access**) opens the read-only **Sandbox access** modal; **Edit in Settings** jumps to Settings → Assistants. |
 | **Enable / Disable** | Per-assistant **Enable** toggle in Settings or row overflow. Disabling reaps live/parked sessions and rejects turns with `assistant_disabled`. |
 | **Stop sandbox** | Stops the current sandbox; the next message starts a fresh one. Asks for confirmation while a turn is live. Saving network settings already does this. `POST /assistants/:id/restart`. |
 | **Archive Keep** | Hides the assistant from the sidebar. Inbox conversation, folder, and memories stay. Default button. |
@@ -183,10 +183,10 @@ Getting files out: the topbar File browser (`GET /files/list`) on the assistant 
 
 | Surface | What it is |
 |---|---|
-| Sidebar **Assistants** group | Directly under Coordinators, rendered via the shared `AgentInboxGroup` component (identical header and **+** button). One row per non-archived assistant; clicking opens its single inbox conversation. Row overflow: Settings… / Enable or Disable / Archive… (Keep or Wipe) / Delete…. |
+| Sidebar **Assistants** group | Directly above Coordinators, rendered via the shared `AgentInboxGroup` component (identical header and **+** button). One row per non-archived assistant; clicking opens its single inbox conversation. Row overflow: Settings… / Enable or Disable / Archive… (Keep or Wipe) / Delete…. |
 | **New Assistant** modal | Name, optional Public / Local / grants / profile. Trifecta confirm when Public + grants. Opens the newly created inbox `conversationId`. Footer on New Project: “Not working on a repo? Create an Assistant.” |
 | **Settings → Assistants** | Mirrors Coordinator Settings card-for-card: **Header** (`SelectDropdown` switcher, status badge, Enable toggle, Display name, Capability profile), **Reach** (Public / Allowed sites / Local rules + network test), **Access** (project grants table + hidden-file masks), **Timing** (idle reset minutes + compaction threshold), **Lifecycle** (workspace usage, Archive Keep/Wipe, Delete), and **Global Controls** (kill switch, allow bypass-only). Public + grants widening uses a Coordinator-style typed confirm modal (`allow web with projects`). |
-| Header **🔒 Private** chip | Read-only Sandbox access: files (rw/ro/hidden + mask counts), network (Public, Local rules, model hosts and Allowed sites, always-blocked), tools (profile, plugins, web-plugin warning, memory, delegation). |
+| **Assistant Sandbox** bar above the composer | Read-only Sandbox access: files (rw/ro/hidden + mask counts), network (Public, Local rules, model hosts and Allowed sites, always-blocked), tools (profile, plugins, web-plugin warning, memory, delegation). |
 
 ---
 

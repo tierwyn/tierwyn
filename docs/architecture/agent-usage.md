@@ -56,7 +56,7 @@ panels never show a rate-limit bar. The same applies to **pi**, **opencode**, **
 
 **antigravity** reports context % (`usageCapabilities.ts`: `supportsContextWindow: true`). `agy`'s `result.usage` is cumulative tool-loop turnover, not the context occupied right now, so the adapter takes occupancy from the last `agent_response` step's `usage` (`input + cache_read`) and computes the % against the model's window. The last positive snapshot is kept across turns; until one arrives, no % is shown. Rate limits come from `agy --print /usage`.
 
-**Grok Build** (the unified Cursor + Grok CLI) reports context % from ACP occupancy and account credits from `_x.ai/billing`. The `grok-build-usage` plugin (Cursor-account quota) is no longer shipped with Tierwyn; an already-installed copy still registers as a usage provider. Migration 010 renames an older `cursor-usage` install's vault key, invocation history, and settings overrides to `grok-build-usage`.
+**Grok Build** (the unified Cursor + Grok CLI) reports context % from ACP occupancy and account credits from `_x.ai/billing`. The `grok-build-usage` plugin (Cursor-account quota) is no longer shipped with Tierwyn; an already-installed copy still registers as a usage provider. Migration 010 moves an older `cursor-usage` install's stored key, invocation history, and settings overrides to the id `grok-build-usage`, so an installed copy that still has the `cursor-usage` id no longer sees them.
 
 A card only appears with built-in data when `discoverInstalledAgents()`
 reports the agent's binary installed; otherwise the card shows the install

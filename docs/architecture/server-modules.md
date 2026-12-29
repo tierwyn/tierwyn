@@ -274,5 +274,5 @@ See [Browser Notifications](./browser-notifications.md) for the full topic: what
 
 - **Browser notifications UI/UX:** [Browser Notifications](./browser-notifications.md)
 - **Dictation and TTS settings:** [Dictation (STT/TTS)](./dictation.md)
-- **Auth security model:** [SECURITY.md](../../SECURITY.md) § Single-operator fail-closed auth
-- **Per-agent env vault & MCP secrets:** [Plugins](./plugins.md) § Plugin credentials, and [MCP Servers](./mcp-servers.md) § Secret injection
+- **Auth security model:** [SECURITY.md](../../SECURITY.md) § Authentication
+- **Per-agent env vault & MCP secrets:** [Plugins](./plugins.md), and [MCP Servers](./mcp-servers.md) § Secrets: Vault & Env Fallback

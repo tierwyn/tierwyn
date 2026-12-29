@@ -89,7 +89,7 @@ The shape includes:
 
 Live auth smoke (manual, before treating Coordinator as GO): session must start authenticated; a token refresh must not mutate host `~/.claude/.credentials.json`.
 
-Remote Host projects are **not** bind-mounted; reads go through `/agent/super/files/*` over the existing node RPCs (see [Remote reads](#remote-reads)).
+Remote Host projects are **not** bind-mounted; reads go through `/agent/super/files/*` over the existing node RPCs (see [Secret masks](#secret-masks)).
 
 Full comparison with operator agent sandbox: [sandbox.md § Coordinator shape](sandbox.md#coordinator-shape).
 
@@ -140,7 +140,7 @@ Paths matching masks are denied on hub bwrap binds and on `/agent/super/files/*`
 
 **Defaults** (editable in Settings): `.env*`, `*.pem`, `*.key`, `id_*`, `data/`, `*.db`.
 
-**Always masked** (not editable): `.git/config`, plus hub-sensitive roots (the hub DB directory, `dataDir`, the loaded `.env` file, and `/etc/tierwyn`) which are hard-denied on `/agent/super/files/*` and tmpfs-masked on hub bwrap binds regardless of editable masks (with an exception for each super agent's own workspace and dummy home directory).
+**Always masked** (not editable): `.git/config`, plus hub-sensitive roots (the hub DB directory, `dataDir`, the loaded `.env` file, and `/etc/tierwyn`) which are hard-denied on `/agent/super/files/*` and tmpfs-masked on hub bwrap binds regardless of editable masks (with an exception for each Coordinator's own workspace and dummy home directory).
 
 Settings → Coordinator → **Access → Hidden files (masks)** requires confirmation before removing a mask and provides **Restore defaults…** (merge missing defaults, reset to defaults, or cancel).
 
@@ -307,7 +307,7 @@ Threat model: [SECURITY.md § Coordinator](../../SECURITY.md#coordinator).
 
 ## Sidebar and multi-Coordinator UI
 
-- **Coordinators group:** a collapsible **Coordinators** group at the top of the sidebar (`apps/web/src/components/SuperAgentsGroup.tsx`, pure helpers in `apps/web/src/superAgentsGroup.ts`) lists one row per Coordinator, opening its inbox conversation. Rows show a status dot (live / waiting / error / idle), a **Needs you** pill counting that Coordinator's own items, and **Killed** / **Disabled** badges.
+- **Coordinators group:** a collapsible **Coordinators** group near the top of the sidebar, below Assistants (`apps/web/src/components/SuperAgentsGroup.tsx`, pure helpers in `apps/web/src/superAgentsGroup.ts`) lists one row per Coordinator, opening its inbox conversation. Rows show a status dot (live / waiting / error / idle), a **Needs you** pill counting that Coordinator's own items, and **Killed** / **Disabled** badges.
 - **Row overflow menu:** Settings…, Rename…, Enable / Disable, Kill switch on / off, Delete….
 - **`+` New Coordinator:** modal with a name and a `ModelSelector`; (`POST /super/agents`, created disabled), then applies the project access chosen in the dialog and, with **Enable now** ticked, enables it.
 - **Settings switcher:** Settings → Coordinator has a **Coordinator** select (when more than one Coordinator exists) in the identity card header to edit that Coordinator's settings, grants, masks, and limits.
@@ -456,11 +456,11 @@ Resolved IPs must pass the same public-address checks as hub outbound SSRF polic
 
 ### Hub API proxy
 
-Only `GET`/`POST` under:
+Only these paths:
 
-- `/agent/super/`
-- `/agent/usage`
-- `/agent/help/`
+- `/agent/super/` (`GET`/`POST`)
+- `/agent/usage` (`GET`)
+- `/agent/help/` (`GET`)
 
 Cookies are stripped on forwarded hub requests.
 

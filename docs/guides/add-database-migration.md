@@ -12,7 +12,7 @@ Tierwyn manages SQLite schema migrations sequentially via `better-sqlite3`. Migr
 
 - **Baseline:** `001_baseline.sql` (version 1) is the whole schema. Every pre-release migration was squashed into it at release; their SQL lives in git history.
 - **Post-squash migrations:** versions 2 onwards, listed in `apps/server/src/db/migrations/index.ts`.
-- **Next available version:** one above the highest registered there (`14` at the time of writing).
+- **Next available version:** one above the highest registered there (`17` at the time of writing).
 
 ---
 
@@ -21,7 +21,7 @@ Tierwyn manages SQLite schema migrations sequentially via `better-sqlite3`. Migr
 Create a new `.sql` file in `apps/server/src/db/migrations/` using the format `<version>_<description>.sql`:
 
 ```sql
--- apps/server/src/db/migrations/014_example_feature.sql
+-- apps/server/src/db/migrations/017_example_feature.sql
 ALTER TABLE conversations ADD COLUMN example_field TEXT;
 ```
 
@@ -35,8 +35,8 @@ Migrations are not dynamically auto-discovered at runtime. You must register eve
 // apps/server/src/db/migrations/index.ts
 export const migrations: Migration[] = [
   { version: 1, sql: readFileSync(join(here, '001_baseline.sql'), 'utf-8') },
-  // ... versions 2-13 ...
-  { version: 14, sql: readFileSync(join(here, '014_example_feature.sql'), 'utf-8') },
+  // ... versions 2-16 ...
+  { version: 17, sql: readFileSync(join(here, '017_example_feature.sql'), 'utf-8') },
 ];
 ```
 

@@ -76,10 +76,10 @@ Adapter set and install hints: `apps/server/src/discovery.ts`, `apps/server/src/
 | Capability | What it does | Where in UI | Deeper doc / code |
 |---|---|---|---|
 | **Prompt / stop** | Send user turns; stop in-flight generation | Input bar | WS `prompt` / `stop` frames |
-| **Steer (live inject)** | Mid-turn text into live process (capable adapters) | Send while running | Claude Code, Codex, Pi, Hermes, DeepSeek, Grok Bot; [agent-adapters.md](architecture/agent-adapters.md#4-steering-and-stop-semantics) |
+| **Steer (live inject)** | Mid-turn text into live process (capable adapters) | Send while running | Claude Code, Codex, Pi, DeepSeek, Grok Bot; [agent-adapters.md](architecture/agent-adapters.md#4-steering-and-stop-semantics) |
 | **Force steer** | Queue vs Interrupt & Send (soft cancel or hard stop + reinject) | Steer choice modal | `steerClass` / `forceMechanism` in `profiles.ts` |
-| **Queue** | Hold mid-turn messages until session ends, then follow-up | Same input path on non-steerable agents | Hermes, etc. (adapter-dependent) |
-| **Compaction / handoff** | Resume across context limits: summary, transcript, or ask | Settings → Compaction; handoff modals | [handoffs.md](architecture/handoffs.md) |
+| **Queue** | Hold mid-turn messages until session ends, then follow-up | Same input path on non-steerable agents | Hermes and other agents without live inject |
+| **Compaction / handoff** | Resume across context limits: summary, transcript, or ask. `/compact` runs Pi's own compaction; compaction shows in the transcript | Settings → Compaction; handoff modals | [handoffs.md](architecture/handoffs.md) |
 | **Usage limits & fallbacks** | After a confirmed limit, **Continue with …** another model or let auto-resume schedule the next turn; spawn roles, schedules, compaction and sidecar jobs take ordered fallbacks | Usage-limit card in the transcript | [model-fallbacks.md](architecture/model-fallbacks.md) |
 | **Fork conversation** | Branch a conversation (first send always asks handoff mode) | Conversation actions | `POST …/fork`; [handoffs.md](architecture/handoffs.md#fork-at-event-transcript-branch) |
 | **Checkpoints** | Named restore points; code diff; restore conversation and/or files | Checkpoint list → Restore… | [checkpoints.md](architecture/checkpoints.md) |
@@ -120,10 +120,11 @@ Agents write long tasks under `.tierwyn/delegates/` and post with `/spawn/raw` s
 | **Agent history search** | Agents search past transcripts (including spawn-child chats), scoped off / project / all | Settings → General; Edit project | [agent-search.md](architecture/agent-search.md) |
 | **MCP servers** | Central MCP registry injected per conversation; secrets in the vault | Settings → MCP Servers | [mcp-servers.md](architecture/mcp-servers.md) |
 | **Plugins** | Per-instance ESM plugins agents can call | Settings → Plugins | [plugins.md](architecture/plugins.md) |
-| **Sandbox** | Optional bwrap isolation per agent process | Settings → Sandbox; per conversation | [sandbox.md](architecture/sandbox.md) |
+| **Sandbox** | Optional bwrap isolation per agent process. A project's **Custom** mode adds file masks and an optional controlled network | Settings → Sandbox; Edit Project; per conversation | [sandbox.md](architecture/sandbox.md) |
 | **Remote Hosts** | Run a project's agents on another machine via `tierwyn node` | Settings → Remote Hosts | [remote-hosts.md](architecture/remote-hosts.md) |
 | **Coordinator** | Optional agent(s) in an always-on network-isolated sandbox that delegate work across projects: they read granted projects and propose work-request cards you approve, including ordered multi-step plans with notes (opt-in auto-approve for operator-asked cards); each has its own standing rules | Sidebar → Coordinators; Settings → Coordinator; header **Needs you** | [super-agent.md](architecture/super-agent.md) |
 | **Assistants** | Private agents, each in its own sealed folder; network limited to model hosts unless you allow Public, Local rules or Allowed sites; optional read-only access to chosen projects | Sidebar → Assistants; Settings → Assistants | [private-assistants.md](architecture/private-assistants.md) |
+| **Needs you** | One inbox for everything waiting on you across projects, Coordinators and Assistants | Header bell | [needs-you.md](architecture/needs-you.md) |
 | **Capability profiles** | Limit which plugins and usage data a conversation's agent can reach | Settings | [plugins.md](architecture/plugins.md) |
 | **Agent mesh** | Optional peer messaging between related agents | Settings | [agent-mesh.md](architecture/agent-mesh.md) |
 | **Jev** | Optional decision model: notification filter, auto-tagging and other checks | Settings | [jev.md](architecture/jev.md) |
