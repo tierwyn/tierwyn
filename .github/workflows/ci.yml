@@ -39,6 +39,9 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Shared tests
+        run: npm run test --workspace=packages/shared
+
       - name: Server tests
         run: npm run test --workspace=apps/server
 
