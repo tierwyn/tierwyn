@@ -5,6 +5,7 @@ import { existsSync, readFileSync, statSync } from 'fs';
 import { join, dirname, resolve } from 'path';
 import { homedir } from 'os';
 import express from 'express';
+import { forwardAsyncErrors, logUnhandledRejections } from './http/asyncErrors.js';
 import { createServer } from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { catalogue } from './catalogue.js';
@@ -721,6 +722,8 @@ const retentionCtl = startRetentionScheduler(db, {
 });
 
 // ── Express app ─────────────────────────────────────────────────────────────
+forwardAsyncErrors();
+logUnhandledRejections();
 const app = express();
 // Behind the reverse proxy on the same host, trust the loopback hop so req.ip
 // (used as the rate-limit key) and `secure` detection reflect the real client.

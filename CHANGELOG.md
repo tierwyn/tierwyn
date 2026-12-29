@@ -50,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Read-aloud recordings** no longer speak Markdown symbols, and more provider quota errors (including Z.AI) are recognised as usage limits.
 - **Kokoro speech:** one very long read-aloud no longer blocks all other speech for minutes; interactive playback is limited to 45 seconds of processing.
 - **Server crash when a sandboxed agent dropped a connection:** a Coordinator that hung up mid-request on its sandbox network bridge could restart the whole server.
+- **One failed request can no longer stop the server.** An unexpected error now returns an error for that request, and running chats carry on.
 - **Stop during start-up** now stops the agent instead of leaving its process running and the chat listed as live.
 - **Long-running and resumed agents** no longer lose access to spawning, schedules and plugins with "unauthorized" errors when you message them.
 - **DeepSeek:** a message sent right after a turn ended no longer gets an empty reply, and MCP servers that need secrets now receive them.
