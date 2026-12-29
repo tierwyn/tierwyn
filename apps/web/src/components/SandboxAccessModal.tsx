@@ -442,6 +442,8 @@ export function SandboxAccessBody({
                 Local rules cover HTTP and HTTPS clients only (no ICMP/ping).
               </div>
             </>
+          ) : sandboxOn && custom?.invalid ? (
+            <div className="pa-sandbox-warn">Network: unknown. Chats will not start until the settings are saved again.</div>
           ) : (
             <div>Network: unrestricted (host network)</div>
           )}

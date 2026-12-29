@@ -2825,6 +2825,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
       isIsolated={isIsolated}
       sandboxState={sandboxState}
       activeAssistant={isIsolated ? assistants.find((a) => a.id === project?.id) : undefined}
+      project={project}
       superReadCount={activeSuperAgent?.readCount}
       superDelegateCount={activeSuperAgent?.delegateCount}
       onOpenAccess={() => setShowSandboxAccess(true)}

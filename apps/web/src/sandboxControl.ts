@@ -110,6 +110,17 @@ export function sandboxOriginLabel(source: SandboxSource): string {
 /** Placeholder hint for project custom sandbox file masks (operator decision B5: never suggest `.env*`). */
 export const PROJECT_MASK_PLACEHOLDER = '.env, .env.local, *.pem, *.key, secrets/';
 
+/** Short network label for the bar above the composer: what a restricted sandbox can reach. */
+export function networkReachLabel(net: IsolationNetwork): string {
+  const sites = net.public ? 0 : net.allowHosts?.length ?? 0;
+  const reach = [
+    net.public ? 'Internet' : '',
+    sites ? `${sites} allowed ${sites === 1 ? 'site' : 'sites'}` : '',
+    net.private ? 'Local network' : '',
+  ].filter(Boolean);
+  return reach.join(' + ') || 'Model provider only';
+}
+
 /** One-line effective policy for a controlled-network Custom project. */
 export function projectNetworkSummary(net: IsolationNetwork, hubPlugins?: boolean, hostName?: string): string {
   const sites = net.allowHosts?.length ? net.allowHosts.join(', ') : 'none';

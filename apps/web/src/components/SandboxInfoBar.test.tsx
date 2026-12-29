@@ -58,7 +58,7 @@ describe('SandboxInfoBar', () => {
     expect(html).toContain('<button');
     expect(html).toContain('sandbox-info-bar is-interactive');
     expect(html).toContain('Assistant Sandbox');
-    expect(html).toContain('public+local');
+    expect(html).toContain('Internet + Local network');
     expect(html).toContain('all tools');
     expect(html).toContain('0 projects');
     expect(html).toContain('Access');
@@ -101,6 +101,31 @@ describe('SandboxInfoBar', () => {
     expect(html).toContain('Isolated home');
     expect(html).toContain('Host network');
     expect(html).toContain('Permissions');
+  });
+
+  it('labels a Custom project by its real rules', () => {
+    const net = { public: false, private: false, localRules: [] };
+    const bar = (sandboxCustom?: object) => renderToStaticMarkup(
+      <SandboxInfoBar
+        isSuper={false}
+        isIsolated={false}
+        sandboxState={sandboxOnState}
+        project={{ sandbox: 'custom', sandboxCustom } as never}
+      />,
+    );
+    const controlled = (n: object) => bar({ masks: [], networkMode: 'controlled', network: { ...net, ...n } });
+    for (const [html, want] of [
+      [controlled({}), 'Model provider only'],
+      [controlled({ allowHosts: ['example.org'] }), '1 allowed site<'],
+      [controlled({ allowHosts: ['a.org', 'b.org'], private: true }), '2 allowed sites + Local network'],
+      [controlled({ public: true, allowHosts: ['a.org'] }), '>Internet<'],
+      [bar(), 'Custom rules unreadable'],
+    ] as const) {
+      expect(html).toContain(want);
+      expect(html).toContain('>Custom<');
+      expect(html).not.toContain('Host network');
+    }
+    expect(bar({ masks: [], networkMode: 'host', network: net })).toContain('Host network');
   });
 
   it('renders nothing for Project when sandbox is off or unavailable', () => {

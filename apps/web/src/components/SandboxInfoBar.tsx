@@ -1,13 +1,14 @@
 import React from 'react';
-import type { AssistantDto } from '@tierwyn/shared';
+import type { AssistantDto, Project } from '@tierwyn/shared';
 import { coordinatorSummary } from '../projectAccess.js';
-import type { SandboxControlState } from '../sandboxControl.js';
+import { networkReachLabel, type SandboxControlState } from '../sandboxControl.js';
 
 export interface SandboxInfoBarProps {
   isSuper: boolean;
   isIsolated: boolean;
   sandboxState: SandboxControlState | null;
   activeAssistant?: AssistantDto;
+  project?: Pick<Project, 'sandbox' | 'sandboxCustom'> | null;
   superReadCount?: number;
   superDelegateCount?: number;
   onOpenAccess?: () => void;
@@ -61,14 +62,13 @@ export function SandboxInfoBar({
   isIsolated,
   sandboxState,
   activeAssistant,
+  project,
   superReadCount,
   superDelegateCount,
   onOpenAccess,
 }: SandboxInfoBarProps) {
   if (isIsolated) {
-    const pub = activeAssistant?.isolation.network.public;
-    const loc = activeAssistant?.isolation.network.private;
-    const netLabel = pub && loc ? 'public+local' : pub ? 'public' : loc ? 'local' : 'offline';
+    const netLabel = activeAssistant ? networkReachLabel(activeAssistant.isolation.network) : 'Network unknown';
     const grantCount = activeAssistant?.grants.length ?? 0;
     const capId = activeAssistant?.isolation.defaultProfileId ?? 'minimal';
     const toolLabel = capId === 'all' ? 'all tools' : capId === 'minimal' ? '0 tools' : `${capId} tools`;
@@ -122,6 +122,12 @@ export function SandboxInfoBar({
   }
 
   if (sandboxState?.on) {
+    const isCustom = project?.sandbox === 'custom';
+    const custom = isCustom ? project.sandboxCustom : undefined;
+    // Custom rules that cannot be read stop sessions from starting; never call that open.
+    const netLabel = isCustom && !custom
+      ? 'Custom rules unreadable'
+      : custom?.networkMode === 'controlled' ? networkReachLabel(custom.network) : 'Host network';
     return (
       <button
         type="button"
@@ -133,7 +139,7 @@ export function SandboxInfoBar({
         <span className="sandbox-info-bar-main">
           {lockIcon}
           <span className="sandbox-info-bar-label">Project Sandbox</span>
-          {renderItems(['Preset', 'Project dir & caches', 'Isolated home', 'Host network'])}
+          {renderItems([isCustom ? 'Custom' : 'Preset', 'Project dir & caches', 'Isolated home', netLabel])}
         </span>
         <span className="sandbox-info-bar-action">
           Permissions
