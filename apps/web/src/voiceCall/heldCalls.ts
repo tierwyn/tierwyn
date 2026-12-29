@@ -118,7 +118,7 @@ export function heldLabel(row: HeldCall): string {
   if (row.fact === 'approval') return 'Needs approval';
   if (row.fact === 'error') return 'Hit an error';
   if (row.fact === 'answer') return 'Has an answer';
-  if (row.fact === 'finished') return 'Finished';
+  if (row.fact === 'finished') return 'Has an update';
   if (row.replay) return 'Has an update';
   return 'On hold';
 }

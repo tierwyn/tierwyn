@@ -47,15 +47,15 @@ describe('announce', () => {
     expect(say('approval')).toBe('Billing refactor needs your approval.');
     expect(say('error')).toBe('Billing refactor hit an error.');
     expect(say('answer')).toBe('Billing refactor has an answer for you.');
-    expect(say('finished')).toBe('Billing refactor finished.');
+    expect(say('finished')).toBe('Billing refactor has an update for you.');
   });
   it('adds the project only when two open calls share a name', () => {
     const r = row('a', { title: 'Fix the flaky login test today', fact: 'finished' });
     const twin = { conversationId: 'b', title: 'fix the flaky login test again' };
     const project = (id: string) => (id === 'a' ? 'Web' : 'API');
-    expect(announcementText(r, [twin], project)).toBe('Fix the flaky login test in Web finished.');
-    expect(announcementText(r, [{ conversationId: 'b', title: 'Other' }], project)).toBe('Fix the flaky login test finished.');
-    expect(announcementText(r, [twin], () => undefined)).toBe('Fix the flaky login test finished.');
+    expect(announcementText(r, [twin], project)).toBe('Fix the flaky login test in Web has an update for you.');
+    expect(announcementText(r, [{ conversationId: 'b', title: 'Other' }], project)).toBe('Fix the flaky login test has an update for you.');
+    expect(announcementText(r, [twin], () => undefined)).toBe('Fix the flaky login test has an update for you.');
   });
   it('waits for a quiet line', () => {
     const quiet: QuietInput = { synced: true, speaking: false, turnInFlight: false, vadIdle: true, pttHeld: false, sendPending: false, prefix: '', confirming: false, sinceSoundMs: 2000, waitedMs: 0 };

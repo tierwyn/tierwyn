@@ -29,7 +29,7 @@ export function announcementText(
   if (row.fact === 'approval') return `${spoken} needs your approval.`;
   if (row.fact === 'error') return `${spoken} hit an error.`;
   if (row.fact === 'answer') return `${spoken} has an answer for you.`;
-  return `${spoken} finished.`;
+  return `${spoken} has an update for you.`;
 }
 
 export interface QuietInput {
