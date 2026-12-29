@@ -858,3 +858,24 @@ describe('single inbox, enabled toggle, and timing settings', () => {
     expect(mockBroadcast).toHaveBeenCalledWith({ type: 'conversations_changed', projectIds: [asst.id] });
   });
 });
+
+describe('delete does not take the hub down', () => {
+  it('calls runningHelperCount as a method of the session manager', async () => {
+    const { body } = await createAssistant();
+    mockHelperCount.mockImplementation(function (this: { stopSession?: unknown } | undefined) {
+      if (!this?.stopSession) throw new TypeError('detached call');
+      return 0;
+    });
+    const res = await fetch(`${base}/assistants/${body.id}`, { method: 'DELETE' });
+    expect(res.status).toBe(200);
+  });
+
+  it('answers 500 on an unexpected error instead of leaving an unhandled rejection', async () => {
+    const { body } = await createAssistant();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    mockHelperCount.mockImplementation(() => { throw new TypeError('boom'); });
+    const res = await fetch(`${base}/assistants/${body.id}`, { method: 'DELETE' });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'internal error' });
+  });
+});

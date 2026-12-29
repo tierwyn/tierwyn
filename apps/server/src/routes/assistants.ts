@@ -83,10 +83,14 @@ function statusFor(code: string): number {
   }
 }
 
-function sendErr(res: Response, e: unknown): boolean {
-  if (!(e instanceof AssistantError)) return false;
-  res.status(statusFor(e.code)).json({ error: e.code, code: e.code, ...(e.extra ?? {}) });
-  return true;
+/** Always answers: Express 4 does not catch a rethrow from an async handler, and that kills the hub. */
+function sendErr(res: Response, e: unknown): void {
+  if (e instanceof AssistantError) {
+    res.status(statusFor(e.code)).json({ error: e.code, code: e.code, ...(e.extra ?? {}) });
+    return;
+  }
+  console.error('[assistants] request failed:', e);
+  if (!res.headersSent) res.status(500).json({ error: 'internal error' });
 }
 
 function isTrifecta(publicOn: boolean, grantCount: number): boolean {
@@ -190,10 +194,8 @@ function needsReapAfterIsolationPatch(
 }
 
 function helpersOnProject(db: Database, deps: AssistantRouteDeps, projectId: string): number {
-  const count = deps.sessionManager.runningHelperCount;
-  if (!count) return 0;
   return listConversations(db, projectId, { includeArchived: true })
-    .reduce((n, c) => n + count(c.id), 0);
+    .reduce((n, c) => n + (deps.sessionManager.runningHelperCount?.(c.id) ?? 0), 0);
 }
 
 function mergeIsolationInput(body: Record<string, unknown>): unknown {
@@ -247,7 +249,7 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
       const assistants = listIsolatedProjects(db).map((p) => toDto(db, deps, p, global, ready));
       res.json({ assistants, sandboxReady: ready, global });
     } catch (e) {
-      if (!sendErr(res, e)) throw e;
+      sendErr(res, e);
     }
   });
 
@@ -255,7 +257,7 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
     try {
       res.json({ suggestions: localSuggestions() });
     } catch (e) {
-      if (!sendErr(res, e)) throw e;
+      sendErr(res, e);
     }
   });
 
@@ -278,7 +280,7 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
       const unsupported = Object.entries(ISOLATED_UNSUPPORTED).map(([agentType, reason]) => ({ agentType, reason }));
       res.json({ supported, unsupported });
     } catch (e) {
-      if (!sendErr(res, e)) throw e;
+      sendErr(res, e);
     }
   });
 
@@ -286,7 +288,7 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
     try {
       res.json({ global: getPrivateAssistantsGlobal(deps.getDb()), sandboxReady: sandboxReady(deps) });
     } catch (e) {
-      if (!sendErr(res, e)) throw e;
+      sendErr(res, e);
     }
   });
 
@@ -306,7 +308,7 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
       }
       res.json({ global: next, sandboxReady: sandboxReady(deps) });
     } catch (e) {
-      if (!sendErr(res, e)) throw e;
+      sendErr(res, e);
     }
   });
 
@@ -329,7 +331,7 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
       const global = getPrivateAssistantsGlobal(deps.getDb());
       res.status(201).json(toDto(deps.getDb(), deps, created, global, ready));
     } catch (e) {
-      if (!sendErr(res, e)) throw e;
+      sendErr(res, e);
     }
   });
 
@@ -420,7 +422,7 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
       deps.broadcastAll({ type: 'conversations_changed', projectIds: [existing.id] });
       res.json(toDto(db, deps, updated, global, sandboxReady(deps)));
     } catch (e) {
-      if (!sendErr(res, e)) throw e;
+      sendErr(res, e);
     }
   });
 
@@ -438,7 +440,7 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
       deps.broadcastAll({ type: 'conversations_changed', projectIds: [existing.id] });
       res.json(toDto(db, deps, updated, global, sandboxReady(deps)));
     } catch (e) {
-      if (!sendErr(res, e)) throw e;
+      sendErr(res, e);
     }
   });
 
@@ -448,7 +450,7 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
       requireIsolated(db, req.params.id);
       res.json(listGrants(db, req.params.id));
     } catch (e) {
-      if (!sendErr(res, e)) throw e;
+      sendErr(res, e);
     }
   });
 
@@ -474,7 +476,7 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
       deps.broadcastAll({ type: 'conversations_changed', projectIds: [existing.id] });
       res.json(grants);
     } catch (e) {
-      if (!sendErr(res, e)) throw e;
+      sendErr(res, e);
     }
   });
 
@@ -489,7 +491,7 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
       deps.broadcastAll({ type: 'conversations_changed', projectIds: [req.params.id] });
       res.status(204).end();
     } catch (e) {
-      if (!sendErr(res, e)) throw e;
+      sendErr(res, e);
     }
   });
 
@@ -511,7 +513,7 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
       deps.broadcastAll({ type: 'conversations_changed', projectIds: [existing.id] });
       res.json(toDto(db, deps, updated, global, sandboxReady(deps)));
     } catch (e) {
-      if (!sendErr(res, e)) throw e;
+      sendErr(res, e);
     }
   });
 
@@ -526,7 +528,7 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
       deps.broadcastAll({ type: 'conversations_changed', projectIds: [existing.id] });
       res.json(toDto(db, deps, updated, global, sandboxReady(deps)));
     } catch (e) {
-      if (!sendErr(res, e)) throw e;
+      sendErr(res, e);
     }
   });
 
@@ -558,7 +560,7 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
       });
       res.json({ ok: true });
     } catch (e) {
-      if (!sendErr(res, e)) throw e;
+      sendErr(res, e);
     }
   });
 
@@ -567,7 +569,7 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
       const existing = requireIsolated(deps.getDb(), req.params.id);
       res.json(spaceUsage(existing.rootPath));
     } catch (e) {
-      if (!sendErr(res, e)) throw e;
+      sendErr(res, e);
     }
   });
 
@@ -587,7 +589,7 @@ export function registerAssistantsRoutes(app: Express, deps: AssistantRouteDeps)
       }
       res.json(result);
     } catch (e) {
-      if (!sendErr(res, e)) throw e;
+      sendErr(res, e);
     }
   });
 }
