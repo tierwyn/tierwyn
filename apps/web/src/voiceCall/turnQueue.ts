@@ -55,6 +55,11 @@ export class VoiceTurnQueue<TAudio = Blob> {
     if (this.inFlight?.token === token) this.inFlight.decided = true;
   }
 
+  /** A report is posted or queued: its reply has not been spoken yet. */
+  get reportPending(): boolean {
+    return this.report || this.inFlightKind === 'report';
+  }
+
   get pendingCount(): number {
     return this.audio.length + (this.report ? 1 : 0) + this.btwIds.length;
   }

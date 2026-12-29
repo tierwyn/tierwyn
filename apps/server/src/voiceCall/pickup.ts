@@ -21,6 +21,8 @@ export function pickupWindow(
     return full;
   }
   const since = events.filter((e) => e.ts > cursor);
-  if ((o.ifFresh || since.some((e) => e.type === 'prompt')) && !since.some(isNews)) return null;
+  if (since.some(isNews)) return since;
+  // Only a status since the cursor: a report would have nothing to say but the last reply again.
+  if (o.ifFresh || since.some((e) => e.type === 'prompt') || since.every((e) => e.type === 'status')) return null;
   return since;
 }

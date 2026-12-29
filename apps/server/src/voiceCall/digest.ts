@@ -182,7 +182,7 @@ export function digestEvents(
   events: TranscriptEvent[],
   kind: DigestKind,
   now = Date.now(),
-  o?: { earlierAfter?: number; heardTs?: number },
+  o?: { earlierAfter?: number; heardTs?: number; toldTs?: number },
 ): string {
   const lines: string[] = [];
   let status = '';
@@ -247,6 +247,7 @@ export function digestEvents(
     }
   }
   const alreadyRead = !currentMsg && lastMessage.trim() !== '' && o?.heardTs != null && lastMessageTs <= o.heardTs;
+  const told = !alreadyRead && !currentMsg && lastMessage.trim() !== '' && o?.toldTs != null && lastMessageTs <= o.toldTs;
   if (currentMsg) lastMessage = currentMsg;
   if (earlierRaw.length && earlierRaw[earlierRaw.length - 1] === lastMessage) {
     earlierRaw.pop();
@@ -279,6 +280,7 @@ export function digestEvents(
     lines.push(`last operator prompt: ${clip(redactAll(lastPrompt), PROMPT_CLIP)}`);
   }
   if (alreadyRead) lines.push('last message was already read out to the operator');
+  if (told) lines.push('you already spoke after the last message arrived');
   // Put metadata lines first, then reserve remaining budget for `last message`
   // so tool lists and prompts can never push the agent's reply out of the cap.
   const meta = stripDigestTags(redactAll(lines.join('\n')));

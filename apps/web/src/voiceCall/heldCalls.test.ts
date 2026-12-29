@@ -74,16 +74,22 @@ describe('heldCalls', () => {
     expect(p('d', 'a', [row('b'), row('c')])).toBe('full');
     expect(p('d', null, [row('a'), row('b'), row('c')])).toBe('full');
   });
-  it('picks up with a replay only when speech was cut off', () => {
+  it('picks up with a replay only when a report was never spoken', () => {
     expect(pickupFor(row('a', { heardTs: 9 }))).toEqual({ ifFresh: true, heardTs: 9 });
     expect(pickupFor(row('a', { heardTs: 9, replay: true }))).toEqual({ replay: true });
   });
-  it('holding marks a replay while speaking or mid-turn', () => {
+  it('holding never asks for a re-read; an unspoken report leaves the cursor to the server', () => {
     const l = createCallLine({ callId: 'x', conversationId: 'a', title: 'A' });
-    expect(holdLine(l, false).replay).toBe(false);
-    expect(holdLine(l, true).replay).toBe(true);
+    l.lastSpokenMsgTs = 9;
+    expect(pickupFor(holdLine(l))).toEqual({ ifFresh: true, heardTs: 9 });
+    const token = l.turnQueue.offer('utterance', false).token!;
+    expect(pickupFor(holdLine(l))).toEqual({ ifFresh: true, heardTs: 9 });
+    l.turnQueue.enqueueReport();
+    expect(pickupFor(holdLine(l))).toEqual({ ifFresh: true });
+    expect(l.turnQueue.finish(token)).toEqual({ kind: 'report' });
     l.turnQueue.offer('report', false);
-    expect(holdLine(l, false).replay).toBe(true);
+    // The cursor moved when the report was posted, not when it was spoken.
+    expect(pickupFor(holdLine(l))).toEqual({ ifFresh: true });
   });
   it('a refresh keeps every call: the line returns as a held row to rejoin', () => {
     storeMap.clear();
@@ -143,7 +149,7 @@ describe('heldCalls', () => {
     it('an approval already spoken on the line is not repeated after hold', () => {
       const l = createCallLine({ callId: 'x', conversationId: 'a', title: 'a' });
       l.spokenInteraction = 'req-1';
-      const held = holdLine(l, false);
+      const held = holdLine(l);
       expect(step([held], 'waiting', 5)[0]).toMatchObject({ fact: 'approval', news: null });
       expect(step([held], 'running', 5)[0]!.fact).toBeNull();
     });
@@ -156,7 +162,7 @@ describe('heldCalls', () => {
     it('hold keeps unanswered questions; storage round-trips both fields and accepts phase 1 rows', () => {
       const l = createCallLine({ callId: 'x', conversationId: 'a', title: 'a' });
       l.pendingBtw.add('q');
-      expect(holdLine(l, false).btwIds).toEqual(['q']);
+      expect(holdLine(l).btwIds).toEqual(['q']);
       saveCalls(store, null, [row('a', { fact: 'finished', news: { at: 5, tries: 1 }, btwIds: ['q'] })]);
       expect(loadCalls(store).held[0]).toMatchObject({ news: { at: 5, tries: 1 }, btwIds: ['q'] });
       store.setItem(CALLS_KEY, JSON.stringify({ line: null, held: [{ callId: 'c', conversationId: 'a', title: 'a', fact: 'finished' }] }));

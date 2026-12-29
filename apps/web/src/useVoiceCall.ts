@@ -272,7 +272,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
           },
         });
       }
-    } else {
+    } else if (line.turnQueue.inFlightKind === 'report') {
       updateHeld(heldRef.current.map((r) => (
         r.conversationId === line.conversationId ? { ...r, replay: true } : r
       )));
@@ -850,7 +850,7 @@ export function useVoiceCall(opts: UseVoiceCallOpts): UseVoiceCallResult {
     setHearing(false);
     const line = lineRef.current;
     if (!line || line.ended) return;
-    const row = holdLine(line, line.speaking > 0);
+    const row = holdLine(line);
     heldLinesRef.current.set(line.conversationId, line);
     lineRef.current = null;
     updateHeld([...heldRef.current.filter((r) => r.conversationId !== line.conversationId), row]);

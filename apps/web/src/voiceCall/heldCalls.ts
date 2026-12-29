@@ -31,14 +31,19 @@ export interface SavedLine {
   title: string;
 }
 
-export function holdLine(line: CallLine, ttsPlaying: boolean): HeldCall {
+/**
+ * Holding never asks for a re-read, even when it cuts speech off. A report still queued
+ * or in flight has moved the cursor without being spoken, so the server's own cursor decides;
+ * if it finishes while held, speak() marks the row for replay.
+ */
+export function holdLine(line: CallLine): HeldCall {
   return {
     callId: line.callId,
     conversationId: line.conversationId,
     title: line.title,
     fact: line.spokenInteraction ? 'approval' : null,
-    replay: ttsPlaying || Boolean(line.turnQueue.inFlightKind),
-    ...(line.lastSpokenMsgTs != null ? { heardTs: line.lastSpokenMsgTs } : {}),
+    replay: false,
+    ...(line.lastSpokenMsgTs != null && !line.turnQueue.reportPending ? { heardTs: line.lastSpokenMsgTs } : {}),
     watch: { sawRunning: line.watch.sawRunning, gap: line.watch.gap },
     news: null,
     btwIds: [...line.pendingBtw],

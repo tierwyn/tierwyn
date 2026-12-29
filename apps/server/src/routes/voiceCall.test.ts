@@ -423,7 +423,7 @@ describe('voice-call routes', () => {
       const second = fetch(`${base}/voice-call/${callId}/turn`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ kind: 'report' }),
+        body: JSON.stringify({ kind: 'report', replay: true }),
       });
       await new Promise((r) => setTimeout(r, 30));
       expect(backend.inputs).toHaveLength(1);
@@ -515,7 +515,7 @@ describe('voice-call routes', () => {
       await new Promise((r) => setTimeout(r, 80));
       expect(first.closed).toBe(true);
       expect(second.prepared).toBe(false);
-      const res = await turn(base, callId, { kind: 'report' });
+      const res = await turn(base, callId, { kind: 'report', replay: true });
       expect(res.status).toBe(200);
       expect(second.inputs.map((i) => i.kind)).toEqual(['priming', 'report']);
       expect(second.inputs[0]!.digest).toContain('Voice: N\nhi');
@@ -694,7 +694,7 @@ describe('voice-call routes', () => {
       const h2 = await fetch(`${base}/voice-call/${callId}/turn`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ kind: 'report' }),
+        body: JSON.stringify({ kind: 'report', replay: true }),
       });
       expect(h2.status).toBe(200);
       expect(second.inputs.some((i) => i.kind === 'report')).toBe(true);
@@ -1752,6 +1752,7 @@ describe('voice-call routes', () => {
   describe('heard replies are not re-read', () => {
     const T0 = 1_700_000_000_000;
     const HEARD = 'last message was already read out to the operator';
+    const TOLD = 'you already spoke after the last message arrived';
     let clock: number;
     const add = (chunk: string, ts: number) => appendEvent(db, {
       sessionId: 'sess-heard', type: 'message', payload: { chunk, final: true }, sender: 'agent', ts,
@@ -1829,6 +1830,36 @@ describe('voice-call routes', () => {
         await readNdjson(await utter(base, id));
         expect(b.inputs[0]?.digest).toContain('The build passed.');
         expect(b.inputs[0]?.digest).not.toContain(HEARD);
+      });
+    });
+
+    it('a turn that ends with nothing new after the reply was read says nothing', async () => {
+      const b = scriptedBackend(['N\nBuild passed.\n']);
+      await withServer(b, async (base, id) => {
+        await readNdjson(await turn(base, id, { kind: 'report' }));
+        done(T0 - 1_000);
+        expect(await readNdjson(await turn(base, id, { kind: 'report' }))).toEqual([{ t: 'dropped' }]);
+        expect(b.inputs).toHaveLength(1);
+      });
+    });
+
+    it.each(['progress', 'utterance'] as const)('a report after a spoken %s about the same reply is told so, and may stay silent', async (first) => {
+      const long = 'The migration is finished and every one of the existing rows was copied across without any errors.';
+      const b = scriptedBackend((i) => [i.kind === 'report' ? 'N\n' : 'N\nThe migration finished.\n']);
+      await withServer(b, async (base, id) => {
+        clock = T0 + 2_000;
+        add(long, T0 + 1_000);
+        await readNdjson(await (first === 'progress' ? turn(base, id, { kind: 'progress' }) : utter(base, id)));
+        done(T0 + 1_500);
+        const lines = await readNdjson(await turn(base, id, { kind: 'report' })) as Array<{ t: string }>;
+        expect(b.inputs[1]?.digest).toContain(TOLD);
+        expect(b.inputs[1]?.digest).toContain('migration is finished');
+        expect(lines.some((l) => l.t === 'say')).toBe(false);
+        expect(await readNdjson(await turn(base, id, { kind: 'report', ifFresh: true }))).toEqual([{ t: 'dropped' }]);
+        add('Something newer.', T0 + 3_000);
+        clock = T0 + 4_000;
+        await readNdjson(await turn(base, id, { kind: 'report' }));
+        expect(b.inputs[2]?.digest).not.toContain(TOLD);
       });
     });
 

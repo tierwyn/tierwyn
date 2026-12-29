@@ -133,6 +133,8 @@ interface CallState {
   lastReportTs: number | null;
   /** Newest event actually read aloud; mirrors conversations.voice_heard_ts so it outlives the call. */
   heardTs: number | null;
+  /** Newest event when a progress update or an answer was last spoken: it may have covered the reply in part. */
+  toldTs: number | null;
   lastProgressTs: number;
   lastActivity: number;
   turnChain: Promise<void>;
@@ -495,6 +497,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         exchangeCount: 0,
         lastReportTs: heardTs,
         heardTs,
+        toldTs: null,
         lastProgressTs: now(),
         lastActivity: now(),
         turnChain: Promise.resolve(),
@@ -1037,6 +1040,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             {
               ...(earlierAfter != null ? { earlierAfter } : {}),
               ...(call.heardTs != null && body.replay !== true ? { heardTs: call.heardTs } : {}),
+              ...(kind === 'report' && call.toldTs != null && body.replay !== true ? { toldTs: call.toldTs } : {}),
             },
           );
         }
@@ -1065,6 +1069,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
 
         let spoken = '';
         let decisionSent = false;
+        let answered = false;
         let rawReading: string | undefined;
         let readOnly = false;
         let isBtw = false;
@@ -1088,6 +1093,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
             return;
           }
           const wait = mapped === 'wait';
+          answered = mapped === 'none';
           const forward = mapped === 'forward' && Boolean(heard);
           decidedReading = readingForDecision({
             raw: rawReading,
@@ -1163,7 +1169,9 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
           spoken += (spoken ? ' ' : '') + sentence;
           writeNdjson(res, { t: 'say', text: sentence });
           const newest = events[events.length - 1]?.ts;
-          if (readsReply && newest != null) markHeard(call, newest);
+          if (newest == null) return;
+          if (readsReply) markHeard(call, newest);
+          else if (kind === 'progress' || (kind === 'utterance' && answered)) call.toldTs = newest;
         };
         const runFront = async (turnInput: FrontTurnInput) => {
           rawReading = undefined;
@@ -1289,6 +1297,8 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         }
         if (kind === 'report' || kind === 'hello') {
           const last = events[events.length - 1];
+          // A silent report means the earlier update already covered the reply.
+          if (kind === 'report' && !spoken && call.toldTs != null && last) markHeard(call, last.ts);
           call.lastReportTs = Math.max(call.lastReportTs ?? 0, last?.ts ?? now());
           call.lastProgressTs = Math.max(call.lastProgressTs, call.lastReportTs);
         }
