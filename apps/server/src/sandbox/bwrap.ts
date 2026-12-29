@@ -53,18 +53,21 @@ function isolatedSpace(spec: IsolatedBwrapSpec): string {
   return v;
 }
 
+const PROXY_URL = 'http://127.0.0.1:3128';
+const NO_PROXY = '127.0.0.1,localhost';
+/** Both cases: curl ignores uppercase HTTP_PROXY, so http:// Local rules need the lowercase one. */
 const PROXY_ENV = {
-  HTTPS_PROXY: 'http://127.0.0.1:3128',
-  HTTP_PROXY: 'http://127.0.0.1:3128',
-  NO_PROXY: '127.0.0.1,localhost',
+  HTTPS_PROXY: PROXY_URL,
+  HTTP_PROXY: PROXY_URL,
+  NO_PROXY,
+  https_proxy: PROXY_URL,
+  http_proxy: PROXY_URL,
+  no_proxy: NO_PROXY,
 };
 
-/** Custom projects keep the real home, so curl (lowercase) and Node need telling too. */
+/** Custom projects keep the real home, so Node needs telling too. */
 const PROJECT_NET_ENV: Readonly<Record<string, string>> = {
   ...PROXY_ENV,
-  https_proxy: PROXY_ENV.HTTPS_PROXY,
-  http_proxy: PROXY_ENV.HTTP_PROXY,
-  no_proxy: PROXY_ENV.NO_PROXY,
   NODE_USE_ENV_PROXY: '1',
 };
 

@@ -18,6 +18,7 @@ import {
   termSandboxChild,
   HOME_DENY,
   SYSTEM_DENY,
+  ISOLATED_CHILD_ENV,
   SUPER_SANDBOX_PROXY_SOCK,
   SUPER_SANDBOX_HUB_SOCK,
   type SuperBwrapSpec,
@@ -2177,4 +2178,9 @@ describe('project controlled network', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+it('isolated sandboxes get the lowercase http_proxy curl needs for http:// Local rules', () => {
+  expect(ISOLATED_CHILD_ENV.http_proxy).toBe(ISOLATED_CHILD_ENV.HTTP_PROXY);
+  expect(ISOLATED_CHILD_ENV.no_proxy).toBe(ISOLATED_CHILD_ENV.NO_PROXY);
 });
