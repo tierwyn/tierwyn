@@ -39,7 +39,7 @@ describe('announce', () => {
   });
   it('survives speech clean-up, even when the title is only an id', () => {
     const say = (title: string) => spokenFriendly(announcementText(row('a', { title, fact: 'finished' }), [], () => undefined));
-    expect(say('Fix apps/web/src/report.tsx')).toMatch(/report.* finished\.$/);
+    expect(say('Fix apps/web/src/report.tsx')).toMatch(/report.* has an update for you\.$/);
     expect(say('1e03ee1d-d6a2-4a47-8b2a-1234567890ab')).toContain('finished');
   });
   it('uses the exact copy', () => {
