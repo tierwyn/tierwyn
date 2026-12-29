@@ -7,16 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade notes
+- **Back up first.** Database migrations 8 to 16 run automatically on the first start and cannot be reversed. `tierwyn update` does not make a backup: use **Database Backups** in Settings, or copy the database file while Tierwyn is stopped.
+- **Cursor is now part of Grok Build.** Existing Cursor chats, settings, schedules and templates move to Grok Build automatically. Models Grok Build does not recognise become `grok-4.6`, reasoning effort is kept where the new model supports it, and the `-fast` variant is dropped.
+- **Grok Build may ask for trust.** Projects that use its unified model list need **Trust repository configuration** turned on in Edit Project before Grok Build starts.
+- **Update your remote hosts.** Custom sandbox needs a current node: run `tierwyn node update` on each host. Older nodes refuse with `node_update_required`.
+- **Scripts that turn on Coordinators for agents other than Claude Code** must send the new confirmation phrase, `allow other coordinators`.
+
 ### Added
+- **Assistants:** private helpers that each live in their own sealed folder with one ongoing chat. They see nothing else unless you grant read-only access to a project, and you control their internet access, local network rules and a list of allowed sites. They run on Claude Code, Codex, Pi, Antigravity or DeepSeek, and need a host with sandbox networking.
+- **Hands-free voice calls:** talk to a chat and hear its replies. Keep one call live and up to two on hold, switch microphone or speaker mid-call, use push-to-talk or headphones mode, and rejoin after a page refresh. You can choose the model that answers.
+- **Model fallbacks:** set an ordered list of backup models for background jobs, compaction, spawn roles and scheduled jobs. When a chat hits a confirmed usage limit, it can resume by itself after the reset, or you can pick **Continue with …** to carry on with another model.
+- **Coordinator plans:** Coordinators can propose ordered plans with a brief for each step, attach notes, and follow their own standing rules. An optional check can auto-approve a request that carries a note.
+- **Compaction you can see:** `/compact` in Pi now runs Pi's own compaction, and compaction appears in the transcript.
+- **DeepSeek:** messages sent mid-turn now reach the running agent (`DEEPSEEK_STEER=0` turns this off), the session continues when you switch between DeepSeek models, and DeepSeek can run background jobs.
+- **Grok Build:** shows its full model list across providers, with the reasoning effort levels each model supports.
+- **Direct LLM:** choose a different model for each use, with suggestions from the provider, including Gemini.
+- **Turn details** now include file changes made by shell commands and scripts. In a shared checkout these may come from another agent.
+- **Agent Spawn cards** show the agent, its task and its live status.
 - **Unified "Needs you" inbox:** one header bell and modal now collect every item that needs your attention across regular projects, Coordinators, and Assistants — including waiting prompts, spawn approvals, stopped chats, failed handoffs (with recorded summariser errors), errored delegates, failed timers, failed schedules, stale tasks, and Coordinator cards/plans — without duplicating items across grants and without requiring a Coordinator to be enabled. The separate waiting-chats chip is replaced by the unified bell.
 - **Per-project custom sandbox (file masks):** projects now offer a fourth **Custom** sandbox mode alongside Default, On, and Off, on both hub and remote-host (`tierwyn node` with `sandbox_masks`) projects. Operators can mask sensitive files and folders inside the project checkout (with `*.example`, `*.sample`, `*.template`, and `.git/` exempt), edit remote masks even while a host is offline, see live warnings for git-tracked matches in Edit Project and the sandbox access modal, and switch between Custom and other modes without losing saved rules. Outdated remote nodes fail closed (`node_update_required`) rather than falling back to plain On.
 - **Controlled network for Custom projects:** optionally cut a project's agents off the host network on both hub and remote-host (`tierwyn node` with `sandbox_net` and network-namespace support) projects, with separate Internet and Local network switches, Allowed sites, host/port rules for that host's LAN (always blocking the host's own addresses and the hub's private address), and a Test button. Sessions that cannot enforce the rules do not start. Built-in model hosts under Internet Off cover Claude Code, Codex, Pi, Antigravity, DeepSeek, Kiro, Kimi Code, Qwen Code, KiloCode, OpenCode, and GitHub Copilot (other stdio agents such as Grok Build and Hermes can run with explicit Allowed sites; OpenClaw is refused under a controlled network).
 - **Custom sandbox workflow improvements:** opt-in **Allow hub plugins** toggle under Internet Off (on remote hosts, **Allow hub plugins and MCP**, blocking hub-placed MCP servers unless opted in; with warning and typed confirmation, respecting each chat's capability profile), **Custom** sandbox option in Create Project (saved atomically on create, then opens Edit Project), saved transcript notices when the controlled-network bridge blocks a host (surviving remote reconnects), and an **Add common secret masks** starter button in Edit Project.
 
 ### Changed
+- **Super Agent is now Coordinator, and Private Assistant is now Assistant**, throughout the app and docs. Web addresses and settings keep their old names.
+- A message is labelled **Steer** only when it reaches the agent mid-turn. Agents that cannot do that, now including Hermes, show **Queue**.
+- Agents are told to create git worktrees in `.worktrees/` inside the project, because sandboxed sessions cannot keep them anywhere else.
 - Sandbox file masks (Custom projects and Assistants) are limited to 64 entries of up to 256 characters and 3 wildcards each.
 
+### Removed
+- The separate Cursor agent (see Upgrade notes) and the importable Cursor/Grok Build usage plugin. Grok Build usage is now built in.
+
+### Security
+- The development web server stays on this machine when `AUTH_DISABLED=true`. Before, it accepted connections from the network and exposed an API with no login.
+
 ### Fixed
+- **Models with chat history can be deleted.** They are retired, and come back if you add them again.
+- **Sandboxed agents can read the files their own plugin calls produce**, such as generated images.
+- **Read-aloud recordings** keep paragraph breaks in the saved transcript.
 - **TTS summarization markdown & quota fallbacks:** durable Piper/Kokoro `speak-record` jobs now strip markdown with shared `speakable()` (preserving non-Latin scripts and failing closed if nothing speakable remains) before synthesis; quota/rate-limit classification now recognizes Z.AI `1113`/`1308` codes, insufficient balance, and HTTP 400 quota bodies without false positives on token counts, auth, 404, or content refusals; sidecar and compaction support non-blocking cache-only `isUsageLimited` ordering so confirmed-limited targets are tried last; compaction shares the 10-minute rate-limit cooldown key format with sidecar sites, enables `deepseek` `oneShot`, and preserves real session error text.
 - **Server crash when a sandboxed agent dropped a connection:** an agent on the sandbox network bridge (controlled-network projects, Assistants, Coordinators) that hung up mid-request could restart the whole server, ending every running agent and voice call.
 - **Voice calls survive a server restart:** the call shows "Reconnecting…", then carries on and sends what you just said, instead of showing "turn 500" and hanging up.
