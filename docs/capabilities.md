@@ -37,9 +37,11 @@ Tierwyn is a **single-operator command centre**, not a multi-tenant hosted sandb
 | **Live status dots** | Running / idle / error-style indicators on conversations and schedule runs | Sidebar | Status + WS events |
 | **Agent activity** | In-flight and completed sessions across all projects as spawn trees; elapsed time, jump to conversation, stop, mark read | Header → **Agent activity** button | `GET /sessions/active`, `AgentActivityModal` |
 | **Command palette & message search** | `Ctrl/Cmd+K` jumps to chats, projects and actions; `Ctrl/Cmd+Shift+F` (or a `? ` prefix) searches message text across conversations, including spawn-child chats and native helper snapshots | Palette overlay | `GET /conversations/search`; `apps/web/src/commandPalette.ts`; [agent-search.md](architecture/agent-search.md) |
+| **Sidebar search** | Filters projects (by name), chats, Assistants and Coordinators; several words match in any order, `/pattern/` is a regular expression; selecting a project in the results jumps to it | Sidebar search box; `Ctrl/Cmd+/` | `apps/web/src/sidebarViews.ts` |
 | **Find in transcript** | Find bar over the open conversation (visible user/assistant cards) | `Ctrl/Cmd+F`; ⋮ menu on mobile | `TranscriptFindBar`; [agent-search.md](architecture/agent-search.md) § Transcript search |
 | **Global Tasks** | Cross-project log of agent work: in progress, completed, hidden | Header modal; Settings → Global Tasks | [global-tasks.md](architecture/global-tasks.md) |
 | **Archive conversations** | Soft-hide finished chats from the sidebar without deleting; archived roots are exempt from the retention purge | Conversation ⋯ menu / bulk bar; archive toggle in sidebar header | [conversation-retention.md](architecture/conversation-retention.md) |
+| **Tag filter** | Double-click a tag chip on a chat (or press Enter/Space on it) to filter the sidebar by it, and again to clear | Sidebar conversation rows | `ConversationTagChips` in `Sidebar.tsx` |
 | **Spawn children in tree** | Fold/unfold child conversations under parents | Sidebar fold controls | Spawn edges |
 | **Schedules tree** | Jobs and runs alongside chats | Sidebar → Schedules tab | [scheduled-jobs.md](architecture/scheduled-jobs.md) |
 | **Transcript / events** | Normalized stream: messages, tools, file changes, status | Main output pane | `packages/shared` events |
@@ -48,6 +50,7 @@ Tierwyn is a **single-operator command centre**, not a multi-tenant hosted sandb
 | **Usage panel** | Tokens / cost / rate-limit style stats when available | Usage UI | `GET …/usage` |
 | **Agent usage** | Plan limits and quota per agent and provider, with insights | Header **Usage credits**; Settings → Usage | [agent-usage.md](architecture/agent-usage.md) |
 | **Subagent timeline** | Per-turn timeline of a conversation and its children | Conversation tooling | `GET /conversations/:id/subtree-timeline` |
+| **Keyboard navigation** | Arrow keys move through the sidebar (Left/Right collapse and expand projects), dialogs, composer toolbar and `+` menu, ⋯ menus and voice call bars; Escape returns focus to where you were. `Alt+I` focuses the input, `Alt+M` opens the model picker, `Alt+V` starts or hangs up a voice call | Anywhere in the app | `apps/web/src/keyboardNav.ts` |
 | **Drafts** | Unsent prompt text (and attachments) persisted per conversation | Input bar | draft routes on conversations |
 | **Login / session** | Cookie auth (argon2 + HMAC); optional `AUTH_DISABLED` for local dev only | Login screen | [SECURITY.md](../SECURITY.md), `auth/` |
 
