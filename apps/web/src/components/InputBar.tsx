@@ -10,6 +10,7 @@ import { PromptOptionsBadge } from './PromptOptionsBadge.js';
 import { PromptOptionsModal } from './PromptOptionsModal.js';
 import { PermissionModeModal } from './PermissionModeModal.js';
 import { McpStatusChip } from './McpStatusChip.js';
+import { handleContainerArrowNav } from '../keyboardNav.js';
 import { CommandPicker, type CommandPickerHandle } from './CommandPicker.js';
 import { ShellCommandPicker, type ShellPickerHandle, type ShellRule } from './ShellCommandPicker.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
@@ -1252,6 +1253,34 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
   const callTitle = callDisabledReason
     ? callDisabledReason
     : (callActive ? 'Hang up' : callStarting ? 'Starting…' : 'Voice call');
+  // Alt+I focus input, Alt+M open model picker, Alt+V toggle voice call.
+  const onCallClickRef = useRef(onCallClick);
+  onCallClickRef.current = onCallClick;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
+      const visible = (el: Element | null | undefined): el is HTMLElement =>
+        !!el && (el as HTMLElement).offsetParent !== null;
+      if (e.code === 'KeyI') {
+        const ta = [desktopTextareaRef.current, mobileTextareaRef.current].find(visible);
+        if (!ta) return;
+        e.preventDefault();
+        ta.focus();
+      } else if (e.code === 'KeyM') {
+        const btn = Array.from(document.querySelectorAll('.model-selector > button')).find(visible);
+        if (!btn) return;
+        e.preventDefault();
+        btn.click();
+      } else if (e.code === 'KeyV') {
+        if (!callSupported || !onCallClickRef.current) return;
+        if (callDisabledReason && !callActive && !callStarting) return;
+        e.preventDefault();
+        onCallClickRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [callSupported, callDisabledReason, callActive, callStarting]);
   const renderCallButton = (opts: { className: string; label?: string }) => {
     if (!callSupported || !onCallClick) return null;
     return (
@@ -2547,7 +2576,10 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
           </div>
         )}
         {/* Desktop input controls — hidden on mobile */}
-        <div className="input-controls input-controls-desktop">
+        <div
+          className="input-controls input-controls-desktop"
+          onKeyDown={(e) => handleContainerArrowNav(e, { horizontalOnly: true })}
+        >
           {isRemoteAgents ? (
             <div className="remote-agent-badge" title={`Grok Bot · ${botName}`}>
               <span className="remote-agent-badge-label">Grok Bot · {botName}</span>
@@ -2610,7 +2642,10 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
             className="text-path-strip-desktop"
           />
         )}
-        <div className="input-row input-row-desktop">
+        <div
+          className="input-row input-row-desktop"
+          onKeyDown={(e) => handleContainerArrowNav(e, { horizontalOnly: true })}
+        >
           <div className="prompt-field-wrap">
             <CommandPicker
               ref={commandPickerRef}

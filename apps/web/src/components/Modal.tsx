@@ -1,9 +1,10 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { handleContainerArrowNav } from '../keyboardNav.js';
 
 // Mount-ordered stack: Escape closes only the topmost open Modal, so a stacked
 // modal (e.g. timeline over stats) returns to its opener instead of closing both.
 const escStack: object[] = [];
-import { createPortal } from 'react-dom';
 
 interface Props {
   title: ReactNode;
@@ -26,6 +27,25 @@ interface Props {
 export function Modal({ title, onClose, children, className, overlayClassName, headerActions, subHeader, footer, ariaLabel }: Props) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const contentRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const raf = requestAnimationFrame(() => {
+      const el = contentRef.current;
+      if (!el || el.contains(document.activeElement)) return;
+      const first = el.querySelector<HTMLElement>(
+        'input:not(:disabled), textarea:not(:disabled), select:not(:disabled), button:not(:disabled):not(.modal-close-btn), [role="tab"], [role="radio"], [role="option"]',
+      );
+      first?.focus();
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      if (opener && opener.isConnected) {
+        requestAnimationFrame(() => opener.focus());
+      }
+    };
+  }, []);
   useEffect(() => {
     const token = {};
     escStack.push(token);
@@ -48,11 +68,13 @@ export function Modal({ title, onClose, children, className, overlayClassName, h
       }}
     >
       <div
+        ref={contentRef}
         className={['modal-content', className].filter(Boolean).join(' ')}
         role="dialog"
         aria-modal="true"
         aria-label={ariaLabel}
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => handleContainerArrowNav(e)}
       >
         <div className="modal-header modal-header--with-close">
           <span>{title}</span>
