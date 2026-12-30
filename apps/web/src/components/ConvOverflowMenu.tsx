@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { handleContainerArrowNav } from '../keyboardNav.js';
 
 export interface OverflowPos {
   id: string;
@@ -84,6 +85,7 @@ export function ConvOverflowMenu({
   children: ReactNode;
 }) {
   const open = pos?.id === convId;
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   // Compute an initial synchronous style if pos is available so the menu is
@@ -106,16 +108,31 @@ export function ConvOverflowMenu({
 
   useLayoutEffect(() => {
     if (!open) return;
+    const raf = requestAnimationFrame(() => {
+      const first = menuRef.current?.querySelector<HTMLElement>(
+        'button:not(:disabled), [role="menuitem"]:not([aria-disabled="true"])',
+      );
+      first?.focus();
+    });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+        requestAnimationFrame(() => triggerRef.current?.focus());
+      }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [open, onClose]);
 
   return (
     <div className="conversation-actions">
       <button
+        ref={triggerRef}
         type="button"
         className="conv-action-btn conv-overflow-btn"
         aria-label="Conversation actions"
@@ -154,6 +171,7 @@ export function ConvOverflowMenu({
               style={menuStyle ?? calculateMenuStyle(pos.triggerRect, null)}
               onClick={(e) => e.stopPropagation()}
               onPointerDown={(e) => e.stopPropagation()}
+              onKeyDown={(e) => handleContainerArrowNav(e)}
             >
               {children}
             </div>
