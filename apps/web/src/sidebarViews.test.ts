@@ -30,6 +30,7 @@ import {
   prioritiseMatchingProjects,
   matchesAgentInboxSearch,
   compileSidebarSearch,
+  nextSidebarItemIndex,
 } from './sidebarViews.js';
 
 function makeConv(partial: Partial<Conversation> & { id: string }): Conversation {
@@ -772,5 +773,15 @@ describe('compileSidebarSearch', () => {
     const m = compileSidebarSearch('/[unclosed/')!;
     expect(m('literal /[unclosed/ text')).toBe(true);
     expect(m('unrelated')).toBe(false);
+  });
+});
+
+describe('sidebar keyboard navigation helpers', () => {
+  it('nextSidebarItemIndex steps and wraps cleanly', () => {
+    expect(nextSidebarItemIndex(0, 3, 1)).toBe(1);
+    expect(nextSidebarItemIndex(2, 3, 1)).toBe(0);
+    expect(nextSidebarItemIndex(0, 3, -1)).toBe(2);
+    expect(nextSidebarItemIndex(-1, 3, 1)).toBe(0);
+    expect(nextSidebarItemIndex(0, 0, 1)).toBe(-1);
   });
 });

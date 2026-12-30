@@ -686,3 +686,10 @@ export function matchesAgentInboxSearch(
   if (opts?.contentSearch && item.conversationId && opts.contentHitIds?.has(item.conversationId)) return true;
   return false;
 }
+
+/** Step through a flat list of visible sidebar items with ArrowDown (+1) / ArrowUp (-1). */
+export function nextSidebarItemIndex(currentIndex: number, count: number, delta: 1 | -1): number {
+  if (count <= 0) return -1;
+  if (currentIndex < 0) return delta === 1 ? 0 : count - 1;
+  return (currentIndex + delta + count) % count;
+}

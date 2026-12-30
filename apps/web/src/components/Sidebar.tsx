@@ -41,6 +41,7 @@ import {
   shouldShowProjectGroup,
   prioritiseMatchingProjects,
   compileSidebarSearch,
+  nextSidebarItemIndex,
 } from '../sidebarViews.js';
 import {
   SidebarConversationRow,
@@ -1150,6 +1151,15 @@ export function Sidebar({
   const toggleProject = useCallback((projectId: string) => {
     setCollapsedProjects((prev) => {
       const next = { ...prev, [projectId]: !prev[projectId] };
+      try { localStorage.setItem('collapsedProjects', JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  }, []);
+
+  const setProjectCollapsed = useCallback((projectId: string, collapsed: boolean) => {
+    setCollapsedProjects((prev) => {
+      if ((prev[projectId] === true) === collapsed) return prev;
+      const next = { ...prev, [projectId]: collapsed };
       try { localStorage.setItem('collapsedProjects', JSON.stringify(next)); } catch { /* ignore */ }
       return next;
     });
@@ -3654,11 +3664,96 @@ export function Sidebar({
   const allScheduleProjectsCollapsed =
     scheduleProjects.length > 0 && scheduleProjects.every((p) => collapsedProjects[p.id] === true);
 
+  const handleSidebarKeyDown = useCallback((e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const key = e.key;
+    if (key !== 'ArrowDown' && key !== 'ArrowUp' && key !== 'ArrowRight' && key !== 'ArrowLeft') {
+      return;
+    }
+
+    const container = sidebarMainTab === 'projects' ? projectsListRef.current : schedulesListRef.current;
+    if (!container) return;
+
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+
+    const inSearch = target === searchInputRef.current;
+    const inList = container.contains(target);
+    if (!inSearch && !inList) return;
+
+    const items = Array.from(
+      container.querySelectorAll<HTMLElement>('.project-item, .conversation-item'),
+    ).filter((el) => el.offsetParent !== null);
+    if (items.length === 0) return;
+
+    const focusItem = (el: HTMLElement | undefined) => {
+      if (!el) return;
+      el.focus();
+      el.scrollIntoView({ block: 'nearest' });
+    };
+
+    if (inSearch) {
+      if (key === 'ArrowDown') {
+        e.preventDefault();
+        focusItem(items[0]);
+      }
+      return;
+    }
+
+    const currentEl = target.closest<HTMLElement>('.project-item, .conversation-item');
+    const currentIndex = currentEl ? items.indexOf(currentEl) : -1;
+
+    if (key === 'ArrowDown') {
+      e.preventDefault();
+      focusItem(items[nextSidebarItemIndex(currentIndex, items.length, 1)]);
+      return;
+    }
+    if (key === 'ArrowUp') {
+      e.preventDefault();
+      if (currentIndex <= 0 && searchInputRef.current) {
+        searchInputRef.current.focus();
+        searchInputRef.current.select();
+      } else {
+        focusItem(items[nextSidebarItemIndex(currentIndex, items.length, -1)]);
+      }
+      return;
+    }
+
+    if (!currentEl) return;
+    const group = currentEl.closest<HTMLElement>('.project-group[data-project-id]');
+    const projectId = group?.dataset.projectId;
+
+    if (key === 'ArrowRight' && currentEl.classList.contains('project-item') && group && projectId) {
+      e.preventDefault();
+      if (group.dataset.expanded === 'false') {
+        setProjectCollapsed(projectId, false);
+      } else {
+        const firstChild = group.querySelector<HTMLElement>('.conversation-item');
+        focusItem(firstChild ?? undefined);
+      }
+      return;
+    }
+
+    if (key === 'ArrowLeft' && group) {
+      if (currentEl.classList.contains('project-item') && projectId) {
+        e.preventDefault();
+        if (group.dataset.expanded !== 'false') {
+          setProjectCollapsed(projectId, true);
+        }
+      } else if (currentEl.classList.contains('conversation-item')) {
+        e.preventDefault();
+        const header = group.querySelector<HTMLElement>('.project-item');
+        focusItem(header ?? undefined);
+      }
+    }
+  }, [sidebarMainTab, setProjectCollapsed]);
+
   return (
     <aside
       ref={sidebarRootRef}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
+      onKeyDown={handleSidebarKeyDown}
       className={`sidebar${isOpen ? ' open' : ''}${selecting ? ' sidebar--selecting' : ''}`}
     >
       <div
