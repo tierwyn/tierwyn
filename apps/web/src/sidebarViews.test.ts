@@ -26,6 +26,8 @@ import {
   SIDEBAR_W_MIN,
   SIDEBAR_W_MAX,
   SIDEBAR_W_DEFAULT,
+  shouldShowProjectGroup,
+  prioritiseMatchingProjects,
 } from './sidebarViews.js';
 
 function makeConv(partial: Partial<Conversation> & { id: string }): Conversation {
@@ -677,5 +679,44 @@ describe('newlySpawnedParents', () => {
     const known = new Map<string, Set<string>>();
     newlySpawnedParents(known, { p1: [] });
     expect(newlySpawnedParents(known, { p1: [{ parentConversationId: 'old', archived: true }] })).toEqual([]);
+  });
+});
+
+describe('shouldShowProjectGroup', () => {
+  it('shows a project when its name matches an active search even with zero matching conversations', () => {
+    expect(shouldShowProjectGroup({
+      hasActiveFilter: true,
+      projectMatches: true,
+      filteredConvCount: 0,
+    })).toBe(true);
+  });
+
+  it('hides a project when filtered and nothing matches', () => {
+    expect(shouldShowProjectGroup({
+      hasActiveFilter: true,
+      projectMatches: false,
+      filteredConvCount: 0,
+    })).toBe(false);
+  });
+
+  it('shows a project when unfiltered even with zero conversations', () => {
+    expect(shouldShowProjectGroup({
+      hasActiveFilter: false,
+      projectMatches: false,
+      filteredConvCount: 0,
+    })).toBe(true);
+  });
+});
+
+describe('prioritiseMatchingProjects', () => {
+  const projects = [{ name: 'Alpha' }, { name: 'Tierwyn' }, { name: 'Beta-Tier' }];
+
+  it('returns original order when search query is empty', () => {
+    expect(prioritiseMatchingProjects(projects, '').map((p) => p.name)).toEqual(['Alpha', 'Tierwyn', 'Beta-Tier']);
+    expect(prioritiseMatchingProjects(projects, '   ').map((p) => p.name)).toEqual(['Alpha', 'Tierwyn', 'Beta-Tier']);
+  });
+
+  it('places name-matching projects first while preserving relative order', () => {
+    expect(prioritiseMatchingProjects(projects, 'tier').map((p) => p.name)).toEqual(['Tierwyn', 'Beta-Tier', 'Alpha']);
   });
 });

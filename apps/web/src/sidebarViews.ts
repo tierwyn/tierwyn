@@ -598,3 +598,39 @@ export function newlySpawnedParents(
   }
   return out;
 }
+
+export function shouldShowProjectGroup(args: {
+  hasActiveFilter: boolean;
+  projectMatches: boolean;
+  filteredConvCount: number;
+  hostSearchMatch?: boolean;
+  hostMetaMatch?: boolean;
+}): boolean {
+  return (
+    !args.hasActiveFilter ||
+    args.projectMatches ||
+    args.filteredConvCount > 0 ||
+    !!args.hostSearchMatch ||
+    !!args.hostMetaMatch
+  );
+}
+
+/**
+ * When a search query is active, place projects whose name matches the query
+ * ahead of projects that only matched via conversation/transcript hits,
+ * preserving relative order within each group.
+ */
+export function prioritiseMatchingProjects<T extends { name: string }>(
+  projects: readonly T[],
+  searchQuery: string,
+): T[] {
+  const q = searchQuery.trim().toLowerCase();
+  if (!q) return [...projects];
+  const matched: T[] = [];
+  const rest: T[] = [];
+  for (const p of projects) {
+    if (p.name.toLowerCase().includes(q)) matched.push(p);
+    else rest.push(p);
+  }
+  return [...matched, ...rest];
+}

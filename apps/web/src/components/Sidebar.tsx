@@ -38,6 +38,8 @@ import {
   SIDEBAR_W_MAX,
   SIDEBAR_W_DEFAULT,
   newlySpawnedParents,
+  shouldShowProjectGroup,
+  prioritiseMatchingProjects,
 } from '../sidebarViews.js';
 import {
   SidebarConversationRow,
@@ -3253,6 +3255,30 @@ export function Sidebar({
   }, []);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const pendingScrollProjectIdRef = useRef<string | null>(null);
+  const selectProjectFromSearch = useCallback((projectId: string) => {
+    setCollapsedProjects((prev) => {
+      if (prev[projectId] === false) return prev;
+      const next = { ...prev, [projectId]: false };
+      try { localStorage.setItem('collapsedProjects', JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+    pendingScrollProjectIdRef.current = projectId;
+    setSearchQuery('');
+  }, []);
+
+  useEffect(() => {
+    const targetId = pendingScrollProjectIdRef.current;
+    if (!targetId || searchQuery) return;
+    pendingScrollProjectIdRef.current = null;
+    const raf = requestAnimationFrame(() => {
+      const container = projectsListRef.current;
+      if (!container) return;
+      const el = container.querySelector<HTMLElement>(`.project-group[data-project-id="${CSS.escape(targetId)}"]`);
+      el?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [searchQuery]);
   // Migration 114 — archived view toggle. Session-only like tagQuery: opening
   // the archived view is a deliberate act, not a persisted preference.
   const [showArchived, setShowArchived] = useState(false);
@@ -4457,8 +4483,13 @@ export function Sidebar({
           const boundHost = p.remoteHostId ? remoteHosts.find((h) => h.id === p.remoteHostId) : undefined;
           const hostMetaMatch = !!(boundHost && searchQuery && remoteHostMatchesSearch(boundHost, searchQuery));
           const hasActiveFilter = !!(searchQuery || activeTag || (statusFilter && statusFilter.size > 0));
-          const showProject = (!hasActiveFilter) || (projectMatches && !hasActiveFilter) || filteredConvs.length > 0
-            || !!opts?.hostSearchMatch || hostMetaMatch;
+          const showProject = shouldShowProjectGroup({
+            hasActiveFilter,
+            projectMatches,
+            filteredConvCount: filteredConvs.length,
+            hostSearchMatch: !!opts?.hostSearchMatch,
+            hostMetaMatch,
+          });
 
           if (!showProject) return null;
           if (isPinnedFolder && filteredConvs.length === 0) return null;
@@ -4509,7 +4540,7 @@ export function Sidebar({
           );
 
           return (
-            <div key={p.id} className="project-group" data-expanded={isCollapsed ? 'false' : 'true'}>
+            <div key={p.id} className="project-group" data-project-id={p.id} data-expanded={isCollapsed ? 'false' : 'true'}>
               <div className="project-row">
                 {selecting && (
                   <button
@@ -4525,7 +4556,7 @@ export function Sidebar({
                 )}
                 <button
                   className={`project-item ${projectHasSelected ? 'active' : ''}`}
-                  onClick={() => toggleProject(p.id)}
+                  onClick={() => (searchQuery.trim() && !isPinnedFolder ? selectProjectFromSearch(p.id) : toggleProject(p.id))}
                 >
                   <svg
                     width="10"
@@ -4768,7 +4799,7 @@ export function Sidebar({
             }
             const hostAgg = aggregateCounts(groupConvs, bucketOf);
 
-            const renderedProjects = group.projects
+            const renderedProjects = prioritiseMatchingProjects(group.projects, searchQuery)
               .map((p) => renderProjectGroup(p, { hideHostChip: true, hostSearchMatch }))
               .filter(Boolean);
 
@@ -5282,7 +5313,9 @@ export function Sidebar({
             {superAgentsGroupEl}
             {groupBy === 'project' && (() => {
               const renderedPinned = pinnedConvs.length > 0 ? renderProjectGroup(pinnedPseudoProject()) : null;
-              const renderedProjects = regularProjects.map((p) => renderProjectGroup(p)).filter(Boolean);
+              const renderedProjects = prioritiseMatchingProjects(regularProjects, searchQuery)
+                .map((p) => renderProjectGroup(p))
+                .filter(Boolean);
               if (!renderedPinned && renderedProjects.length === 0 && (searchQuery || activeTag || (statusFilter && statusFilter.size > 0))) {
                 return (
                   <div className="sidebar-search-hint" style={{ padding: '16px 12px', textAlign: 'center' }}>
