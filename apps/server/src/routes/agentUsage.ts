@@ -9,7 +9,7 @@ import { PLUGIN_ERROR_HTTP_STATUS, PLUGIN_ERROR_RETRYABLE } from '../plugins/hos
 import { catalogue } from '../catalogue.js';
 import { stampUsageProfiles } from './stampUsageProfiles.js';
 
-const AGENT_ORDER = ['claude-code', 'codex', 'antigravity', 'grok-build', 'grok-bot', 'kiro', 'copilot'] as const;
+const AGENT_ORDER = ['claude-code', 'codex', 'antigravity', 'grok-build', 'kiro', 'copilot'] as const;
 export type UsageAgentType = (typeof AGENT_ORDER)[number];
 
 /** Agent-quota display names. */
@@ -17,7 +17,6 @@ const AGENT_LABELS: Record<UsageAgentType, string> = {
   'claude-code': 'Claude Code',
   antigravity: 'Antigravity',
   'grok-build': 'Grok Build',
-  'grok-bot': 'Grok Bot',
   codex: 'Codex',
   kiro: 'Kiro',
   copilot: 'GitHub Copilot',
@@ -121,8 +120,7 @@ export function registerAgentUsageRoutes(app: Express, deps: AgentUsageDeps): vo
 }
 
 export async function buildAgentUsage(deps: AgentUsageDeps, force: boolean, only?: UsageAgentType): Promise<AgentUsageSnapshot[]> {
-  // Omit grok-bot gracefully when it is disabled/not installed so grok-build usage stays clean.
-  const types = only ? ([only] as const) : AGENT_ORDER.filter((t) => t !== 'grok-bot' || deps.isInstalled(t));
+  const types = only ? ([only] as const) : AGENT_ORDER;
   const installed = types.map((type) => deps.isInstalled(type));
   const results = await Promise.allSettled(types.map((type, i) => {
     if (!installed[i]) return Promise.resolve(undefined);

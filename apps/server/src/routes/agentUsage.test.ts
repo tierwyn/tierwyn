@@ -94,8 +94,8 @@ describe('buildAgentUsage', () => {
   it('returns six snapshots in fixed order with groups populated and updatedAt set', async () => {
     const deps = stubDeps();
     const out = await buildAgentUsage(deps, false);
-    expect(out.map((s) => s.agentType)).toEqual(['claude-code', 'codex', 'antigravity', 'grok-build', 'grok-bot', 'kiro', 'copilot']);
-    expect(out.map((s) => s.label)).toEqual(['Claude Code', 'Codex', 'Antigravity', 'Grok Build', 'Grok Bot', 'Kiro', 'GitHub Copilot']);
+    expect(out.map((s) => s.agentType)).toEqual(['claude-code', 'codex', 'antigravity', 'grok-build', 'kiro', 'copilot']);
+    expect(out.map((s) => s.label)).toEqual(['Claude Code', 'Codex', 'Antigravity', 'Grok Build', 'Kiro', 'GitHub Copilot']);
     expect(out.every((s) => s.installed)).toBe(true);
 
     expect(out[0].kind).toBe('agent');
@@ -131,7 +131,7 @@ describe('buildAgentUsage', () => {
       onDemandCap: 25,
     }]);
 
-    expect(out[5].groups).toEqual([{
+    expect(out[4].groups).toEqual([{
       id: 'default',
       label: 'Kiro',
       monthlyPct: 2.8,
@@ -139,7 +139,7 @@ describe('buildAgentUsage', () => {
       creditsUsed: 1.4,
       creditsLimit: 50,
     }]);
-    expect(out[5].subscriptionType).toBe('KIRO FREE');
+    expect(out[4].subscriptionType).toBe('KIRO FREE');
   });
 
   it('keeps data on the other four when one probe rejects', async () => {
@@ -147,7 +147,7 @@ describe('buildAgentUsage', () => {
       probeGrok: vi.fn(async () => { throw new Error('grok down'); }),
     });
     const out = await buildAgentUsage(deps, false);
-    expect(out).toHaveLength(7);
+    expect(out).toHaveLength(6);
     const grok = out.find((s) => s.agentType === 'grok-build');
     expect(grok?.error).toBe('grok down');
     expect(grok?.groups).toEqual([]);
@@ -213,7 +213,7 @@ describe('buildAgentUsage', () => {
       }],
     });
     const out = await buildAgentUsage(deps, false);
-    expect(out).toHaveLength(8);
+    expect(out).toHaveLength(7);
     const zai = out.find((s) => s.label === 'Z.AI');
     expect(zai?.kind).toBe('provider');
     expect(zai?.source).toBe('plugin');
@@ -250,7 +250,7 @@ describe('buildAgentUsage', () => {
       }],
     });
     const out = await buildAgentUsage(deps, false);
-    expect(out).toHaveLength(8);
+    expect(out).toHaveLength(7);
     const other = out.find((s) => s.agentType === 'other-quota');
     expect(other).toMatchObject({
       kind: 'provider',
@@ -322,7 +322,7 @@ describe('buildAgentUsageForAgent', () => {
       listUsageProviders: () => [{ id: 'zai-usage', label: 'Z.AI', capability: 'usage.get', configured: true }],
     });
     const out = await buildAgentUsageForAgent(deps);
-    expect(out.map((s) => s.agentType)).toEqual(['claude-code', 'codex', 'antigravity', 'grok-build', 'grok-bot', 'kiro', 'copilot']);
+    expect(out.map((s) => s.agentType)).toEqual(['claude-code', 'codex', 'antigravity', 'grok-build', 'kiro', 'copilot']);
     for (const v of out) {
       expect(Object.keys(v).every((k) => AGENT_VIEW_ALLOWLIST.includes(k))).toBe(true);
     }
@@ -552,7 +552,7 @@ describe('Jev spend card', () => {
 
   it('/settings/agent-usage places the jev card at the top when jevUsage is wired', async () => {
     const agents = await getSettingsAgents(stubDeps({ jevUsage: jevCard }));
-    expect(agents.map((a) => a.agentType)).toEqual(['jev', 'claude-code', 'codex', 'antigravity', 'grok-build', 'grok-bot', 'kiro', 'copilot']);
+    expect(agents.map((a) => a.agentType)).toEqual(['jev', 'claude-code', 'codex', 'antigravity', 'grok-build', 'kiro', 'copilot']);
     expect(agents[0]!.spend?.calls).toBe(2);
     expect(agents[0]!.pluginId).toBeUndefined(); // built-in, never routed through a plugin
   });
