@@ -3,6 +3,7 @@ import { VOICE_CALL_DEFAULTS, type VoiceCallInputMode } from '@tierwyn/shared';
 import type { VoiceCallCaption, VoiceCallChip } from '../useVoiceCall.js';
 import { heldLabel, type HeldCall } from '../voiceCall/heldCalls.js';
 import { swipedToLock } from '../voiceCall/pushToTalk.js';
+import { handleContainerArrowNav } from '../keyboardNav.js';
 
 interface Props {
   chip: VoiceCallChip;
@@ -296,7 +297,9 @@ export function VoiceCallBar({
           if (e.repeat) return;
           if (locked) onPttCancel?.();
           else onHangup();
+          return;
         }
+        handleContainerArrowNav(e, { horizontalOnly: true });
       }}
     >
       <div className="voice-call-bar-row">
@@ -491,6 +494,7 @@ export function HeldCallRows({
           className="voice-call-bar voice-call-away voice-call-held-row"
           role="status"
           aria-label={`Voice call on hold: ${r.title}`}
+          onKeyDown={(e) => handleContainerArrowNav(e, { horizontalOnly: true })}
         >
           <div className="voice-call-bar-row">
             <button

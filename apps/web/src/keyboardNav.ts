@@ -76,7 +76,7 @@ export function handleContainerArrowNav(
 
   const current = target.closest<HTMLElement>(NAVIGABLE_SELECTOR);
   const idx = current ? items.indexOf(current) : -1;
-  if (idx === -1) return;
+  if (idx === -1 && target !== container) return;
 
   e.preventDefault();
   const nextEl = items[stepIndex(idx, items.length, isNext ? 1 : -1)];
