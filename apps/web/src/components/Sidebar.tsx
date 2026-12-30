@@ -1418,8 +1418,8 @@ export function Sidebar({
       if (!container) return false;
       const targetId = selectedConversationId;
       const row = targetId
-        ? container.querySelector<HTMLElement>(`.conversation-row[data-conv-id="${targetId}"]`)
-        : (selectedJobId ? container.querySelector<HTMLElement>(`.schedule-job-row[data-job-id="${selectedJobId}"]`) : null);
+        ? container.querySelector<HTMLElement>(`.conversation-row[data-conv-id="${CSS.escape(targetId)}"]`)
+        : (selectedJobId ? container.querySelector<HTMLElement>(`.schedule-job-row[data-job-id="${CSS.escape(selectedJobId)}"]`) : null);
       if (row) {
         row.scrollIntoView({ block: 'center', behavior: 'smooth' });
         lastRevealedSelectionTickRef.current = revealSelectionTick;

@@ -243,4 +243,14 @@ describe('probeGrokRateLimits', () => {
     });
     expect(out).toEqual({});
   });
+
+  it('kills the CLI probe and returns {} when stdout exceeds the cap', async () => {
+    const child = fakeGrokBillingChild(WEEKLY);
+    const pending = probeGrokRateLimits({ force: true, cliSpawnFn: () => child as never });
+    // Valid JSON, so only the cap (not a parse failure) can make this empty.
+    child.stdout.write(JSON.stringify({ plan: 'Premium', usedPercent: 40, pad: 'x'.repeat(300 * 1024) }));
+    setTimeout(() => child.emit('close', 0), 50);
+    expect(await pending).toEqual({});
+    expect(child.killedSignal).toBe('SIGTERM');
+  });
 });

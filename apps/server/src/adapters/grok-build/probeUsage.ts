@@ -12,6 +12,7 @@ export const GROK_USAGE_CLI_ARGS = ['usage', '--json'] as const;
 
 const TTL_MS = 20_000;
 const TIMEOUT_MS = 12_000;
+const MAX_STDOUT_CHARS = 256 * 1024;
 
 let cache: { at: number; data: ProbedRateLimits } | undefined;
 let inflight: Promise<ProbedRateLimits> | undefined;
@@ -135,7 +136,7 @@ async function doCliProbe(opts?: {
   cwd?: string;
   cliSpawnFn?: GrokUsageSpawnFn;
 }): Promise<ProbedRateLimits> {
-  const spawnFn = opts?.cliSpawnFn ?? ((cmd, args, o) => nodeSpawn(cmd, args, { ...o, stdio: ['ignore', 'pipe', 'pipe'], env: buildChildEnv(undefined, undefined, 'grok-build') }));
+  const spawnFn = opts?.cliSpawnFn ?? ((cmd, args, o) => nodeSpawn(cmd, args, { ...o, stdio: ['ignore', 'pipe', 'ignore'], env: buildChildEnv(undefined, undefined, 'grok-build') }));
   let child: ChildProcess;
   try {
     child = spawnFn('grok', [...GROK_USAGE_CLI_ARGS], { cwd: opts?.cwd });
@@ -160,7 +161,14 @@ async function doCliProbe(opts?: {
       try { child.kill('SIGTERM'); } catch { /* already gone */ }
       finish({});
     }, TIMEOUT_MS);
-    child.stdout!.on('data', (chunk: Buffer | string) => { stdout += chunk.toString(); });
+    child.stdout!.on('data', (chunk: Buffer | string) => {
+      if (settled) return;
+      stdout += chunk.toString();
+      if (stdout.length > MAX_STDOUT_CHARS) {
+        finish({});
+        try { child.kill('SIGTERM'); } catch { /* already gone */ }
+      }
+    });
     child.on('error', () => finish({}));
     child.on('close', (code) => {
       if (code !== 0 || !stdout.trim()) return finish({});
@@ -190,7 +198,7 @@ async function doProbe(opts?: {
     }
   }
 
-  const spawnFn = opts?.spawnFn ?? ((cmd, args, o) => nodeSpawn(cmd, args, { ...o, stdio: ['pipe', 'pipe', 'pipe'], env: buildChildEnv(undefined, undefined, 'grok-build') }));
+  const spawnFn = opts?.spawnFn ?? ((cmd, args, o) => nodeSpawn(cmd, args, { ...o, stdio: ['pipe', 'pipe', 'ignore'], env: buildChildEnv(undefined, undefined, 'grok-build') }));
   let child: ChildProcess;
   try {
     child = spawnFn('grok', [...GROK_USAGE_PROBE_ARGS], { cwd: opts?.cwd });
