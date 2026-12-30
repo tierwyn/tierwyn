@@ -127,7 +127,7 @@ describe('P2c contract additions', () => {
 
   it('RemoteHostView accepts installs entries', () => {
     const view: RemoteHostView = {
-      id: 'h', name: 'h', state: 'connected', hello: {}, allowMcpSecrets: false, allowAgentEnvSecrets: false, createdAt: 0,
+      id: 'h', name: 'h', state: 'connected', hello: {}, allowMcpSecrets: false, allowAgentEnvSecrets: false, superAccess: false, createdAt: 0,
       installs: [{ agentType: 'codex', running: false, ok: true, tail: 'done', at: 1 }],
     };
     expect(view.installs?.[0]?.agentType).toBe('codex');
@@ -167,7 +167,7 @@ describe('P2c contract additions', () => {
 
   it('RemoteHostView accepts a logins array', () => {
     const view: RemoteHostView = {
-      id: 'h', name: 'h', state: 'connected', hello: {}, allowMcpSecrets: false, allowAgentEnvSecrets: false, createdAt: 0,
+      id: 'h', name: 'h', state: 'connected', hello: {}, allowMcpSecrets: false, allowAgentEnvSecrets: false, superAccess: false, createdAt: 0,
       logins: [{ agentType: 'codex', running: true, url: 'https://auth.openai.com/codex/device', userCode: 'TAEF-M7I6R' }],
     };
     expect(view.logins?.[0]?.userCode).toBe('TAEF-M7I6R');

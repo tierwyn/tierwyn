@@ -27,7 +27,7 @@ function host(over: Partial<RemoteHostView> = {}): RemoteHostView {
     state: 'connected',
     hello: {},
     allowMcpSecrets: true,
-    allowAgentEnvSecrets: false,
+    allowAgentEnvSecrets: false, superAccess: false,
     createdAt: 0,
     ...over,
   };

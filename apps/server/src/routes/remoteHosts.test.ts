@@ -1197,6 +1197,21 @@ describe('pushHost / broadcast', () => {
   });
 });
 
+describe('PATCH /remote-hosts/:id superAccess', () => {
+  it('returns the saved value, so the toggle can be switched on and off', async () => {
+    const { app } = boot();
+    const id = await trustedHost(app, {}, 'super-toggle');
+    const listed = async () => (await call(app, 'GET', '/remote-hosts')).json.hosts
+      .find((x: { id: string }) => x.id === id).superAccess;
+    expect(await listed()).toBe(false);
+    for (const superAccess of [true, false]) {
+      const res = await call(app, 'PATCH', `/remote-hosts/${id}`, { superAccess });
+      expect(res.json.host.superAccess).toBe(superAccess);
+      expect(await listed()).toBe(superAccess);
+    }
+  });
+});
+
 describe('PATCH /remote-hosts/:id allowAgentEnvSecrets', () => {
   function envHub() {
     return {

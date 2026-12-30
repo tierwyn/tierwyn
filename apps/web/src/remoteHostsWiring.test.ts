@@ -234,7 +234,7 @@ describe('remote hosts web wiring', () => {
       state: 'untrusted',
       hello: {},
       allowMcpSecrets: false,
-      allowAgentEnvSecrets: false,
+      allowAgentEnvSecrets: false, superAccess: false,
       createdAt: 1000,
     };
     const hostB: RemoteHostView = {
@@ -243,7 +243,7 @@ describe('remote hosts web wiring', () => {
       state: 'connected',
       hello: {},
       allowMcpSecrets: false,
-      allowAgentEnvSecrets: false,
+      allowAgentEnvSecrets: false, superAccess: false,
       createdAt: 2000,
     };
     const list = [hostA];

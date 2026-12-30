@@ -59,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Coordinator** no longer reports work as finished while the agent is still between messages, and refuses file paths containing line breaks.
 - **Pending timers** refresh after the browser reconnects.
 - **Adding a remote host:** the agent choices you pick are now applied to the enrolment command.
+- **Allow Coordinator access** on a remote host always looked off, could not be turned off again, and left that host's projects greyed out when choosing what a Coordinator can access. Check this switch on each host after updating: it may already be on.
 
 ## [0.3.1] - 2026-12-12
 

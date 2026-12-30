@@ -1307,11 +1307,11 @@ export function RemoteHostsSettings({ hosts, onHostsChange, profiles = [] }: Pro
                       <button
                         type="button"
                         role="switch"
-                        aria-checked={Boolean((host as { superAccess?: boolean }).superAccess)}
+                        aria-checked={host.superAccess}
                         aria-label="Allow Coordinator access"
-                        className={`toggle-switch${(host as { superAccess?: boolean }).superAccess ? ' on' : ''}`}
+                        className={`toggle-switch${host.superAccess ? ' on' : ''}`}
                         disabled={busyId === host.id}
-                        onClick={() => { void run(host.id, () => api.patchRemoteHost(host.id, { superAccess: !(host as { superAccess?: boolean }).superAccess })); }}
+                        onClick={() => { void run(host.id, () => api.patchRemoteHost(host.id, { superAccess: !host.superAccess })); }}
                       >
                         <span className="toggle-knob" />
                       </button>

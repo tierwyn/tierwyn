@@ -39,7 +39,7 @@ function host(opts: {
       ...(opts.features ? { features: opts.features as RemoteHostView['hello']['features'] } : {}),
     },
     allowMcpSecrets: false,
-    allowAgentEnvSecrets: false,
+    allowAgentEnvSecrets: false, superAccess: false,
     createdAt: 1,
     ...(opts.installs ? { installs: opts.installs } : {}),
   } as RemoteHostView;

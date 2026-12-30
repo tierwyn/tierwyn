@@ -109,6 +109,7 @@ export function disconnectedHostView(row: RemoteHostRow): RemoteHostView {
     allowMcpSecrets: row.allowMcpSecrets,
     ...(row.description ? { description: row.description } : {}),
     allowAgentEnvSecrets: row.allowAgentEnvSecrets,
+    superAccess: row.superAccess,
     createdAt: row.createdAt,
     selection: row.agentSelection,
   };

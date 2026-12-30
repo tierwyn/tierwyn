@@ -69,7 +69,7 @@ function host(over: Partial<RemoteHostView> & { installed?: string[] } = {}): Re
       models: { 'claude-code': ['opus-4.8'] },
     },
     allowMcpSecrets: true,
-    allowAgentEnvSecrets: false,
+    allowAgentEnvSecrets: false, superAccess: false,
     createdAt: 1,
     ...over,
   };

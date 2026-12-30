@@ -14,7 +14,7 @@ const base: RemoteHostView = {
   state: 'connected',
   hello: { hostname: 'tierwyn-node-deb12', os: 'linux', arch: 'x64', homedir: '/home/tierhost', roots: [], listenPort: 0, agents: {}, models: {} },
   allowMcpSecrets: false,
-  allowAgentEnvSecrets: false,
+  allowAgentEnvSecrets: false, superAccess: false,
   createdAt: 1,
   description: ' Debian test VM ',
 };

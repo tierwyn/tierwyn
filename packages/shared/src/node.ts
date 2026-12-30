@@ -713,6 +713,8 @@ export interface RemoteHostView {
   description?: string;
   /** Per-host gate for pushing per-agent vault env values via `agentEnv.sync`. */
   allowAgentEnvSecrets: boolean;
+  /** Coordinators may use grants to projects on this host. */
+  superAccess: boolean;
   createdAt: number;
   sidecarAdvisories?: SidecarHostAdvisory[];
   /** In-memory, hub process lifetime only. */

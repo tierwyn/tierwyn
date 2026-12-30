@@ -305,8 +305,8 @@ describe('sidebarViews pure logic', () => {
     const pUnknown = makeProject({ id: 'pUnk', name: 'Orphan Project', remoteHostId: 'unknown-id' });
 
     const hosts: RemoteHostView[] = [
-      { id: 'h1', name: 'Build Box', state: 'connected', hello: { hostname: 'build-box-01', os: 'linux', arch: 'x64', homedir: '/', roots: [], listenPort: 0, agents: {}, models: {} }, allowMcpSecrets: false, allowAgentEnvSecrets: false, createdAt: 1000 },
-      { id: 'h2', name: 'Empty Box', state: 'disconnected', hello: {}, allowMcpSecrets: false, allowAgentEnvSecrets: false, createdAt: 1000 },
+      { id: 'h1', name: 'Build Box', state: 'connected', hello: { hostname: 'build-box-01', os: 'linux', arch: 'x64', homedir: '/', roots: [], listenPort: 0, agents: {}, models: {} }, allowMcpSecrets: false, allowAgentEnvSecrets: false, superAccess: false, createdAt: 1000 },
+      { id: 'h2', name: 'Empty Box', state: 'disconnected', hello: {}, allowMcpSecrets: false, allowAgentEnvSecrets: false, superAccess: false, createdAt: 1000 },
     ];
 
     it('places Hub first, remote hosts sorted by name, omits empty hosts, and adds unknown host at end', () => {
@@ -519,7 +519,7 @@ describe('sidebarViews pure logic', () => {
   it('hostBadgedProjectOptions orders by host and badges host + non-connected state', async () => {
     // REMOTE_AGENTS_PROJECT_ID imported at top
     const hosts: RemoteHostView[] = [
-      { id: 'h1', name: 'Box', state: 'disconnected', hello: {}, allowMcpSecrets: false, allowAgentEnvSecrets: false, createdAt: 1 },
+      { id: 'h1', name: 'Box', state: 'disconnected', hello: {}, allowMcpSecrets: false, allowAgentEnvSecrets: false, superAccess: false, createdAt: 1 },
     ];
     const opts = hostBadgedProjectOptions([
       makeProject({ id: REMOTE_AGENTS_PROJECT_ID, name: 'Remote Agents' }),
@@ -543,9 +543,9 @@ describe('sidebarViews pure logic', () => {
 describe('schedules tab view', () => {
   const tree = (...fired: number[]) => ({ jobs: [{ runs: fired.map((firedAt) => ({ run: { firedAt } })) }] });
   const hosts: RemoteHostView[] = [
-    { id: 'h1', name: 'Zeta Box', state: 'connected', hello: {}, allowMcpSecrets: false, allowAgentEnvSecrets: false, createdAt: 1 },
-    { id: 'h2', name: 'Alpha Box', state: 'disconnected', hello: {}, allowMcpSecrets: false, allowAgentEnvSecrets: false, createdAt: 1 },
-    { id: 'h3', name: 'Empty Box', state: 'connected', hello: {}, allowMcpSecrets: false, allowAgentEnvSecrets: false, createdAt: 1 },
+    { id: 'h1', name: 'Zeta Box', state: 'connected', hello: {}, allowMcpSecrets: false, allowAgentEnvSecrets: false, superAccess: false, createdAt: 1 },
+    { id: 'h2', name: 'Alpha Box', state: 'disconnected', hello: {}, allowMcpSecrets: false, allowAgentEnvSecrets: false, superAccess: false, createdAt: 1 },
+    { id: 'h3', name: 'Empty Box', state: 'connected', hello: {}, allowMcpSecrets: false, allowAgentEnvSecrets: false, superAccess: false, createdAt: 1 },
   ];
   const a = makeProject({ id: 'a', name: 'Alpha', createdAt: 300 });
   const b = makeProject({ id: 'b', name: 'Bravo', createdAt: 100, remoteHostId: 'h1' });
