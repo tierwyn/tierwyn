@@ -463,6 +463,14 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
   const [commands, setCommands] = useState<CommandRecord[]>([]);
   const [shellAllow, setShellAllow] = useState<ShellRule[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const raf = requestAnimationFrame(() => {
+      const first = desktopMenuRef.current?.querySelector<HTMLElement>('.attach-menu button:not(:disabled)');
+      first?.focus();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [menuOpen]);
   const [dictationPopupOpen, setDictationPopupOpen] = useState(false);
   const [enhanceChoiceOpen, setEnhanceChoiceOpen] = useState(false);
   const [composerExtra, setComposerExtra] = useState(0);
@@ -2177,7 +2185,18 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
   const renderAttachMenu = (mobile: boolean) => menuOpen && (
     <div
       className="attach-menu"
+      role="menu"
       style={mobile && mobileMenuMaxHeight != null ? { maxHeight: `${mobileMenuMaxHeight}px` } : undefined}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          setMenuOpen(false);
+          desktopMenuRef.current?.querySelector<HTMLElement>('.attach-btn')?.focus();
+          return;
+        }
+        handleContainerArrowNav(e);
+      }}
     >
       {!isGrokBot && onPermissionModeChange && (
         <button
