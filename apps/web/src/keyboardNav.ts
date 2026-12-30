@@ -85,3 +85,50 @@ export function handleContainerArrowNav(
     nextEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 }
+
+/**
+ * Global fallback for any `.modal-overlay` dialog (including custom option
+ * modals that don't wrap `<Modal>`). Runs in bubble phase so component-level
+ * handlers that call `e.preventDefault()` always take precedence.
+ */
+export function handleTopModalArrowNav(e: KeyboardEvent): void {
+  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+  const target = e.target as HTMLElement | null;
+  if (isTextEditingTarget(target)) return;
+
+  const overlays = document.querySelectorAll<HTMLElement>('.modal-overlay');
+  if (overlays.length === 0) return;
+  const topOverlay = overlays[overlays.length - 1];
+
+  const key = e.key;
+  if (key === 'Enter') {
+    if (target && topOverlay.contains(target)) {
+      const interactive = target.closest<HTMLElement>(NAVIGABLE_SELECTOR);
+      if (interactive && interactive.tagName !== 'BUTTON' && interactive.tagName !== 'A') {
+        e.preventDefault();
+        interactive.click();
+      }
+    }
+    return;
+  }
+
+  const isNext = key === 'ArrowRight' || key === 'ArrowDown';
+  const isPrev = key === 'ArrowLeft' || key === 'ArrowUp';
+  if (!isNext && !isPrev) return;
+
+  const items = Array.from(topOverlay.querySelectorAll<HTMLElement>(NAVIGABLE_SELECTOR))
+    .filter((el) => el.offsetParent !== null && el.tabIndex >= 0 && !el.classList.contains('modal-close-btn'));
+  if (items.length === 0) return;
+
+  const current = target && topOverlay.contains(target)
+    ? target.closest<HTMLElement>(NAVIGABLE_SELECTOR)
+    : null;
+  const idx = current ? items.indexOf(current) : -1;
+
+  e.preventDefault();
+  const nextEl = items[stepIndex(idx, items.length, isNext ? 1 : -1)];
+  if (nextEl) {
+    nextEl.focus();
+    nextEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+}

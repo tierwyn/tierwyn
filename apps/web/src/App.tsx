@@ -21,6 +21,7 @@ import { ScheduleCalendarPane } from './components/ScheduleCalendarPane.js';
 import { SettingsModal, type SettingsTab } from './components/SettingsModal.js';
 import { CommandPalette } from './components/CommandPalette.js';
 import { isPaletteHotkey, isMessageSearchHotkey, isSidebarSearchHotkey, shouldIgnoreHotkeyTarget, type PaletteActionType, type PaletteMode } from './commandPalette.js';
+import { handleTopModalArrowNav } from './keyboardNav.js';
 import { UsagePanel } from './components/UsagePanel.js';
 import { HandoffChoiceModal } from './components/HandoffChoiceModal.js';
 import { handoffChoiceOptions, stagedHandoffSkip, type HandoffChoiceOptions } from './handoffChoice.js';
@@ -1629,7 +1630,11 @@ function Shell({ onDeauthenticate }: ShellProps) {
     };
 
     window.addEventListener('keydown', handleGlobalKeyDown, true);
-    return () => window.removeEventListener('keydown', handleGlobalKeyDown, true);
+    window.addEventListener('keydown', handleTopModalArrowNav);
+    return () => {
+      window.removeEventListener('keydown', handleGlobalKeyDown, true);
+      window.removeEventListener('keydown', handleTopModalArrowNav);
+    };
   }, [openCommandPalette, openSidebarSearch]);
 
   // Auto-close the drawer when the viewport widens back to desktop width
