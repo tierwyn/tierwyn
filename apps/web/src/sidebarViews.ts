@@ -139,6 +139,7 @@ export function filterConversations(
     return archivedRootIds.has(cur.id);
   };
 
+  const matcher = compileSidebarSearch(f.searchQuery);
   let filteredConvs = timeFilteredList
     .filter((c) => {
       if (!f.showArchived && (c.archived || rootIsArchived(c))) return false;
@@ -147,10 +148,9 @@ export function filterConversations(
     })
     .filter((c) => matchesTagQuery(c, f.activeTag))
     .filter((c) => {
-      const q = f.searchQuery.toLowerCase();
+      if (!matcher) return true;
       return (
-        c.title.toLowerCase().includes(q) ||
-        (c.description ?? '').toLowerCase().includes(q) ||
+        matcher(c.title, c.description) ||
         (f.contentSearch && f.contentHitIds.has(c.id))
       );
     });
@@ -620,16 +620,51 @@ export function shouldShowProjectGroup(args: {
  * ahead of projects that only matched via conversation/transcript hits,
  * preserving relative order within each group.
  */
+/**
+ * Compile a sidebar search query into a predicate over one or more text fields.
+ * - Empty/whitespace query -> null (no filter).
+ * - `/pattern/` or `/pattern/flags` -> RegExp (defaults to `i`, strips stateful `g`/`y`;
+ *   falls back to multi-word matching if the regex is invalid while typing).
+ * - Otherwise -> multi-word AND match (space-separated tokens, case-insensitive, any order).
+ */
+export function compileSidebarSearch(
+  query: string,
+): ((...fields: (string | null | undefined)[]) => boolean) | null {
+  const trimmed = query.trim();
+  if (!trimmed) return null;
+
+  const regexMatch = /^\/(.+)\/([a-z]*)$/i.exec(trimmed);
+  if (regexMatch) {
+    const [, pattern, rawFlags] = regexMatch;
+    const safeFlags = rawFlags
+      ? [...new Set(rawFlags.toLowerCase().replace(/[^imsu]/g, ''))].join('')
+      : 'i';
+    try {
+      const re = new RegExp(pattern, safeFlags);
+      return (...fields) => re.test(fields.filter(Boolean).join(' '));
+    } catch {
+      // Invalid regex (e.g. half-typed) — fall through to multi-word substring match.
+    }
+  }
+
+  const tokens = trimmed.toLowerCase().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return null;
+  return (...fields) => {
+    const haystack = fields.filter(Boolean).join(' ').toLowerCase();
+    return tokens.every((t) => haystack.includes(t));
+  };
+}
+
 export function prioritiseMatchingProjects<T extends { name: string }>(
   projects: readonly T[],
   searchQuery: string,
 ): T[] {
-  const q = searchQuery.trim().toLowerCase();
-  if (!q) return [...projects];
+  const matcher = compileSidebarSearch(searchQuery);
+  if (!matcher) return [...projects];
   const matched: T[] = [];
   const rest: T[] = [];
   for (const p of projects) {
-    if (p.name.toLowerCase().includes(q)) matched.push(p);
+    if (matcher(p.name)) matched.push(p);
     else rest.push(p);
   }
   return [...matched, ...rest];
@@ -645,9 +680,9 @@ export function matchesAgentInboxSearch(
   },
 ): boolean {
   if (opts?.scopeProjectId && item.id !== opts.scopeProjectId) return false;
-  const q = searchQuery.trim().toLowerCase();
-  if (!q) return true;
-  if (item.name.toLowerCase().includes(q)) return true;
+  const matcher = compileSidebarSearch(searchQuery);
+  if (!matcher) return true;
+  if (matcher(item.name)) return true;
   if (opts?.contentSearch && item.conversationId && opts.contentHitIds?.has(item.conversationId)) return true;
   return false;
 }

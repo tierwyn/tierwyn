@@ -40,6 +40,7 @@ import {
   newlySpawnedParents,
   shouldShowProjectGroup,
   prioritiseMatchingProjects,
+  compileSidebarSearch,
 } from '../sidebarViews.js';
 import {
   SidebarConversationRow,
@@ -4094,6 +4095,7 @@ export function Sidebar({
               type="text"
               className="sidebar-search-input sidebar-search-input--with-text-toggle"
               placeholder="Search"
+              title="Search projects, chats, assistants & coordinators. Space-separated words match all; wrap in /regex/ for regex."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               aria-label="Filter by text"
@@ -4479,7 +4481,8 @@ export function Sidebar({
           const roots = filteredConvs.filter((c) => !c.parentConversationId || !visibleIds.has(c.parentConversationId));
           const orderedConvs = roots.flatMap(getOrdered);
 
-          const projectMatches = searchQuery ? p.name.toLowerCase().includes(searchQuery.toLowerCase()) : false;
+          const searchMatcher = compileSidebarSearch(searchQuery);
+          const projectMatches = searchMatcher ? searchMatcher(p.name) : false;
           const boundHost = p.remoteHostId ? remoteHosts.find((h) => h.id === p.remoteHostId) : undefined;
           const hostMetaMatch = !!(boundHost && searchQuery && remoteHostMatchesSearch(boundHost, searchQuery));
           const hasActiveFilter = !!(searchQuery || activeTag || (statusFilter && statusFilter.size > 0));
@@ -5429,19 +5432,17 @@ export function Sidebar({
                 }))
                 .filter((entry) => entry.runs.length > 0);
             }
-            if (scheduleSearch) {
+            const scheduleMatcher = compileSidebarSearch(searchQuery);
+            if (scheduleMatcher) {
               filteredScheduleJobs = filteredScheduleJobs.filter((entry) => {
-                  if (entry.job.name.toLowerCase().includes(scheduleSearch)) return true;
-                  if (p.name.toLowerCase().includes(scheduleSearch)) return true;
+                  if (scheduleMatcher(entry.job.name, p.name)) return true;
                   return entry.runs.some((r) => {
                     if (runHasContentHit(r)) return true;
                     if (activeTag && runHasTag(r)) return true;
                     const title = formatRunTitle(r.run, r.conversation, entry.job.timezone);
-                    if (title.toLowerCase().includes(scheduleSearch)) return true;
-                    if ((r.conversation?.description ?? '').toLowerCase().includes(scheduleSearch)) return true;
+                    if (scheduleMatcher(title, r.conversation?.description)) return true;
                     return r.descendants.some((d) =>
-                      d.title.toLowerCase().includes(scheduleSearch)
-                      || (d.description ?? '').toLowerCase().includes(scheduleSearch),
+                      scheduleMatcher(d.title, d.description),
                     );
                   });
                 });

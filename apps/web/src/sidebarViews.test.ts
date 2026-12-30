@@ -29,6 +29,7 @@ import {
   shouldShowProjectGroup,
   prioritiseMatchingProjects,
   matchesAgentInboxSearch,
+  compileSidebarSearch,
 } from './sidebarViews.js';
 
 function makeConv(partial: Partial<Conversation> & { id: string }): Conversation {
@@ -744,5 +745,32 @@ describe('matchesAgentInboxSearch', () => {
   it('respects scopeProjectId', () => {
     expect(matchesAgentInboxSearch(item, 'research', { scopeProjectId: 'proj-other' })).toBe(false);
     expect(matchesAgentInboxSearch(item, 'research', { scopeProjectId: 'asst-1' })).toBe(true);
+  });
+});
+
+describe('compileSidebarSearch', () => {
+  it('returns null for empty or whitespace queries', () => {
+    expect(compileSidebarSearch('')).toBeNull();
+    expect(compileSidebarSearch('   ')).toBeNull();
+  });
+
+  it('matches multi-word queries in any order across fields (AND)', () => {
+    const m = compileSidebarSearch('voice fix')!;
+    expect(m('Fix the voice call bar')).toBe(true);
+    expect(m('Voice call', 'Quick fix for speaker')).toBe(true);
+    expect(m('Voice call only')).toBe(false);
+  });
+
+  it('supports /regex/ queries (case-insensitive by default)', () => {
+    const m = compileSidebarSearch('/^tier|sandbox$/')!;
+    expect(m('Tierwyn')).toBe(true);
+    expect(m('custom sandbox')).toBe(true);
+    expect(m('my tierwyn app')).toBe(false);
+  });
+
+  it('falls back to multi-word matching on invalid regex syntax', () => {
+    const m = compileSidebarSearch('/[unclosed/')!;
+    expect(m('literal /[unclosed/ text')).toBe(true);
+    expect(m('unrelated')).toBe(false);
   });
 });
