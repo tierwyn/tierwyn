@@ -4202,7 +4202,7 @@ export function Sidebar({
               ref={searchInputRef}
               type="text"
               className="sidebar-search-input sidebar-search-input--with-text-toggle"
-              placeholder="Search (Ctrl+/)"
+              placeholder="Search or /regex/ (Ctrl+/)"
               title="Search projects, chats, assistants & coordinators (Ctrl/Cmd+/). Space-separated words match all; wrap in /regex/ for regex."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
