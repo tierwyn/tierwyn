@@ -42,6 +42,8 @@ export interface AgentInboxGroupProps {
   onAdd: () => void;
   /** Rendered inside the collapsible list, after the rows. */
   trailing?: ReactNode;
+  /** Force the group open (e.g. while a search filter is active). */
+  forceExpanded?: boolean;
   children?: ReactNode;
 }
 
@@ -65,9 +67,11 @@ export function AgentInboxGroup({
   rows,
   onAdd,
   trailing,
+  forceExpanded = false,
   children,
 }: AgentInboxGroupProps) {
   const [collapsed, setCollapsed] = useState<boolean>(() => readCollapsed(storageKey));
+  const isCollapsed = forceExpanded ? false : collapsed;
   const [overflowPos, setOverflowPos] = useState<OverflowPos | null>(null);
 
   const toggleCollapse = useCallback(() => {
@@ -109,11 +113,11 @@ export function AgentInboxGroup({
           type="button"
           className="project-header-toggle super-agents-header-toggle"
           onClick={toggleCollapse}
-          aria-expanded={!collapsed}
-          title={headerTitle ?? (collapsed ? `Expand ${title}` : `Collapse ${title}`)}
+          aria-expanded={!isCollapsed}
+          title={headerTitle ?? (isCollapsed ? `Expand ${title}` : `Collapse ${title}`)}
         >
           <span
-            className={`pinned-group-chevron${collapsed ? ' pinned-group-chevron--collapsed' : ''}`}
+            className={`pinned-group-chevron${isCollapsed ? ' pinned-group-chevron--collapsed' : ''}`}
             aria-hidden="true"
           >
             ▾
@@ -144,7 +148,7 @@ export function AgentInboxGroup({
         </div>
       </div>
 
-      {!collapsed && (
+      {!isCollapsed && (
         <div className="conversation-list super-agents-list">
           {rows.length === 0 ? (
             !trailing && <div className="super-agents-empty">{emptyText}</div>

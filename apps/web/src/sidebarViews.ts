@@ -634,3 +634,20 @@ export function prioritiseMatchingProjects<T extends { name: string }>(
   }
   return [...matched, ...rest];
 }
+
+export function matchesAgentInboxSearch(
+  item: { id: string; name: string; conversationId?: string | null },
+  searchQuery: string,
+  opts?: {
+    contentSearch?: boolean;
+    contentHitIds?: ReadonlySet<string>;
+    scopeProjectId?: string | null;
+  },
+): boolean {
+  if (opts?.scopeProjectId && item.id !== opts.scopeProjectId) return false;
+  const q = searchQuery.trim().toLowerCase();
+  if (!q) return true;
+  if (item.name.toLowerCase().includes(q)) return true;
+  if (opts?.contentSearch && item.conversationId && opts.contentHitIds?.has(item.conversationId)) return true;
+  return false;
+}

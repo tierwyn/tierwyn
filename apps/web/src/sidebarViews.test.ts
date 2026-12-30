@@ -28,6 +28,7 @@ import {
   SIDEBAR_W_DEFAULT,
   shouldShowProjectGroup,
   prioritiseMatchingProjects,
+  matchesAgentInboxSearch,
 } from './sidebarViews.js';
 
 function makeConv(partial: Partial<Conversation> & { id: string }): Conversation {
@@ -718,5 +719,30 @@ describe('prioritiseMatchingProjects', () => {
 
   it('places name-matching projects first while preserving relative order', () => {
     expect(prioritiseMatchingProjects(projects, 'tier').map((p) => p.name)).toEqual(['Tierwyn', 'Beta-Tier', 'Alpha']);
+  });
+});
+
+describe('matchesAgentInboxSearch', () => {
+  const item = { id: 'asst-1', name: 'Research Helper', conversationId: 'conv-1' };
+
+  it('matches all when query is empty', () => {
+    expect(matchesAgentInboxSearch(item, '')).toBe(true);
+    expect(matchesAgentInboxSearch(item, '   ')).toBe(true);
+  });
+
+  it('matches by name case-insensitively', () => {
+    expect(matchesAgentInboxSearch(item, 'research')).toBe(true);
+    expect(matchesAgentInboxSearch(item, 'other')).toBe(false);
+  });
+
+  it('matches by transcript hit when contentSearch is on', () => {
+    const hits = new Set(['conv-1']);
+    expect(matchesAgentInboxSearch(item, 'other', { contentSearch: true, contentHitIds: hits })).toBe(true);
+    expect(matchesAgentInboxSearch(item, 'other', { contentSearch: false, contentHitIds: hits })).toBe(false);
+  });
+
+  it('respects scopeProjectId', () => {
+    expect(matchesAgentInboxSearch(item, 'research', { scopeProjectId: 'proj-other' })).toBe(false);
+    expect(matchesAgentInboxSearch(item, 'research', { scopeProjectId: 'asst-1' })).toBe(true);
   });
 });

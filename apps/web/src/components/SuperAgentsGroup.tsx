@@ -24,6 +24,7 @@ import {
   superRowState,
   type SuperRowMenuItem,
 } from '../superAgentsGroup.js';
+import { matchesAgentInboxSearch } from '../sidebarViews.js';
 import { newCoordinatorRows } from '../projectAccess.js';
 import { ProjectAccessTable } from './ProjectAccessTable.js';
 import { AgentInboxGroup, type AgentInboxRow } from './AgentInboxGroup.js';
@@ -48,6 +49,10 @@ export interface SuperAgentsGroupProps {
   onToast?: (message: string) => void;
   /** Bump to open the create modal (e.g. sidebar header + menu). */
   createRequestTick?: number;
+  searchQuery?: string;
+  contentSearch?: boolean;
+  contentHitIds?: ReadonlySet<string>;
+  scopeProjectId?: string | null;
 }
 
 function NewSuperAgentModal({
@@ -210,6 +215,10 @@ export function SuperAgentsGroup({
   onDeleted,
   onToast,
   createRequestTick = 0,
+  searchQuery = '',
+  contentSearch = false,
+  contentHitIds,
+  scopeProjectId = null,
 }: SuperAgentsGroupProps) {
   const [showCreate, setShowCreate] = useState(false);
   useEffect(() => {
@@ -317,7 +326,12 @@ export function SuperAgentsGroup({
     }
   };
 
-  const rows: AgentInboxRow[] = visibleSuperAgents(agents).map((agent) => {
+  const hasSearch = searchQuery.trim().length > 0;
+  const rows: AgentInboxRow[] = visibleSuperAgents(agents)
+    .filter((agent) =>
+      matchesAgentInboxSearch(agent, searchQuery, { contentSearch, contentHitIds, scopeProjectId }),
+    )
+    .map((agent) => {
     const convId = agent.conversationId;
     const selected = Boolean(convId && activeConversationId === convId);
     const liveStatus = convId ? statusFor(convId) : undefined;
@@ -379,7 +393,7 @@ export function SuperAgentsGroup({
   );
 
   // The group hides when every Coordinator is disabled; the sidebar + menu must still create one.
-  if (!shouldShowSuperAgentsGroup(agents, sandboxReady)) {
+  if (!shouldShowSuperAgentsGroup(agents, sandboxReady) || ((hasSearch || scopeProjectId) && rows.length === 0)) {
     return <>{createModal}</>;
   }
 
@@ -392,6 +406,7 @@ export function SuperAgentsGroup({
       headerBadge={global.killSwitch ? { label: 'Killed', tone: 'error', title: 'Global kill switch is active' } : null}
       overflowPrefix="super"
       rows={rows}
+      forceExpanded={hasSearch}
       onAdd={() => setShowCreate(true)}
     >
 

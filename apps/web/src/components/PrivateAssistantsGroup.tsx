@@ -18,6 +18,7 @@ import {
   assistantRowSubtitle,
   visibleAssistants,
 } from '../privateAssistantsGroup.js';
+import { matchesAgentInboxSearch } from '../sidebarViews.js';
 import { AgentInboxGroup, type AgentInboxRow } from './AgentInboxGroup.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 import { Modal } from './Modal.js';
@@ -40,6 +41,10 @@ export interface PrivateAssistantsGroupProps {
   createRequestTick?: number;
   /** Rendered after the assistant rows (e.g. the Grok Bots system project). */
   trailing?: ReactNode;
+  searchQuery?: string;
+  contentSearch?: boolean;
+  contentHitIds?: ReadonlySet<string>;
+  scopeProjectId?: string | null;
 }
 
 export function PrivateAssistantsGroup({
@@ -55,6 +60,10 @@ export function PrivateAssistantsGroup({
   onToast,
   createRequestTick = 0,
   trailing,
+  searchQuery = '',
+  contentSearch = false,
+  contentHitIds,
+  scopeProjectId = null,
 }: PrivateAssistantsGroupProps) {
   const [showCreate, setShowCreate] = useState(false);
   useEffect(() => {
@@ -175,7 +184,10 @@ export function PrivateAssistantsGroup({
     }
   };
 
-  const shown = visibleAssistants(assistants);
+  const hasSearch = searchQuery.trim().length > 0;
+  const shown = visibleAssistants(assistants).filter((a) =>
+    matchesAgentInboxSearch(a, searchQuery, { contentSearch, contentHitIds, scopeProjectId }),
+  );
   const rows: AgentInboxRow[] = shown.map((assistant) => {
     const convId = assistant.conversationId;
     const selected = Boolean(convId && activeConversationId === convId);
@@ -231,6 +243,10 @@ export function PrivateAssistantsGroup({
     ? 'All assistants are disabled or archived. Manage them in Settings.'
     : 'No Assistants yet. Click + to create one.';
 
+  if ((hasSearch || scopeProjectId) && rows.length === 0 && !trailing) {
+    return null;
+  }
+
   return (
     <AgentInboxGroup
       title="Assistants"
@@ -243,6 +259,7 @@ export function PrivateAssistantsGroup({
       overflowPrefix="assistant"
       rows={rows}
       trailing={trailing}
+      forceExpanded={hasSearch}
       onAdd={() => setShowCreate(true)}
     >
       {showCreate && (

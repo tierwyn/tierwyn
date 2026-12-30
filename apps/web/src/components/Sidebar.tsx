@@ -4779,6 +4779,10 @@ export function Sidebar({
             onDeleted={onSuperDeleted}
             onToast={(msg) => showAlert(msg, 'Coordinator')}
             createRequestTick={superCreateTick}
+            searchQuery={searchQuery}
+            contentSearch={contentSearch}
+            contentHitIds={contentHitIds}
+            scopeProjectId={scopeProjectId}
           />
         );
 
@@ -5308,6 +5312,10 @@ export function Sidebar({
                 trailing={grokBotsProject && (groupBy === 'project' || groupBy === 'host')
                   ? renderProjectGroup(grokBotsProject)
                   : undefined}
+                searchQuery={searchQuery}
+                contentSearch={contentSearch}
+                contentHitIds={contentHitIds}
+                scopeProjectId={scopeProjectId}
               />
             )}
             {superAgentsGroupEl}
