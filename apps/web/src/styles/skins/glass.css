@@ -276,6 +276,9 @@ html[data-skin="glass"] .sidebar > :where(:not(.modal-overlay):not(.sidebar-back
 html[data-skin="glass"] .sidebar > .sidebar-label {
   z-index: 10;
 }
+html[data-skin="glass"] .sidebar > .sidebar-search-row {
+  z-index: 20;
+}
 
 /* Light Glass sidebar: bright translucent frosted glass + very light mobile scrim so content blurs through cleanly */
 html[data-skin="glass"][data-theme="light"] .sidebar::before {
