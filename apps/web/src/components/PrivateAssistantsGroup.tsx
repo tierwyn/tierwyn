@@ -243,8 +243,29 @@ export function PrivateAssistantsGroup({
     ? 'All assistants are disabled or archived. Manage them in Settings.'
     : 'No Assistants yet. Click + to create one.';
 
+  const createModal = showCreate && (
+    <NewPrivateAssistantModal
+      projects={projects}
+      global={global}
+      onClose={() => setShowCreate(false)}
+      onCreated={(created, opts) => {
+        setShowCreate(false);
+        onMutated();
+        if (created.conversationId) {
+          onOpenConversation(created.conversationId);
+        } else {
+          onOpenSettings(created.id);
+        }
+        if (opts?.grantError) onToast?.(opts.grantError);
+      }}
+      onOpenSettings={() => {
+        if (assistants[0]) onOpenSettings(assistants[0].id);
+      }}
+    />
+  );
+
   if ((hasSearch || scopeProjectId) && rows.length === 0 && !trailing) {
-    return null;
+    return <>{createModal}</>;
   }
 
   return (
@@ -262,26 +283,7 @@ export function PrivateAssistantsGroup({
       forceExpanded={hasSearch}
       onAdd={() => setShowCreate(true)}
     >
-      {showCreate && (
-        <NewPrivateAssistantModal
-          projects={projects}
-          global={global}
-          onClose={() => setShowCreate(false)}
-          onCreated={(created, opts) => {
-            setShowCreate(false);
-            onMutated();
-            if (created.conversationId) {
-              onOpenConversation(created.conversationId);
-            } else {
-              onOpenSettings(created.id);
-            }
-            if (opts?.grantError) onToast?.(opts.grantError);
-          }}
-          onOpenSettings={() => {
-            if (assistants[0]) onOpenSettings(assistants[0].id);
-          }}
-        />
-      )}
+      {createModal}
 
       {archiveTarget && (
         <Modal title={`Archive ${archiveTarget.assistant.name}?`} onClose={() => setArchiveTarget(null)}>

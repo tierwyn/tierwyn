@@ -633,7 +633,7 @@ export function compileSidebarSearch(
   const trimmed = query.trim();
   if (!trimmed) return null;
 
-  const regexMatch = /^\/(.+)\/([a-z]*)$/i.exec(trimmed);
+  const regexMatch = /^\/(.+)\/([dgimsuvy]*)$/.exec(trimmed);
   if (regexMatch) {
     const [, pattern, rawFlags] = regexMatch;
     const safeFlags = rawFlags

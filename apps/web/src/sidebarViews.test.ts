@@ -774,6 +774,12 @@ describe('compileSidebarSearch', () => {
     expect(m('literal /[unclosed/ text')).toBe(true);
     expect(m('unrelated')).toBe(false);
   });
+
+  it('does not treat file paths like /home/user as regex', () => {
+    const m = compileSidebarSearch('/home/user')!;
+    expect(m('path is /home/user/app')).toBe(true);
+    expect(m('home stuff only')).toBe(false);
+  });
 });
 
 describe('sidebar keyboard navigation helpers', () => {

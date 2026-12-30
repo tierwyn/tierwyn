@@ -1280,6 +1280,7 @@ export const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ re
         e.preventDefault();
         btn.click();
       } else if (e.code === 'KeyV') {
+        if (e.repeat) return;
         if (!callSupported || !onCallClickRef.current) return;
         if (callDisabledReason && !callActive && !callStarting) return;
         e.preventDefault();

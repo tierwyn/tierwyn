@@ -1,20 +1,20 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 
 const TEXT_INPUT_TYPES = new Set([
-  '', 'text', 'search', 'url', 'tel', 'email', 'password', 'number',
+  '', 'text', 'search', 'url', 'tel', 'email', 'password', 'number', 'range', 'radio',
   'date', 'time', 'datetime-local', 'month', 'week',
 ]);
 
 /**
  * True when the focused element is a text-editing or native-arrow control
- * (textarea, text input, select, contenteditable) whose arrow keys must not be
- * intercepted for focus navigation.
+ * (textarea, text/range/radio input, select, audio/video, contenteditable)
+ * whose arrow keys must not be intercepted for focus navigation.
  */
 export function isTextEditingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable) return true;
   const tag = target.tagName;
-  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'AUDIO' || tag === 'VIDEO') return true;
   if (tag === 'INPUT') {
     const type = ((target as HTMLInputElement).type || 'text').toLowerCase();
     return TEXT_INPUT_TYPES.has(type);

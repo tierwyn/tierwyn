@@ -37,10 +37,9 @@ The Z.ai **provider** quota card is `kind: 'provider'`, `label: 'Z.AI'` (plan ba
 |---|---|---|---|
 | **claude-code** | `probeClaudeRateLimits` (`adapters/claude-code/probeUsage.ts`) | Throwaway SDK query, `/usage` control request | Claude OAuth (CLI login) |
 | **antigravity** | `probeAgyUsageGroups` (`adapters/antigravity/probeUsage.ts`) | `agy` CLI | Antigravity login |
-| **grok-build** | `probeGrokRateLimits` (`adapters/grok-build/probeUsage.ts`) | Throwaway `grok agent` ACP + `_x.ai/billing` | Grok login |
+| **grok-build** | `probeGrokRateLimits` (`adapters/grok-build/probeUsage.ts`) | `grok usage --json` (falls back to `grok agent` ACP `_x.ai/billing` on older CLIs) | Grok login |
 | **codex** | `probeCodexRateLimits` (`adapters/codex/probeUsage.ts`) | Throwaway `codex app-server` + `rateLimits/read` | Codex login |
 | **kiro** | `probeKiroRateLimits` (`adapters/kiro/probeUsage.ts`) | `kiro-cli chat --no-interactive /usage` (**stderr**, ANSI text, no JSON mode). Monthly credits used/limit, plan name, billing-cycle reset. Conversation Usage also overlays ACP `contextUsagePercentage` plus optional `kiro-cli chat --no-interactive --resume-id <id> /context` breakdown (Context files / Tools / Kiro responses / Your prompts). | Kiro CLI login (`kiro-cli login`) |
-| **grok-bot** | Same probe as grok-build. The card appears only when the Grok Bot app is installed | Grok login |
 | **copilot** | `probeCopilotRateLimits` (`adapters/copilot/probeUsage.ts`) | `GET api.github.com/copilot_internal/user`; monthly premium requests used/entitlement (Free plan: chat quota), plan, reset date | `gh auth token` (GitHub CLI login) |
 
 All probes share the same shape: 20s TTL cache + single-flight

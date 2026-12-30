@@ -1298,7 +1298,7 @@ export function registerVoiceCallRoutes(app: Express, deps: VoiceCallRouteDeps):
         if (kind === 'report' || kind === 'hello') {
           const last = events[events.length - 1];
           // A silent report means the earlier update already covered the reply.
-          if (kind === 'report' && !spoken && call.toldTs != null && last) markHeard(call, last.ts);
+          if (kind === 'report' && !spoken && call.toldTs != null && last && last.ts <= call.toldTs) markHeard(call, last.ts);
           call.lastReportTs = Math.max(call.lastReportTs ?? 0, last?.ts ?? now());
           call.lastProgressTs = Math.max(call.lastProgressTs, call.lastReportTs);
         }
