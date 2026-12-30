@@ -77,7 +77,7 @@ export class AcpSubagentTracker {
     const caps = update.capabilities as { cancel?: unknown } | undefined;
     let cancellable = existing?.cancellable ?? false;
     if (caps && typeof caps === 'object' && 'cancel' in caps) {
-      cancellable = caps.cancel === true;
+      cancellable = caps.cancel === true || (typeof caps.cancel === 'object' && caps.cancel !== null);
     }
 
     const payload: HelperEvent['payload'] = {

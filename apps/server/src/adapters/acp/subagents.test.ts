@@ -98,6 +98,23 @@ describe('AcpSubagentTracker', () => {
     expect(sendCancel).toHaveBeenCalledWith('sub-99');
   });
 
+  it('cancel accepts object-form capabilities.cancel', () => {
+    const tracker = new AcpSubagentTracker({ emit: () => {} });
+    tracker.observe({
+      sessionUpdate: 'subagent_update',
+      subagentId: 'sub-obj',
+      name: 'Researcher',
+      status: 'running',
+      capabilities: { cancel: {} },
+    });
+
+    expect(tracker.canCancel('sub-obj')).toBe(true);
+    const sendCancel = vi.fn();
+    tracker.cancel('sub-obj', sendCancel);
+    expect(sendCancel).toHaveBeenCalledTimes(1);
+    expect(sendCancel).toHaveBeenCalledWith('sub-obj');
+  });
+
   it('cancel throws helper_not_cancellable when capabilities.cancel is absent or false', () => {
     const tracker = new AcpSubagentTracker({ emit: () => {} });
     tracker.observe({
