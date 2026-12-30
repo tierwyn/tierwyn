@@ -31,8 +31,11 @@ export function ConversationTagChips({
           role="button"
           tabIndex={0}
           className={`conversation-tag${activeTag === t ? ' conversation-tag--active' : ''}`}
-          title={activeTag === t ? `Clear filter: ${t}` : `Filter by tag: ${t}`}
+          title={activeTag === t ? `Double-click to clear filter: ${t}` : `Double-click to filter by tag: ${t}`}
           onClick={(e) => {
+            e.stopPropagation();
+          }}
+          onDoubleClick={(e) => {
             e.stopPropagation();
             onToggle(t);
           }}

@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Scripts that turn on Coordinators for agents other than Claude Code** must send the new confirmation phrase, `allow other coordinators`.
 
 ### Added
+- **Chat hotkeys.** `Alt+I` focuses the message input, `Alt+M` opens the model picker, and `Alt+V` starts or hangs up the voice call.
 - **Assistants:** private helpers that each live in their own sealed folder with one ongoing chat. They see nothing else unless you grant read-only access to a project, and you control their internet access, local network rules and a list of allowed sites. They run on Claude Code, Codex, Pi, Antigravity or DeepSeek, and need a host with sandbox networking.
 - **Hands-free voice calls:** talk to a chat and hear its replies. Keep one call live and up to two on hold, switch microphone or speaker mid-call, use push-to-talk (on a phone, swipe up to lock a longer recording) or headphones mode, and rejoin after a page refresh or a server restart. You can choose the model that answers.
 - **Model fallbacks:** set an ordered list of backup models for background jobs, compaction, spawn roles and scheduled jobs. When a chat hits a confirmed usage limit, it can resume by itself after the reset, or you can pick **Continue with …** to carry on with another model.

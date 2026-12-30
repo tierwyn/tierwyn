@@ -467,7 +467,7 @@ function orderRunDescendants(
 
 /** FW-15 — chips sit inside a conversation-item <button>, so they are
  *  role=button spans (same nested-interactive pattern as .fold-toggle).
- *  F12: Enter/Space toggle the filter; click already did. */
+ *  F12: Enter/Space toggle the filter; double-click toggles. */
 function DesignationChip({ designation }: { designation?: string }) {
   if (!designation) return null;
   return <span className="conversation-designation">{designation}</span>;
@@ -475,7 +475,7 @@ function DesignationChip({ designation }: { designation?: string }) {
 
 /** FW-15 — chips sit inside a conversation-item <button>, so they are
  *  role=button spans (same nested-interactive pattern as .fold-toggle).
- *  F12: Enter/Space toggle the filter; click already did. */
+ *  F12: Enter/Space toggle the filter; double-click toggles. */
 function ConversationTagChips({
   tags,
   activeTag,
@@ -495,8 +495,11 @@ function ConversationTagChips({
           role="button"
           tabIndex={0}
           className={`conversation-tag${activeTag === t ? ' conversation-tag--active' : ''}`}
-          title={activeTag === t ? `Clear filter: ${t}` : `Filter by tag: ${t}`}
+          title={activeTag === t ? `Double-click to clear filter: ${t}` : `Double-click to filter by tag: ${t}`}
           onClick={(e) => {
+            e.stopPropagation();
+          }}
+          onDoubleClick={(e) => {
             e.stopPropagation();
             onToggle(t);
           }}
