@@ -7,6 +7,8 @@ export type { ProbedRateLimits };
 
 /** Throwaway ACP probe: initialize + `_x.ai/billing`, no session, no prompt. */
 export const GROK_USAGE_PROBE_ARGS = ['agent', '--no-leader', 'stdio'] as const;
+/** Grok Build 2.x native CLI usage command. */
+export const GROK_USAGE_CLI_ARGS = ['usage', '--json'] as const;
 
 const TTL_MS = 20_000;
 const TIMEOUT_MS = 12_000;
@@ -51,11 +53,35 @@ function pickTier(root: Record<string, unknown>, config: Record<string, unknown>
   return undefined;
 }
 
-/** Map a `_x.ai/billing` result (or REST credits JSON) onto Claude-style used-percent rate limits. */
+/** Map a `grok usage --json` or `_x.ai/billing` result onto Claude-style used-percent rate limits. */
 export function parseGrokBillingJson(raw: unknown): ProbedRateLimits {
   const root = asRecord(raw);
-  const config = asRecord(root?.config);
-  if (!root || !config) return {};
+  if (!root) return {};
+
+  // Grok Build 2.x `grok usage --json` shape:
+  // { status: "ok", plan: "Premium", period: "weekly", usedPercent: 43.66, resetsAt: "...", payAsYouGo: { mode, usedCents } }
+  if (!asRecord(root.config) && (typeof root.usedPercent === 'number' || typeof root.plan === 'string')) {
+    const out: ProbedRateLimits = {};
+    if (typeof root.usedPercent === 'number' && Number.isFinite(root.usedPercent)) {
+      out.sevenDayPct = clampPct(root.usedPercent);
+    }
+    const at = resetMs(root.resetsAt);
+    if (at !== undefined) out.sevenDayResetsAt = at;
+    if (typeof root.plan === 'string' && root.plan.trim()) {
+      out.subscriptionType = root.plan.trim();
+    }
+    const payg = asRecord(root.payAsYouGo);
+    if (payg) {
+      const used = usdFromCents(payg.usedCents);
+      if (used !== undefined) out.onDemandUsed = used;
+      const cap = usdFromCents(payg.capCents) ?? usdFromCents(payg.limitCents);
+      if (cap !== undefined) out.onDemandCap = cap;
+    }
+    return out;
+  }
+
+  const config = asRecord(root.config);
+  if (!config) return {};
 
   const out: ProbedRateLimits = {};
   const period = asRecord(config.currentPeriod);
@@ -97,6 +123,7 @@ export async function probeGrokRateLimits(opts?: {
   cwd?: string;
   force?: boolean;
   spawnFn?: GrokUsageSpawnFn;
+  cliSpawnFn?: GrokUsageSpawnFn;
 }): Promise<ProbedRateLimits> {
   if (!opts?.force && cache && Date.now() - cache.at < TTL_MS) return cache.data;
   if (inflight) return inflight;
@@ -104,10 +131,65 @@ export async function probeGrokRateLimits(opts?: {
   return inflight;
 }
 
+async function doCliProbe(opts?: {
+  cwd?: string;
+  cliSpawnFn?: GrokUsageSpawnFn;
+}): Promise<ProbedRateLimits> {
+  const spawnFn = opts?.cliSpawnFn ?? ((cmd, args, o) => nodeSpawn(cmd, args, { ...o, stdio: ['ignore', 'pipe', 'pipe'], env: buildChildEnv(undefined, undefined, 'grok-build') }));
+  let child: ChildProcess;
+  try {
+    child = spawnFn('grok', [...GROK_USAGE_CLI_ARGS], { cwd: opts?.cwd });
+  } catch {
+    return {};
+  }
+  if (!child.stdout) {
+    try { child.kill('SIGTERM'); } catch { /* already gone */ }
+    return {};
+  }
+
+  return new Promise<ProbedRateLimits>((resolve) => {
+    let settled = false;
+    let stdout = '';
+    const finish = (out: ProbedRateLimits) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(out);
+    };
+    const timer = setTimeout(() => {
+      try { child.kill('SIGTERM'); } catch { /* already gone */ }
+      finish({});
+    }, TIMEOUT_MS);
+    child.stdout!.on('data', (chunk: Buffer | string) => { stdout += chunk.toString(); });
+    child.on('error', () => finish({}));
+    child.on('close', (code) => {
+      if (code !== 0 || !stdout.trim()) return finish({});
+      try {
+        finish(parseGrokBillingJson(JSON.parse(stdout)));
+      } catch {
+        finish({});
+      }
+    });
+  });
+}
+
 async function doProbe(opts?: {
   cwd?: string;
   spawnFn?: GrokUsageSpawnFn;
+  cliSpawnFn?: GrokUsageSpawnFn;
 }): Promise<ProbedRateLimits> {
+  if (!opts?.spawnFn || opts?.cliSpawnFn) {
+    const cliData = await doCliProbe(opts);
+    if (cliData.sevenDayPct !== undefined || cliData.subscriptionType !== undefined) {
+      cache = { at: Date.now(), data: cliData };
+      return cliData;
+    }
+    if (opts?.cliSpawnFn && !opts?.spawnFn) {
+      cache = { at: Date.now(), data: {} };
+      return {};
+    }
+  }
+
   const spawnFn = opts?.spawnFn ?? ((cmd, args, o) => nodeSpawn(cmd, args, { ...o, stdio: ['pipe', 'pipe', 'pipe'], env: buildChildEnv(undefined, undefined, 'grok-build') }));
   let child: ChildProcess;
   try {

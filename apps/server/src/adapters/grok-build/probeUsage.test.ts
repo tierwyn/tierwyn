@@ -106,6 +106,22 @@ describe('parseGrokBillingJson', () => {
     expect(parseGrokBillingJson({ config: null })).toEqual({});
     expect(parseGrokBillingJson('not json')).toEqual({});
   });
+
+  it('parses Grok Build 2.x `grok usage --json` output', () => {
+    const out = parseGrokBillingJson({
+      status: 'ok',
+      plan: 'Premium',
+      period: 'weekly',
+      usedPercent: 43.66197183098591,
+      resetsAt: '2027-01-02T20:30:28Z',
+      payAsYouGo: { mode: 'unlimited', usedCents: 250 },
+      partialFailure: null,
+    });
+    expect(out.sevenDayPct).toBeCloseTo(43.66197, 4);
+    expect(out.sevenDayResetsAt).toBe(Date.parse('2027-01-02T20:30:28Z'));
+    expect(out.subscriptionType).toBe('Premium');
+    expect(out.onDemandUsed).toBe(2.5);
+  });
 });
 
 function fakeGrokBillingChild(result: unknown, opts?: { methodNotFound?: boolean }) {
