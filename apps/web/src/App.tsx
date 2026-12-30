@@ -20,7 +20,7 @@ import { ScheduleBrowser } from './components/ScheduleBrowser.js';
 import { ScheduleCalendarPane } from './components/ScheduleCalendarPane.js';
 import { SettingsModal, type SettingsTab } from './components/SettingsModal.js';
 import { CommandPalette } from './components/CommandPalette.js';
-import { isPaletteHotkey, isMessageSearchHotkey, shouldIgnoreHotkeyTarget, type PaletteActionType, type PaletteMode } from './commandPalette.js';
+import { isPaletteHotkey, isMessageSearchHotkey, isSidebarSearchHotkey, shouldIgnoreHotkeyTarget, type PaletteActionType, type PaletteMode } from './commandPalette.js';
 import { UsagePanel } from './components/UsagePanel.js';
 import { HandoffChoiceModal } from './components/HandoffChoiceModal.js';
 import { handoffChoiceOptions, stagedHandoffSkip, type HandoffChoiceOptions } from './handoffChoice.js';
@@ -1590,6 +1590,16 @@ function Shell({ onDeauthenticate }: ShellProps) {
   const [targetNewConvProjectId, setTargetNewConvProjectId] = useState<string | null>(null);
   const [requestedSidebarTab, setRequestedSidebarTab] = useState<{ tab: 'projects' | 'schedules'; tick: number } | null>(null);
   const [sidebarRevealTick, setSidebarRevealTick] = useState(0);
+  const [sidebarSearchFocusTick, setSidebarSearchFocusTick] = useState(0);
+
+  const openSidebarSearch = useCallback(() => {
+    if (isSidebarCollapsed) {
+      setSidebarPeek(true);
+    } else if (window.matchMedia('(max-width: 900px)').matches) {
+      setSidebarOpen(true);
+    }
+    setSidebarSearchFocusTick((t) => t + 1);
+  }, [isSidebarCollapsed]);
 
   const openCommandPalette = useCallback((mode: PaletteMode = 'all') => {
     // Always open; bump focusTick so a second open re-selects the query
@@ -1602,6 +1612,13 @@ function Shell({ onDeauthenticate }: ShellProps) {
 
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if (isSidebarSearchHotkey(e)) {
+        if (shouldIgnoreHotkeyTarget(e.target)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        openSidebarSearch();
+        return;
+      }
       const msg = isMessageSearchHotkey(e);
       if (!msg && !isPaletteHotkey(e)) return;
       if (shouldIgnoreHotkeyTarget(e.target)) return;
@@ -1613,7 +1630,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
 
     window.addEventListener('keydown', handleGlobalKeyDown, true);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown, true);
-  }, [openCommandPalette]);
+  }, [openCommandPalette, openSidebarSearch]);
 
   // Auto-close the drawer when the viewport widens back to desktop width
   useEffect(() => {
@@ -1627,15 +1644,16 @@ function Shell({ onDeauthenticate }: ShellProps) {
 
   // Close the drawer overlay on Escape
   useEffect(() => {
-    if (!sidebarOpen) return;
+    if (!isSidebarDrawerOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setSidebarOpen(false);
+        setSidebarPeek(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [sidebarOpen]);
+  }, [isSidebarDrawerOpen]);
 
   type StoredTabSelection =
     | { type: 'conversation'; project: Project; conversation: Conversation; focusEvent?: string }
@@ -4569,6 +4587,7 @@ function Shell({ onDeauthenticate }: ShellProps) {
         requestedMainTab={requestedSidebarTab}
         hideShippedSchedulePacks={hideShippedSchedulePacks}
         revealSelectionTick={sidebarRevealTick}
+        searchFocusTick={sidebarSearchFocusTick}
         onRevealSelection={() => setSidebarRevealTick((t) => t + 1)}
         onOpenGitPanel={(conv) => setGitPanel({ via: 'conversation', conversation: conv })}
         onOpenGitPanelForProject={(project) => setGitPanel({ via: 'folder', project })}

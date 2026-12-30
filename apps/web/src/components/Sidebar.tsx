@@ -255,6 +255,8 @@ interface Props {
   hideShippedSchedulePacks?: boolean;
   /** Bump only to scroll the selected row into view (Active Agents Open). */
   revealSelectionTick?: number;
+  /** Increment to focus and select the sidebar search input. */
+  searchFocusTick?: number;
   /** Scroll/unfold the selected schedule-tree row after boot restore or tab sync. */
   onRevealSelection?: () => void;
   /** Open the git working-tree panel for a conversation's default tree. */
@@ -568,6 +570,7 @@ export function Sidebar({
   scheduleCalendarSelected = false,
   hideShippedSchedulePacks = false,
   revealSelectionTick = 0,
+  searchFocusTick = 0,
   onRevealSelection,
   onOpenGitPanel,
   onOpenGitPanelForProject,
@@ -3256,6 +3259,15 @@ export function Sidebar({
   }, []);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (searchFocusTick <= 0) return;
+    const raf = requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [searchFocusTick]);
   const pendingScrollProjectIdRef = useRef<string | null>(null);
   const selectProjectFromSearch = useCallback((projectId: string) => {
     setCollapsedProjects((prev) => {
@@ -4092,10 +4104,11 @@ export function Sidebar({
               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
             <input
+              ref={searchInputRef}
               type="text"
               className="sidebar-search-input sidebar-search-input--with-text-toggle"
-              placeholder="Search"
-              title="Search projects, chats, assistants & coordinators. Space-separated words match all; wrap in /regex/ for regex."
+              placeholder="Search (Ctrl+/)"
+              title="Search projects, chats, assistants & coordinators (Ctrl/Cmd+/). Space-separated words match all; wrap in /regex/ for regex."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               aria-label="Filter by text"

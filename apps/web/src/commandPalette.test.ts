@@ -4,6 +4,7 @@ import type { ConversationSearchHit } from './api.js';
 import {
   isPaletteHotkey,
   isMessageSearchHotkey,
+  isSidebarSearchHotkey,
   parseMessagePrefix,
   resolveMessageScopeProjectId,
   highlightSegments,
@@ -391,6 +392,21 @@ describe('isMessageSearchHotkey', () => {
   });
   it('does not collide with the Ctrl+K palette hotkey', () => {
     expect(isPaletteHotkey({ key: 'F', ctrlKey: true, shiftKey: true })).toBe(false);
+  });
+});
+
+describe('isSidebarSearchHotkey', () => {
+  it('matches Ctrl+/ and Cmd+/', () => {
+    expect(isSidebarSearchHotkey({ key: '/', ctrlKey: true })).toBe(true);
+    expect(isSidebarSearchHotkey({ key: '/', metaKey: true })).toBe(true);
+  });
+
+  it('rejects missing modifier, extra modifiers, other keys, and IME composition', () => {
+    expect(isSidebarSearchHotkey({ key: '/' })).toBe(false);
+    expect(isSidebarSearchHotkey({ key: '/', ctrlKey: true, shiftKey: true })).toBe(false);
+    expect(isSidebarSearchHotkey({ key: '/', ctrlKey: true, altKey: true })).toBe(false);
+    expect(isSidebarSearchHotkey({ key: 'k', ctrlKey: true })).toBe(false);
+    expect(isSidebarSearchHotkey({ key: '/', ctrlKey: true, isComposing: true })).toBe(false);
   });
 });
 

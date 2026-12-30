@@ -221,6 +221,20 @@ export function isMessageSearchHotkey(e: {
   return isF && hasMod && Boolean(e.shiftKey) && !e.altKey;
 }
 
+/** Ctrl/Cmd + / focuses the sidebar search box (opening the drawer if undocked). */
+export function isSidebarSearchHotkey(e: {
+  key: string;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  shiftKey?: boolean;
+  altKey?: boolean;
+  isComposing?: boolean;
+}): boolean {
+  if (e.isComposing) return false;
+  const hasMod = Boolean(e.ctrlKey || e.metaKey);
+  return e.key === '/' && hasMod && !e.shiftKey && !e.altKey;
+}
+
 export function parseMessagePrefix(value: string): string | null {
   return value.startsWith('? ') ? value.slice(2) : null;
 }
