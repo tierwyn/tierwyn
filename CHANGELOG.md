@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-31
+
 ### Upgrade notes
 - **Back up first.** Database migrations 8 to 16 run automatically on the first start and cannot be reversed. `tierwyn update` does not make a backup: use **Database Backups** in Settings, or copy the database file while Tierwyn is stopped.
 - **Cursor is now part of Grok Build.** Existing Cursor chats, settings, schedules and templates move to Grok Build automatically. Models Grok Build does not recognise become `grok-4.6`, the `-fast` variant is dropped, and the reasoning effort in an old Cursor model name is carried over to chats, timers and spawn templates (not to scheduled jobs, drafts or handoffs).
