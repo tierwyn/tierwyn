@@ -1043,6 +1043,8 @@ body::before {
   overflow: hidden;
 }
 .sidebar-label {
+  position: relative;
+  z-index: 70;
   padding: 14px 14px 6px;
   font-size: 9px;
   font-weight: 600;

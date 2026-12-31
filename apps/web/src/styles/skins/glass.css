@@ -274,7 +274,7 @@ html[data-skin="glass"] .sidebar > :where(:not(.modal-overlay):not(.sidebar-back
   z-index: 1;
 }
 html[data-skin="glass"] .sidebar > .sidebar-label {
-  z-index: 10;
+  z-index: 30;
 }
 html[data-skin="glass"] .sidebar > .sidebar-search-row {
   z-index: 20;
@@ -460,6 +460,7 @@ html[data-skin="glass"] .enhance-mode-popup,
 html[data-skin="glass"] .diff-file-dropdown-panel,
 html[data-skin="glass"] .sidebar-recent-panel,
 html[data-skin="glass"] .sidebar-view-panel,
+html[data-skin="glass"] .sidebar-create-panel,
 html[data-skin="glass"] .pack-io-dropdown,
 html[data-skin="glass"] .command-picker,
 html[data-skin="glass"] .var-combobox-panel,
